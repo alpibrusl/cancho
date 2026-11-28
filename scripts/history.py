@@ -18,6 +18,19 @@ not replayed: it is derived data, not a program.
     python3 scripts/history.py --migrate   # then try the two mechanical steps
     python3 scripts/history.py --alias     # or read an old `io` as both halves
     python3 scripts/history.py --explain   # or hold the plateau (docs/stability-exemptions.md)
+    python3 scripts/history.py --explain --jobs 4 --cache FILE   # the same verdict, sooner (below)
+
+`--jobs N` replays N revisions at a time; what is counted and printed does
+not depend on it. `--cache FILE` keeps what each revision's replay found
+(the first refusal, or none), keyed by everything that decides it: the
+compiler (its bytes, with the commit it was stamped with blanked out, since
+`--version` is all a stamp changes), this script's own text, the revision's
+blob, path and commit, and, for a file of `std/`, today's other files of
+`std/` it is checked beside. A revision whose key is in the file is not
+replayed; any other is, and the file is rewritten with this run's entries
+only. A missing or unreadable file is an empty cache: a full run. Only the
+replay is kept: `--migrate` and `--alias` ignore the file (docs/gate.md
+section 6 measures both options against a full run).
 
 `--alias` is what an edition could do inside the compiler without a
 tool: read an old file's `io` label as `io_read, io_write`, the two labels
@@ -45,6 +58,8 @@ default backend, as `--migrate` and `--alias` do (Cranelift, which it once force
 
 import argparse
 import collections
+import concurrent.futures
+import hashlib
 import json
 import os
 import pathlib
@@ -259,6 +274,61 @@ def shape(message):
     return re.sub(r"\[[^\]]*\]", "[_]", message)[:100]
 
 
+def compiler_identity():
+    """The compiler's bytes with the commit it was stamped with blanked out
+    (`scripts/stamp-version.sh` writes the commit into the binary, and that and
+    the linker's build ID are all it changes), hashed: two builds of the same
+    sources at two commits are one compiler. Its `--version` says
+    `cancho V (rev R, host H)`."""
+    data = BIN.read_bytes()
+    said = subprocess.run([str(BIN), "--version"], capture_output=True, text=True).stdout
+    found = re.search(r"\(rev ([^,\s]+),", said)
+    if found and found.group(1) != "unknown":
+        rev = found.group(1).encode()
+        data = data.replace(rev, b"\0" * len(rev))
+    # The linker's build ID (an ELF note, `GNU`, 20 bytes) is a hash of the linked bytes, the stamp among them: it is blanked too. Two builds at two
+    # commits were found to differ in exactly these two places (docs/gate.md section 6).
+    data = re.sub(rb"(\x04\x00\x00\x00\x14\x00\x00\x00\x03\x00\x00\x00GNU\x00).{20}", lambda m: m.group(1) + b"\0" * 20, data, flags=re.S)
+    return hashlib.sha256(data).hexdigest()
+
+
+def std_identity():
+    """Today's files of `std/`, which a revision of a `std/` file is laid out beside."""
+    digest = hashlib.sha256()
+    for lib in sorted((ROOT / "std").glob("*.cho")):
+        digest.update(lib.name.encode() + b"\0" + lib.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def cache_key(compiler, script, stdlib, blob, path, commit, backend):
+    fields = [compiler, script, stdlib if path.startswith("std/") else "", blob, path, commit, backend or ""]
+    return hashlib.sha256("\0".join(fields).encode()).hexdigest()
+
+
+def read_cache(path):
+    """The entries of a cache file, or none if it is not there or not one."""
+    try:
+        data = json.loads(pathlib.Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("format") != 1 or not isinstance(data.get("entries"), dict):
+        return {}
+    return data["entries"]
+
+
+def replay(blob, path, commit, backend, work):
+    """What today's compiler says of one revision: None if it reads, "unjudged",
+    or [rule, message] of the first refusal."""
+    files, target, args = lay_out(work, blob, path, commit)
+    try:
+        first = with_imports(work, files, args, commit, backend, os.path.dirname(path))
+    except Unjudged:
+        return "unjudged"
+    if not first:
+        return None
+    return [first[0]["rule"], first[0]["message"]]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--migrate", action="store_true")
@@ -268,7 +338,11 @@ def main():
     # list with a reason. In this mode an unexplained failure is exit 1, so
     # CI can hold the number the doc keeps having to correct.
     parser.add_argument("--explain", action="store_true")
+    parser.add_argument("--jobs", type=int, default=1, help="replay this many revisions at a time")
+    parser.add_argument("--cache", help="a file of earlier replays (read, then rewritten)")
     options = parser.parse_args()
+    if options.jobs < 1:
+        sys.exit(f"--jobs takes a whole number of at least 1, not {options.jobs}")
     if not BIN.exists():
         sys.exit("build first: scripts/build-standalone.sh --seed --rev $(git rev-parse HEAD) --out target/release")
 
@@ -303,20 +377,57 @@ def main():
     total = 0
     skipped = 0
     unjudged = 0
+    todo = []
     for (blob, path), commit in sorted(revisions().items(), key=lambda kv: kv[0][1]):
         if generated(blob):
             skipped += 1
             continue
         total += 1
-        files, target, args = lay_out(work, blob, path, commit)
+        todo.append((blob, path, commit))
+
+    # The replay of every revision: from the cache where its key is there, by the compiler otherwise, `--jobs` at a time, each in a directory of its own.
+    use_cache = options.cache and not (options.migrate or options.alias)
+    cached = read_cache(options.cache) if use_cache else {}
+    keys = {}
+    if use_cache:
+        compiler, script, stdlib = compiler_identity(), hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(), std_identity()
+        keys = {item: cache_key(compiler, script, stdlib, *item, backend) for item in todo}
+    results = {}
+    missing = []
+    for item in todo:
+        if keys.get(item) in cached:
+            results[item] = cached[keys[item]]
+        else:
+            missing.append(item)
+    def one(numbered):
+        n, (blob, path, commit) = numbered
+        place = work / str(n)
         try:
-            first = with_imports(work, files, args, commit, backend, os.path.dirname(path))
-        except Unjudged:
+            return replay(blob, path, commit, backend, place)
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+    with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+        for item, found in zip(missing, pool.map(one, enumerate(missing))):
+            results[item] = found
+    if use_cache:
+        entries = {keys[item]: results[item] for item in todo}
+        pathlib.Path(options.cache).write_text(json.dumps({"format": 1, "entries": entries}, sort_keys=True) + "\n")
+        print(f"cache {options.cache}: {len(todo) - len(missing)} revisions from it, {len(missing)} replayed", file=sys.stderr)
+
+    for blob, path, commit in todo:
+        found = results[(blob, path, commit)]
+        if found == "unjudged":
             unjudged += 1
             continue
-        if not first:
+        if found is None:
             continue
-        failing[(first[0]["rule"], shape(first[0]["message"]))] += 1
+        rule, message = found
+        failing[(rule, shape(message))] += 1
+        if not (options.alias or options.migrate):
+            continue
+        # `--alias` and `--migrate` go on from the program as it was laid out.
+        files, target, args = lay_out(work / "m", blob, path, commit)
+        with_imports(work / "m", files, args, commit, backend, os.path.dirname(path))
         if options.alias:
             text = re.sub(
                 r"->\s*\[([^\]]*)\]",
@@ -331,9 +442,7 @@ def main():
             if now:
                 remaining[(now[0]["rule"], shape(now[0]["message"]))] += 1
             else:
-                recovered[first[0]["rule"]] += 1
-            continue
-        if not options.migrate:
+                recovered[rule] += 1
             continue
         for _ in range(60):
             now = refusals(files, args, backend)
@@ -347,7 +456,7 @@ def main():
         if now:
             remaining[(now[0]["rule"], shape(now[0]["message"]))] += 1
         else:
-            recovered[first[0]["rule"]] += 1
+            recovered[rule] += 1
     shutil.rmtree(work, ignore_errors=True)
     unreadable = sum(failing.values())
     print(f"{total} revisions, {total - unreadable - unjudged} read today, {unreadable} do not, {unjudged} not judged")
