@@ -1643,4 +1643,49 @@ section 18.1's kernel each wrote the end again.
 
 An `alloca`'s address (an offset from the stack pointer, stored in a slot at the `alloca` and loaded at each use); a call's arguments
 moved as one parallel copy (rule 2 keeps only the ones already in place); a call's aggregate arguments and results walked through
-`x14`.
+`x14`. Section 19.5 says what the first was measured to be worth.
+
+### 19.5 What was measured
+
+At the commit of the slice, on Linux x86-64; AArch64 code under `qemu-aarch64` and `qemu-system-aarch64` 8.2.2 as in section 18.6, on
+a machine other work shared (a load of 3 to 9). Nothing below was run on an AArch64 machine or a real board; stage `native` of the
+gate and the CI job `native-self-build` were not run for it. cancho-os is at its 0.0.55, built from a scratch worktree with its own
+`build.sh` and `BACKEND=native`; its instructions are those of `--emit obj` of the same files, counted by `llvm-objdump -d`, and agree
+with `gen_dump`'s words for the module's text.
+
+```sh
+cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc,a64share}.cho tests/native/regalloc_test.cho    # and branch_test.cho
+seq 1 100 | xargs -P 3 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 WORK      # and GEN=share ... {} 20
+```
+
+| step | cancho-os's kernel: instructions | its image (`kernel8.img`) |
+|---|---|---|
+| slice 3 (section 18), for 0.0.55 | 338,690 | 1,466,608 bytes |
+| 19.2, registers a caller keeps | 324,490 (-14,200, 4.2 %) | 1,409,264 |
+| 19.3, one end a function | **317,597** (-6,893) | **1,384,688** (-81,920 against slice 3) |
+
+What moved, in the kernel's disassembly, slice 3 against this slice: `stp`/`ldp` of `x19` to `x28` 11,891 and 5,166; `str`/`ldr` of
+them at the stack pointer 4,286 and 3,034; `ret` 2,811 and 1,509 (at most one in each of the 1,510 functions); register-to-register `mov` 27,539
+and 22,858. The `mov`s left are mostly arguments moved into `x0`... from the registers a callee keeps, which rule 2 does not reach
+(19.4).
+
+| what | result |
+|---|---|
+| **The natively built compiler building the compiler** (sources to an object, `--backend native --no-registers` in both runs, under qemu, one after the other) | two pairs, at a load of 8 to 13: **300 s with this slice and 313 s with slice 3's generator**, then in the other order **258 s and 287 s**: 4 % and 10 % less, within what the machine's other work moves a run by, so less than slice 3's 23 % and not measured more closely than that. The objects the two wrote are the same bytes, and the same as the x86-64 compiler's with `--no-registers` |
+| **The fixed point** | the natively built compiler of this slice building the compiler with registers (281 s) writes the same object, byte for byte, as the x86-64 compiler writes for it: stage 2 and stage 3 have the same code |
+| The compiler's own object (`--emit obj --host linux-aarch64`) | `size`'s text 5,315,268 against slice 3's 5,565,004 (4.5 % less) and `--no-registers`' 10,392,276 |
+| `tests/native/gen/vars.ll` and `tricky.ll` with registers | 306 words (slice 3: 380) and 931 (1,066); both, linked and run, printed what clang's build prints (`vars.printed`, `tricky.printed`); `vars.s` and `tricky-registers.s` are that code. `--no-registers` writes `vars-no-registers.s` and `tricky.s` as before |
+| `tests/accept` and `examples` (152 files), each built natively with registers and by LLVM, run under qemu, output and status compared | **150 the same**, counting `process_group_kill`, whose LLVM build ended by the 20 s limit in the run of three at a time and once in three alone (the native build ended 0 each time: the race of section 17.8); `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end, as before |
+| The same 152, and the compiler's own object, built with `--no-registers` by this compiler and by slice 3's | **the same bytes**, the 2 refused by both |
+| The random differentials (100 modules of `regalloc_random.py` of 50 functions, 100 of `share_random.py` of 20), each by clang and by the generator with and without registers | **all the same three ways**, after 19.2 and after 19.3: 293,378 values given registers, 3,952 left in slots (slice 2's run of the same modules: 280,241 and 17,089). With every conditional branch taken to reach eight words (`short`), 30 of each, the same |
+| cancho-os's kernel booted | through `board/pi.layout` in QEMU's raspi3b and through `board/virt.layout` in QEMU's virt (a copy of `test.sh` with `-nic none` and its forwarded ports moved, as in section 18.6): `about`, `echo ci`, `ticks`, `heap` answer and `crash` reports the trap and halts as slice 3's image does; on virt `net up` brings the link up, and with a key built into the image OpenSSH logged in and ran `about`, exit status 0 |
+| The tests broken on purpose (`native_regalloc`, 10 tests; `native_branch`, 7; the two random differentials, 20 modules each) | a value that meets a call anywhere allowed the registers a caller keeps (rule 3 removed): 1 unit test, 20 and 20 random; the register a value is passed in not required (rule 2 allowing all of them): 1 unit test, 20 and 20; a parameter not held to the register it arrives in (rule 4 removed): 1 unit test, 9 and 1 random; every `ret` writing the end again: 2 unit tests (the code is right, only longer); the jump of a later `ret` one word past the end: the unit test that follows it |
+| `alloca`s of the kernel's module that stay `alloca`s | 919 of 13,480 (the rest are promoted); 548 of them are used only as the address of `load`s and `store`s (3,764 uses), whose address would be computed from `sp` in as many words as it is loaded; the 548 `add`/`str` pairs at the `alloca`s are about 1,100 instructions, 0.3 % of the kernel, which is why 19.4 leaves it (counted by a script over the module's text, not kept) |
+
+`scripts/gate.sh --skip native` with the stamped compiler: every stage passes but the command tests that fail in this container on
+`main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6), and `http_server`, which failed once in the
+gate's run and passed alone, where slice 3's compiler, run alone just after, failed it twice in another of its tests: the load of the machine.
+
+What is left: a call's arguments moved as one parallel copy, so that a value need not be in a register a callee keeps only to be
+passed (the largest share of the `mov`s above); an interval split at a call rather than kept whole in a register a callee keeps;
+the `alloca` addresses of 19.4; a call's aggregates walked through `x14`.
