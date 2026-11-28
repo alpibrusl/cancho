@@ -7,13 +7,14 @@
 #   tests/native/regalloc_random.sh GEN_DUMP SEED [FUNCTIONS [WORK]]
 #   seq 1 60 | xargs -P 4 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 /tmp/regalloc-random     # the run of section 17.9
 #
-# GEN_DUMP is tests/native/gen_dump.cho built with compiler/native/*.cho.
+# GEN_DUMP is tests/native/gen_dump.cho built with compiler/native/*.cho. With GEN=share the module is one of tests/native/share_random.py (aggregates,
+# section 18.2) instead of tests/native/regalloc_random.py.
 dump=$1; seed=$2; count=${3:-50}; top=${4:-${TMPDIR:-/tmp}/regalloc-random}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$top/$seed
 mkdir -p "$work"
 cd "$work" || exit 1
-python3 "$here/regalloc_random.py" "$seed" "$count" module.ll
+python3 "$here/${GEN:-regalloc}_random.py" "$seed" "$count" module.ll
 python3 "$here/gen_data.py" module.ll data.ll
 clang --target=aarch64-linux-gnu -O1 -Wno-override-module -c data.ll -o data.o 2> data.err || { echo "$seed DIFF data: $(head -c 200 data.err)"; exit 0; }
 clang --target=aarch64-linux-gnu -O0 -Wno-override-module -c module.ll -o clang.o 2> clang.err || { echo "$seed DIFF clang: $(head -c 200 clang.err)"; exit 0; }

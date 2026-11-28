@@ -14,6 +14,7 @@ import selfhost.a64;
 import selfhost.a64sys;
 import selfhost.a64frame as fr;
 import selfhost.a64call as cc;
+import selfhost.a64share as sh;
 
 // The cells of an instruction's record: its number, flags, the local it defines, the type of its result, its number of the instruction's own, how many
 // operands, and operand `k` (four cells).
@@ -85,6 +86,121 @@ fn mov[&o](o: &!o [int], rd: int, rm: int) -> [] int {
     return 0;
 }
 
+// ---- constant operands (section 18.5) ----
+
+// The operand at `at` as a number the instruction may take as its immediate, cut to its type's width as `a64frame.operand` would load it (sign-extended for
+// `signed`): `good` false when it is not a number, or when the code is written with `--no-registers`, which loads every constant into a register.
+fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] fr.Address {
+    let kind = lm.cell(m, at + 1);
+    let value = fr.constant(m, at, 0);
+    if o[out.h_registers()] != 1 || kind != lr.o_int() && kind != lr.o_word() || !value.good || value.slot >= 0 {
+        return fr.Address { slot: 0 - 1, offset: 0, good: false };
+    }
+    var n = value.offset;
+    let bits = fr.int_bits(m, lm.cell(m, at));
+    if bits <= 0 {
+        return fr.Address { slot: 0 - 1, offset: 0, good: false };
+    }
+    if bits < 64 {
+        n = n & (1 << bits) - 1;
+        if signed && n >> bits - 1 & 1 == 1 {
+            n = n | 0 - (1 << bits);
+        }
+    }
+    return fr.Address { slot: 0 - 1, offset: n, good: true };
+}
+
+// `add` (`sub` 0) or `sub` (1) of `n` to `a` into `d`, setting the flags or not (`s`), in one instruction if `n` (or its negation, with the other
+// instruction, when the flags are not wanted) is twelve bits, shifted by twelve or not: whether it was written.
+fn add_immediate[&o](o: &!o [int], sub: int, s: int, d: int, a: int, n: int) -> [] bool {
+    var v = n;
+    var op = sub;
+    if (v < 0 || v >= 1 << 24) && s == 0 && v > 0 - (1 << 24) && v < 0 {
+        v = 0 - v;
+        op = 1 - sub;
+    }
+    if v >= 0 && v < 4096 {
+        out.emit(o, a64.addsub_imm(1, op, s, d, a, v, 0));
+        return true;
+    }
+    if v >= 0 && v < 1 << 24 && v & 4095 == 0 {
+        out.emit(o, a64.addsub_imm(1, op, s, d, a, v >> 12, 1));
+        return true;
+    }
+    return false;
+}
+
+// The integer operations 1, 2 and 7 to 12 with a constant second operand, in the instruction's immediate form when there is one: whether it was written.
+// The result is cut to its width afterwards as before, so a constant of fewer than 64 bits may be taken as itself or as its sign-extension.
+fn binary_immediate[&m, &o](m: &m [int], o: &!o [int], rec: int, op: int, ty: int) -> [] bool {
+    let signed = op == 11;
+    let c = number(m, o, opnd(m, rec, 1), false);
+    let c_signed = number(m, o, opnd(m, rec, 1), true);
+    if !c.good || op != 1 && op != 2 && (op < 7 || op > 12) {
+        return false;
+    }
+    let bits = fr.int_bits(m, ty);
+    var d = 0 - 1;
+    var a = 0 - 1;
+    if op == 1 || op == 2 {
+        a = fr.source(m, o, opnd(m, rec, 0), 9, false);
+        d = target(m, o, rec, 9);
+        if !add_immediate(o, op - 1, 0, d, a, c.offset) && !add_immediate(o, op - 1, 0, d, a, c_signed.offset) {
+            // Not one: the constant into `x10` as before.
+            fr.mov_imm(o, 10, c.offset);
+            out.emit(o, a64.addsub_shift(1, op - 1, 0, d, a, 10, 0, 0));
+        }
+        put(m, o, rec, ty, d);
+        return true;
+    }
+    if op >= 7 && op <= 9 {
+        var w = a64.logic_imm(1, op - 7, 9, 9, c.offset);
+        var value = c.offset;
+        if w < 0 {
+            w = a64.logic_imm(1, op - 7, 9, 9, c_signed.offset);
+            value = c_signed.offset;
+        }
+        if w < 0 {
+            return false;
+        }
+        a = fr.source(m, o, opnd(m, rec, 0), 9, false);
+        d = target(m, o, rec, 9);
+        out.emit(o, a64.logic_imm(1, op - 7, d, a, value));
+        put(m, o, rec, ty, d);
+        return true;
+    }
+    // A shift by a constant less than the width: `lsl`, `asr` of the sign-extended value, `lsr`.
+    if c.offset < 0 || c.offset >= bits || c.offset > 63 {
+        return false;
+    }
+    var kind = 0;
+    if op == 11 {
+        kind = 2;
+    } else if op == 12 {
+        kind = 1;
+    }
+    a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
+    d = target(m, o, rec, 9);
+    out.emit(o, a64.shift_imm(1, kind, d, a, c.offset));
+    put(m, o, rec, ty, d);
+    return true;
+}
+
+// `cmp` of the operand in `a` and the operand at `at` (`signed`: both sign-extended), with the constant as the immediate when it is one.
+pub fn compare_with[&m, &o](m: &m [int], o: &!o [int], a: int, at: int, signed: bool) -> [] int {
+    let c = number(m, o, at, signed);
+    if c.good && add_immediate(o, 1, 1, 31, a, c.offset) {
+        return 0;
+    }
+    if c.good && c.offset < 0 && c.offset > 0 - (1 << 24) && add_immediate(o, 0, 1, 31, a, 0 - c.offset) {
+        // `cmn`: the same flags as a compare with the negative number.
+        return 0;
+    }
+    let b = fr.source(m, o, at, 10, signed);
+    out.emit(o, a64.addsub_shift(1, 1, 1, 31, a, b, 0, 0));
+    return 0;
+}
+
 // ---- arithmetic ----
 
 // The integer operations 1 to 12, on values of at most 64 bits: both operands extended to 64 bits (by sign for the three that read it), one instruction of
@@ -99,6 +215,9 @@ fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         return out.fail(o, out.why_operand());
     }
     let signed = op == 4 || op == 5 || op == 11;
+    if binary_immediate(m, o, rec, op, ty) {
+        return 0;
+    }
     // Each operand where it is (its register) or in a scratch register; the result straight into its own register, which one instruction may write as it
     // reads the operands.
     let a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
@@ -251,11 +370,34 @@ fn compare[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     let predicate = aux_of(m, rec);
     let signed = predicate >= 7;
     let a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
-    let b = fr.source(m, o, opnd(m, rec, 1), 10, signed);
-    out.emit(o, a64.addsub_shift(1, 1, 1, 31, a, b, 0, 0));
+    compare_with(m, o, a, opnd(m, rec, 1), signed);
     let d = target(m, o, rec, 9);
     cset(o, d, int_condition(predicate));
     return put_clean(m, o, rec, lm.ty_i1(), d);
+}
+
+// `icmp` whose only use is the `br` written after it (section 18.4): the compare, and the condition left for the branch in the output's header; nothing is
+// written to its result. Against zero, for `eq` and `ne`, not even the compare: the branch is `cbz` or `cbnz` of the operand.
+pub fn condition[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let of = lm.cell(m, opnd(m, rec, 0));
+    if fr.word_size(m, of) < 0 {
+        return compare(m, o, rec);
+    }
+    let predicate = aux_of(m, rec);
+    let signed = predicate >= 7;
+    let zero = fr.constant(m, opnd(m, rec, 1), 0);
+    o[out.h_cond_value()] = result_of(m, rec);
+    if predicate <= 2 && zero.good && zero.slot < 0 && zero.offset == 0 && lm.cell(m, opnd(m, rec, 1) + 1) != lr.o_global() {
+        o[out.h_cond_reg()] = fr.source(m, o, opnd(m, rec, 0), 9, false);
+        o[out.h_cond_kind()] = 2;
+        o[out.h_cond_code()] = predicate - 1;
+        return 0;
+    }
+    let a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
+    compare_with(m, o, a, opnd(m, rec, 1), signed);
+    o[out.h_cond_kind()] = 1;
+    o[out.h_cond_code()] = int_condition(predicate);
+    return 0;
 }
 
 // `fcmp`. After a compare of floating-point values the flags say less, equal, greater or unordered; each predicate is one condition of them, but the two
@@ -457,10 +599,14 @@ fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         out.emit(o, a64.load_store(2 + fr.float_kind(m, ty), 1, 1, d, a, 0));
         return put_fp(m, o, rec, ty, d);
     }
-    fr.operand(m, o, opnd(m, rec, 0), 13, false);
     if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
         return out.fail(o, out.why_vector());
     }
+    if sh.bytes_of(m, o, opnd(m, rec, 0)) == result_place(m, o, rec) {
+        // The value has the bytes it is loaded from as its place (section 18.2): nothing to copy.
+        return 0;
+    }
+    fr.operand(m, o, opnd(m, rec, 0), 13, false);
     fr.add_offset(o, 14, fr.sp(), result_place(m, o, rec));
     return fr.copy(o, ly.size_of(m, ty), ly.align_of(m, ty));
 }
@@ -481,6 +627,11 @@ fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> []
         // A scalar: the address, the value, one store.
         let a = fr.source(m, o, opnd(m, rec, 1), 14, false);
         if size >= 0 {
+            let zero = number(m, o, value, false);
+            if zero.good && zero.offset == 0 {
+                // Zero is the zero register.
+                return fr.access(o, size, 0, 0, 31, a, 0);
+            }
             let v = fr.source(m, o, value, 9, false);
             return fr.access(o, size, 0, 0, v, a, 0);
         }
@@ -492,6 +643,10 @@ fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> []
         let slot = out.slot(o, lm.cell(m, value + 2));
         if slot < 0 {
             return out.fail(o, out.why_operand());
+        }
+        if sh.bytes_of(m, o, opnd(m, rec, 1)) == slot {
+            // The value was written where it is stored (section 18.2).
+            return 0;
         }
         fr.operand(m, o, opnd(m, rec, 1), 14, false);
         fr.add_offset(o, 13, fr.sp(), slot);
@@ -602,8 +757,15 @@ fn insert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [
     if result_of(m, rec) < 0 || out.failed(o) {
         return 0;
     }
-    fr.add_offset(o, 14, fr.sp(), result_place(m, o, rec));
-    fr.store_value(text, m, o, opnd(m, rec, 0), whole, 0, 0);
+    let agg = opnd(m, rec, 0);
+    let kind = lm.cell(m, agg + 1);
+    let undefined = kind == lr.o_word() && (lm.cell(m, agg + 2) == 2 || lm.cell(m, agg + 2) == 3) && !sh.has_bit(m, whole, 0);
+    let in_place = kind == lr.o_local() && out.slot(o, lm.cell(m, agg + 2)) == result_place(m, o, rec);
+    if !in_place && !(undefined && o[out.h_registers()] == 1) {
+        // The whole first, unless it is already where the result is (section 18.2), or is `undef` or `poison` (which may be anything) with no `i1` in it.
+        fr.add_offset(o, 14, fr.sp(), result_place(m, o, rec));
+        fr.store_value(text, m, o, agg, whole, 0, 0);
+    }
     fr.add_offset(o, 14, fr.sp(), result_place(m, o, rec));
     return fr.store_value(text, m, o, opnd(m, rec, 1), ty, offset, 0);
 }
@@ -682,35 +844,11 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
         // sadd ssub smul uadd usub umul: the result, and 1 if it did not fit.
         fr.operand(m, o, opnd(m, rec, 1), 9, false);
         fr.operand(m, o, opnd(m, rec, 2), 10, false);
-        let unsigned = lm.at(text, from) == 'u';
-        let what = lm.at(text, from + 1);
-        if what == 'a' || what == 's' {
-            var sub = 0;
-            if what == 's' {
-                sub = 1;
-            }
-            out.emit(o, a64.addsub_shift(1, sub, 1, 11, 9, 10, 0, 0));
-            if !unsigned {
-                cset(o, 12, 6);
-            } else if sub == 0 {
-                cset(o, 12, 2);
-            } else {
-                cset(o, 12, 3);
-            }
-        } else if what == 'm' {
-            out.emit(o, a64.madd(1, 0, 11, 9, 10, 31));
-            if unsigned {
-                out.emit(o, a64.mulh(1, 12, 9, 10));
-                out.emit(o, a64.addsub_imm(1, 1, 1, 31, 12, 0, 0));
-            } else {
-                // It fits when the high half is the sign of the low half, sixty-four times over.
-                out.emit(o, a64.mulh(0, 12, 9, 10));
-                out.emit(o, a64.addsub_shift(1, 1, 1, 31, 12, 11, 2, 63));
-            }
-            cset(o, 12, 1);
-        } else {
-            return out.fail(o, out.why_intrinsic());
+        let cond = overflow(text, o, from, 9, 10, 11);
+        if cond < 0 {
+            return 0;
         }
+        cset(o, 12, cond);
         fr.access(o, 3, 0, 0, 11, fr.sp(), place);
         return fr.access(o, 0, 0, 0, 12, fr.sp(), place + 8);
     }
@@ -761,6 +899,102 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
         return 0;
     }
     return out.fail(o, out.why_intrinsic());
+}
+
+// The arithmetic of an overflow check whose name (after `@llvm.`) is at `from`: the operands in `a` and `b`, the result into `d`, and the flags left so that
+// the condition answered holds when it did not fit (-1 and a refusal for a name that is none of the six). A product is worked out in `x11` and `x12`.
+fn overflow[&t, &o](text: &t [byte], o: &!o [int], from: int, a: int, b: int, d: int) -> [] int {
+    let unsigned = lm.at(text, from) == 'u';
+    let what = lm.at(text, from + 1);
+    if what == 'a' || what == 's' {
+        var sub = 0;
+        if what == 's' {
+            sub = 1;
+        }
+        out.emit(o, a64.addsub_shift(1, sub, 1, d, a, b, 0, 0));
+        if !unsigned {
+            return 6;
+        }
+        if sub == 0 {
+            return 2;
+        }
+        return 3;
+    }
+    if what == 'm' {
+        out.emit(o, a64.madd(1, 0, 11, a, b, 31));
+        if unsigned {
+            out.emit(o, a64.mulh(1, 12, a, b));
+            out.emit(o, a64.addsub_imm(1, 1, 1, 31, 12, 0, 0));
+        } else {
+            // It fits when the high half is the sign of the low half, sixty-four times over.
+            out.emit(o, a64.mulh(0, 12, a, b));
+            out.emit(o, a64.addsub_shift(1, 1, 1, 31, 12, 11, 2, 63));
+        }
+        fr.mov(o, d, 11);
+        return 1;
+    }
+    out.fail(o, out.why_intrinsic());
+    return 0 - 1;
+}
+
+// Where the name of the overflow check the call at `rec` makes begins (after `@llvm.`), or -1 when it makes none.
+pub fn overflow_name[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    if op_of(m, rec) != lr.op_call() || lm.cell(m, callee + 1) != lr.o_global() || count_of(m, rec) != 3 {
+        return 0 - 1;
+    }
+    let name = lm.cell(m, callee + 3);
+    if !lm.spells(text, name, name + 6, "@llvm.") {
+        return 0 - 1;
+    }
+    let from = name + 6;
+    let to = lm.name_end(text, name);
+    if to - from == 22 && lm.spells(text, from + 4, to, ".with.overflow.i64") {
+        return from;
+    }
+    return 0 - 1;
+}
+
+// The overflow check at `rec` and the two `extractvalue`s after it as one (section 18.4): the sum, difference or product straight into the place of `value`
+// (the first part), and the second part, `flag`, set from the flags; or, when `branch` (it is the condition of the `br` after it and nothing else), left
+// in the flags for that branch.
+pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, value: int, flag: int, branch: bool) -> [] int {
+    let from = overflow_name(text, m, rec);
+    let a = fr.source(m, o, opnd(m, rec, 1), 9, false);
+    let d = fr.target(o, value, 11);
+    let c = number(m, o, opnd(m, rec, 2), false);
+    let what = lm.at(text, from + 1);
+    var cond = 0 - 1;
+    if c.good && (what == 'a' || what == 's') && c.offset >= 0 {
+        // A constant that fits the immediate: `adds`, `subs` of it, with the same flags as of a register holding it.
+        var sub = 0;
+        if what == 's' {
+            sub = 1;
+        }
+        if add_immediate(o, sub, 1, d, a, c.offset) {
+            cond = 6;
+            if lm.at(text, from) == 'u' {
+                cond = 2 + sub;
+            }
+        }
+    }
+    if cond < 0 {
+        let b = fr.source(m, o, opnd(m, rec, 2), 10, false);
+        cond = overflow(text, o, from, a, b, d);
+    }
+    if cond < 0 {
+        return 0;
+    }
+    fr.set_result(m, o, value, lm.ty_i64(), d, true);
+    if branch {
+        o[out.h_cond_kind()] = 1;
+        o[out.h_cond_code()] = cond;
+        o[out.h_cond_value()] = flag;
+        return 0;
+    }
+    let r = fr.target(o, flag, 12);
+    cset(o, r, cond);
+    return fr.set_result(m, o, flag, lm.ty_i1(), r, true);
 }
 
 // Inline assembly: the strings the compiler writes, and no other (`compiler/wordcode.cho`, `compiler/driver.cho`). `from` is the opening quote of the text and

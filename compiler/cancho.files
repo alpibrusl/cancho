@@ -74,6 +74,7 @@ native/a64call.cho
 native/a64fn.cho
 native/a64frame.cho
 native/a64gen.cho
+native/a64share.cho
 native/a64sys.cho
 native/elf.cho
 native/image.cho

@@ -1,0 +1,454 @@
+edition 7;
+module selfhost.a64share;
+
+// a64share.cho -- aggregates that share a place (`docs/native-backend.md` section 18.2). A value in parts lives in memory, and the code generator copies it
+// word by word from one place of the frame to another: a `load` of an `alloca` into the load's slot, a value into the `alloca` a `store` names, an aggregate
+// into the slot of the `insertvalue` that changes one part of it. Here, per function and before its frame is laid out, a value is given another's place where
+// the two can be one: the copy is then of bytes onto themselves, which the generator does not write. Three rules, each with the reason it is sound in the text:
+//
+// 1. a chain: `%b = insertvalue %a, ...` where `%a` is used by nothing else has `%a`'s place;
+// 2. a stored value: the last of a chain (or a value alone), used by nothing but a `store` to an `alloca` that only whole `load`s and `store`s of its type use
+//    (private), with every member of the chain in the store's block, has the `alloca`'s bytes, when nothing between the chain's first member and the store
+//    reads or writes the `alloca` and no value loaded from it before is used after;
+// 3. a loaded value, used only in its block and by no `phi`, has the bytes of the `alloca` it is loaded from, when nothing between the load and its last use
+//    can write them.
+//
+// What it decides is the fifth cell of each local in the output (`llout.shares`): -1, its own place; else the local whose place it has, an `alloca` (its
+// bytes) or a value (its slot). Pure, and no trap on any module the reader read: an id outside the function is no local, and a function it cannot read is
+// given nothing.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.a64frame as fr;
+import selfhost.mem2reg as m2;
+
+// The cells of a local in the output's room for this pass.
+fn c_uses() -> [] int {
+    return 0;
+}
+
+// The position of its last use, and the block its uses are in (-1: none yet; -2: more than one, or a `phi`).
+fn c_last() -> [] int {
+    return 1;
+}
+
+fn c_where() -> [] int {
+    return 2;
+}
+
+// The position and the block of its definition.
+fn c_pos() -> [] int {
+    return 3;
+}
+
+fn c_block() -> [] int {
+    return 4;
+}
+
+// The member of a chain before it (-1: none).
+fn c_prev() -> [] int {
+    return 5;
+}
+
+// For an `alloca` of an aggregate: 1 private, 0 it escapes, -1 neither (no such `alloca`); for a value, 2 when it is the member of a chain before another.
+fn c_kind() -> [] int {
+    return 6;
+}
+
+// For an `alloca`, as its block is walked by rule 2: the position of the last `load` or `store` of it, the last use of any value loaded from it, and the block
+// those are of.
+fn c_access() -> [] int {
+    return 7;
+}
+
+fn c_most() -> [] int {
+    return 8;
+}
+
+fn c_seen() -> [] int {
+    return 9;
+}
+
+// How far rule 3 looks from a load for its last use, in instructions: past it, the value keeps its own place.
+fn reach() -> [] int {
+    return 256;
+}
+
+fn get[&o](o: &o [int], id: int, c: int) -> [] int {
+    return out.share_cell(o, id, c);
+}
+
+fn put[&o](o: &!o [int], id: int, c: int, value: int) -> [] int {
+    return out.set_share_cell(o, id, c, value);
+}
+
+fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+fn opnd[&m](m: &m [int], rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+fn count_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 9);
+}
+
+// The local operand `k` of the instruction at `rec` names, or -1 (a constant, a name, or an id outside the `n` locals).
+fn local_at[&m](m: &m [int], rec: int, k: int, n: int) -> [] int {
+    let at = opnd(m, rec, k);
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    let id = lm.cell(m, at + 2);
+    if id < 0 || id >= n {
+        return 0 - 1;
+    }
+    return id;
+}
+
+// The record that defines local `id` of the function whose names are at `names`.
+fn def_of[&m](m: &m [int], names: int, id: int) -> [] int {
+    return lm.cell(m, names + 3 + 4 * id + 1);
+}
+
+// Is the instruction at `rec` neither volatile nor atomic?
+fn plain[&m](m: &m [int], rec: int) -> [] bool {
+    return lm.cell(m, rec + 3) & (lr.f_volatile() | lr.f_atomic()) == 0;
+}
+
+// The bytes an `alloca` of an aggregate gives (its type's size), when its record at `def` is one (no count, or a count of 1); else -1.
+fn alloca_size[&m](m: &m [int], def: int) -> [] int {
+    if lm.cell(m, def) != lr.r_instr() || op_of(m, def) != lr.op_alloca() {
+        return 0 - 1;
+    }
+    let of = lm.cell(m, opnd(m, def, 0));
+    if !fr.is_aggregate(m, of) {
+        return 0 - 1;
+    }
+    if lm.cell(m, def + 3) & lr.f_counted() != 0 {
+        if count_of(m, def) != 2 || lm.cell(m, opnd(m, def, 1) + 1) != lr.o_int() || lm.cell(m, opnd(m, def, 1) + 2) != 1 {
+            return 0 - 1;
+        }
+    }
+    return ly.size_of(m, of);
+}
+
+// The `alloca` of an aggregate that the instruction at `rec` loads whole (`load` 1) or stores whole (0), when it is one: its local, else -1.
+fn whole_access[&m, &o](m: &m [int], o: &o [int], names: int, n: int, rec: int, load: int) -> [] int {
+    let op = op_of(m, rec);
+    var k = 0 - 1;
+    var ty = 0 - 1;
+    if load == 1 && op == lr.op_load() && count_of(m, rec) == 1 {
+        k = 0;
+        ty = lm.cell(m, rec + 6);
+    }
+    if load == 0 && op == lr.op_store() && count_of(m, rec) == 2 {
+        k = 1;
+        ty = lm.cell(m, opnd(m, rec, 0));
+    }
+    if k < 0 || !plain(m, rec) {
+        return 0 - 1;
+    }
+    let a = local_at(m, rec, k, n);
+    if a < 0 || get(o, a, c_kind()) < 0 || !fr.is_aggregate(m, ty) || ly.size_of(m, ty) != alloca_size(m, def_of(m, names, a)) {
+        return 0 - 1;
+    }
+    return a;
+}
+
+// The places of the aggregates of the function at `func`, decided into `o` (section 18.2). `begin_function` has made every local's -1 (its own place).
+pub fn share[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    let n = lm.cell(m, names + 2);
+    if lm.cell(m, names) != lr.r_locals() || n < 0 || n > o[out.h_loc_cap()] {
+        return 0;
+    }
+    var id = 0;
+    while id < n {
+        put(o, id, c_uses(), 0);
+        var c = 1;
+        while c < out.share_cells() {
+            put(o, id, c, 0 - 1);
+            c = c + 1;
+        }
+        id = id + 1;
+    }
+    count_uses(m, o, func, n);
+    escapes(m, o, func, names, n);
+    chains(m, o, func, n);
+    stored(m, o, func, names, n);
+    loaded(m, o, func, names, n);
+    // The members of a chain whose first member keeps its own place have that place.
+    id = 0;
+    while id < n {
+        if get(o, id, c_prev()) >= 0 && out.shares(o, id) < 0 {
+            var root = id;
+            var steps = 0;
+            while get(o, root, c_prev()) >= 0 && steps <= n {
+                root = get(o, root, c_prev());
+                steps = steps + 1;
+            }
+            if root != id && steps <= n && out.shares(o, root) < 0 {
+                out.set_shares(o, id, root);
+            }
+        }
+        if out.shares(o, id) >= 0 {
+            o[out.h_shared()] = o[out.h_shared()] + 1;
+        }
+        id = id + 1;
+    }
+    return 0;
+}
+
+// Walk 1: the position and block of each definition, and how many uses each local has, where they are and the last of them. An `alloca` of an aggregate is
+// taken to be private until walk 2 sees otherwise.
+fn count_uses[&m, &o](m: &m [int], o: &!o [int], func: int, n: int) -> [] int {
+    var at = m2.next(m, func);
+    var b = 0 - 1;
+    var i = 0;
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
+        let kind = lm.cell(m, at);
+        if kind == lr.r_block() {
+            b = b + 1;
+        } else if kind == lr.r_instr() {
+            let id = lm.cell(m, at + 4);
+            if id >= 0 && id < n {
+                put(o, id, c_pos(), i);
+                put(o, id, c_block(), b);
+                if alloca_size(m, at) >= 0 {
+                    put(o, id, c_kind(), 1);
+                }
+            }
+            var k = 0;
+            while k < count_of(m, at) {
+                let u = local_at(m, at, k, n);
+                if u >= 0 {
+                    put(o, u, c_uses(), get(o, u, c_uses()) + 1);
+                    put(o, u, c_last(), i);
+                    let where_now = get(o, u, c_where());
+                    if op_of(m, at) == lr.op_phi() || where_now >= 0 && where_now != b {
+                        put(o, u, c_where(), 0 - 2);
+                    } else if where_now == 0 - 1 {
+                        put(o, u, c_where(), b);
+                    }
+                }
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+        at = m2.next(m, at);
+    }
+    return 0;
+}
+
+// Walk 2: an `alloca` of an aggregate used any way but as the address of a whole `load` or `store` of its type escapes.
+fn escapes[&m, &o](m: &m [int], o: &!o [int], func: int, names: int, n: int) -> [] int {
+    var at = m2.next(m, func);
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            let loads = whole_access(m, o, names, n, at, 1);
+            let stores = whole_access(m, o, names, n, at, 0);
+            var k = 0;
+            while k < count_of(m, at) {
+                let u = local_at(m, at, k, n);
+                if u >= 0 && get(o, u, c_kind()) == 1 && !(k == 0 && loads == u) && !(k == 1 && stores == u) {
+                    put(o, u, c_kind(), 0);
+                }
+                k = k + 1;
+            }
+        }
+        at = m2.next(m, at);
+    }
+    return 0;
+}
+
+// Rule 1: `%b = insertvalue %a, ...` with `%a` a value of the function used once. `%a` is marked as the member of a chain before another.
+fn chains[&m, &o](m: &m [int], o: &!o [int], func: int, n: int) -> [] int {
+    var at = m2.next(m, func);
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() {
+            let b = lm.cell(m, at + 4);
+            let a = local_at(m, at, 0, n);
+            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 && fr.is_aggregate(m, lm.cell(m, at + 6)) {
+                put(o, b, c_prev(), a);
+                put(o, a, c_kind(), 2);
+            }
+        }
+        at = m2.next(m, at);
+    }
+    return 0;
+}
+
+// The first member of the chain that ends at `v`, when every member is defined in block `b`; else -1.
+fn root_in[&o](o: &o [int], v: int, b: int, n: int) -> [] int {
+    var r = v;
+    var steps = 0;
+    while steps <= n {
+        if get(o, r, c_block()) != b || get(o, r, c_pos()) < 0 {
+            return 0 - 1;
+        }
+        if get(o, r, c_prev()) < 0 {
+            return r;
+        }
+        r = get(o, r, c_prev());
+        steps = steps + 1;
+    }
+    return 0 - 1;
+}
+
+// Walk 3, rule 2, a block at a time: what each private `alloca` has seen in the block so far decides whether a store's value may be written there from its
+// chain's first member on.
+fn stored[&m, &o](m: &m [int], o: &!o [int], func: int, names: int, n: int) -> [] int {
+    var at = m2.next(m, func);
+    var b = 0 - 1;
+    var i = 0;
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
+        let kind = lm.cell(m, at);
+        if kind == lr.r_block() {
+            b = b + 1;
+        } else if kind == lr.r_instr() {
+            let loads = whole_access(m, o, names, n, at, 1);
+            let stores = whole_access(m, o, names, n, at, 0);
+            var a = loads;
+            if stores >= 0 {
+                a = stores;
+            }
+            if a >= 0 && get(o, a, c_seen()) != b {
+                put(o, a, c_seen(), b);
+                put(o, a, c_access(), 0 - 1);
+                put(o, a, c_most(), 0 - 1);
+            }
+            if loads >= 0 {
+                let v = lm.cell(m, at + 4);
+                if v >= 0 && v < n && get(o, v, c_last()) > get(o, a, c_most()) {
+                    put(o, a, c_most(), get(o, v, c_last()));
+                }
+            }
+            if stores >= 0 && get(o, a, c_kind()) == 1 {
+                let v = local_at(m, at, 0, n);
+                var r = 0 - 1;
+                if v >= 0 && get(o, v, c_uses()) == 1 && out.shares(o, v) < 0 {
+                    r = root_in(o, v, b, n);
+                }
+                if r >= 0 {
+                    let def = def_of(m, names, r);
+                    let op = op_of(m, def);
+                    let start = get(o, r, c_pos());
+                    if lm.cell(m, def) == lr.r_instr() && (op == lr.op_call() || op == lr.op_load() || op == lr.op_insertvalue()) && start < i && get(o, a, c_access()) < start && get(o, a, c_most()) <= start {
+                        var member = v;
+                        var steps = 0;
+                        while member >= 0 && steps <= n {
+                            out.set_shares(o, member, a);
+                            member = get(o, member, c_prev());
+                            steps = steps + 1;
+                        }
+                    }
+                }
+            }
+            if a >= 0 {
+                put(o, a, c_access(), i);
+            }
+            i = i + 1;
+        }
+        at = m2.next(m, at);
+    }
+    return 0;
+}
+
+// Walk 4, rule 3: a load of an `alloca` of an aggregate whose value is used only in its block, by no `phi`, is that `alloca`'s bytes when nothing up to its
+// last use can write them.
+fn loaded[&m, &o](m: &m [int], o: &!o [int], func: int, names: int, n: int) -> [] int {
+    var at = m2.next(m, func);
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            let a = whole_access(m, o, names, n, at, 1);
+            let v = lm.cell(m, at + 4);
+            if a >= 0 && v >= 0 && v < n && out.shares(o, v) < 0 && get(o, v, c_prev()) < 0 && get(o, v, c_kind()) < 0 && get(o, v, c_uses()) > 0 && get(o, v, c_where()) == get(o, v, c_block()) && get(o, v, c_last()) > get(o, v, c_pos()) && untouched(m, o, at, a, n, get(o, v, c_last())) {
+                out.set_shares(o, v, a);
+            }
+        }
+        at = m2.next(m, at);
+    }
+    return 0;
+}
+
+// Does nothing after the load at `rec`, up to the instruction at position `last` (not included), write the bytes of the `alloca` `a`? Within `reach()`.
+fn untouched[&m, &o](m: &m [int], o: &o [int], rec: int, a: int, n: int, last: int) -> [] bool {
+    let private = get(o, a, c_kind()) == 1;
+    let v = lm.cell(m, rec + 4);
+    var p = get(o, v, c_pos()) + 1;
+    var at = m2.next(m, rec);
+    var steps = 0;
+    while p < last {
+        if steps > reach() || at >= lm.cell(m, lm.h_top()) || lm.cell(m, at) != lr.r_instr() && lm.cell(m, at) != lr.r_const() {
+            return false;
+        }
+        if lm.cell(m, at) == lr.r_instr() {
+            let op = op_of(m, at);
+            if private {
+                let id = lm.cell(m, at + 4);
+                if op == lr.op_store() && local_at(m, at, 1, n) == a || id >= 0 && id < n && out.shares(o, id) == a {
+                    return false;
+                }
+            } else if op == lr.op_store() || op == lr.op_call() || op == lr.op_atomicrmw() || op == lr.op_cmpxchg() {
+                return false;
+            }
+            p = p + 1;
+        }
+        at = m2.next(m, at);
+        steps = steps + 1;
+    }
+    return true;
+}
+
+// The bytes of the `alloca` the operand at `at` is the address of, from the stack pointer, when it is a local `alloca` of the function being written; else
+// -1. What the generator compares a place with, to see that a copy would be of bytes onto themselves.
+pub fn bytes_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    let id = lm.cell(m, at + 2);
+    let names = lm.cell(m, o[out.h_func()] + 9);
+    if id < 0 || id >= lm.cell(m, names + 2) {
+        return 0 - 1;
+    }
+    let def = def_of(m, names, id);
+    if lm.cell(m, def) != lr.r_instr() || op_of(m, def) != lr.op_alloca() {
+        return 0 - 1;
+    }
+    return out.phi_slot(o, id);
+}
+
+// Has a value of type `ty` an `i1` among its parts? Such a part is kept as 0 or 1 in memory (section 12.2), so an `insertvalue` into `undef` of a type with one
+// still writes the zeros: a part never written would otherwise be bytes that are neither.
+pub fn has_bit[&m](m: &m [int], ty: int, depth: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    if depth > lm.deepest() {
+        return true;
+    }
+    if kind == lm.k_struct() {
+        var k = 0;
+        while k < lm.type_count(m, t) {
+            if has_bit(m, lm.type_part(m, t, k), depth + 1) {
+                return true;
+            }
+            k = k + 1;
+        }
+        return false;
+    }
+    if kind == lm.k_array() {
+        return has_bit(m, lm.type_part(m, t, 0), depth + 1);
+    }
+    return fr.int_bits(m, t) == 1;
+}
+
+// How many uses the local `id` has in the function being written, as the pass counted them (the code generator asks it of a condition and of an overflow
+// check, section 18.4). Only with registers: `--no-registers` runs no pass.
+pub fn uses[&o](o: &o [int], id: int) -> [] int {
+    return get(o, id, c_uses());
+}

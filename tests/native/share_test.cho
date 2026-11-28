@@ -1,0 +1,203 @@
+// share_test.cho -- aggregates that share a place (`docs/native-backend.md` section 18.2): the shape the front end writes most (a value loaded from an
+// `alloca`, passed to a call, the result stored back) shares the `alloca`'s bytes and copies nothing; a chain of `insertvalue` is written in one place, and
+// in the `alloca` it is stored to; and each shape that must not share is refused: a value used after its `alloca` is stored again, after a call that may
+// write it through its address, after the chain stored to it began, or stored while that chain is written; a chain over a value used again. No damaged byte or truncation of a module with
+// aggregates, once read, reaches a trap.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho tests/native/share_test.cho
+
+import std.test;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.mem2reg as m2;
+
+// A function of the module the front end would write: `%s` is private, `%e` escapes (its address is passed to `@poke`).
+fn source() -> [] &static [byte] {
+    return "declare { i64, i64, i64 } @g({ i64, i64, i64 }, i64)\ndeclare void @poke(ptr)\ndefine i64 @f(i64 %a) {\nentry:\n  %s = alloca { i64, i64, i64 }\n  %t = alloca { i64, i64, i64 }\n  %e = alloca { i64, i64, i64 }\n  %c1 = insertvalue { i64, i64, i64 } undef, i64 %a, 0\n  %c2 = insertvalue { i64, i64, i64 } %c1, i64 2, 1\n  %c3 = insertvalue { i64, i64, i64 } %c2, i64 3, 2\n  store { i64, i64, i64 } %c3, ptr %s\n  store { i64, i64, i64 } %c3, ptr %t\n  store { i64, i64, i64 } zeroinitializer, ptr %e\n  %x = load { i64, i64, i64 }, ptr %s\n  %r = call { i64, i64, i64 } @g({ i64, i64, i64 } %x, i64 %a)\n  store { i64, i64, i64 } %r, ptr %s\n  %old = load { i64, i64, i64 }, ptr %s\n  %y = load { i64, i64, i64 }, ptr %t\n  store { i64, i64, i64 } %y, ptr %s\n  %o1 = extractvalue { i64, i64, i64 } %old, 0\n  %w = load { i64, i64, i64 }, ptr %e\n  call void @poke(ptr %e)\n  %w1 = extractvalue { i64, i64, i64 } %w, 0\n  %v = load { i64, i64, i64 }, ptr %e\n  %v1 = extractvalue { i64, i64, i64 } %v, 1\n  %u = load { i64, i64, i64 }, ptr %t\n  %d1 = insertvalue { i64, i64, i64 } undef, i64 %a, 0\n  %u1 = extractvalue { i64, i64, i64 } %u, 2\n  store { i64, i64, i64 } %d1, ptr %t\n  %p = load { i64, i64, i64 }, ptr %s\n  %q = insertvalue { i64, i64, i64 } %p, i64 9, 0\n  store { i64, i64, i64 } %q, ptr %t\n  %k = load { i64, i64, i64 }, ptr %t\n  %k2 = insertvalue { i64, i64, i64 } %k, i64 5, 1\n  %k1 = extractvalue { i64, i64, i64 } %k, 1\n  store { i64, i64, i64 } %k2, ptr %t\n  %m = load { i64, i64, i64 }, ptr %s\n  %m2 = call { i64, i64, i64 } @g({ i64, i64, i64 } %m, i64 1)\n  store { i64, i64, i64 } %m2, ptr %t\n  store { i64, i64, i64 } %m, ptr %t\n  %h1 = insertvalue { i64, i64, i64 } undef, i64 %a, 0\n  %h2 = insertvalue { i64, i64, i64 } %h1, i64 1, 1\n  store { i64, i64, i64 } zeroinitializer, ptr %t\n  %h3 = insertvalue { i64, i64, i64 } %h2, i64 1, 2\n  store { i64, i64, i64 } %h3, ptr %t\n  %z1 = add i64 %o1, %w1\n  %z2 = add i64 %z1, %v1\n  %z3 = add i64 %z2, %u1\n  %z4 = add i64 %z3, %k1\n  ret i64 %z4\n}\n";
+}
+
+// The last function's record in `m`, or 0.
+fn last_function[&m](m: &m [int]) -> [] int {
+    var found = 0;
+    var at = lm.cell(m, lm.h_rec());
+    while at < lm.cell(m, lm.h_top()) && at > 0 {
+        if lm.cell(m, at) == lr.r_func() {
+            found = at;
+        }
+        let size = lm.cell(m, at + 1);
+        if size < 2 {
+            return found;
+        }
+        at = at + size;
+    }
+    return found;
+}
+
+// The local number of the name `name` in the function at `func`, or -1.
+fn id_of[&t, &m, &n](text: &t [byte], m: &m [int], func: int, name: &n [byte]) -> [] int {
+    let names = lm.cell(m, func + 9);
+    var k = 0;
+    while k < lm.cell(m, names + 2) {
+        let place = lm.cell(m, names + 3 + 4 * k);
+        let end = lm.name_end(text, place);
+        if end - place == len(name) && lm.spells(text, place, end, name) {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// The local whose place the value `name` has, by its name's local number (-1: its own).
+fn shares[&t, &m, &o, &n](text: &t [byte], m: &m [int], o: &o [int], func: int, name: &n [byte]) -> [] int {
+    return out.shares(o, id_of(text, m, func, name));
+}
+
+// How many words of the code of function 0 are `ldr x15, [x13, #...]`: a word of a copy between two places of the frame.
+fn copies[&o](o: &o [int]) -> [] int {
+    var n = 0;
+    var k = out.function(o, 0, 1);
+    while k < out.function(o, 0, 2) {
+        if out.word(o, k) & 0xffc003ff == 0xf94001af {
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+fn test_the_places_shared_and_the_shapes_that_must_not_share[&h](heap: &!h Heap) -> [heap] int {
+    let text = source();
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let func = last_function(m);
+        let code = box_slice(heap, out.room(m), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                test.assert_eq(a64fn.generate(text, m, contents(sw), o), 0);
+                let s = id_of(text, m, func, "s");
+                let t = id_of(text, m, func, "t");
+                let e = id_of(text, m, func, "e");
+                // The chain is written in `%s`, and stored there: one place for all three. Its last value is stored to `%t` too, so it is used twice
+                // and no member is the last of a chain stored once: it stays in the first member's slot.
+                test.assert_eq(shares(text, m, o, func, "c1"), 0 - 1);
+                test.assert_eq(shares(text, m, o, func, "c2"), id_of(text, m, func, "c1"));
+                test.assert_eq(shares(text, m, o, func, "c3"), id_of(text, m, func, "c1"));
+                // Loaded, passed, the result stored back: both are `%s`'s bytes.
+                test.assert_eq(shares(text, m, o, func, "x"), s);
+                test.assert_eq(shares(text, m, o, func, "r"), s);
+                // Used after `%s` is stored again: its own place.
+                test.assert_eq(shares(text, m, o, func, "old"), 0 - 1);
+                // `%y` is stored to `%s`, used by nothing after: it shares `%t`'s bytes, from which it is loaded.
+                test.assert_eq(shares(text, m, o, func, "y"), t);
+                // `%e` escapes: a value of it used after a call is copied; one used before any call shares.
+                test.assert_eq(shares(text, m, o, func, "w"), 0 - 1);
+                test.assert_eq(shares(text, m, o, func, "v"), e);
+                // `%u` is used after the chain stored to `%t` began: the chain is not written in `%t`, and `%u` has `%t`'s bytes.
+                test.assert_eq(shares(text, m, o, func, "d1"), 0 - 1);
+                test.assert_eq(shares(text, m, o, func, "u"), t);
+                // A chain whose first member is a load of `%s`, stored to `%t`: written in `%t` from the load on.
+                test.assert_eq(shares(text, m, o, func, "p"), t);
+                test.assert_eq(shares(text, m, o, func, "q"), t);
+                // A value a chain would begin with that is used again after it: no chain, so `%k2` copies it, and it can be `%t`'s bytes (nothing
+                // writes `%t` before its last use); `%k2` is refused `%t`, since `%k` is used after `%k2` would begin to be written there.
+                test.assert_eq(shares(text, m, o, func, "k2"), 0 - 1);
+                test.assert_eq(shares(text, m, o, func, "k"), t);
+                // `%m2` is written in `%t`, which is then stored again from `%m`; `%m`, used by the call and that store, is `%s`'s bytes.
+                test.assert_eq(shares(text, m, o, func, "m"), s);
+                test.assert_eq(shares(text, m, o, func, "m2"), t);
+                // `%t` is stored between the first member of a chain and the store of the chain to it: the chain keeps its own place.
+                test.assert_eq(shares(text, m, o, func, "h1"), 0 - 1);
+                test.assert_eq(shares(text, m, o, func, "h3"), id_of(text, m, func, "h1"));
+                test.assert(o[out.h_shared()] >= 9);
+                // Each copy that is left is a few words of `ldr x15`.
+                let with = copies(o);
+                let none = box_slice(heap, 0, 0);
+                borrow mut none as &!nw in {
+                    test.assert_eq(a64fn.generate(text, m, contents(nw), o), 0);
+                }
+                unbox_slice(heap, none);
+                test.assert(copies(o) > with + 12);
+                test.assert_eq(out.shares(o, s), 0 - 1);
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return 0;
+}
+
+// Read, then the code with the side table: 0 if all went well and an aggregate shared a place, 1 if the reader refused, 2 otherwise.
+fn through[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let table = box_slice(heap, lm.room(text), 0);
+    var status = 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            status = 2;
+            let side = box_slice(heap, m2.room(m), 0);
+            let code = box_slice(heap, out.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut code as &!cw in {
+                    let o = contents(cw);
+                    a64fn.generate(text, m, contents(sw), o);
+                    if o[out.h_shared()] > 0 {
+                        status = 0;
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, code);
+        }
+    }
+    unbox_slice(heap, table);
+    return status;
+}
+
+fn test_no_damaged_byte_or_truncation_reaches_a_trap[&h](heap: &!h Heap) -> [heap] int {
+    let text = source();
+    test.assert_eq(through(heap, text), 0);
+    let copy = box_slice(heap, len(text), byte_of(0));
+    var shared = 0;
+    borrow mut copy as &!cw in {
+        let c = contents(cw);
+        var k = 0;
+        while k < len(text) {
+            c[k] = text[k];
+            k = k + 1;
+        }
+        // Every seventh byte made each of these, and every beginning that ends on a line.
+        let with = "%0 ,}{x";
+        k = 0;
+        while k < len(text) {
+            var j = 0;
+            while j < len(with) {
+                c[k] = with[j];
+                if through(heap, c) == 0 {
+                    shared = shared + 1;
+                }
+                j = j + 1;
+            }
+            c[k] = text[k];
+            k = k + 7;
+        }
+        k = 0;
+        while k < len(text) {
+            if int_of(text[k]) == '\n' {
+                through(heap, c[0..k + 1]);
+            }
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, copy);
+    test.assert(shared > 0);
+    return 0;
+}

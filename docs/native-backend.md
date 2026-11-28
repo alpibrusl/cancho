@@ -1145,7 +1145,8 @@ is broken through `x17`); a critical edge is split by a block of its own.
 
 ### 17.4 A compare and its branch
 
-An `icmp` whose only use is the `br` after it is not materialised: the branch is the `b.cond` of the compare's flags. 4.2 % of
+An `icmp` whose only use is the `br` after it is not materialised: the branch is the `b.cond` of the compare's flags (built as
+section 18.4). 4.2 % of
 the instructions are `icmp`, and most are the condition of a `br`.
 
 ### 17.5 Switched off
@@ -1170,7 +1171,8 @@ image size of section 16.5, 1.71 MB for cancho-os, which must come under its 2 M
 1. `mem2reg`, the side table, its use by the generator, `--no-registers`, the differential run. Measured alone. **Done**:
    section 17.8.
 2. Liveness, intervals, linear scan over `x19`-`x28` and `d8`-`d15`, register moves for `phi`s. **Done**: section 17.9.
-3. The fused compare and branch.
+3. The fused compare and branch. **Done**, with the copies of aggregates, the jump to the next block and constant operands:
+   section 18.
 4. Caller-saved registers, if 2 leaves a third of the self-build time still to find.
 
 ### 17.8 What was measured
@@ -1233,7 +1235,7 @@ seq 1 100 | xargs -P 4 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 WO
 | The suite (`native_regalloc`, 9 tests) broken on purpose | intervals never ended (no register given back): 2 tests fail and `vars.s` differs, the code still right (the random run the same 20 of 20); the cycle not kept in `x17`: 1 test fails, 18 of 20 random modules differ; the values an edge uses not made live: the test of the inner loop fails, 3 of 20 random modules differ; the registers not saved at the entry: 1 test fails, every random module differs |
 
 Measured against section 17.6: the self-build falls by more than a third, so the step is kept. The image of the kernel 17.6 measured
-is under its limit by more than half, but cancho-os's kernel of today is not under it (the row above): N8 waits on more of N9. What is left is slice 3 (the fused compare and branch) and slice 4 (caller-saved registers), and these: a constant
+is under its limit by more than half, but cancho-os's kernel of today is not under it (the row above): N8 waits on more of N9 (section 18 is that, and the kernel fits after it). What is left is slice 3 (the fused compare and branch) and slice 4 (caller-saved registers), and these: a constant
 operand is still put in `x10` before an instruction that could take it as an immediate; a value given back to its slot is in
 memory for its whole life, since an interval is not split; and a value is moved into `x0`... for a call one argument at a time.
 
@@ -1241,3 +1243,175 @@ Mistakes running found and no review: the `sext i1` above, by the random differe
 name of cancho's prelude, as `alloc` was in slice 1 (the function that cuts a result to its width is `a64frame.held`); and a test
 module written with `1.0` as a `double` constant, which the reader refuses (LLVM writes the sixteen hexadecimal digits), was seen
 only as a trap of the test, which a failed `test.assert` is.
+
+---
+
+## 18. Smaller code (N9 slice 3): the design
+
+Section 17.9 left cancho-os's kernel of 0.0.52 504,616 bytes past the limit of its layout (`limit 0x200000`, the image starting at
+`0x80000`: 1.5 MB of code and data). The image must lose about 126,000 instructions. This section is the design of what does it,
+written before the code; what was measured of each step as it was built is section 18.6, and where building showed a claim here
+wrong it is corrected in place and says so.
+
+### 18.1 Where the instructions go
+
+The kernel's object built natively with slices 1 and 2 (`--emit obj` of the files `build.sh` lists, cancho-os at alpibrusl/cancho-os#67)
+has **486,605 instructions**; through LLVM the same files are 188,088. Two counts, both by a script over a build of the generator
+that wrote a marker word before each instruction of the module (the markers counted out; neither the script nor that build is kept):
+what each instruction of the module became, and patterns in the disassembly.
+
+| instruction of the module | how many | words | of which |
+|---|---|---|---|
+| `call`, a scalar result and scalar arguments | 16,480 | 63,005 | 14,539 `add x13/x14, sp, #..` (an argument fetched from memory through a register) |
+| `br` | 25,945 | 64,386 | `tbz` over two `b`s, and the `phi` moves of each edge |
+| `icmp` | 13,045 | 40,526 | a constant into `x10`, `cmp`, `cset` |
+| `call` with an aggregate argument and result · result only · argument only | 1,425 · 5,448 · 225 | 39,756 · 38,998 · 3,794 | the overflow checks (4,590 of the 5,448) store both halves of `{i64, i1}` to the result's slot |
+| `load` of an aggregate | 2,487 | 38,308 | 15,963 pairs `ldr x15` / `str x15`: a copy from the `alloca` into the load's slot |
+| `store` of an aggregate | 2,112 | 33,109 | 14,029 pairs: a copy from the value's slot to the `alloca` |
+| `insertvalue` | 2,029 | 28,862 | 6,116 pairs: the whole aggregate copied, then one part written |
+| `ret` | 2,745 | 27,931 | the registers kept for the caller restored and the frame given back, at each `ret` |
+| `extractvalue` | 11,478 | 16,647 | one load each, mostly |
+| the entries | 1,482 | 19,705 | |
+
+What the copies of aggregates are: the front end keeps a value in parts (a struct, a slice's pair) in an `alloca` and passes it
+by value, so the commonest shapes are `%v = load T, ptr %s` then `call f(T %v)`, and `%r = call T f(...)` then `store T %r, ptr %s`
+(2,054 of the 2,487 loads and 1,710 of the 2,112 stores are of an `alloca` that no instruction uses but whole `load`s and `store`s
+of its own type), and chains of `insertvalue`, each the only use of the one before. Each costs a copy of the whole value from
+one place of the frame to another, word by word. Of the aggregate `phi`s, select and so on there are none in the kernel.
+
+### 18.2 A. Aggregates that share a place
+
+An aggregate value has a place in the frame (its slot, section 12.1). A copy between two places is unnecessary when the two can
+be one place: the value is then *given* the other's place, and the copy becomes a copy of bytes onto themselves, which the
+generator does not write. This is decided per function, before the frame is laid out, by a pass of its own
+(`compiler/native/a64share.cho`), only with registers (the side table not empty): with `--no-registers` every value has its slot and
+the code is the same words as before.
+
+Words used: an aggregate `alloca` `A` (no count, or a count of 1) is **private** when every use of its address is the address of
+a `load` or a `store` of `A`'s own type that is neither `volatile` nor atomic; otherwise it **escapes**. Positions are the order of
+the instructions in their block. A value *shares* `A` when its place is `A`'s bytes; it shares another value when it has that
+value's place.
+
+1. **Chains.** `%b = insertvalue %a, ...` where `%a` is a local whose only use is this instruction: `%b` gets `%a`'s place (the
+   root's, through a chain). Sound because `%a` is never read after `%b` writes into it. `%a` may be in another block.
+2. **A stored value.** `store %v, ptr A`, `A` private, where `%v` (the last of a chain, or alone) is used by nothing but this
+   store, every member of its chain is in the store's block, and the first of them (the *root*, at position `R`) is a `call`, a
+   `load` or an `insertvalue`: the chain gets `A`'s bytes, so it is written there from `R` on. It is refused when, strictly
+   between `R` and the store, any instruction loads or stores `A`; when a value loaded from `A` before `R` is used after `R`; or
+   when another stored value of `A` in the block was given `A` at a position after `R`'s (two intervals of `A` may not overlap: the
+   store that ends the first is an access of `A` after `R`). The second of the three is also guarded by step 3, which refuses such a
+   load `A`'s bytes when a member of the chain is written before its last use; a load that keeps its own slot was copied before `R`.
+   Sound because nothing reads `A`'s old contents after `R`, nothing writes `A` before the store, and after the store `A` holds the
+   value, as it would. The root reads its operands before it writes its result (a `call` passes its arguments, by value, before
+   it is made, and writes the result after; a result written where `x8` says is written by the callee, which cannot reach `A`
+   because `A` is private; an `insertvalue` whose aggregate is in the same place copies nothing), so a value loaded from `A` that is
+   used by the root itself is still right.
+3. **A loaded value.** `%v = load T, ptr A`, not the member of a chain, every use of `%v` in its block and none a `phi`: `%v` gets
+   `A`'s bytes when nothing between the load and its last use (exclusive) can write `A`: for a private `A`, no `store` to `A` and
+   no root of step 2 of `A`; for one that escapes, no `store`, `call`, `atomicrmw` or `cmpxchg` at all. Sound because every use of
+   an aggregate reads it (an `extractvalue`, an argument, a `store`, a `ret`, a `select`, an `insertvalue` that copies it into its
+   own place): none writes the place of an operand.
+
+The generator is changed in three places, each of which writes nothing only when the copy would be of bytes onto themselves:
+`load` when its result's place is the bytes of the `alloca` it loads; `store` when the value's place is the bytes of the
+`alloca` it stores to; `insertvalue` when its aggregate operand's place is its own (it then writes the part only). A value that
+shares a place is given no slot of its own, so the frame is smaller too. Also with registers only: an `insertvalue` into `undef`
+or `poison` writes its part and leaves the rest as it was (LLVM's `undef` may be anything; `zeroinitializer` is still zeros).
+*Corrected when it was built:* not for a type with an `i1` among its parts, which is still written as zeros first. An `i1` is kept
+as 0 or 1 in memory (section 12.2), and a part never written would be bytes that are neither, which a `zext` of it would show as
+a value no `i1` has. The rest of the saving stays: 5,020 words of the kernel with it for every type, 3,746 without the `i1` ones.
+
+### 18.3 B. A jump to the next block
+
+A function's blocks are written in the order of the module, so a jump to the block written next, when it is the last word of
+its block's code, is dropped. With the condition of 18.4 this is also how a conditional branch is laid out: the edge to the next
+block is the one that falls through.
+
+### 18.4 C. A branch on a condition
+
+`br i1 %c, label %t, label %f` is today `tbz` of `%c` over one jump, then the other (section 12.3), so that each edge's `phi`
+moves run only on that edge. An edge *has moves* when its target block has a `phi` (the module's or a new one). With registers:
+
+- the condition is **the flags** when `%c` is an `icmp` written immediately before the `br` and used by nothing else (the `icmp`
+  writes its `cmp` and no `cset`), or the overflow bit of `llvm.*.with.overflow.i64` when the call, its two `extractvalue`s and
+  the `br` are written one after another and the bit is used by nothing else; else **a register**, tested by `cbz`/`cbnz` (a value
+  `i1` is 0 or 1 in a register and in its slot, section 12.2);
+- an edge with no moves is a conditional branch to its block (`b.cond`, `cbnz`); an edge with moves is a jump after its moves,
+  reached by a conditional branch over it; the last jump is dropped when its block is the next (18.3); when the true edge's block
+  is the next and the false edge has no moves the condition is inverted, so that the true edge falls through.
+
+A conditional branch reaches 1 MiB; a function's code is not known to be shorter until it is written. So the function is
+written, and if any conditional branch to a block does not reach, it is written again with each edge a `b` (which reaches
+128 MiB), as section 12 writes it. The reach is a parameter of the generator, so that a test can make it short.
+*As built:* the long form keeps the layout and the fused conditions, and writes each conditional branch to a block as a
+conditional branch over the next word, which is a `b` to the block. A branch over the moves of an edge (both edges have moves) is
+given its distance at once; it is refused (`a frame or an offset larger than the native backend reaches`) if one edge's moves
+are more than a mebibyte of code, which no `phi` copy comes near.
+
+### 18.5 D. A constant operand
+
+`add`, `sub`, `icmp` against a constant that fits twelve bits (or twelve shifted by twelve): the instruction's immediate form,
+and the negated constant with the other instruction (`add` of -5 is `sub` of 5). `and`, `or`, `xor` with a constant that is a
+logical immediate (`a64.logical_imm`): that form. An `icmp eq`/`ne` with zero whose result is a branch's condition: `cbz`/`cbnz`.
+*As built*, also: a shift by a constant less than the width is `lsl`, `lsr` or `asr` by it; a case of a `switch` and an overflow
+check of `add` or `sub` take the constant as the immediate (the overflow check only a constant of 0 to 4,095 or a multiple of
+4,096 below 2^24, with the instruction it names: the flags of `adds` of a number and of a register holding it are the same, and
+an unsigned check of the negation would not be); a `store` of zero stores `xzr`. A constant of fewer than 64 bits may be taken as
+itself or as its sign-extension, since the result is cut to its width afterwards as before.
+
+### 18.6 What was measured
+
+At the two commits of the slice (step A; steps B, C and D), on Linux x86-64; AArch64 code under `qemu-aarch64` and
+`qemu-system-aarch64` 8.2.2 as in section 17.9. Nothing below was run on an AArch64 machine or on a real board; stage `native` of
+the gate and the CI job `native-self-build` were not run for it. cancho-os is at alpibrusl/cancho-os#67 (0.0.52), built from a
+scratch worktree with its own `build.sh` and `BACKEND=native`; its words are those of `--emit obj` of the same files, counted by
+`llvm-objdump -d` (which gave the same numbers as `gen_dump` of the module's text at every step).
+
+```sh
+cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc,a64share}.cho tests/native/share_test.cho    # and branch_test.cho
+seq 1 100 | xargs -P 4 -I{} env GEN=share sh tests/native/regalloc_random.sh GEN_DUMP {} 20 WORK
+GEN_DUMP MODULE.ll registers counts short     # every conditional branch taken to reach eight words: the long form
+```
+
+| step | the kernel's instructions | cancho-os's image against its limit |
+|---|---|---|
+| slices 1 and 2 (section 17.9) | 486,605 | 504,616 bytes past |
+| A, aggregates that share a place | 411,176 (-75,429) | 201,512 bytes past |
+| B, the jump to the next block dropped | 404,771 (-6,405, the count of 18.1 exactly) | (not built alone) |
+| C, a branch on a condition | 336,442 (-68,329; 40,509 before the mistake below was mended) | (not built alone) |
+| D, constant operands | **325,229** (-11,213; 8,601 before the same) | **1,413,360 bytes: under the 1.5 MiB by 159,504** |
+| LLVM, for the same files | 188,088 | |
+
+The patterns of 18.1's count, before and after: pairs `ldr x15` / `str x15` 47,230 and 19,276; register-to-register `mov`
+32,430 and 27,188; a constant into `x10` or `w10` 18,841 and 7,556; `cset` and a branch on it 9,303 and 2,122; a `b` to the next
+instruction 6,405 and 1,779 (a jump over the moves of an edge that ends next to its block, which is not the last word of its block).
+The step's numbers (B alone, C alone, D alone) are of `gen_dump` with the others switched off in a copy of the files, which is not kept.
+
+| what | result |
+|---|---|
+| **cancho-os's kernel booted** | through `board/pi.layout` in QEMU's raspi3b and through `board/virt.layout` in QEMU's virt (with `-nic none` added to a copy of `test.sh`, since the container has no `efi-virtio.rom`, and the forwarded ports moved, since another QEMU of the machine had them): `about`, `echo ci`, `ticks` answer, and `crash` reports the trap and halts, both machines; on virt `net up` brings the link up, `heap` answers, and with a key built into the image (`AUTHORIZED=`) OpenSSH logged in and ran `about`, exit status 0 |
+| **The natively built compiler building the compiler** (sources to an object, `--backend native --no-registers` in all three runs, so that each does the same work; under qemu, one after the other, the same day) | **273 s with this slice, 355 s with slice 2's generator, 647 s with `--no-registers`**: 23.1 % less than slice 2, 57.8 % less than none. The three stage-3 compilers have the same `.text`, `.data` and `.rodata` as the one the x86-64 compiler built with `--no-registers` (by `md5sum` of each) |
+| The compiler's own object (`--emit obj --host linux-aarch64`) | `size`'s text 5,515,728 against slice 2's 6,924,860 (20.3 % less) and `--no-registers`' 10,289,340; making it takes 12.0 s against 11.8 s |
+| `tests/accept` and `examples` (152 files), each built natively with registers and by LLVM, run under qemu, output and status compared | **150 the same**; `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end, as before. At step A, 149 and `process_group_kill`, whose LLVM build ended by the 20 s limit (alone, it did twice of three; the native build ended 0 three times): the race of section 17.8 |
+| The same 152, and the compiler's own object, built with `--no-registers` by this compiler and by slice 2's | **the same bytes**, the 2 refused by both: `--no-registers` writes what it wrote |
+| The random differential of section 17.9 (100 modules of 50 functions) | all the same three ways after A, after B to D, and with every conditional branch taken to reach eight words (`short`: in seed 40, 33 of its 53 functions written again in the long form) |
+| **The random differential of aggregates** (`share_random.py`, 100 modules of 20 functions, with overflow checks from the second commit) | all the same three ways after A (73,908 values sharing a place) and after B to D, and the same with `short` |
+| `tests/native/gen/vars.ll` and `tricky.ll` with registers | 380 words (419 slice 2) and 1,066 (1,162); both linked and run printed what clang's build prints. `--no-registers` writes `vars-no-registers.s` and `tricky.s` as before |
+| The tests broken on purpose (`native_share`, 2 tests; `native_branch`, 6; the two random differentials, 20 modules each) | rule 3 not stopped by a store between: unit test and 20 of 20 random modules differ; rule 2 not stopped by an access between: 20 of 20 random, and the unit test once it had that shape (it had not: the shape was added); a chain over a value used twice: the unit test and 18 of 20; a stored value used twice: the unit test and 20 of 20; a value of an `alloca` that escapes not stopped by a call: the unit test and 17 of 20; the inverted condition of a `br` whose true edge is next not inverted: 4 unit tests, 20 and 20 random; the jump to any block dropped: 20 and 20 random; the condition of `cbz`/`cbnz` against zero inverted: 1 unit test (the random modules have no such compare before a branch); the unsigned overflow check of a constant given the other condition: 20 of 20 of the aggregates' random (the others have no overflow check); `cmn` written as `cmp`: 4 and 10 random. Two changes make no program print otherwise: rule 2's refusal of a value loaded before the root and used after it fails the unit test (which expects that chain in its own place) and no random module, since rule 3 then refuses that load its `alloca`'s bytes and it is a copy made before the root writes; and the condition of a `br` forgotten at each other instruction fails nothing (the `br` also checks that the condition is the value it branches on). Both are kept as a second guard |
+
+Measured against N8's need: cancho-os's kernel of 0.0.52 now fits its layout, 159,504 bytes under. The kernel grows; this is about
+40,000 instructions of room, a little more than a quarter of what this slice took away.
+
+A mistake running found and no review: the `extractvalue`s of an overflow check were matched by an index operand of kind
+`o_int`, where the reader writes `o_index`, so no overflow check was fused and the kernel was 39,033 instructions larger than it
+had to be. The unit test of the fused check found it on its first run; the random differentials could not, since the code was
+right, only longer. And the gate's bootstrap test found the new file put out of the import closure's order in
+`compiler/cancho.files`.
+
+`scripts/gate.sh --skip native` with the stamped compiler of the second commit: every stage passes but three command tests that
+fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6), after the fix
+of the file list above.
+
+What is left: caller-saved registers (slice 4); a value moved into `x0`... one argument at a time; one epilogue a function
+instead of one a `ret` (2,745 `ret`s in 1,482 functions of the kernel); the address of an `alloca` stored in a slot and loaded at
+each use, where it is a constant offset from the stack pointer; a call's aggregate argument and result still walked through `x14`.

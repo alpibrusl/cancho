@@ -1,0 +1,193 @@
+// branch_test.cho -- smaller code with registers (`docs/native-backend.md` sections 18.3 to 18.5): a compare and the branch on it are a `cmp` with its
+// constant as the immediate and one `b.cond`, the edge to the next block falling through; a compare with zero is `cbz`; an overflow check, its two parts and
+// the branch on it are `adds` and a `b.cond`, with nothing stored; a function whose conditional branch does not reach its block is written again with
+// `b`s; constants of `add`, `and`, `shl` are immediates. No damaged byte or truncation of such a module, once read, reaches a trap.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho tests/native/branch_test.cho
+
+import std.test;
+import selfhost.llmod as lm;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.mem2reg as m2;
+
+fn compare() -> [] &static [byte] {
+    return "define i64 @f(i64 %a) {\nentry:\n  %c = icmp slt i64 %a, 10\n  br i1 %c, label %yes, label %no\nyes:\n  ret i64 1\nno:\n  ret i64 2\n}\n";
+}
+
+fn zero() -> [] &static [byte] {
+    return "define i64 @f(i64 %a) {\nentry:\n  %c = icmp eq i64 %a, 0\n  br i1 %c, label %yes, label %no\nyes:\n  ret i64 1\nno:\n  ret i64 2\n}\n";
+}
+
+fn checked() -> [] &static [byte] {
+    return "declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)\ndeclare void @trap()\ndefine i64 @f(i64 %a) {\nentry:\n  %t = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %a, i64 1)\n  %v = extractvalue {i64, i1} %t, 0\n  %o = extractvalue {i64, i1} %t, 1\n  br i1 %o, label %bad, label %ok\nbad:\n  call void @trap()\n  unreachable\nok:\n  ret i64 %v\n}\n";
+}
+
+fn constants() -> [] &static [byte] {
+    return "define i64 @f(i64 %a) {\nentry:\n  %b = add i64 %a, -5\n  %c = and i64 %b, 255\n  %d = shl i64 %c, 3\n  ret i64 %d\n}\n";
+}
+
+// The code of the module `text` with registers, conditional branches reaching `reach` words: how many of its words `w & mask == want`, and how many
+// functions were written again (in the second part).
+fn words[&h, &t](heap: &!h Heap, text: &t [byte], reach: int, mask: int, want: int) -> [heap] (int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var n = 0 - 1;
+    var again = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            let code = box_slice(heap, out.room(m), 0);
+            let side = box_slice(heap, m2.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut code as &!cw in {
+                    let o = contents(cw);
+                    if a64fn.generate_reaching(text, m, contents(sw), o, reach) == 0 {
+                        n = 0;
+                        var k = 0;
+                        while k < out.here(o) {
+                            if out.word(o, k) & mask == want {
+                                n = n + 1;
+                            }
+                            k = k + 1;
+                        }
+                        again = o[out.h_again()];
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, code);
+        }
+    }
+    unbox_slice(heap, table);
+    return (n, again);
+}
+
+fn count[&h, &t](heap: &!h Heap, text: &t [byte], mask: int, want: int) -> [heap] int {
+    let (n, again) = words(heap, text, (1 << 18) - 1, mask, want);
+    test.assert_eq(again, 0);
+    return n;
+}
+
+// The masks of the words looked for.
+fn b_cond() -> [] int {
+    return 0x54000000;
+}
+
+fn b_cond_mask() -> [] int {
+    return 0xff000010;
+}
+
+fn cset_mask() -> [] int {
+    return 0xffff0fe0;
+}
+
+fn cset_w() -> [] int {
+    return 0x1a9f07e0;
+}
+
+fn test_a_compare_and_its_branch_are_a_cmp_and_one_b_cond[&h](heap: &!h Heap) -> [heap] int {
+    let text = compare();
+    // `cmp x19, #10`: the constant is the immediate.
+    test.assert_eq(count(heap, text, 0xfffffc1f, 0xf100281f), 1);
+    // One conditional branch (to `no`, when not less: `yes` is next and falls through) and no `cset`, `tbz` or `b`.
+    test.assert_eq(count(heap, text, b_cond_mask() | 15, b_cond() | 10), 1);
+    test.assert_eq(count(heap, text, b_cond_mask(), b_cond()), 1);
+    test.assert_eq(count(heap, text, cset_mask(), cset_w()), 0);
+    test.assert_eq(count(heap, text, 0x7e000000, 0x36000000), 0);
+    test.assert_eq(count(heap, text, 0xfc000000, 0x14000000), 0);
+    return 0;
+}
+
+fn test_a_compare_with_zero_is_cbz[&h](heap: &!h Heap) -> [heap] int {
+    let text = zero();
+    // `cbnz` to `no`: `yes` (equal) is next.
+    test.assert_eq(count(heap, text, 0xff000000, 0xb5000000), 1);
+    test.assert_eq(count(heap, text, 0xff000000, 0xb4000000), 0);
+    test.assert_eq(count(heap, text, b_cond_mask(), b_cond()), 0);
+    test.assert_eq(count(heap, text, 0xff00001f, 0xeb00001f), 0);
+    return 0;
+}
+
+fn test_an_overflow_check_and_its_branch_store_nothing[&h](heap: &!h Heap) -> [heap] int {
+    let text = checked();
+    // `adds xd, xn, #1`; `b.vc` to `ok` over the trap; no `strb`, no `cset`.
+    test.assert_eq(count(heap, text, 0xfffffc00, 0xb1000400), 1);
+    test.assert_eq(count(heap, text, b_cond_mask() | 15, b_cond() | 7), 1);
+    test.assert_eq(count(heap, text, 0xffc00000, 0x39000000), 0);
+    test.assert_eq(count(heap, text, cset_mask(), cset_w()), 0);
+    return 0;
+}
+
+fn test_a_branch_that_does_not_reach_is_written_again_with_b[&h](heap: &!h Heap) -> [heap] int {
+    let text = compare();
+    // Reaching one word, the branch to `no` does not: the function is written again, a `b.cond` over a `b`.
+    let (over, again) = words(heap, text, 1, 0xffffffff, b_cond() | 2 << 5 | 11);
+    test.assert_eq(again, 1);
+    test.assert_eq(over, 1);
+    let (jumps, again2) = words(heap, text, 1, 0xfc000000, 0x14000000);
+    test.assert_eq(again2, 1);
+    test.assert_eq(jumps, 1);
+    // Reaching far enough, it is not.
+    let (short, again3) = words(heap, text, 64, b_cond_mask(), b_cond());
+    test.assert_eq(again3, 0);
+    test.assert_eq(short, 1);
+    return 0;
+}
+
+fn test_constants_are_the_immediates_of_add_and_and_shl[&h](heap: &!h Heap) -> [heap] int {
+    let text = constants();
+    // `sub xd, xn, #5`; `and xd, xn, #0xff`; `lsl xd, xn, #3` (`ubfm` with immr 61, imms 60); no constant moved into a register.
+    test.assert_eq(count(heap, text, 0xfffffc00, 0xd1001400), 1);
+    test.assert_eq(count(heap, text, 0xfffffc00, 0x92401c00), 1);
+    test.assert_eq(count(heap, text, 0xfffffc00, 0xd37df000), 1);
+    test.assert_eq(count(heap, text, 0x7f800000, 0x52800000), 0);
+    return 0;
+}
+
+fn through[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let (n, again) = words(heap, text, 2, 0, 0);
+    if n >= 0 && again >= 0 {
+        return 0;
+    }
+    return 1;
+}
+
+fn test_no_damaged_byte_or_truncation_reaches_a_trap[&h](heap: &!h Heap) -> [heap] int {
+    let text = checked();
+    test.assert_eq(through(heap, text), 0);
+    let copy = box_slice(heap, len(text), byte_of(0));
+    var good = 0;
+    borrow mut copy as &!cw in {
+        let c = contents(cw);
+        var k = 0;
+        while k < len(text) {
+            c[k] = text[k];
+            k = k + 1;
+        }
+        let with = "%0 ,}{x";
+        k = 0;
+        while k < len(text) {
+            var j = 0;
+            while j < len(with) {
+                c[k] = with[j];
+                if through(heap, c) == 0 {
+                    good = good + 1;
+                }
+                j = j + 1;
+            }
+            c[k] = text[k];
+            k = k + 3;
+        }
+        k = 0;
+        while k < len(text) {
+            if int_of(text[k]) == '\n' {
+                through(heap, c[0..k + 1]);
+            }
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, copy);
+    test.assert(good > 0);
+    return 0;
+}
