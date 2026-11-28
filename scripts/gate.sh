@@ -2,11 +2,16 @@
 # The gate without Rust (docs/gate.md section 2, step G2): the checks a change must pass, cheapest first, stopping at the first that fails and
 # saying which stage it was.
 #
-#   scripts/gate.sh [--cancho PATH] [--only STAGE] [--skip STAGE]...
+#   scripts/gate.sh [--cancho PATH] [--only STAGE]... [--skip STAGE]... [--jobs N] [--shard I/N]
 #
 #   --cancho PATH  the `cancho` to run the checks with (also $CANCHO); with none, the one `scripts/build-standalone.sh --seed` builds from the committed seed
-#   --only STAGE   run one stage: fmt, files, links, seed, walk, tests, reject or native
+#   --only STAGE   run only this stage: fmt, files, links, seed, walk, tests, reject or native (more than once runs each named; the order is always the one below)
 #   --skip STAGE   leave a stage out (more than once is allowed); the seed stage rebuilds the compiler three times and is the dear one
+#   --jobs N       stage tests runs N of its tests at a time (default 1, the serial run); the tests tests/gate-serial.txt names run after them, one at a time
+#   --keep-going   with --jobs or --shard, stage tests runs all its tests even after one failed, and then names every one that failed (it still fails)
+#   --shard I/N    stage tests runs only the I-th of N parts of its tests (dealt by the times of tests/gate-times.txt, docs/gate.md section 6); needs --only tests.
+#                  CI runs the N parts on N machines; every test is in exactly one part
+#   --times FILE   with --jobs or --shard, write how many seconds each test of stage tests took to FILE (`SECONDS NAME`, the lines of tests/gate-times.txt)
 #
 # Stages: fmt (`cancho fmt --check`), files (scripts/files-budget.cho: no source file over 2,000
 # lines), links (scripts/links-check.cho: every relative link and every `examples/` or `compiler/` path the documents name exists), seed (scripts/seed-build.sh against the committed seed: the hash matches and clang builds it), walk (tests/run.cho: every fixture of
@@ -21,21 +26,65 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here" || exit 2
 cancho=${CANCHO:-}
-only=
+only=" "
 skip=" "
+jobs=1
+shard=
+keep=
+times=
+usage="usage: gate.sh [--cancho PATH] [--only fmt|files|links|seed|walk|tests|reject|native]... [--skip STAGE]... [--jobs N] [--shard I/N] [--keep-going] [--times FILE]"
 while [ $# -gt 0 ]; do
   case $1 in
+    --cancho|--only|--skip|--jobs|--shard|--times) [ $# -ge 2 ] || { echo "gate: $1 needs a value" >&2; echo "$usage" >&2; exit 2; } ;;
+  esac
+  case $1 in
     --cancho) cancho=$2; shift 2 ;;
-    --only) only=$2; shift 2 ;;
+    --only) only="$only$2 "; shift 2 ;;
     --skip) skip="$skip$2 "; shift 2 ;;
-    *) echo "usage: gate.sh [--cancho PATH] [--only fmt|files|links|seed|walk|tests|reject|native] [--skip STAGE]..." >&2; exit 2 ;;
+    --jobs) jobs=$2; shift 2 ;;
+    --shard) shard=$2; shift 2 ;;
+    --keep-going) keep=1; shift ;;
+    --times) times=$2; shift 2 ;;
+    *) echo "gate: no option $1" >&2; echo "$usage" >&2; exit 2 ;;
   esac
 done
 for s in $only $skip; do
   case $s in fmt|files|links|seed|walk|tests|reject|native) ;; *) echo "gate: no stage called $s (fmt, files, links, seed, walk, tests, reject, native)" >&2; exit 2 ;; esac
 done
+case $jobs in
+  ''|*[!0-9]*|0*) echo "gate: --jobs takes a whole number of at least 1, not '$jobs'" >&2; exit 2 ;;
+esac
+if [ -n "$keep$times" ] && [ "$jobs" = 1 ] && [ -z "$shard" ]; then
+  echo "gate: --keep-going and --times are for the tests of stage tests run as units: give them with --jobs N or --shard I/N" >&2; exit 2
+fi
+case $times in
+  ''|/*) ;;
+  *) times=$(pwd)/$times ;;
+esac
+shard_i=1
+shard_n=1
+if [ -n "$shard" ]; then
+  shard_i=${shard%%/*}
+  shard_n=${shard#*/}
+  case "$shard_i/$shard_n" in
+    */*/*|/*|*/) shard_n=x ;;
+  esac
+  case "$shard_i$shard_n" in
+    ''|*[!0-9]*) echo "gate: --shard takes I/N, two whole numbers with 1 <= I <= N, not '$shard'" >&2; exit 2 ;;
+  esac
+  if [ "$shard_i" -lt 1 ] || [ "$shard_n" -lt 1 ] || [ "$shard_i" -gt "$shard_n" ]; then
+    echo "gate: --shard takes I/N, two whole numbers with 1 <= I <= N, not '$shard'" >&2; exit 2
+  fi
+  # A part of stage tests is not a gate: the other stages would run whole in every part.
+  [ "$only" = " tests " ] || { echo "gate: --shard splits stage tests alone: give it with --only tests (and no other --only)" >&2; exit 2; }
+fi
 
-wanted() { [ -z "$only" ] && case "$skip" in *" $1 "*) return 1 ;; esac; [ -z "$only" ] || [ "$only" = "$1" ]; }
+wanted() {
+  case "$skip" in *" $1 "*) return 1 ;; esac
+  [ "$only" = " " ] && return 0
+  case "$only" in *" $1 "*) return 0 ;; esac
+  return 1
+}
 
 # The stage that is running, said when one fails.
 fail() { echo "gate: FAILED at stage $1" >&2; exit 1; }
@@ -83,30 +132,117 @@ if wanted walk; then
   rm -rf "$scratch"
 fi
 
-if wanted tests; then
-  stage "tests: the cancho test runs of tests/cancho-tests.txt"
-  list="${TMPDIR:-/tmp}/gate-tests.$$"
-  grep -v '^#' tests/cancho-tests.txt | grep . > "$list" || true
-  while IFS='|' read -r name passed arguments; do
-    name=$(echo $name); passed=$(echo $passed)
-    # shellcheck disable=SC2086
-    result=$("$cancho" test $arguments 2>&1) || { echo "$result" >&2; echo "gate: $name failed" >&2; rm -f "$list"; fail tests; }
-    echo "$result" | grep -q "test result: ok. $passed passed; 0 failed" || { echo "$result" >&2; echo "gate: $name: expected $passed passed" >&2; rm -f "$list"; fail tests; }
-    stage "  $name: $passed passed"
-  done < "$list"
-  rm -f "$list"
-  # The command tests: each program of tests/commands is built with tests/support/harness.cho and run with the compiler under test (docs/gate.md G4).
-  scratch=$(mktemp -d "${TMPDIR:-/tmp}/gate-commands.XXXXXX") || exit 2
-  count=0
+# Stage tests as units (docs/gate.md section 6), for --jobs and --shard: each line of tests/cancho-tests.txt, each program of tests/commands, and each
+# script of the runners below (programs of tests/commands that run many scripts; each says its names with --list and runs those of --names) is one test,
+# run by scripts/gate-unit.sh. The run with neither option is the serial one above it, unchanged.
+runners="script_tests tls_scripts"
+units() {
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/gate-units.XXXXXX") || exit 2
+  mkdir -p "$dir/runner" "$dir/logs" "$dir/status" "$dir/cache"
+  : > "$dir/all"
+  grep -v '^#' tests/cancho-tests.txt | grep . | while IFS='|' read -r name rest; do echo "list/$(echo $name)"; done >> "$dir/all"
   for source in tests/commands/*.cho; do
     [ -e "$source" ] || continue
     name=$(basename "$source" .cho)
-    "$cancho" build "$source" tests/support/harness.cho --std -o "$scratch/$name" || { rm -rf "$scratch"; fail tests; }
-    "$scratch/$name" "$cancho" --cache "$scratch/cache" || { rm -rf "$scratch"; fail tests; }
-    count=$((count + 1))
+    case " $runners " in
+      *" $name "*)
+        "$cancho" build "$source" tests/support/harness.cho --std -o "$dir/runner/$name" || { rm -rf "$dir"; fail tests; }
+        "$dir/runner/$name" --list > "$dir/names" || { echo "gate: $source --list failed" >&2; rm -rf "$dir"; fail tests; }
+        [ -s "$dir/names" ] || { echo "gate: $source --list names no script" >&2; rm -rf "$dir"; fail tests; }
+        sed "s|^|$name/|" "$dir/names" >> "$dir/all" ;;
+      *) echo "command/$name" >> "$dir/all" ;;
+    esac
   done
-  rm -rf "$scratch"
-  stage "  $count command tests"
+  for name in $runners; do
+    [ -x "$dir/runner/$name" ] || { echo "gate: the runner tests/commands/$name.cho is not there (scripts/gate.sh names it in runners)" >&2; rm -rf "$dir"; fail tests; }
+  done
+  LC_ALL=C sort "$dir/all" > "$dir/sorted"
+  twice=$(uniq -d "$dir/sorted")
+  [ -z "$twice" ] || { echo "gate: these tests have the same name twice: $twice" >&2; rm -rf "$dir"; fail tests; }
+  # The tests that are run alone, after the others (tests/gate-serial.txt says why each is there). A name there that is no test is refused: a typo would run it in parallel.
+  grep -v '^#' tests/gate-serial.txt | awk 'NF { print $1 }' > "$dir/serial-all"
+  bad=$(awk 'FILENAME == ARGV[1] { known[$0] = 1; next } !($0 in known)' "$dir/sorted" "$dir/serial-all")
+  [ -z "$bad" ] || { echo "gate: tests/gate-serial.txt names what is no test of stage tests: $bad" >&2; rm -rf "$dir"; fail tests; }
+  # The part of this shard: every test dealt to one of N parts, the longest first (by tests/gate-times.txt; 10 seconds for a test not there; of two as long,
+  # the name first), each to the part with the least time so far (of two, the lower). The deal depends on the files and N only, not on --jobs or the
+  # machine: every part computes the same one, so each test is in exactly one part.
+  [ -f tests/gate-times.txt ] || { echo "gate: there is no tests/gate-times.txt, which --shard deals the tests by" >&2; rm -rf "$dir"; fail tests; }
+  deal() {
+    awk '
+      FILENAME == ARGV[1] { if ($0 !~ /^#/ && NF >= 2) took[$2] = $1; next }
+      { print (($0 in took) ? took[$0] : 10), $0 }
+    ' tests/gate-times.txt "$dir/sorted" | LC_ALL=C sort -k1,1nr -k2,2 | awk -v i="$1" -v n="$shard_n" '
+      { best = 1; for (k = 2; k <= n; k++) if (load[k] + 0 < load[best] + 0) best = k; load[best] += $1; if (best == i) print $2 }
+    '
+  }
+  deal "$shard_i" > "$dir/mine"
+  # Checked, not assumed: the N parts together hold every test once.
+  k=1
+  : > "$dir/dealt"
+  while [ "$k" -le "$shard_n" ]; do deal "$k" >> "$dir/dealt"; k=$((k + 1)); done
+  LC_ALL=C sort "$dir/dealt" | cmp -s - "$dir/sorted" || { echo "gate: the $shard_n parts of stage tests do not hold every test exactly once (scripts/gate.sh, deal)" >&2; rm -rf "$dir"; fail tests; }
+  awk 'FILENAME == ARGV[1] { alone[$0] = 1; next } !($0 in alone)' "$dir/serial-all" "$dir/mine" > "$dir/parallel"
+  awk 'FILENAME == ARGV[1] { alone[$0] = 1; next } ($0 in alone)' "$dir/serial-all" "$dir/mine" > "$dir/serial"
+  : > "$dir/failed"
+  : > "$dir/times"
+  [ -z "$keep" ] || : > "$dir/keep-going"
+  stage "  $(wc -l < "$dir/mine" | tr -d ' ') of $(wc -l < "$dir/sorted" | tr -d ' ') tests (part $shard_i of $shard_n): $(wc -l < "$dir/parallel" | tr -d ' ') of them $jobs at a time, then $(wc -l < "$dir/serial" | tr -d ' ') alone"
+  export GATE_CANCHO="$cancho" GATE_UNITS="$dir"
+  if [ -s "$dir/parallel" ]; then
+    xargs -n 1 -P "$jobs" sh scripts/gate-unit.sh < "$dir/parallel"
+  fi
+  while read -r unit; do
+    sh scripts/gate-unit.sh "$unit" < /dev/null
+  done < "$dir/serial"
+  # Every test said how it ended, or the run is a failure: a test whose worker died is not a test that passed.
+  lost=
+  while read -r unit; do
+    [ -f "$dir/status/$(echo "$unit" | tr / _)" ] || lost="$lost $unit"
+  done < "$dir/mine"
+  if [ -s "$dir/failed" ]; then
+    while read -r unit; do
+      echo "gate: $unit failed; what it said:" >&2
+      cat "$dir/logs/$(echo "$unit" | tr / _).log" >&2
+    done < "$dir/failed"
+    echo "gate: failed: $(tr '\n' ' ' < "$dir/failed")" >&2
+    rm -rf "$dir"; fail tests
+  fi
+  [ -z "$lost" ] || { echo "gate: these tests did not say how they ended:$lost" >&2; rm -rf "$dir"; fail tests; }
+  [ -z "$times" ] || LC_ALL=C sort -k2 "$dir/times" > "$times"
+  stage "  the slowest: $(sort -rn "$dir/times" | head -n 5 | awk '{ printf "%s%s %s s", (NR > 1 ? ", " : ""), $2, $1 }')"
+  stage "  $(wc -l < "$dir/mine" | tr -d ' ') tests passed"
+  rm -rf "$dir"
+}
+
+if wanted tests; then
+  if [ "$jobs" = 1 ] && [ -z "$shard" ]; then
+    stage "tests: the cancho test runs of tests/cancho-tests.txt"
+    list="${TMPDIR:-/tmp}/gate-tests.$$"
+    grep -v '^#' tests/cancho-tests.txt | grep . > "$list" || true
+    while IFS='|' read -r name passed arguments; do
+      name=$(echo $name); passed=$(echo $passed)
+      # shellcheck disable=SC2086
+      result=$("$cancho" test $arguments 2>&1) || { echo "$result" >&2; echo "gate: $name failed" >&2; rm -f "$list"; fail tests; }
+      echo "$result" | grep -q "test result: ok. $passed passed; 0 failed" || { echo "$result" >&2; echo "gate: $name: expected $passed passed" >&2; rm -f "$list"; fail tests; }
+      stage "  $name: $passed passed"
+    done < "$list"
+    rm -f "$list"
+    # The command tests: each program of tests/commands is built with tests/support/harness.cho and run with the compiler under test (docs/gate.md G4).
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/gate-commands.XXXXXX") || exit 2
+    count=0
+    for source in tests/commands/*.cho; do
+      [ -e "$source" ] || continue
+      name=$(basename "$source" .cho)
+      "$cancho" build "$source" tests/support/harness.cho --std -o "$scratch/$name" || { rm -rf "$scratch"; fail tests; }
+      "$scratch/$name" "$cancho" --cache "$scratch/cache" || { rm -rf "$scratch"; fail tests; }
+      count=$((count + 1))
+    done
+    rm -rf "$scratch"
+    stage "  $count command tests"
+  else
+    stage "tests: the tests of stage tests, as units (--jobs $jobs${shard:+, --shard $shard})"
+    units
+  fi
 fi
 
 if wanted reject; then

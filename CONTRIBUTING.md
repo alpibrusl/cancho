@@ -23,7 +23,7 @@ below), `links` (every relative link and `examples/`, `compiler/` path in the do
 `tests` (the `cancho test` runs of `tests/cancho-tests.txt` and the
 scripts of `tests/commands`, which build and run real programs),
 `reject`, and `native` (the programs of `walk` and the runs of `tests` again, built by
-the compiler's own backend; it runs on Linux on AArch64 and says so elsewhere, `docs/native-backend.md` section 13). `scripts/gate.sh --only STAGE` runs one. `docs/gate.md` says what
+the compiler's own backend; it runs on Linux on AArch64 and says so elsewhere, `docs/native-backend.md` section 13). `scripts/gate.sh --only STAGE` runs one, and `--jobs N` runs the tests of stage `tests` N at a time (the timing-sensitive ones of `tests/gate-serial.txt` alone, after them); with neither option it is the serial run it always was. CI runs the gate in parts on several runners at once (`--skip tests`, and `--only tests --shard I/N`; `docs/gate.md` section 6). `docs/gate.md` says what
 each stage replaced and how it was measured.
 
 That is the whole gate: there is no Rust left in the repository to check
