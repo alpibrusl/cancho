@@ -1092,7 +1092,8 @@ After `mem2reg` the values are SSA values with one definition each. For each fun
 4. **Which registers.** The first version allocates only those a callee must keep: `x19` to `x28` (ten) and `d8` to `d15`
    (eight), saved in the prologue and restored before each `ret` only if used. Then nothing changes at a call, and the
    convention cannot be broken by it. `x0` to `x15` stay what they are today (arguments, results, scratch). Caller-saved
-   registers for intervals that cross no call are the second version, measured against the first.
+   registers for intervals that cross no call are the second version, measured against the first. *Built* in slice 4: section 20,
+   which also lets a value that ends at a call stay in the register it is passed in, and a parameter in the one it arrives in.
 5. **Values that never get a register**: aggregates, `i128`, an `alloca`'s address (a frame offset already), and anything of a
    function that has an instruction the generator lowers through memory as a whole (section 12.3). Each keeps its slot.
 
@@ -1173,7 +1174,7 @@ image size of section 16.5, 1.71 MB for cancho-os, which must come under its 2 M
 2. Liveness, intervals, linear scan over `x19`-`x28` and `d8`-`d15`, register moves for `phi`s. **Done**: section 17.9.
 3. The fused compare and branch. **Done**, with the copies of aggregates, the jump to the next block and constant operands:
    section 18.
-4. Caller-saved registers, if 2 leaves a third of the self-build time still to find.
+4. Caller-saved registers, if 2 leaves a third of the self-build time still to find. **Done**, with one end a function: section 20.
 
 ### 17.8 What was measured
 
@@ -1566,3 +1567,80 @@ The tests broken on purpose, each a change to one line of the compiler, built an
   section 16.3 and a way to place what it makes, as 19.2 says.
 - Stage `native` of the gate runs on Linux on AArch64 only, and was not run; nothing it builds is changed (the 300 objects above).
 - cancho-os's own workflow (its native row is still allowed to fail) and its `netout.sh`, `keys.sh`, `agents.sh`: not run here.
+## 20. Registers a caller keeps, and one end a function (N9 slice 4): the design
+
+Section 18.6 left four things. This section is the design of the two that are done here, written before the code, and what was
+measured of each step as it was built is section 20.5; where building showed a claim here wrong it is corrected in place and says so.
+
+### 20.1 What the generator keeps for itself
+
+Slices 2 and 3 give values only `x19` to `x28` and `d8` to `d15`, which a callee keeps, so that nothing changes at a call; the price
+is that every function that uses one saves and restores it, and that ten general registers are all there are. To use the others, the
+registers the generator writes without asking were found by reading every place it names one (`a64frame.cho`, `a64gen.cho`,
+`a64call.cho`, `a64fn.cho`):
+
+| registers | what writes them |
+|---|---|
+| `x9` to `x15` | the operands, results and addresses of one instruction of the module, free between two |
+| `x16`, `x17` | the address of a name and of what an indirect call calls; an offset the immediates do not reach, a constant on its way to a `d` register, the register a cycle of `phi` moves is broken through |
+| `d16`, `d17` | floating-point operands; `d17` is also a value on its way through the stack and the cycle's register |
+| `x0` to `x7`, `d0` to `d7` | the arguments of a call, the parameters at the entry, the result at a call and at a `ret`: written at those three places and nowhere else |
+| `x8` | the address of a result in memory: read at the entry, written before a call that returns one |
+| `x18`, `x29`, `x30` | never: the platform's register, the frame pointer and the return address |
+
+So the registers a caller keeps that no instruction of the module writes are `x0` to `x8` and `d0` to `d7`, between the places
+above, and `d18` to `d31`, always. The only instruction that writes all of them is a call that calls: a `call` whose callee is
+neither inline assembly nor a function of LLVM's (`@llvm.`), which the generator writes inline (section 12.3; nothing else it
+writes is a `bl` or a `blr`).
+
+### 20.2 Which interval may have which register
+
+Positions are section 17.3's. A call is at the position of its instruction `p`; its operands are read at `p` and its result is
+defined at `p + 1`. For an interval `[a, e]`:
+
+1. **It meets no call** (no call at a position `p` with `a <= p <= e`): any register of its kind. `x0` to `x8`, `d0` to `d7` and
+   `d18` to `d31` are tried before the ones a callee keeps, which cost a save and a restore; of them the highest free is taken, so
+   that the low ones, which arguments and results are in, are left for the values below.
+2. **It meets one call, at its last position `e`, and is an operand of it**: a value that ends where it is passed. If it is an
+   argument passed in a register, `x<k>` or `d<k>`, it may have that register and no other a caller keeps: the arguments are moved one
+   at a time, and `x<k>` is written only by the argument that goes in it, which is this value, so every other move that reads this
+   value (it passed twice, or as the callee's address) still finds it. A value that is only the callee's address or an argument on the
+   stack may have none a caller keeps.
+3. **It meets a call anywhere else**: it is live after a call, and only the registers a callee keeps hold it.
+4. **It begins where the function does** (a parameter, `a` = 0): the parameters are moved from where the caller put them one at a
+   time, so of `x0` to `x8` and `d0` to `d7` it may have only the one it arrives in (and the move is no instruction); `d18` to `d31`
+   are free. With 2 or 3 this narrows further: a parameter passed on in the same register.
+
+Which argument goes in which register is worked out by the allocator as `a64call.walk` does for scalars: an integer of at most 64 bits
+or a pointer takes the next of `x0` to `x7`, a `float` or a `double` the next of `d0` to `d7`; at the first argument (or parameter) of
+another type (in parts, or of 128 bits) the counting stops and no later one has a register of its own, which is always right.
+
+A value that is a call's result prefers `x0` (`d0`), where the call leaves it, and one that a `ret` returns prefers the same: when it
+is free and allowed, the move is no instruction. When no register the interval may have is free, the active interval of its kind that
+holds one it may have and ends last is given back to its slot, if it ends after this one; otherwise this one keeps its slot
+(section 17.3's rule, over the registers it may have).
+
+Only the registers a callee keeps are saved at the entry and restored at the end.
+
+The data: four cells more a value (the last call it is an operand of, the register it is passed in there, the register it arrives in,
+and the register it is best in), and one a position (how many calls come at or before it, so that whether an interval meets a call,
+and how many, is a difference of two cells). *Corrected when it was built:* the design said three, folding the last two into one; but one
+is a bound and the other a wish (a call's result is best in `x0` and may have any register; a parameter may have no other of `x0` to
+`x8` than its own), so they are two.
+
+What will say it is right: a unit test each for 1 to 4 (a value live across a call in a register a callee keeps, a value passed in
+its own argument register, a parameter left where it arrives, a result left in `x0`), each shown able to fail by the allocator broken
+to allow what it must not; the random differentials of sections 17.9 and 18.6 with the step on; the 152 programs against LLVM; the
+self-build's fixed point.
+
+### 20.3 One end a function
+
+With registers, the first `ret` of a function written is its end as before (the registers a callee keeps restored, the frame given
+back, `ret`), and each later `ret`, once its value is in `x0` or `d0`, is a `b` to that end. 2,745 `ret`s in 1,482 functions of
+section 18.1's kernel each wrote the end again.
+
+### 20.4 Not in this slice
+
+An `alloca`'s address (an offset from the stack pointer, stored in a slot at the `alloca` and loaded at each use); a call's arguments
+moved as one parallel copy (rule 2 keeps only the ones already in place); a call's aggregate arguments and results walked through
+`x14`.

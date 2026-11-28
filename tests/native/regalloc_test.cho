@@ -36,10 +36,15 @@ fn a_call() -> [] &static [byte] {
     return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %b = add i64 %a, 1\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %b, %c\n  ret i64 %d\n}\n";
 }
 
-// Twelve values and the parameter live at once, and nine doubles: two more than the general registers, one more than the floating-point ones. What
-// ends at the instruction where another begins gives it its register.
+// Two parameters passed on to a call each in the other's register, and a value made for the call that has its argument register.
+fn crossed() -> [] &static [byte] {
+    return "declare i64 @g(i64, i64, i64)\ndefine i64 @f(i64 %a, i64 %b) {\nentry:\n  %x = add i64 %a, %b\n  %r = call i64 @g(i64 %b, i64 %a, i64 %x)\n  ret i64 %r\n}\n";
+}
+
+// Twenty-one values and the parameter live at once, and thirty-one doubles: two more than the nineteen general registers (`x0` to `x8`, `x19` to `x28`), one
+// more than the thirty floating-point ones (`d0` to `d15`, `d18` to `d31`). What ends at the instruction where another begins gives it its register.
 fn crowded() -> [] &static [byte] {
-    return "define i64 @f(i64 %a, double %x) {\nentry:\n  %v1 = add i64 %a, 1\n  %v2 = add i64 %a, 2\n  %v3 = add i64 %a, 3\n  %v4 = add i64 %a, 4\n  %v5 = add i64 %a, 5\n  %v6 = add i64 %a, 6\n  %v7 = add i64 %a, 7\n  %v8 = add i64 %a, 8\n  %v9 = add i64 %a, 9\n  %v10 = add i64 %a, 10\n  %v11 = add i64 %a, 11\n  %v12 = add i64 %a, 12\n  %s1 = add i64 %v1, %v2\n  %s2 = add i64 %s1, %v3\n  %s3 = add i64 %s2, %v4\n  %s4 = add i64 %s3, %v5\n  %s5 = add i64 %s4, %v6\n  %s6 = add i64 %s5, %v7\n  %s7 = add i64 %s6, %v8\n  %s8 = add i64 %s7, %v9\n  %s9 = add i64 %s8, %v10\n  %s10 = add i64 %s9, %v11\n  %s11 = add i64 %s10, %v12\n  %d1 = fadd double %x, 0x3FF0000000000000\n  %d2 = fadd double %x, 0x4000000000000000\n  %d3 = fadd double %x, 0x4008000000000000\n  %d4 = fadd double %x, 0x4010000000000000\n  %d5 = fadd double %x, 0x4014000000000000\n  %d6 = fadd double %x, 0x4018000000000000\n  %d7 = fadd double %x, 0x401C000000000000\n  %d8 = fadd double %x, 0x4020000000000000\n  %e1 = fadd double %d1, %d2\n  %e2 = fadd double %e1, %d3\n  %e3 = fadd double %e2, %d4\n  %e4 = fadd double %e3, %d5\n  %e5 = fadd double %e4, %d6\n  %e6 = fadd double %e5, %d7\n  %e7 = fadd double %e6, %d8\n  %e8 = fadd double %e7, %x\n  %t = fptosi double %e8 to i64\n  %r = add i64 %s11, %t\n  ret i64 %r\n}\n";
+    return "define i64 @f(i64 %a, double %x) {\nentry:\n  %v1 = add i64 %a, 1\n  %v2 = add i64 %a, 2\n  %v3 = add i64 %a, 3\n  %v4 = add i64 %a, 4\n  %v5 = add i64 %a, 5\n  %v6 = add i64 %a, 6\n  %v7 = add i64 %a, 7\n  %v8 = add i64 %a, 8\n  %v9 = add i64 %a, 9\n  %v10 = add i64 %a, 10\n  %v11 = add i64 %a, 11\n  %v12 = add i64 %a, 12\n  %v13 = add i64 %a, 13\n  %v14 = add i64 %a, 14\n  %v15 = add i64 %a, 15\n  %v16 = add i64 %a, 16\n  %v17 = add i64 %a, 17\n  %v18 = add i64 %a, 18\n  %v19 = add i64 %a, 19\n  %v20 = add i64 %a, 20\n  %v21 = add i64 %a, 21\n  %s1 = add i64 %v1, %v2\n  %s2 = add i64 %s1, %v3\n  %s3 = add i64 %s2, %v4\n  %s4 = add i64 %s3, %v5\n  %s5 = add i64 %s4, %v6\n  %s6 = add i64 %s5, %v7\n  %s7 = add i64 %s6, %v8\n  %s8 = add i64 %s7, %v9\n  %s9 = add i64 %s8, %v10\n  %s10 = add i64 %s9, %v11\n  %s11 = add i64 %s10, %v12\n  %s12 = add i64 %s11, %v13\n  %s13 = add i64 %s12, %v14\n  %s14 = add i64 %s13, %v15\n  %s15 = add i64 %s14, %v16\n  %s16 = add i64 %s15, %v17\n  %s17 = add i64 %s16, %v18\n  %s18 = add i64 %s17, %v19\n  %s19 = add i64 %s18, %v20\n  %s20 = add i64 %s19, %v21\n  %d1 = fadd double %x, 0x3FF0000000000000\n  %d2 = fadd double %x, 0x4000000000000000\n  %d3 = fadd double %x, 0x4008000000000000\n  %d4 = fadd double %x, 0x4010000000000000\n  %d5 = fadd double %x, 0x4014000000000000\n  %d6 = fadd double %x, 0x4018000000000000\n  %d7 = fadd double %x, 0x401C000000000000\n  %d8 = fadd double %x, 0x4020000000000000\n  %d9 = fadd double %x, 0x4022000000000000\n  %d10 = fadd double %x, 0x4024000000000000\n  %d11 = fadd double %x, 0x4026000000000000\n  %d12 = fadd double %x, 0x4028000000000000\n  %d13 = fadd double %x, 0x402A000000000000\n  %d14 = fadd double %x, 0x402C000000000000\n  %d15 = fadd double %x, 0x402E000000000000\n  %d16 = fadd double %x, 0x4030000000000000\n  %d17 = fadd double %x, 0x4031000000000000\n  %d18 = fadd double %x, 0x4032000000000000\n  %d19 = fadd double %x, 0x4033000000000000\n  %d20 = fadd double %x, 0x4034000000000000\n  %d21 = fadd double %x, 0x4035000000000000\n  %d22 = fadd double %x, 0x4036000000000000\n  %d23 = fadd double %x, 0x4037000000000000\n  %d24 = fadd double %x, 0x4038000000000000\n  %d25 = fadd double %x, 0x4039000000000000\n  %d26 = fadd double %x, 0x403A000000000000\n  %d27 = fadd double %x, 0x403B000000000000\n  %d28 = fadd double %x, 0x403C000000000000\n  %d29 = fadd double %x, 0x403D000000000000\n  %d30 = fadd double %x, 0x403E000000000000\n  %e1 = fadd double %d1, %d2\n  %e2 = fadd double %e1, %d3\n  %e3 = fadd double %e2, %d4\n  %e4 = fadd double %e3, %d5\n  %e5 = fadd double %e4, %d6\n  %e6 = fadd double %e5, %d7\n  %e7 = fadd double %e6, %d8\n  %e8 = fadd double %e7, %d9\n  %e9 = fadd double %e8, %d10\n  %e10 = fadd double %e9, %d11\n  %e11 = fadd double %e10, %d12\n  %e12 = fadd double %e11, %d13\n  %e13 = fadd double %e12, %d14\n  %e14 = fadd double %e13, %d15\n  %e15 = fadd double %e14, %d16\n  %e16 = fadd double %e15, %d17\n  %e17 = fadd double %e16, %d18\n  %e18 = fadd double %e17, %d19\n  %e19 = fadd double %e18, %d20\n  %e20 = fadd double %e19, %d21\n  %e21 = fadd double %e20, %d22\n  %e22 = fadd double %e21, %d23\n  %e23 = fadd double %e22, %d24\n  %e24 = fadd double %e23, %d25\n  %e25 = fadd double %e24, %d26\n  %e26 = fadd double %e25, %d27\n  %e27 = fadd double %e26, %d28\n  %e28 = fadd double %e27, %d29\n  %e29 = fadd double %e28, %d30\n  %e30 = fadd double %e29, %x\n  %t = fptosi double %e30 to i64\n  %r = add i64 %s20, %t\n  ret i64 %r\n}\n";
 }
 
 fn swap() -> [] &static [byte] {
@@ -100,7 +105,12 @@ fn end_of[&t, &m, &s, &n](text: &t [byte], m: &m [int], s: &s [int], func: int, 
     return ra.end(s, id_of(text, m, func, name));
 }
 
+// A general register of the allocation, and one of them a callee keeps.
 fn general(r: int) -> [] bool {
+    return r >= 0 && r <= 8 || kept(r);
+}
+
+fn kept(r: int) -> [] bool {
     return r >= 19 && r <= 28;
 }
 
@@ -133,7 +143,7 @@ fn test_straight_line_code_has_one_interval_a_value_and_gives_registers_back[&h]
             let s = contents(sw);
             test.assert_eq(m2.layout(m, s), 0);
             test.assert_eq(m2.promote(m, s, func), 0);
-            test.assert_eq(ra.allocate(m, s, func, true), 4);
+            test.assert_eq(ra.allocate(text, m, s, func, true), 4);
             test.assert_eq(ra.status(s), 1);
             // The block begins at 0; the add is at 2 (its result at 3), the mul at 4 (5), the ret at 6.
             test.assert_eq(start_of(text, m, s, func, "a"), 0);
@@ -144,13 +154,15 @@ fn test_straight_line_code_has_one_interval_a_value_and_gives_registers_back[&h]
             test.assert_eq(end_of(text, m, s, func, "c"), 4);
             test.assert_eq(start_of(text, m, s, func, "d"), 5);
             test.assert_eq(end_of(text, m, s, func, "d"), 6);
-            test.assert_eq(reg_of(text, m, s, func, "a"), 19);
-            test.assert_eq(reg_of(text, m, s, func, "b"), 20);
-            // `b` ends before `c` begins, `a` and `c` before `d`.
-            test.assert_eq(reg_of(text, m, s, func, "c"), 20);
-            test.assert_eq(reg_of(text, m, s, func, "d"), 19);
+            // No call: the parameters stay where they arrive, `c` has the highest register a caller keeps, and `d`, which the `ret` returns, `x0`, which
+            // `a` gave back when it ended (section 20.2). Nothing is to be saved.
+            test.assert_eq(reg_of(text, m, s, func, "a"), 0);
+            test.assert_eq(reg_of(text, m, s, func, "b"), 1);
+            test.assert_eq(reg_of(text, m, s, func, "c"), 8);
+            test.assert_eq(reg_of(text, m, s, func, "d"), 0);
             test.assert_eq(ra.spilled(s), 0);
-            test.assert_eq(ra.used(s), 1 << 19 | 1 << 20);
+            test.assert_eq(ra.used(s), 1 | 1 << 1 | 1 << 8);
+            test.assert_eq(ra.kept(s), 0);
         }
         unbox_slice(heap, side);
     }
@@ -170,7 +182,7 @@ fn test_a_diamond_keeps_what_both_arms_use_and_what_comes_after[&h](heap: &!h He
             let s = contents(sw);
             test.assert_eq(m2.layout(m, s), 0);
             test.assert_eq(m2.promote(m, s, func), 0);
-            test.assert(ra.allocate(m, s, func, true) > 0);
+            test.assert(ra.allocate(text, m, s, func, true) > 0);
             let then_b = block_named(text, m, s, func, "then");
             let else_b = block_named(text, m, s, func, "else");
             let join = block_named(text, m, s, func, "join");
@@ -213,7 +225,7 @@ fn test_a_value_live_across_the_edge_back_holds_its_register_through_the_loop[&h
             let s = contents(sw);
             test.assert_eq(m2.layout(m, s), 0);
             test.assert_eq(m2.promote(m, s, func), 0);
-            test.assert(ra.allocate(m, s, func, true) > 0);
+            test.assert(ra.allocate(text, m, s, func, true) > 0);
             let head = block_named(text, m, s, func, "head");
             let body = block_named(text, m, s, func, "body");
             let done = block_named(text, m, s, func, "done");
@@ -254,7 +266,7 @@ fn test_a_value_an_inner_edge_uses_lives_around_the_outer_loop[&h](heap: &!h Hea
             let s = contents(sw);
             test.assert_eq(m2.layout(m, s), 0);
             test.assert_eq(m2.promote(m, s, func), 0);
-            test.assert(ra.allocate(m, s, func, true) > 0);
+            test.assert(ra.allocate(text, m, s, func, true) > 0);
             let v = id_of(text, m, func, "v");
             let inner = block_named(text, m, s, func, "inner");
             let next_b = block_named(text, m, s, func, "next");
@@ -284,7 +296,7 @@ fn test_a_value_live_across_a_call_is_in_a_register_the_callee_keeps_saved_and_r
                 test.assert_eq(a64fn.generate(text, m, contents(sw), o), 0);
                 let s = contents(sw);
                 let b = reg_of(text, m, s, func, "b");
-                test.assert(general(b));
+                test.assert(kept(b));
                 test.assert(start_of(text, m, s, func, "b") < start_of(text, m, s, func, "c"));
                 test.assert(end_of(text, m, s, func, "b") > start_of(text, m, s, func, "c"));
                 test.assert(o[out.h_saved()] >> b & 1 == 1);
@@ -308,8 +320,45 @@ fn test_a_value_live_across_a_call_is_in_a_register_the_callee_keeps_saved_and_r
                 }
                 test.assert(stored > from && stored < from + 6);
                 test.assert(loaded > stored && loaded > to - 6);
-                // The argument goes from the parameter's register to `x0`: `a` stays where it is.
-                test.assert(has_word(o, from, to, mov_word(0, reg_of(text, m, s, func, "a"))));
+                // `a` arrives in `x0` and is passed on in `x0`, where it ends: it stays there and is not moved (section 20.2, rules 2 and 4); the result
+                // is left where the call leaves it, and the sum is made where the `ret` takes it.
+                test.assert_eq(reg_of(text, m, s, func, "a"), 0);
+                test.assert_eq(reg_of(text, m, s, func, "c"), 0);
+                test.assert_eq(reg_of(text, m, s, func, "d"), 0);
+                test.assert(!has_word(o, from, to, mov_word(0, b)));
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return 0;
+}
+
+fn test_a_value_passed_in_another_register_than_its_own_is_in_one_the_callee_keeps[&h](heap: &!h Heap) -> [heap] int {
+    let text = crossed();
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let func = last_function(m);
+        let code = box_slice(heap, out.room(m), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                test.assert_eq(a64fn.generate(text, m, contents(sw), o), 0);
+                let s = contents(sw);
+                // `a` arrives in `x0` and is passed in `x1`, `b` the other way: the arguments are moved one at a time, so neither may stay where it is
+                // (section 20.2, rules 2 and 4); `x`, made for the call, is made in `x2`, where it is passed, and moved nowhere.
+                let a = reg_of(text, m, s, func, "a");
+                let b = reg_of(text, m, s, func, "b");
+                test.assert(kept(a) && kept(b));
+                test.assert_eq(reg_of(text, m, s, func, "x"), 2);
+                test.assert_eq(reg_of(text, m, s, func, "r"), 0);
+                let from = out.function(o, 0, 1);
+                let to = out.function(o, 0, 2);
+                test.assert(has_word(o, from, to, mov_word(0, b)) && has_word(o, from, to, mov_word(1, a)));
             }
         }
         unbox_slice(heap, side);
@@ -331,21 +380,27 @@ fn test_more_values_than_registers_leaves_the_ones_that_end_last_in_memory[&h](h
             let s = contents(sw);
             test.assert_eq(m2.layout(m, s), 0);
             test.assert_eq(m2.promote(m, s, func), 0);
-            test.assert(ra.allocate(m, s, func, true) > 0);
-            // When `v10` begins, `a` and `v1` to `v9` hold the ten; `v10` and `v11` end after all of them and stay in their slots. `v12` begins after `a`'s
-            // last use and takes its register.
-            test.assert_eq(reg_of(text, m, s, func, "v10"), 0 - 1);
-            test.assert_eq(reg_of(text, m, s, func, "v11"), 0 - 1);
-            test.assert_eq(reg_of(text, m, s, func, "v12"), reg_of(text, m, s, func, "a"));
-            test.assert(general(reg_of(text, m, s, func, "v1")) && general(reg_of(text, m, s, func, "v9")));
-            // Of the doubles: `x` and `d1` to `d7` hold the eight when `d8` begins, and `x`, used last, is the one given back to its slot.
+            test.assert(ra.allocate(text, m, s, func, true) > 0);
+            // When `v19` begins, `a` and `v1` to `v18` hold the nineteen; `v19` and `v20` end after all of them and stay in their slots. `v21` begins after
+            // `a`'s last use and takes its register, `x0`, where `a` arrived.
+            test.assert_eq(reg_of(text, m, s, func, "v19"), 0 - 1);
+            test.assert_eq(reg_of(text, m, s, func, "v20"), 0 - 1);
+            test.assert_eq(reg_of(text, m, s, func, "a"), 0);
+            test.assert_eq(reg_of(text, m, s, func, "v21"), 0);
+            test.assert(general(reg_of(text, m, s, func, "v1")) && general(reg_of(text, m, s, func, "v18")));
+            // The registers a caller keeps first, the highest first: `v1` has `x8`, and `x1` to `x8` are gone before `x19` is taken.
+            test.assert_eq(reg_of(text, m, s, func, "v1"), 8);
+            test.assert_eq(reg_of(text, m, s, func, "v8"), 1);
+            test.assert_eq(reg_of(text, m, s, func, "v9"), 19);
+            // Of the doubles: `x` (in `d0`, where it arrived) and `d1` to `d29` hold the thirty when `d30` begins, and `x`, used last, is the one given back to
+            // its slot.
             test.assert_eq(reg_of(text, m, s, func, "x"), 0 - 1);
-            test.assert_eq(reg_of(text, m, s, func, "d8"), 8);
-            let d1 = reg_of(text, m, s, func, "d1");
-            test.assert(d1 >= 9 && d1 <= 15);
+            test.assert_eq(reg_of(text, m, s, func, "d30"), 0);
+            test.assert_eq(reg_of(text, m, s, func, "d1"), 31);
             test.assert_eq(ra.spilled(s), 3);
-            test.assert_eq(ra.used(s) & 0xffffffff, (1 << 29) - (1 << 19));
-            test.assert_eq(ra.used(s) >> 32, (1 << 16) - (1 << 8));
+            test.assert_eq(ra.used(s) & 0xffffffff, (1 << 29) - (1 << 19) | (1 << 9) - 1);
+            test.assert_eq(ra.used(s) >> 32 & 0xffffffff, 0 - (1 << 18) & 0xffffffff | (1 << 16) - 1);
+            test.assert_eq(ra.kept(s), (1 << 29) - (1 << 19) | (1 << 48) - (1 << 40));
         }
         unbox_slice(heap, side);
     }
@@ -403,7 +458,8 @@ fn test_the_variables_made_values_are_given_registers_and_without_the_table_none
             test.assert_eq(o[out.h_promoted()], 3);
             test.assert_eq(o[out.h_allocated()], 6);
             test.assert_eq(o[out.h_spilled()], 0);
-            test.assert(o[out.h_saved()] != 0);
+            // No call: every one is in a register a caller keeps, and nothing is saved (section 20.2).
+            test.assert_eq(o[out.h_saved()], 0);
             borrow mut none as &!nw in {
                 test.assert_eq(a64fn.generate(text, m, contents(nw), o), 0);
             }

@@ -17,6 +17,7 @@ module selfhost.regalloc;
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.llbody as lb;
+import selfhost.lltop as lt;
 import selfhost.mem2reg as m2;
 
 // ---- the cells, counted from the start of the allocator's part of the side table ----
@@ -116,17 +117,69 @@ fn c_active() -> [] int {
     return 21;
 }
 
+// By value (section 19.2): the position of the last call it is an operand of (-1: none), the bit of the register it is passed in there (0: it is not passed in
+// a register), the bit of the register a parameter arrives in (0: none of its own), and the bit of the register it is best in (0: none); by position, how many
+// calls come at or before it.
+fn c_callpos() -> [] int {
+    return 22;
+}
+
+fn c_callbit() -> [] int {
+    return 23;
+}
+
+fn c_arrive() -> [] int {
+    return 24;
+}
+
+fn c_prefer() -> [] int {
+    return 25;
+}
+
+fn c_calls() -> [] int {
+    return 26;
+}
+
 fn head_cells() -> [] int {
     return 32;
 }
 
-// The bits that say which registers there are: `x19` to `x28`, and `d8` to `d15` (bits 40 to 47).
+// The bits that say which registers there are: those a callee keeps, `x19` to `x28`, and `d8` to `d15` (bits 40 to 47); and those a caller keeps that the
+// code generator leaves alone between a call, the entry and a `ret` (section 19.1): `x0` to `x8`, `d0` to `d7` (bits 32 to 39) and `d18` to `d31` (bits 50
+// to 63), of which `d18` on are never written but by a call.
 fn general_mask() -> [] int {
     return (1 << 29) - (1 << 19);
 }
 
 fn float_mask() -> [] int {
     return (1 << 48) - (1 << 40);
+}
+
+fn general_caller() -> [] int {
+    return (1 << 9) - 1;
+}
+
+fn float_caller() -> [] int {
+    return (1 << 40) - (1 << 32) | 0 - (1 << 50);
+}
+
+fn float_free() -> [] int {
+    return 0 - (1 << 50);
+}
+
+// Every register a value of kind `k` may have, of those a callee keeps and of those a caller keeps.
+fn kept_by_callee(k: int) -> [] int {
+    if k == 2 {
+        return float_mask();
+    }
+    return general_mask();
+}
+
+fn kept_by_caller(k: int) -> [] int {
+    if k == 2 {
+        return float_caller();
+    }
+    return general_caller();
 }
 
 // ---- cells ----
@@ -232,7 +285,7 @@ fn kind[&s](s: &s [int], v: int) -> [] int {
 // The cells a function of `u` values, `nb` blocks and `ni` instructions needs.
 fn need(u: int, nb: int, ni: int) -> [] int {
     let words = (u + 63) / 64;
-    return head_cells() + 7 * u + 2 * nb + 4 * nb * words + 2 * (ni + nb) + 8 + 64;
+    return head_cells() + 11 * u + 2 * nb + 4 * nb * words + 2 * (2 * (ni + nb) + 8) + 64;
 }
 
 // ---- what it says ----
@@ -252,6 +305,11 @@ pub fn spilled[&s](s: &s [int]) -> [] int {
 
 pub fn used[&s](s: &s [int]) -> [] int {
     return top(s, c_used());
+}
+
+// Of the registers used, the ones a callee keeps: what the entry saves and the end restores (section 19.2).
+pub fn kept[&s](s: &s [int]) -> [] int {
+    return used(s) & (general_mask() | float_mask());
 }
 
 // The register of local `id` (`x<r>` or `d<r>` by its type), or -1: it is in its slot.
@@ -303,7 +361,7 @@ pub fn block_start[&s](s: &s [int], b: int) -> [] int {
 
 // The function at `func`, after `mem2reg.promote` said 0 for it (`promoted`: the code generator uses what it made, its new phis and its actions; else every
 // instruction stays): its values given registers. Answers how many were given one (0 when none was made).
-pub fn allocate[&m, &s](m: &m [int], s: &!s [int], func: int, promoted: bool) -> [] int {
+pub fn allocate[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func: int, promoted: bool) -> [] int {
     if m2.alloc_cells(s) < head_cells() {
         return 0;
     }
@@ -367,6 +425,16 @@ pub fn allocate[&m, &s](m: &m [int], s: &!s [int], func: int, promoted: bool) ->
     set_top(s, c_head(), at);
     at = at + positions;
     set_top(s, c_active(), at);
+    at = at + u;
+    set_top(s, c_callpos(), at);
+    at = at + u;
+    set_top(s, c_callbit(), at);
+    at = at + u;
+    set_top(s, c_arrive(), at);
+    at = at + u;
+    set_top(s, c_prefer(), at);
+    at = at + u;
+    set_top(s, c_calls(), at);
     var k = 0;
     while k < 4 * nb * words {
         put(s, c_in(), k, 0);
@@ -378,12 +446,18 @@ pub fn allocate[&m, &s](m: &m [int], s: &!s [int], func: int, promoted: bool) ->
         put(s, c_bend(), k, 0 - 1);
         k = k + 1;
     }
+    k = 0;
+    while k < positions {
+        put(s, c_calls(), k, 0);
+        k = k + 1;
+    }
     kinds(m, s, func, n, phis, promoted);
+    arrivals(m, s, func);
     sets(m, s, n, promoted);
     if !live(s, func, m, n) {
         return 0;
     }
-    intervals(m, s, n, promoted);
+    intervals(text, m, s, n, promoted);
     scan(s, u, positions);
     set_top(s, c_status(), 1);
     return allocated(s);
@@ -402,6 +476,7 @@ fn kinds[&m, &s](m: &m [int], s: &!s [int], func: int, n: int, phis: int, promot
         put(s, c_start(), id, 0 - 1);
         put(s, c_end(), id, 0 - 1);
         put(s, c_reg(), id, 0 - 1);
+        fresh(s, id);
         var cls = 0;
         if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() {
             cls = class_of(m, ty);
@@ -434,6 +509,7 @@ fn kinds[&m, &s](m: &m [int], s: &!s [int], func: int, n: int, phis: int, promot
         put(s, c_start(), n + k, 0 - 1);
         put(s, c_end(), n + k, 0 - 1);
         put(s, c_reg(), n + k, 0 - 1);
+        fresh(s, n + k);
         k = k + 1;
     }
     // An alias of an alias is the local at the end of the chain; one that leads nowhere is no value.
@@ -451,6 +527,104 @@ fn kinds[&m, &s](m: &m [int], s: &!s [int], func: int, n: int, phis: int, promot
         }
         put(s, c_alias(), id, t);
         id = id + 1;
+    }
+    return 0;
+}
+
+// What section 19.2 knows of value `v` before the order is walked: no call, no register it is passed in, arrives in or is best in.
+fn fresh[&s](s: &!s [int], v: int) -> [] int {
+    put(s, c_callpos(), v, 0 - 1);
+    put(s, c_callbit(), v, 0);
+    put(s, c_arrive(), v, 0);
+    return put(s, c_prefer(), v, 0);
+}
+
+// The register an argument or parameter of type `ty` is in when it is the next after `gp` general and `fp` floating-point ones (section 19.2): its bit, 0
+// when it is on the stack, or -1 for a type `a64call.walk` gives more than one register or none (in parts, 128 bits), after which no count is kept.
+fn passed_in[&m](m: &m [int], ty: int, gp: int, fp: int) -> [] int {
+    let cls = class_of(m, ty);
+    if cls == 1 && gp < 8 {
+        return 1 << gp;
+    }
+    if cls == 2 && fp < 8 {
+        return 1 << 32 + fp;
+    }
+    if cls == 0 {
+        return 0 - 1;
+    }
+    return 0;
+}
+
+// The register each parameter arrives in, while they are counted (rule 4).
+fn arrivals[&m, &s](m: &m [int], s: &!s [int], func: int) -> [] int {
+    var gp = 0;
+    var fp = 0;
+    var k = 0;
+    while k < lm.cell(m, func + 6) {
+        let p = func + lt.func_head() + 3 * k;
+        let bit = passed_in(m, lm.cell(m, p), gp, fp);
+        if bit < 0 {
+            return 0;
+        }
+        if class_of(m, lm.cell(m, p)) == 2 {
+            fp = fp + 1;
+        } else {
+            gp = gp + 1;
+        }
+        let v = value(s, lm.cell(m, p + 1));
+        if v >= 0 && kind(s, v) != 0 {
+            put(s, c_arrive(), v, bit);
+            put(s, c_prefer(), v, bit);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Is the instruction at `rec` a call that calls (section 19.1): not inline assembly, not a function of LLVM's, which are written inline?
+pub fn calls_out[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
+    if op_of(m, rec) != lr.op_call() || count_of(m, rec) < 1 {
+        return false;
+    }
+    let callee = opnd(rec, 0);
+    let kind = lm.cell(m, callee + 1);
+    if kind == lr.o_asm() {
+        return false;
+    }
+    if kind == lr.o_global() {
+        let name = lm.cell(m, callee + 3);
+        return !lm.spells(text, name, name + 6, "@llvm.");
+    }
+    return true;
+}
+
+// The call at `rec`, at position `here`: counted there, and each value it reads told so, with the register it is passed in (the first time it is read there).
+fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int) -> [] int {
+    put(s, c_calls(), here, 1);
+    var gp = 0;
+    var fp = 0;
+    var counting = true;
+    var k = 0;
+    while k < count_of(m, rec) {
+        let at = opnd(rec, k);
+        var bit = 0;
+        if k > 0 && lm.cell(m, at + 1) != lr.o_align() && counting {
+            bit = passed_in(m, lm.cell(m, at), gp, fp);
+            if bit < 0 {
+                counting = false;
+                bit = 0;
+            } else if class_of(m, lm.cell(m, at)) == 2 {
+                fp = fp + 1;
+            } else {
+                gp = gp + 1;
+            }
+        }
+        let v = used_value(m, s, at);
+        if v >= 0 && get(s, c_callpos(), v) != here {
+            put(s, c_callpos(), v, here);
+            put(s, c_callbit(), v, bit);
+        }
+        k = k + 1;
     }
     return 0;
 }
@@ -641,6 +815,17 @@ fn live[&m, &s](s: &!s [int], func: int, m: &m [int], n: int) -> [] bool {
     return true;
 }
 
+// Value `v` is best in `x0` or `d0` (`bit` 1 of its kind) when it was not told of another before: where a call leaves its result and a `ret` takes it.
+fn best[&s](s: &!s [int], v: int, bit: int) -> [] int {
+    if v < 0 || v >= top(s, c_values()) || get(s, c_prefer(), v) != 0 {
+        return 0;
+    }
+    if kind(s, v) == 2 {
+        return put(s, c_prefer(), v, bit << 32);
+    }
+    return put(s, c_prefer(), v, bit);
+}
+
 // The interval of value `v` taken to `pos`.
 fn extend[&s](s: &!s [int], v: int, pos: int) -> [] int {
     if v < 0 || v >= top(s, c_values()) {
@@ -659,7 +844,7 @@ fn extend[&s](s: &!s [int], v: int, pos: int) -> [] int {
 // Each value's interval: the blocks in reverse postorder, each beginning at a position and each instruction two after the one before. A value is defined at
 // its instruction's position and one (a `phi`, and a value live into the block, at the block's), used at it, and used by an edge one after the block's last
 // instruction, where the values live out of it are too.
-fn intervals[&m, &s](m: &m [int], s: &!s [int], n: int, promoted: bool) -> [] int {
+fn intervals[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], n: int, promoted: bool) -> [] int {
     let words = top(s, c_words());
     var p = 0;
     var j = 0;
@@ -706,6 +891,13 @@ fn intervals[&m, &s](m: &m [int], s: &!s [int], n: int, promoted: bool) -> [] in
                 }
             }
             let d = defined(m, s, rec);
+            if what == 0 && calls_out(text, m, rec) {
+                call_at(m, s, rec, here);
+                best(s, d, 1);
+            }
+            if what == 0 && op_of(m, rec) == lr.op_ret() && count_of(m, rec) > 0 {
+                best(s, used_value(m, s, opnd(rec, 0)), 1);
+            }
             if what == 1 {
                 extend(s, d, begins);
             } else if what <= 2 {
@@ -737,12 +929,19 @@ fn intervals[&m, &s](m: &m [int], s: &!s [int], n: int, promoted: bool) -> [] in
     return 0;
 }
 
-// Linear scan: the intervals by where they begin; at each, those that have ended give their registers back; if none of its kind is free, the one active
-// that ends last is given back to its slot, unless the new one ends later, which then has none.
+// Linear scan: the intervals by where they begin; at each, those that have ended give their registers back; then it takes a free register of those it may
+// have (section 19.2: the one it is best in, else the highest a caller keeps, else the lowest a callee keeps); if none is free, the active one of its kind
+// that holds one it may have and ends last is given back to its slot, unless the new one ends later, which then has none.
 fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
     var p = 0;
     while p < positions {
         put(s, c_head(), p, 0 - 1);
+        p = p + 1;
+    }
+    // How many calls come at or before each position.
+    p = 1;
+    while p < positions {
+        put(s, c_calls(), p, get(s, c_calls(), p) + get(s, c_calls(), p - 1));
         p = p + 1;
     }
     // Pushed from the last value, so that each list is in the order of the values.
@@ -755,7 +954,7 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
         }
         v = v - 1;
     }
-    var free = general_mask() | float_mask();
+    var free = general_mask() | float_mask() | general_caller() | float_caller();
     var active = 0;
     var given = 0;
     var spilt = 0;
@@ -776,15 +975,9 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
                     k = k + 1;
                 }
             }
-            var mask = general_mask();
-            if kind(s, w) == 2 {
-                mask = float_mask();
-            }
-            if free & mask != 0 {
-                var bit = 0;
-                while free & mask & 1 << bit == 0 {
-                    bit = bit + 1;
-                }
+            let mask = allowed(s, w, positions);
+            let bit = choose(free & mask, get(s, c_prefer(), w), kept_by_caller(kind(s, w)));
+            if bit >= 0 {
                 free = free & (1 << bit ^ 0 - 1);
                 used_regs = used_regs | 1 << bit;
                 put(s, c_reg(), w, bit & 31);
@@ -792,12 +985,12 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
                 active = active + 1;
                 given = given + 1;
             } else {
-                // The active interval of this kind that ends last.
+                // The active interval of this kind, in a register this one may have, that ends last.
                 var last = 0 - 1;
                 k = 0;
                 while k < active {
                     let a = get(s, c_active(), k);
-                    if kind(s, a) == kind(s, w) && (last < 0 || get(s, c_end(), a) > get(s, c_end(), get(s, c_active(), last))) {
+                    if kind(s, a) == kind(s, w) && mask & reg_bit(get(s, c_reg(), a), kind(s, a)) != 0 && (last < 0 || get(s, c_end(), a) > get(s, c_end(), get(s, c_active(), last))) {
                         last = k;
                     }
                     k = k + 1;
@@ -818,6 +1011,62 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
     set_top(s, c_spilled(), spilt);
     set_top(s, c_used(), used_regs);
     return 0;
+}
+
+// The registers the interval of value `w` may have (section 19.2), as bits: those a callee keeps always; of those a caller keeps, all when it meets no call,
+// only the one it is passed in when the one call it meets is at its end and it is read there, none when it meets another; and of a parameter only the one it
+// arrives in and those no call, entry or `ret` writes.
+fn allowed[&s](s: &s [int], w: int, positions: int) -> [] int {
+    let k = kind(s, w);
+    let a = get(s, c_start(), w);
+    let e = get(s, c_end(), w);
+    var before = 0;
+    if a > 0 {
+        before = get(s, c_calls(), a - 1);
+    }
+    let met = get(s, c_calls(), e) - before;
+    var caller = kept_by_caller(k);
+    if met == 1 && get(s, c_callpos(), w) == e && e < positions && get(s, c_calls(), e) - get(s, c_calls(), e - 1) == 1 {
+        caller = caller & get(s, c_callbit(), w);
+    } else if met != 0 {
+        caller = 0;
+    }
+    if a == 0 {
+        var kept = get(s, c_arrive(), w);
+        if k == 2 {
+            kept = kept | float_free();
+        }
+        caller = caller & kept;
+    }
+    return kept_by_callee(k) | caller;
+}
+
+// Of the registers in `free`, the bit of the one to take: `prefer` when it is one of them, else the highest of those in `caller`, else the lowest; -1 when there
+// is none.
+fn choose(free: int, prefer: int, caller: int) -> [] int {
+    if free == 0 {
+        return 0 - 1;
+    }
+    if prefer != 0 && free & prefer == prefer {
+        return lowest(prefer);
+    }
+    let both = free & caller;
+    if both != 0 {
+        var bit = 63;
+        while both >> bit & 1 == 0 {
+            bit = bit - 1;
+        }
+        return bit;
+    }
+    return lowest(free);
+}
+
+fn lowest(bits: int) -> [] int {
+    var bit = 0;
+    while bits >> bit & 1 == 0 && bit < 63 {
+        bit = bit + 1;
+    }
+    return bit;
 }
 
 // The bit of register `r` of kind `k` in the masks above.

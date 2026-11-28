@@ -269,6 +269,18 @@ fn leave[&o](o: &!o [int]) -> [] int {
     return 0;
 }
 
+// A `ret` once its value is where the caller takes it: the end; with registers, the end the first `ret` wrote, jumped to (section 19.3).
+fn finish[&o](o: &!o [int]) -> [] int {
+    if o[out.h_registers()] == 1 && o[out.h_end_at()] >= 0 {
+        out.emit(o, a64.branch(0, o[out.h_end_at()] - out.here(o)));
+        return 0;
+    }
+    if o[out.h_registers()] == 1 {
+        o[out.h_end_at()] = out.here(o);
+    }
+    return leave(o);
+}
+
 // ---- blocks ----
 
 // The record of the block whose label is local `id` of the function at `func`.
@@ -750,7 +762,7 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
                 cc.walk(m, o, ty, 0, cc.w_result_out(), 0);
             }
         }
-        return leave(o);
+        return finish(o);
     }
     if op == lr.op_br() {
         if n == 1 {
@@ -864,14 +876,15 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
     out.begin_function(o, func, locals);
     if len(s) > 0 && m2.status(s) == 0 {
         // The values given registers (`regalloc.cho`): each local's, and the registers to keep for the caller.
-        ra.allocate(m, s, func, promoted);
+        ra.allocate(text, m, s, func, promoted);
         if ra.status(s) == 1 {
             var id = 0;
             while id < locals {
                 out.set_reg(o, id, ra.register(s, id));
                 id = id + 1;
             }
-            o[out.h_saved()] = ra.used(s);
+            // Only those a callee keeps are saved and restored (section 19.2).
+            o[out.h_saved()] = ra.kept(s);
             o[out.h_allocated()] = o[out.h_allocated()] + ra.allocated(s);
             o[out.h_spilled()] = o[out.h_spilled()] + ra.spilled(s);
         } else {
@@ -883,6 +896,7 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
     if out.failed(o) {
         return 0;
     }
+    o[out.h_end_at()] = 0 - 1;
     entry(m, o, func);
     var at = next(m, func);
     var b = 0 - 1;
