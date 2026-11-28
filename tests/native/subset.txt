@@ -69,6 +69,7 @@ intrinsic llvm.ctlz.i64
 intrinsic llvm.ctpop.i64
 intrinsic llvm.cttz.i64
 intrinsic llvm.memset.p0.i64
+intrinsic llvm.returnaddress
 intrinsic llvm.sadd.with.overflow.i64
 intrinsic llvm.smul.with.overflow.i64
 intrinsic llvm.sqrt.f32
@@ -110,17 +111,23 @@ constant {...}
 
 # Inline assembly: the trap of each processor, the value barrier of `ct` code (an empty string, the value in a register), and for aarch64-none-elf the
 # registers and instructions of `Cpu` (docs/cpu.md): 171 names, read with `mrs` and written with `msr` and an `isb`, so the two are accepted by how they begin.
+# For a block that runs (docs/bare-system.md 11e, docs/native-backend.md section 19): where the stack is, and the switch, the body of the one function
+# marked `naked`, as the native backend is given it (LLVM is given the same lines as `module asm`, which is not in this file: no module for the native
+# backend has it).
 asm "", "=r,0"
 asm "tlbi vmalle1\0Adsb nsh\0Aisb", ""
 asm "ud2", ""
 asm "udf #0xc11f", ""
 asm "wfi", ""
+asm "mov $0, sp", "=r"
+asm "stp x19, x20, [x0, #0]\0Astp x21, x22, [x0, #16]\0Astp x23, x24, [x0, #32]\0Astp x25, x26, [x0, #48]\0Astp x27, x28, [x0, #64]\0Astp x29, x30, [x0, #80]\0Amov x9, sp\0Astr x9, [x0, #96]\0Astp d8, d9, [x0, #104]\0Astp d10, d11, [x0, #120]\0Astp d12, d13, [x0, #136]\0Astp d14, d15, [x0, #152]\0Aldp x19, x20, [x1, #0]\0Aldp x21, x22, [x1, #16]\0Aldp x23, x24, [x1, #32]\0Aldp x25, x26, [x1, #48]\0Aldp x27, x28, [x1, #64]\0Aldp x29, x30, [x1, #80]\0Aldr x9, [x1, #96]\0Amov sp, x9\0Aldp d8, d9, [x1, #104]\0Aldp d10, d11, [x1, #120]\0Aldp d12, d13, [x1, #136]\0Aldp d14, d15, [x1, #152]\0Aret", ""
 asm "mrs $0, *
 asm "msr *
 
 # Words of a function's or a global's line: linkage, and what a function is marked with.
 string define "no-builtins"
 word define internal
+word define naked
 word define noinline
 word define noreturn
 word global align
@@ -192,6 +199,8 @@ word sext to
 word sitofp to
 word store align
 word store atomic
+word store getelementptr
+word store inbounds
 word store release
 word store volatile
 word sub nsw

@@ -7,6 +7,7 @@ module selfhost.syscode;
 
 import selfhost.emit;
 import selfhost.mmio;
+import selfhost.nativert;
 
 fn system_at[&s](st: &!s [int], i: int) -> [] int {
     emit.str(st, "ptr getelementptr inbounds ([32 x i64], ptr @cancho_sys_lent, i64 0, i64 ");
@@ -377,6 +378,47 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
 // booleans the body copies; its heap from 1024 to the stack's end, three quarters in; its stack from there to the top. The
 // kernel's registers, while a program runs, are in `@cancho_sys_back`.
 
+// The 25 instructions of the switch, one a line: what the processor's calling rules keep (x19 to x30, the stack pointer, d8 to d15) stored at
+// the first argument and loaded from the second, and the return, to where the second's x30 says.
+fn switch_lines() -> [] &static [byte] {
+    return "stp x19, x20, [x0, #0]\nstp x21, x22, [x0, #16]\nstp x23, x24, [x0, #32]\nstp x25, x26, [x0, #48]\nstp x27, x28, [x0, #64]\nstp x29, x30, [x0, #80]\nmov x9, sp\nstr x9, [x0, #96]\nstp d8, d9, [x0, #104]\nstp d10, d11, [x0, #120]\nstp d12, d13, [x0, #136]\nstp d14, d15, [x0, #152]\nldp x19, x20, [x1, #0]\nldp x21, x22, [x1, #16]\nldp x23, x24, [x1, #32]\nldp x25, x26, [x1, #48]\nldp x27, x28, [x1, #64]\nldp x29, x30, [x1, #80]\nldr x9, [x1, #96]\nmov sp, x9\nldp d8, d9, [x1, #104]\nldp d10, d11, [x1, #120]\nldp d12, d13, [x1, #136]\nldp d14, d15, [x1, #152]\nret\n";
+}
+
+// The switch, from the one list of its instructions. For LLVM, the module's `module asm` and a declaration: LLVM assembles the text. For the
+// backend of cancho's own, a function marked `naked` whose body is the same instructions as one string of inline assembly, which that backend
+// knows by its text and writes with its encoder, and which clang takes as well (docs/native-backend.md section 19).
+fn runs_switch[&s](st: &!s [int]) -> [] int {
+    let lines = switch_lines();
+    let native = st[55] & nativert.bit() != 0;
+    if native {
+        emit.str(st, "define internal void @cancho_switch(ptr %from, ptr %to) naked noinline {\nentry:\n  call void asm sideeffect \"");
+    } else {
+        emit.str(st, "module asm \".text\"\nmodule asm \".p2align 2\"\nmodule asm \"cancho_switch:\"\n");
+    }
+    var from = 0;
+    var i = 0;
+    while i < len(lines) {
+        if int_of(lines[i]) == '\n' {
+            if native {
+                if from > 0 {
+                    emit.str(st, "\\0A");
+                }
+                emit.str(st, lines[from..i]);
+            } else {
+                emit.str(st, "module asm \"  ");
+                emit.str(st, lines[from..i]);
+                emit.str(st, "\"\n");
+            }
+            from = i + 1;
+        }
+        i = i + 1;
+    }
+    if native {
+        return emit.str(st, "\", \"\"()\n  unreachable\n}\n");
+    }
+    return emit.str(st, "declare void @cancho_switch(ptr, ptr)\n");
+}
+
 // The functions of a module with a block that runs, written once: the switch (the 21 words the processor's calling rules keep:
 // x19 to x30, the stack pointer, d8 to d15, stored at the first argument and loaded from the second), where a program begins and
 // ends, where it fails (the trap calls it through `@cancho_runs_hook`), and what the system's functions do around the module's.
@@ -384,19 +426,31 @@ pub fn runs_functions[&s](st: &!s [int]) -> [] int {
     let keep = st[49];
     st[49] = 3;
     emit.str(st, "@cancho_sys_back = internal global [21 x i64] zeroinitializer\n@cancho_sys_block = internal global ptr null\n");
-    emit.str(st, "module asm \".text\"\nmodule asm \".p2align 2\"\nmodule asm \"cancho_switch:\"\n");
-    emit.str(st, "module asm \"  stp x19, x20, [x0, #0]\"\nmodule asm \"  stp x21, x22, [x0, #16]\"\nmodule asm \"  stp x23, x24, [x0, #32]\"\nmodule asm \"  stp x25, x26, [x0, #48]\"\nmodule asm \"  stp x27, x28, [x0, #64]\"\nmodule asm \"  stp x29, x30, [x0, #80]\"\nmodule asm \"  mov x9, sp\"\nmodule asm \"  str x9, [x0, #96]\"\nmodule asm \"  stp d8, d9, [x0, #104]\"\nmodule asm \"  stp d10, d11, [x0, #120]\"\nmodule asm \"  stp d12, d13, [x0, #136]\"\nmodule asm \"  stp d14, d15, [x0, #152]\"\n");
-    emit.str(st, "module asm \"  ldp x19, x20, [x1, #0]\"\nmodule asm \"  ldp x21, x22, [x1, #16]\"\nmodule asm \"  ldp x23, x24, [x1, #32]\"\nmodule asm \"  ldp x25, x26, [x1, #48]\"\nmodule asm \"  ldp x27, x28, [x1, #64]\"\nmodule asm \"  ldp x29, x30, [x1, #80]\"\nmodule asm \"  ldr x9, [x1, #96]\"\nmodule asm \"  mov sp, x9\"\nmodule asm \"  ldp d8, d9, [x1, #104]\"\nmodule asm \"  ldp d10, d11, [x1, #120]\"\nmodule asm \"  ldp d12, d13, [x1, #136]\"\nmodule asm \"  ldp d14, d15, [x1, #152]\"\nmodule asm \"  ret\"\n");
-    emit.str(st, "declare void @cancho_switch(ptr, ptr)\n");
+    runs_switch(st);
     // a program begins here, on its own stack, and ends with the value of its body
     emit.str(st, "define internal void @cancho_runs_start() noreturn noinline {\nentry:\n  %b = load ptr, ptr @cancho_sys_block\n  %c = getelementptr i8, ptr %b, i64 608\n  %v = call i64 @cancho_runs_body(ptr %c)\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 %v, ptr %vp\n  store i64 2, ptr %b\n  store i64 0, ptr @cancho_sys_on\n  %r = getelementptr i8, ptr %b, i64 24\n  call void @cancho_switch(ptr %r, ptr @cancho_sys_back)\n  unreachable\n}\n\n");
     // a program fails: why, and where the trap was called from
     emit.str(st, "define internal void @cancho_runs_failed(ptr %at) noreturn noinline {\nentry:\n  %b = load ptr, ptr @cancho_sys_block\n  %w = load i64, ptr @cancho_sys_why\n  %none = icmp eq i64 %w, 0\n  %why = select i1 %none, i64 1, i64 %w\n  store i64 3, ptr %b\n  %wp = getelementptr i64, ptr %b, i64 1\n  store i64 %why, ptr %wp\n  %where = ptrtoint ptr %at to i64\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 %where, ptr %ap\n  store i64 0, ptr @cancho_sys_why\n  store i64 0, ptr @cancho_sys_on\n  %r = getelementptr i8, ptr %b, i64 24\n  call void @cancho_switch(ptr %r, ptr @cancho_sys_back)\n  unreachable\n}\n\n");
-    // the kernel enters the block, and is back when the program has ended or failed
-    emit.str(st, "define internal void @cancho_runs_enter(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 0, ptr %vp\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 0, ptr %ap\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  call void @llvm.memset.p0.i64(ptr %rec, i8 0, i64 416, i1 false)\n  %heap = add i64 %a, 1024\n  %h50 = getelementptr i64, ptr %rec, i64 50\n  store i64 %heap, ptr %h50\n  %h51 = getelementptr i64, ptr %rec, i64 51\n  store i64 %low, ptr %h51\n  %regs = getelementptr i8, ptr %b, i64 24\n  call void @llvm.memset.p0.i64(ptr %regs, i8 0, i64 168, i1 false)\n  %lr = getelementptr i64, ptr %regs, i64 11\n  store ptr @cancho_runs_start, ptr %lr\n  %sp = getelementptr i64, ptr %regs, i64 12\n  store i64 %top, ptr %sp\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, 4096\n  store i64 %end, ptr @cancho_stack_end\n  store ptr @cancho_runs_failed, ptr @cancho_runs_hook\n  store i64 1, ptr @cancho_sys_on\n  call void @cancho_switch(ptr @cancho_sys_back, ptr %regs)\n  store i64 0, ptr @cancho_stack_end\n  store ptr null, ptr @cancho_bare_arena\n  store ptr null, ptr @cancho_runs_hook\n  store ptr null, ptr @cancho_sys_block\n  ret void\n}\n\n");
+    // the kernel enters the block, and is back when the program has ended or failed. The stack's end is 4 KiB above the heap's, so
+    // that a frame taken before its check writes nothing below the stack; 16 KiB with the backend of cancho's own, whose frames are
+    // larger (docs/native-backend.md section 19.3)
+    emit.str(st, "define internal void @cancho_runs_enter(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 0, ptr %vp\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 0, ptr %ap\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  call void @llvm.memset.p0.i64(ptr %rec, i8 0, i64 416, i1 false)\n  %heap = add i64 %a, 1024\n  %h50 = getelementptr i64, ptr %rec, i64 50\n  store i64 %heap, ptr %h50\n  %h51 = getelementptr i64, ptr %rec, i64 51\n  store i64 %low, ptr %h51\n  %regs = getelementptr i8, ptr %b, i64 24\n  call void @llvm.memset.p0.i64(ptr %regs, i8 0, i64 168, i1 false)\n  %lr = getelementptr i64, ptr %regs, i64 11\n  store ptr @cancho_runs_start, ptr %lr\n  %sp = getelementptr i64, ptr %regs, i64 12\n  store i64 %top, ptr %sp\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, ");
+    if st[55] & nativert.bit() != 0 {
+        emit.str(st, "16384");
+    } else {
+        emit.str(st, "4096");
+    }
+    emit.str(st, "\n  store i64 %end, ptr @cancho_stack_end\n  store ptr @cancho_runs_failed, ptr @cancho_runs_hook\n  store i64 1, ptr @cancho_sys_on\n  call void @cancho_switch(ptr @cancho_sys_back, ptr %regs)\n  store i64 0, ptr @cancho_stack_end\n  store ptr null, ptr @cancho_bare_arena\n  store ptr null, ptr @cancho_runs_hook\n  store ptr null, ptr @cancho_sys_block\n  ret void\n}\n\n");
     // around the module's function, while a program runs: room on its stack for the kernel's answer (16 KiB, or the program
-    // fails, why 3), and the answer made by the kernel, with the kernel's allocator
-    emit.str(st, "define internal void @cancho_runs_away() {\nentry:\n  %h = load ptr, ptr @cancho_runs_hook\n  %none = icmp eq ptr %h, null\n  br i1 %none, label %done, label %program\nprogram:\n  %sp = call i64 asm \"mov $0, sp\", \"=r\"()\n  %need = sub i64 %sp, 16384\n  %end = load i64, ptr @cancho_stack_end\n  %deep = icmp ult i64 %need, %end\n  br i1 %deep, label %over, label %room\nover:\n  store i64 3, ptr @cancho_sys_why\n  call void @cancho_trap()\n  unreachable\nroom:\n  store i64 2, ptr @cancho_sys_on\n  store ptr null, ptr @cancho_bare_arena\n  br label %done\ndone:\n  ret void\n}\n\n");
+    // fails, why 3), and the answer made by the kernel, with the kernel's allocator. The backend of cancho's own takes frames
+    // about five times as large, so its room is 64 KiB (docs/native-backend.md section 19.3).
+    emit.str(st, "define internal void @cancho_runs_away() {\nentry:\n  %h = load ptr, ptr @cancho_runs_hook\n  %none = icmp eq ptr %h, null\n  br i1 %none, label %done, label %program\nprogram:\n  %sp = call i64 asm \"mov $0, sp\", \"=r\"()\n  %need = sub i64 %sp, ");
+    if st[55] & nativert.bit() != 0 {
+        emit.str(st, "65536");
+    } else {
+        emit.str(st, "16384");
+    }
+    emit.str(st, "\n  %end = load i64, ptr @cancho_stack_end\n  %deep = icmp ult i64 %need, %end\n  br i1 %deep, label %over, label %room\nover:\n  store i64 3, ptr @cancho_sys_why\n  call void @cancho_trap()\n  unreachable\nroom:\n  store i64 2, ptr @cancho_sys_on\n  store ptr null, ptr @cancho_bare_arena\n  br label %done\ndone:\n  ret void\n}\n\n");
     emit.str(st, "define internal void @cancho_runs_back() {\nentry:\n  %h = load ptr, ptr @cancho_runs_hook\n  %none = icmp eq ptr %h, null\n  br i1 %none, label %done, label %program\nprogram:\n  store i64 1, ptr @cancho_sys_on\n  %b = load ptr, ptr @cancho_sys_block\n  %rec = getelementptr i8, ptr %b, i64 192\n  store ptr %rec, ptr @cancho_bare_arena\n  br label %done\ndone:\n  ret void\n}\n\n");
     st[49] = keep;
     return 0;

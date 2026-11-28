@@ -546,15 +546,11 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         return 0;
     }
     // `runs (mem, at, size)` (docs/bare-system.md, 11e): the body is a program in the block `at .. at + size` of what `mem` reaches,
-    // on its own stack, and a trap in it ends it and not the kernel. Only where there is no system, and with the LLVM backend.
+    // on its own stack, and a trap in it ends it and not the kernel. Only where there is no system; both backends build it (the switch
+    // of the native one is docs/native-backend.md section 19).
     let runs = ast.get(st, id, 10) >= 0;
     if runs && st[61] != 3 {
         ast.fail(st, rules.r_unsupported_on_target(), from, to);
-        return 0;
-    }
-    if runs && st[55] & 1048576 != 0 {
-        // the backend of cancho's own does not write the switch yet (cancho-os docs/programs.md, decision 9)
-        ast.fail(st, rules.r_unsupported_by_backend(), from, to);
         return 0;
     }
     if runs && ast.get(st, id, 10) != 3 {

@@ -1,5 +1,5 @@
 # lowering.txt -- what the first code generator does with each instruction and each function of LLVM's own that tests/native/subset.txt lets the compiler write
-# (docs/native-backend.md section 12.3): `lowered`, or `refused` with the reason it gives. tests/commands/native_gen.sh fails when a form is in one file and
+# (docs/native-backend.md section 12.3): `lowered` (or `lowered, run in` the test that runs it, when tests/native/gen/tricky.ll cannot), or `refused` with the reason it gives. tests/commands/native_gen.sh fails when a form is in one file and
 # not in the other, so a form cannot be added to what the compiler may write without a decision here.
 instruction add lowered
 instruction alloca lowered
@@ -51,6 +51,7 @@ intrinsic llvm.ctlz.i64 lowered
 intrinsic llvm.ctpop.i64 lowered
 intrinsic llvm.cttz.i64 lowered
 intrinsic llvm.memset.p0.i64 lowered
+intrinsic llvm.returnaddress lowered, run in tests/commands/freestanding.sh (the trap of a block that runs: no address it gives is the same twice in two builds)
 intrinsic llvm.sadd.with.overflow.i64 lowered
 intrinsic llvm.smul.with.overflow.i64 lowered
 intrinsic llvm.sqrt.f32 lowered
