@@ -8,7 +8,7 @@
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho"
 
 begin the_generator_writes_the_code_that_was_run
 # shellcheck disable=SC2086
@@ -32,13 +32,13 @@ end
 begin the_variables_made_values_are_the_code_that_was_run
 "$work/dump" tests/native/gen/vars.ll registers > "$work/vars.s" 2> "$work/vars.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/vars.txt")" "ok: words 419 functions 10 relocations 32" "what it says with the pass"
+same "$(cat "$work/vars.txt")" "ok: words 380 functions 10 relocations 32" "what it says with the pass"
 same "$(cmp -s "$work/vars.s" tests/native/gen/vars.s; echo $?)" 0 "the assembly against tests/native/gen/vars.s"
 "$work/dump" tests/native/gen/vars.ll > "$work/vars0.s" 2> "$work/vars0.txt"
 same "$(cat "$work/vars0.txt")" "ok: words 722 functions 10 relocations 32" "what it says without"
 same "$(cmp -s "$work/vars0.s" tests/native/gen/vars-no-registers.s; echo $?)" 0 "the assembly against tests/native/gen/vars-no-registers.s"
 "$work/dump" tests/native/gen/tricky.ll registers > "$work/tricky-registers.s" 2> "$work/tricky-registers.txt"
-same "$(cat "$work/tricky-registers.txt")" "ok: words 1162 functions 15 relocations 73" "what it says of tricky.ll with the pass"
+same "$(cat "$work/tricky-registers.txt")" "ok: words 1066 functions 15 relocations 73" "what it says of tricky.ll with the pass"
 same "$(cmp -s "$work/tricky-registers.s" tests/native/gen/tricky-registers.s; echo $?)" 0 "tricky.ll with the pass against tests/native/gen/tricky-registers.s"
 end
 

@@ -6,12 +6,14 @@ module gen_dump;
 // `adrp x16, name`, `add x16, x16, :lo12:name`, and the two that go through the linker's table of addresses). It is how the code generator is read by a
 // person, how its tests compare what it writes with what it wrote, and how its code was run before there was an object writer: the output assembles.
 //
-//     cancho build tests/native/gen_dump.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc}.cho --std -o EXE
-//     EXE MODULE.ll [registers [counts]] > MODULE.s
+//     cancho build tests/native/gen_dump.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc,a64share}.cho --std -o EXE
+//     EXE MODULE.ll [registers [counts [short]]] > MODULE.s
 //
 // With `registers` the variables are made values first and the values given registers (`mem2reg.cho`, `regalloc.cho`, section 17); without, the code is
 // that of `--no-registers`. With `counts` the line on the standard error says too how many allocas were promoted, how many values were given a register,
-// how many that wanted one were not, and how many functions were left with none.
+// how many that wanted one were not, how many functions were left with none, and how many
+// aggregates were given another's place (`a64share.cho`, section 18.2). With `short` a conditional branch is taken to reach eight words, so that a
+// function with one that reaches further is written again in the long form (section 18.4).
 // On the standard error: `ok: words W functions F relocations R`, or `read:` or `generate:`, the line of the module and the reason, with status 1.
 
 import std.buffer;
@@ -181,7 +183,11 @@ fn main(world: World) -> [] int {
                                 borrow mut code as &!cw in {
                                     let o = contents(cw);
                                     borrow mut side as &!sw in {
-                                        status = fnc.generate(t, m, contents(sw), o);
+                                        if arg_count(a) > 4 && bytes.equal(arg(a, 4), "short") {
+                                            status = fnc.generate_reaching(t, m, contents(sw), o, 8);
+                                        } else {
+                                            status = fnc.generate(t, m, contents(sw), o);
+                                        }
                                     }
                                     if status != 0 {
                                         said = buffer.append(h, said, "generate: line ");
@@ -206,6 +212,10 @@ fn main(world: World) -> [] int {
                                             said = buffer.push_nat(h, said, o[out.h_spilled()]);
                                             said = buffer.append(h, said, " without ");
                                             said = buffer.push_nat(h, said, o[out.h_unallocated()]);
+                                            said = buffer.append(h, said, " shared ");
+                                            said = buffer.push_nat(h, said, o[out.h_shared()]);
+                                            said = buffer.append(h, said, " again ");
+                                            said = buffer.push_nat(h, said, o[out.h_again()]);
                                         }
                                     }
                                 }
