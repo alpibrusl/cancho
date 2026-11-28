@@ -543,7 +543,7 @@ system ksys(con, vio, dma, k, line, h) runs (mem, at, size) as (heap: Heap, args
   | 192 to 607 | its allocator's record (52 words, §11d) |
   | 608 to 863 | the whole numbers and booleans the body names, copied (at most 32) |
   | 1024 | its heap begins, growing up |
-  | `at + size * 3 / 4` | its stack's end: below it the heap stops, and 4 KiB above it the stack does |
+  | `at + size * 3 / 4` | its stack's end: below it the heap stops, and 4 KiB above it the stack does (16 KiB when the module is built by the backend of cancho's own: `docs/native-backend.md` 19.3) |
   | `at + size` | its stack's top, growing down |
 
   A statement reached with a state that is not 0 runs nothing (the next slice gives 1 its meaning: a program that
@@ -574,13 +574,16 @@ In the function, where the body was, the statement becomes:
 `@cancho_runs_start` is written once per module: the state 1, a call of `@cancho_runs_body`, its value and the state
 2 stored, and `@cancho_switch(<the program's registers>, @cancho_sys_back)`, which does not come back. The switch is
 one function in the module's `module asm`: the 21 words of the processor's calling rules (x19 to x30, the stack
-pointer, d8 to d15) stored where the first argument says and loaded from where the second says, and `ret`. It is
+pointer, d8 to d15) stored where the first argument says and loaded from where the second says, and `ret`. (For the backend of cancho's own the same instructions, from the same list,
+are the body of a function marked `naked`, which it writes with its encoder; the words are the same: `docs/native-backend.md`
+section 19.) It is
 the run of instructions the probe of cancho-os's `docs/programs.md` section 8 measured. LLVM sees an ordinary call
 that keeps what a call keeps, which is true.
 
 **The functions of the system** (§5) gain, for a block with `runs`, a call of `@cancho_runs_away` before the call of the
 module's function and of `@cancho_runs_back` before each `ret` (put into their text once they are written): room for
-the kernel's answer (the stack pointer less 16 KiB not below the end, or a trap, which at 1 is the program's, why 3),
+the kernel's answer (the stack pointer less 16 KiB not below the end, or a trap, which at 1 is the program's, why 3; 64 KiB
+with the backend of cancho's own, whose answers take more of the stack: `docs/native-backend.md` 19.3),
 `@cancho_sys_on` to 2 and the allocator to the kernel's; and back. Both do nothing when no program runs. The stack's end stays the
 program's while the kernel answers: an answer that overran it would trap at 2, which resets the board, and writes
 nothing outside the block's stack first.
@@ -590,14 +593,16 @@ not null, the hook is called with where the trap was called from (`llvm.returnad
 why from `@cancho_sys_why` (1 unless the place that traps stored 2 or 3) and where, and does
 `@cancho_switch(<the program's registers>, @cancho_sys_back)`; otherwise `udf #0xc11f` as now. The trap is written
 after the module's functions, so that whether it has a block that runs is known: one without keeps the trap of one
-instruction, and so the forms the backend of cancho's own reads (`tests/native/subset.txt`) do not change. The
+instruction, and so the forms the backend of cancho's own reads (`tests/native/subset.txt`) do not change for it. (A module
+with a block that runs adds the forms of `docs/native-backend.md` section 19, which that backend reads since N8.) The
 switch is reached through the hook, and `@cancho_sys_on`, the hook, the stack's end and why are `runtime/bare.ll`'s. A `system` block without `runs`
 never sets the hook, so its traps stay the kernel's. The allocator's traps for no memory (`bare.ll`) store 2 first.
 
 **The stack's end, at every function** (cancho-os `docs/programs.md`, decision 2): on this target each function
 begins with `call void @cancho_stack_check()`, which compares the stack pointer (the address of a cell of its own
 frame, so that the backend of cancho's own reads it too) with `@cancho_stack_end` and below it stores 3 in
-`@cancho_sys_why` and traps. It is not written for the backend of cancho's own, which refuses `runs`. The end is 0, which nothing is below, until a block that `runs` sets it.
+`@cancho_sys_why` and traps. ~~It is not written for the backend of cancho's own, which refuses `runs`.~~ *Corrected by N8
+(`docs/native-backend.md` section 19):* it is written for that backend too, which builds `runs` now. The end is 0, which nothing is below, until a block that `runs` sets it.
 The call comes after the function's own frame is taken, so a frame of up to 4 KiB that went past the end is caught
 before anything is written below the stack.
 
@@ -623,9 +628,10 @@ the program is ever in the kernel's lists, and a program that fails leaves nothi
 **The arguments** stay in `@cancho_sys_args` in this slice: a program runs from its start to its end or its trap
 before anything else does. The next slice, where a program waits while others run, moves them into the block.
 
-**Refused**, each by a rule the checker has: `runs` on any other target (`unsupported-on-target`), and with the
+**Refused**, each by a rule the checker has: `runs` on any other target (`unsupported-on-target`)~~, and with the
 backend of cancho's own until it writes the switch and the check (`unsupported-by-backend`; cancho-os
-`docs/programs.md`, decision 9); a body that names anything of the function but a whole number or a boolean
+`docs/programs.md`, decision 9)~~ (*corrected by N8:* that backend writes both, `docs/native-backend.md` section 19, and is
+not refused); a body that names anything of the function but a whole number or a boolean
 (`unknown-name`: the body does not see it), or assigns to one (`assign-to-immutable`: it has a copy); more than 32
 names copied, or `runs` with other than three (`arity-mismatch`); `mem` not an `Mmio`, `at` or `size` not whole
 numbers, an `as` type the system does not answer, a `return` with no whole number (`type-mismatch`).

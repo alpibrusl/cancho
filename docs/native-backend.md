@@ -1415,3 +1415,153 @@ of the file list above.
 What is left: caller-saved registers (slice 4); a value moved into `x0`... one argument at a time; one epilogue a function
 instead of one a `ret` (2,745 `ret`s in 1,482 functions of the kernel); the address of an `alloca` stored in a slot and loaded at
 each use, where it is a constant offset from the stack pointer; a call's aggregate argument and result still walked through `x14`.
+
+---
+
+## 19. A block that runs, through the native backend (N8)
+
+cancho-os's `src/run.cho` runs each program in a block of its own (`system ... runs (block, at, size) as (...) in { }`,
+`docs/bare-system.md` 11e), and that statement was refused with `--backend native` (`unsupported-by-backend`) until the native
+backend wrote three things LLVM was given and it was not: the switch between two stacks, the check of the stack's end at every
+function, and the trap's way out of a program. So cancho-os could not be built natively at all. This section is the design,
+written before the code, and what was measured of it.
+
+### 19.1 What the LLVM path writes for `runs`, and what the native reader lacked
+
+Read from `--emit ll` of `tests/probes/bare_runs.cho` (and `compiler/syscode.cho`, `compiler/driver.cho`, `runtime/bare.ll`):
+
+| what | the form | native, before |
+|---|---|---|
+| the switch | 28 lines of `module asm` (`.text`, `.p2align 2`, the label `cancho_switch:`, 25 instructions) and `declare void @cancho_switch(ptr, ptr)` | **refused**: the reader takes no `module asm` line |
+| the room left on a program's stack, in `@cancho_runs_away` | `call i64 asm "mov $0, sp", "=r"()` | refused: inline assembly it has no instruction for |
+| where a trap was called from, in the trap of a module with a block that runs | `call ptr @llvm.returnaddress(i32 0)` | refused: a function of LLVM's own it has no code for |
+| the check at every function | `call void @cancho_stack_check()`, first in each function's entry (`emit.header_end`) | not written for the native backend; `@cancho_stack_check` itself (`bare.ll`: an `alloca`, `ptrtoint`, a compare) it had |
+| the rest | `noreturn noinline` functions, a call through a loaded pointer (`call void %hook(ptr %at)`), a function's address stored, `llvm.memset` | read and lowered already |
+
+No naked function and no other inline assembly is in the module. The census against `tests/native/subset.txt` of the probe's
+module as the native backend is now given it found two more forms nothing had counted, a constant `getelementptr inbounds` as
+the address of a `store` (what is lent, stored in `@cancho_sys_lent`); the generator lowered them already.
+
+### 19.2 The switch: one list, two assemblers, the same words
+
+Three ways were open: the reader takes `module asm` and the native backend assembles it; or it is given the switch as a function
+whose body it knows; or the switch is written in the encoder and nothing in the module says what it is. The last keeps no text
+the two backends share, and so nothing that shows they are the same. The first needs `stp`, `ldp`, `ret`, the `d` registers and
+`mov` to and from `sp` in `a64asm.cho` (section 16.3), and a way for the object writer and the image writer to put assembled
+sections among the module's functions, which neither has; it is the more general road, for a second piece of assembly that
+needs it.
+
+**The second is taken.** `compiler/syscode.cho` keeps the 25 instructions as one list (`switch_lines`). For LLVM they are written
+as before, as `module asm`, and LLVM's module is byte for byte what it was. For the native backend they are written as
+
+```
+define internal void @cancho_switch(ptr %from, ptr %to) naked noinline {
+entry:
+  call void asm sideeffect "stp x19, x20, [x0, #0]\0A...\0Aret", ""()
+  unreachable
+}
+```
+
+which is also what LLVM's documentation asks of a naked function (assembly and `unreachable`), so clang takes it too. The reader
+takes the word `naked` among a function's attributes. A function so marked is written by `a64gen.naked_function` with no
+frame, no prologue and no return: its one block may hold `call ... asm` of a text the generator knows and `unreachable`, which
+writes nothing; anything else, another text included, is refused (`inline assembly the native backend has no instruction for`,
+a rule of the generator, not a trap). The text of the switch is known as a whole string, and its words come from the encoder
+(`a64gen.switch_words`: six `stp`, `mov x9, sp`, `str`, four `stp` of `d` registers, the same loads from `x1`, `ret`).
+
+Why this keeps the two backends provably the same: there is one list of instructions in the compiler, and the words are held to
+clang's assembler. **The 25 words in LLVM's object (assembled by LLVM from the `module asm`), in the native object (written by
+the encoder) and in clang's object of the native form of the module are the same**, and the test holds both of the compiler's
+objects, and the native executable, to the words clang's assembler made, recorded in the test as bytes (`freestanding.sh`); it
+also holds the native function to its 100 bytes, so that a frame taken around them (which the test showed can work by luck,
+below) fails it. A change to the list that the generator does not know is a refusal of the native build, not a wrong switch.
+
+What the switch relies on of the code around it is the calling convention's: a call keeps `x19` to `x29`, `sp` and `d8` to
+`d15`, and nothing else. The native backend keeps values across a call only in those (section 17.3, `x19`..`x28`, `d8`..`d15`),
+addresses its frame from `sp` and keeps `x29` as the frame pointer, so for it, as for LLVM, a switch is a call that comes back
+with what a call keeps.
+
+**The trap's where.** `llvm.returnaddress(i32 0)` is `ldr x9, [x29, #8]`: every function's frame begins with `stp x29, x30,
+[sp, #-16]!` and `mov x29, sp` (`a64fn.entry`), so the x30 it was called with is above the frame pointer. Any other depth is
+refused. `mov $0, sp` is `add x9, sp, #0`.
+
+**The check at every function** is written for the native backend too (`emit.header_end`): it is the first instruction of
+each function's entry, after the native prologue has taken the whole frame and stored the parameters and the registers it
+keeps, which is where LLVM's is too.
+
+### 19.3 What is not the same, and why
+
+The native backend's frames are larger than LLVM's (a slot for each value that has no register, section 17), and two numbers of
+11e were sized for LLVM's:
+
+- **The stack ends 4 KiB above the heap's end**, so that a frame of up to 4 KiB taken before its check writes nothing below the
+  stack. LLVM's largest frame in cancho-os's kernel is 2,960 bytes (11e). The native kernel has 24 functions whose frame is over
+  4 KiB, the largest 12,896 bytes (measured below). So with the native backend the stack ends **16 KiB** above the heap's end.
+- **A kernel's answer needs room on the program's stack**, which `@cancho_runs_away` asks before the module's function runs (16
+  KiB with LLVM, or the program fails, why 3). Counted over the call graph of the object (each function's frame and the deepest
+  of what it calls, a call back into a function on the path counted once; not a bound, since the kernel's code has recursion),
+  the deepest answer of cancho-os's kernel takes **5,488 bytes with LLVM and 27,872 with the native backend** (`connect`; then
+  `write` 25,696, `cancho_write_bytes` 25,088). So with the native backend the room is **64 KiB**.
+
+Both are written by `syscode.cho` by the backend the module is for. So a program near the end of its stack can fail sooner when
+the kernel is built natively; it would have reached the end sooner anyway, its frames being larger. The value it ends with, why
+it fails, and that nothing outside its block is written, are the same: what the tests compare.
+
+### 19.4 Tests that can fail
+
+- `tests/probes/bare_runs.cho` has a fifth program, which calls itself and asks the kernel for something (a flush) at every
+  call, so that the room for an answer runs out before the stack does; and the kernel prints where the program that reads past a
+  string failed. `freestanding.sh` boots it as LLVM built it and, built natively, as an object linked by `ld.lld`, as an ELF
+  executable through `tests/native/asm/virt.layout`, and as an object with `--no-registers`: the same line each time
+  (`it runs 1 2 42 s 2 3 1 @ s 3 3 2 s 4 3 3 s 5 3 3 s 1 g d`), and the place the program failed is in the same function of the
+  probe in LLVM's ELF and in the native one (`nm`). It holds the switch's words as above, and that the native module has no
+  `module asm`, the same number of checks of the stack as LLVM's, and its own two numbers of 19.3.
+- `native_gen.sh`: a naked function with other assembly, with an instruction that is not assembly, with a jump, and
+  `llvm.returnaddress` of depth 1, each refused with its line.
+- `native_subset.sh` counts the probe's module as the native backend is given it: the new forms are in `tests/native/subset.txt`
+  (`asm "mov $0, sp", "=r"`, the switch's string, `intrinsic llvm.returnaddress`, `word define naked`, `word store
+  getelementptr`, `word store inbounds`). `module asm` is not: no module for the native backend has it. `lowering.txt` says that
+  `llvm.returnaddress` is lowered and run in `freestanding.sh`, since the address it gives is the same in no two builds and
+  `tricky.ll` prints what it computes.
+
+### 19.5 What was measured
+
+On Linux x86-64 with clang 18.1.3, `ld.lld` and `qemu-system-aarch64` 8.2.2 as in section 18.6; nothing on an AArch64 machine or
+a real board. cancho-os is alpibrusl/cancho-os#71 (8e7665c, 0.0.55, the first with `runs`), cancho-ssh and cancho-tools at the
+commits its workflow pins, built from a scratch worktree with its own `build.sh`; the kernel's instructions and frames are those
+of `--emit obj` of the same files, counted by `llvm-objdump -d`.
+
+| what | result |
+|---|---|
+| `tests/probes/bare_runs.cho`, LLVM's build and the native object, the native executable and the native object with `--no-registers` | **the same line on the serial port** (19.4), each of five programs a hundred times; the program that reads past a string failed in the same function of the probe in both ELFs |
+| The switch's 25 words | the same in LLVM's object, the native object, clang's object of the native module, the native executable, and cancho-os's two `kernel8.img` (LLVM's and the native one), once each |
+| **cancho-os built natively** | `kernel8.img` **1,482,992 bytes** (LLVM: 800,400), `kernel-virt.elf` 1,487,088 (948,616); the layout's limit is 7.5 MB since cancho-os#70. 342,038 instructions in the object (LLVM: 186,359) |
+| cancho-os's workflow steps, run for both images with the workflow's own commands (`./test.sh` copied with its forwarded ports moved): the shell, files on a disk, files written, versions and the record, a lent system, a program reads the disk, the tools against the same tools on this machine, a tool writes, a tool renames, directories, long names, **a program that goes wrong ends alone** (`fail trap`, `fail memory`, `fail deep` on the Pi 3's SD card, the record judged by `checklog.py` and the volume by `fsck.fat -n`; then 300 of them typed into one OpenSSH session on `virt`, all 300 answered `FAILED`), the heap, and a program's whole answer over SSH | **the native image passes every one that LLVM's passes.** One line fails for both, the last of "a program reads the disk": `hash BIG.BIN` (300,000 bytes) on the Pi 3's SD card has not answered within the second `test.sh` gives a line in this container; given three seconds more, both answer the hash `sha256sum` gives. Two failed for the native image only while another job loaded the machine (the servos' bus, and the SD card's `hash` of 154,857 bytes in "a tool writes a file"), and passed run again alone |
+| What the check at every function costs, on cancho-os#70 (no `runs`), built natively by `main` and by this change | **+1,431 instructions** (338,690 to 340,121: one `bl` in each of the kernel's functions); the image 1,466,608 to 1,474,800 bytes (one more page of the layout's `align 4096`). LLVM has 7,111 calls of the check, one in each copy of a function written into another |
+| Frames | the native kernel's largest is 12,896 bytes and 24 are over 4 KiB; LLVM's largest is 2,800 |
+| The room a kernel's answer takes on a program's stack (19.3, over the call graph) | 5,488 bytes with LLVM, 27,872 natively |
+| `tests/accept` and `examples` (152 files) built for `linux-aarch64` natively, with registers and with `--no-registers`, by `main` and by this change | **300 objects the same bytes**; the 2 that the front end refuses, refused by both |
+
+The tests broken on purpose, each a change to one line of the compiler, built and given `freestanding.sh`:
+
+| the change | what fails |
+|---|---|
+| the `d` registers of the switch stored one word lower | the switch's words in the native object; the native probe runs its first program again and again (the registers it came back with were not its own) |
+| the trap's where read from `[x29]`, not `[x29, #8]` | the function the program failed in (`cancho_sys_dial_check`, not the probe's) |
+| no check at every function with the native backend | the count of checks, and all three native boots stop at the fourth program, which calls itself past its stack |
+| a function marked `naked` given a frame as any other | the size of the switch only. **The probe still printed its line**: the switch then saves the frame pointer and stack of its own frame, and the caller's frame record below them happens to hold what it would have restored. So the size is checked |
+| `mov $0, sp` written as `sp + 16 MiB` | the fifth program built with `--no-registers`: the room is never asked, the kernel's answer overruns the program's stack, the trap is the kernel's, and the machine stops. With registers the answer (a flush) is small enough that the program's own check ends it first, and that boot passes |
+| `naked` taken out of `tests/native/subset.txt`; `llvm.returnaddress` out of `lowering.txt` | `native_subset.sh` names the form; `native_gen.sh` names the difference |
+
+### 19.6 Not done
+
+- **The two numbers of 19.3 are not a bound.** The room for an answer is counted over a call graph whose cycles are cut, and no
+  test makes a frame of the native backend larger than 4 KiB at the stack's end (cancho-os's 24 are the kernel's, not a
+  program's). A program that recursed to just above the room and then asked the kernel to connect could still overrun it if the
+  kernel's own recursion goes deeper than the count; the trap would be the kernel's, and the board would reset, as with LLVM.
+- The check could be made before the native prologue takes the frame (a compare of `sp` less the frame with the end), which would
+  make the 16 KiB unnecessary; it is in `a64fn.entry`, the register allocator's neighbour, and is left for a slice of its own.
+- `module asm` stays outside what the native reader takes; a second piece of assembly in a module would want the assembler of
+  section 16.3 and a way to place what it makes, as 19.2 says.
+- Stage `native` of the gate runs on Linux on AArch64 only, and was not run; nothing it builds is changed (the 300 objects above).
+- cancho-os's own workflow (its native row is still allowed to fail) and its `netout.sh`, `keys.sh`, `agents.sh`: not run here.
