@@ -1,0 +1,148 @@
+edition 7;
+module selfhost.clifront;
+
+// clifront.cho -- `check` and `authority` of the command line, with nothing else: what a system that lends a program only its heap, its
+// streams, its arguments and files it may read can run (cancho-os's `cancho` program, its docs/compile.md; `docs/bare-system.md`).
+//
+// `cli.run` takes an `Exec` and a `Clock` as well, because `build`, `run`, `test` and `check --backend` start other programs; this one does
+// not, so it can be lent by a kernel that has no processes. What it answers for a program it does answer is what `cancho check` and `cancho
+// authority` answer, byte for byte, through the same functions (`cliprog.load_program`, `driver.run_many`, `clibase.report_check`). The
+// options are theirs, less the ones that need what is not lent:
+//
+//     check [--output json] [--host H] [--std-dir DIR | --std] FILE...
+//     authority [--output json] [--host H] [--target T] [--std-dir DIR | --std] FILE...
+//
+// `--backend` is refused here as `cranelift` is in this build (`not in this build`): judging a program by a backend is the backend's code.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.driver;
+import selfhost.authwasi;
+import selfhost.lexcore as lc;
+import selfhost.clibase;
+import selfhost.cliprog;
+
+// The command of the line (its second word, as for `cancho`): `check` or `authority`, or the usage. The status is the command's.
+pub fn run[&h, &a, &f, &i](heap: &!h Heap, args: &a Args, fs: &f Fs(""), io: &!i Io) -> [heap, io_write, err_write, args, fs_read(""), file_read] int {
+    if arg_count(args) >= 2 && bytes.equal(arg(args, 1), "check") {
+        return front_command(heap, io, args, fs, 0);
+    }
+    if arg_count(args) >= 2 && bytes.equal(arg(args, 1), "authority") {
+        return front_command(heap, io, args, fs, 1);
+    }
+    // (the usage of `cancho` names commands this build does not have, so it is not printed)
+    console.error_all(io, "error: this cancho has `check` and `authority` only\nusage: cancho (check | authority) [--output json] [--host H] [--std | --std-dir DIR] FILE...\n");
+    return 2;
+}
+
+// `cliprog.program_command` for `check` (`authority` 0) and `authority` (1), with no backend and no build: the same options read the same
+// way, the same modes of the driver, the same report.
+pub fn front_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), authority: int) -> [heap, io_write, err_write, args, fs_read(""), file_read] int {
+    var json = false;
+    var host = 0;
+    var wasi = 0;
+    var std_dir = 0 - 1;
+    var files = 0;
+    var n = 2;
+    while n < arg_count(args) {
+        let word = arg(args, n);
+        if bytes.equal(word, "--output") {
+            n = n + 1;
+            if n < arg_count(args) && bytes.equal(arg(args, n), "json") {
+                json = true;
+            } else {
+                return clibase.usage_error(heap, io, "`--output` needs a form: json (of `check`)");
+            }
+        } else if bytes.equal(word, "--host") {
+            n = n + 1;
+            if n < arg_count(args) && bytes.equal(arg(args, n), "linux") {
+                host = 0;
+            } else if n < arg_count(args) && bytes.equal(arg(args, n), "darwin") {
+                host = 1;
+            } else if n < arg_count(args) && bytes.equal(arg(args, n), "linux-aarch64") {
+                host = 2;
+            } else {
+                return clibase.usage_error(heap, io, "`--host` needs linux, darwin or linux-aarch64");
+            }
+        } else if bytes.equal(word, "--std-dir") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--std-dir` needs a directory");
+            }
+            std_dir = n;
+        } else if bytes.equal(word, "--backend") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--backend` needs llvm or native, and is of `check`, `build`, `run` and `test`");
+            }
+            return clibase.not_in_this_build(heap, io, "--backend", arg(args, n));
+        } else if authority == 1 && bytes.equal(word, "--target") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--target` needs a triple");
+            }
+            if bytes.equal(arg(args, n), "aarch64-none-elf") {
+                host = 3;
+            } else {
+                wasi = authwasi.variant_of(arg(args, n));
+                if wasi == 0 {
+                    return clibase.usage_error(heap, io, "`--target` of `authority` takes aarch64-none-elf, wasm32-wasip1, wasm32-wasip2, wasm32-wasi or wasm32-wasip1-threads in this command line");
+                }
+            }
+        } else if bytes.equal(word, "--std") {
+            std_dir = n;
+        } else if bytes.equal(word, "--target") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--target` needs a triple");
+            }
+            if bytes.equal(arg(args, n), "aarch64-none-elf") {
+                host = 3;
+            } else {
+                return clibase.not_in_this_build(heap, io, "--target", arg(args, n));
+            }
+        } else if len(word) > 0 && lc.at(word, 0) == '-' {
+            return clibase.unknown_option(heap, io, word);
+        } else {
+            files = files + 1;
+        }
+        n = n + 1;
+    }
+    if files == 0 {
+        return clibase.usage_error(heap, io, "no file given");
+    }
+    let loaded = cliprog.load_program(heap, io, args, fs, false, false, std_dir, "", "");
+    let cliprog.Loaded { names, raw, laid, lens, count, read_status } = loaded;
+    var status = read_status;
+    if status == 0 {
+        borrow raw as &r in {
+            var mode = 5;
+            if authority == 1 {
+                mode = 18;
+                if json {
+                    mode = 19;
+                }
+            }
+            let built = driver.run_many(heap, io, buffer.bytes(r), mode, host + 8 * wasi);
+            borrow built as &b in {
+                borrow laid as &lt in {
+                    borrow mut lens as &!lb in {
+                        borrow names as &nm in {
+                            status = clibase.report_check(heap, io, buffer.bytes(nm), buffer.bytes(lt), contents(lb), json && authority == 0, b.status, b.rule, b.from, b.to, buffer.bytes(b.more));
+                        }
+                    }
+                }
+                if status == 0 && authority != 0 {
+                    buffer.write(io, b.ir);
+                }
+            }
+            driver.discard(heap, built);
+        }
+    }
+    buffer.drop(heap, raw);
+    buffer.drop(heap, laid);
+    buffer.drop(heap, names);
+    unbox_slice(heap, lens);
+    return status;
+}
