@@ -11,6 +11,7 @@ import selfhost.lltop as lt;
 import selfhost.llprint as lp;
 import selfhost.llout as out;
 import selfhost.a64fn;
+import selfhost.x64fn;
 import selfhost.mem2reg as m2;
 import selfhost.elf;
 import selfhost.layout as la;
@@ -149,6 +150,27 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
         } else if backend == roundtrip() {
             buffer.drop(heap, text);
             text = lp.print(heap, ir, m);
+        } else if target == 0 {
+            // Linux on x86-64 (`docs/native-x64.md` section 10): every value in memory, so neither the side table nor the clean-ups.
+            let code = box_slice(heap, x64fn.room(m), 0);
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                if x64fn.generate(ir, m, o) != 0 {
+                    line = lm.cell(o, out.h_fail_line());
+                    why = lm.cell(o, out.h_fail_why());
+                    if why == 0 {
+                        why = out.why_room();
+                    }
+                } else {
+                    let (file, bad) = elf.object(heap, ir, m, o);
+                    buffer.drop(heap, text);
+                    text = file;
+                    if bad != 0 {
+                        why = out.why_constant();
+                    }
+                }
+            }
+            unbox_slice(heap, code);
         } else if target != 2 && target != 3 {
             why = out.why_machine();
         } else {

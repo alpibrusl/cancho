@@ -88,15 +88,15 @@ fn main(world: World) -> [] int {
 }
 EOF
 mkdir "$work/out"
-# `--host linux` is Linux on x86-64, which the native backend has no code for (native_elf.sh has what it writes for the machines it has).
-"$cancho" build "$work/small.cho" --backend native --host linux -o "$work/out/small" > "$work/native.txt" 2>&1
+# `--host darwin` is macOS, which the native backend has no code for (native_elf.sh has what it writes for the machines it has).
+"$cancho" build "$work/small.cho" --backend native --host darwin -o "$work/out/small" > "$work/native.txt" 2>&1
 same "$?" 1 "the status of build"
 same "$(head -1 "$work/native.txt" | sed 's/^.*small\.cho: error: \(The backend that was asked for cannot build this program\).*/\1/')" "The backend that was asked for cannot build this program" "what build says"
 same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what build wrote"
-"$cancho" build "$work/small.cho" --backend native --host linux --emit obj -o "$work/out/small.o" > /dev/null 2>&1
+"$cancho" build "$work/small.cho" --backend native --host darwin --emit obj -o "$work/out/small.o" > /dev/null 2>&1
 same "$?" 1 "the status of build --emit obj"
 same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what it wrote"
-"$cancho" check "$work/small.cho" --backend native --host linux --output json > "$work/native.json" 2> /dev/null
+"$cancho" check "$work/small.cho" --backend native --host darwin --output json > "$work/native.json" 2> /dev/null
 same "$?" 1 "the status of check"
 same "$(grep -c '"rule": "unsupported-by-backend"' "$work/native.json")" 1 "check says it with the rule's tag"
 same "$(grep -c '"rule":' "$work/native.json")" 1 "and with no other"

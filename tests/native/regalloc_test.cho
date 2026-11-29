@@ -3,7 +3,7 @@
 // than there are registers (the ones that end last stay in memory), two `phi`s that swap in registers (a cycle broken through `x17`); and no damaged byte
 // and no truncation of a module, once read, reaches a trap in the allocator or in the code generator with it.
 //
-//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho tests/native/regalloc_test.cho
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho tests/native/regalloc_test.cho
 
 import std.test;
 import selfhost.llmod as lm;

@@ -1,9 +1,11 @@
-# The x86-64 encoder (N14, step 1)
+# The second processor: x86-64 (N14)
 
-> **Status: the encoder is built and held to LLVM's assembler; nothing calls it yet** (epic #840, task N14, issue #855). Selection, the
-> System V convention, the relocations of x86-64 and stage `native` on linux-x86_64 are the task's later steps, and are not here. Every
-> number below was produced by the command next to it on linux-x86_64 with clang and `llvm-mc` 18.1.3, at the commit that adds this
-> document, unless it says otherwise. It is section 25 of [`native-backend.md`](native-backend.md), kept apart because that document
+> **Status: `--backend native` builds programs for Linux on x86-64, every value in memory; the compiler builds itself with it to a fixed
+> point** (epic #840, task N14, issue #855). Steps 1 to 5 of the issue: the encoder (sections 1 to 8), the code generator with the System V
+> convention and the relocations of x86-64 (sections 10 and 11), stage `native` of the gate and the self-build on linux-x86_64 (section 12),
+> and the list of what decision D2 got wrong (section 9). Not done: register allocation and the clean-ups on x86-64 (section 13). Every
+> number below was produced by the command next to it on linux-x86_64 with clang and `llvm-mc` 18.1.3, at the commit that adds the section
+> it is in, unless it says otherwise. It is section 25 of [`native-backend.md`](native-backend.md), kept apart because that document
 > is long.
 
 The task is the test of decision D2 of [`native-backend.md`](native-backend.md) section 2: *a target is a table of encodings, a calling
@@ -175,7 +177,7 @@ changed no byte at all: from 8 on a register has REX already, so it was an equiv
 
 ---
 
-## 7. What D2 got wrong, so far
+## 7. What D2 got wrong: the first entry
 
 The measure of D2 is the list of what changed in the processor-independent part to make room for x86-64 (the issue's step 6). Step 1
 changed nothing in it, but it shows the first entry, which step 2 will have to make:
@@ -183,15 +185,149 @@ changed nothing in it, but it shows the first entry, which step 2 will have to m
 1. **The code is words.** `llout.cho` keeps a function's code as 32-bit words (`out.emit`), its relocations name a word, and the object
    writer counts the text in words. x86-64's instructions are bytes, so the place that holds the code, and the offsets of a relocation and
    of a function, have to be counted in bytes for both processors (AArch64's words are then four bytes each, which changes none of them).
-   That is a change to the processor-independent part, not a special case: it is recorded here before it is made.
+   That is a change to the processor-independent part, not a special case: it is recorded here before it is made. *Corrected at step 2:*
+   the offsets are not counted in bytes; a cell of the code is a unit the target sets (four bytes for AArch64, one for x86-64), and the
+   object writer multiplies by it, so that AArch64's code and every offset in it stay as they were (section 9).
+
+Steps 2 to 4 add to the list: section 9.
 
 ---
 
 ## 8. Not done
 
-- **Nothing calls the encoder.** Selection (step 2) does, and brings it into `compiler/cancho.files` then, as N3 did for `a64.cho`.
-- **A distance or an address a linker fills in.** The vectors give `rip`-relative displacements and jump distances as numbers; the bytes a
-  relocation then changes (`R_X86_64_PC32`, `PLT32`, `GOTPCREL`, the 4 bytes at the end of the instruction or before its immediate) are step 4's,
-  and where they lie in each form is what step 4 adds to this interface.
+- ~~**Nothing calls the encoder.**~~ The code generator does (section 10), through `x64emit.cho`, and it is in `compiler/cancho.files`.
+- ~~**A distance or an address a linker fills in.**~~ Section 11: the generator only asks for a relocation where the field is the last four
+  bytes of the instruction (`lea` and `mov` relative to `rip`, `call`), so the cell of the field is where the instruction ends, less four.
 - **The vectors were made on linux-x86_64 only**, with `llvm-mc` 18.1.3; `python3 tests/native/x64_vectors.py --check` is the command elsewhere.
 - **The forms the census leaves** (section 3, the end): vectors, `bt`, `bswap`, `shld`/`shrd`, the system instructions.
+
+---
+
+## 9. What D2 got wrong: the list
+
+The issue's step 6: what changed in the processor-independent part of the native backend to make room for x86-64. Each entry is a change
+made, with the files, and each left AArch64's code as it was: the objects of the 150 programs of `tests/accept` and `examples` that build
+alone (`--backend native --host linux-aarch64 --emit obj`), the compiler's own object with registers and with `--no-registers`, and
+cancho-os's `kernel8.img`, each the same bytes (`md5sum`) before and after the change, built from the same sources.
+
+1. **A cell of the code is a unit the target says** (section 7, corrected). `llout.cho` gains two cells of its header, `h_unit` (bytes a
+   cell holds: 4 by default, 1 for x86-64) and `h_machine` (0 AArch64, 1 x86-64), `emit_bytes` (an instruction of bytes, a cell each) and
+   `for_x64`; `elf.cho` multiplies every offset of a function and a relocation by the unit, writes each cell as that many bytes, and names
+   the machine (62) and its relocations (`R_X86_64_PC32`, `PLT32`, `GOTPCREL`, and `R_X86_64_64` for an address in the data, through
+   `value_for`, which takes the kind; `value` keeps AArch64's for the image writer).
+2. **What a type is to a code generator, and what a constant comes to, were in the AArch64 frame file.** `word_size`, `int_bits`,
+   `float_kind`, `is_wide`, `is_aggregate`, `defined_here`, `constant` (and its `Address`) and `hex` move from `a64frame.cho` to
+   `llvalue.cho`; `a64frame.cho` keeps each name as a call of the moved one, so no other AArch64 file changes, but `a64gen.cho`, which
+   builds an `Address` itself, names it `lv.Address` (three lines and an import). `elf.cho`, which is no processor's, no longer imports
+   `a64frame.cho`. Then two more that x86-64's generator needed and the duplication walk refuses to see twice: `block_of` (the record of a
+   block by its label, from `a64fn.cho`) and `part` (where the indices of `extractvalue` and `insertvalue` lead, from `a64gen.cho`), each
+   now called there as `lv.block_of`, `lv.part`. Those three files are the only ones of the AArch64 backend edited, and the edits are those
+   moves.
+3. **The relocation kinds are the processor's.** `llout.cho`'s kinds (`r_call`, `r_page`, ...) are AArch64's instructions; x86-64's are
+   three more kinds beside them (`r_pc32`, `r_plt32`, `r_gotpcrel`), whose cell is the byte the field begins at and whose number is the
+   addend the object says. Nothing processor-independent reads a kind but the object writer.
+
+Left as they are, and noted: `image.cho`, `opt.cho` and `reduce.cho` still import `a64frame.cho` (for the names it keeps), and the clean-ups
+`folding.cho`, `dead.cho`, `ranges.cho` import `a64gen.cho`: they are run by AArch64's generator only, and x86-64's runs none of them
+(section 10). The cells of `llout.cho`'s header that only the AArch64 generator with registers uses are borrowed by x86-64's call walk
+(`x64call.h_gp` is `out.h_cond_kind`): the header is a table of numbers with names, and two generators sharing it is what D2 asks.
+
+---
+
+## 10. The code generator (steps 2 and 3)
+
+`compiler/native/`: `x64emit.cho` (each form of the encoder written into the code of `llout.cho`), `x64frame.cho` (constants, addresses in the
+frame, accesses, copies, a value of the module into a register or into memory), `x64call.cho` (what crosses a call), `x64gen.cho` (one
+instruction of the module), `x64fn.cho` (a function: frame, entry, blocks, jumps, end; and `generate`). Pure, with no trap on any module the
+reader read. It is N3 again, for the other processor: **every value is in memory** (D5), an instruction of the module is lowered alone, its
+operands loaded into `rax` and `rcx`, worked on, and the result stored; the same frame, the same two slots of a `phi`, the same lowering
+table as section 12.3 of `native-backend.md`, line for line, with x86-64's instructions. What is the processor's and nowhere else:
+
+| what | on x86-64 |
+|---|---|
+| the frame | `push rbp; mov rbp, rsp; sub rsp, N`, slots at offsets from `rsp`; the end is `leave; ret`. The frame is a multiple of sixteen, so `rsp` is at every call, as System V asks |
+| the registers | `rax`, `rcx` the operands, since a shift's count must be in `cl` and a division's dividend in `rax`; `rdx` the high half of a product or a division; `r11` and `r10` addresses, `r9` a piece of a copy, `r8` the count of a long one, `rsi` keeps `r11`; `xmm0`, `xmm1`. All are a callee's to overwrite: nothing is saved but `rbp` |
+| fixed registers | division (`cqo; idiv rcx`, the remainder `rdx`), a variable shift (`shl rax, cl`), `cmpxchg` (expected value in `rax`), `mul` of 128 bits (`rdx:rax`): with every value in memory they are where every operand already is, so they constrain nothing. With registers (not done) they are a clobber of `rax`, `rdx` or `rcx` per instruction, the shape AArch64's call already has (section 17.3 of `native-backend.md`): no case of the allocator's own |
+| `icmp` | `cmp rax, rcx`, `setcc al`, `movzx`; the ten predicates are `e ne a ae b be g ge l le` |
+| `fcmp` | `ucomisd`/`ucomiss`, of `a` and `b` for the predicates true when `a` is the greater and of `b` and `a` for those true when it is the less, so that each is one condition of the flags but `oeq` (ZF and not PF) and `une` (not ZF, or PF) |
+| `select` | `test dl, 1` and `cmovz`; of a floating-point value a short jump over `movsd`; of a value in parts two copies (refused in a function marked constant-time, as on AArch64) |
+| `fneg` | `xorpd` with the sign bit, made in `rax` |
+| `fptosi`, `sitofp`, `fptrunc`, `fpext` | `cvttsd2si`, `cvtsi2sd` of 64 bits, `cvtsd2ss`, `cvtss2sd` |
+| a store `seq_cst` | `xchg`, as LLVM writes it; every load is a `mov` |
+| `atomicrmw` | `xchg`, `lock xadd` (a `sub` is the negation added), else a loop of `lock cmpxchg` |
+| `cmpxchg` | `lock cmpxchg`, and `sete` |
+| the overflow checks | `add`, `sub`, `imul` (`seto`), `mul` (whose CF says the high half is not zero), `setb` for the unsigned sum and difference |
+| `ctlz`, `cttz`, `ctpop` | `bsr` and `bsf` with a `cmov` for zero (`lzcnt`, `tzcnt` and `popcnt` are not on every x86-64), and the arithmetic of pairs, fours and bytes |
+| `memset` | a loop of byte stores (no call) |
+| inline assembly | `ud2` and the value barrier, the two strings the compiler writes for x86-64; any other is refused |
+| a jump | `jmp` of 32 bits to every block (its distance given when the function is whole), `jcc` of 32 bits over a block's jump; a loop inside one instruction (a copy, `cmpxchg`) is a `jcc` of 8 bits |
+
+**The calling convention** (`x64call.cho`) is the one LLVM applies to the types of the text, which is what the C library was compiled to
+meet: a value in parts is its scalars, each as an argument of its own, in `rdi rsi rdx rcx r8 r9` and `xmm0`..`xmm7`, then eight bytes of the
+stack each in order; an `i128` two registers or sixteen bytes of the stack at a multiple of sixteen (LLVM 18). A result is in `rax`, `rdx`,
+`xmm0`, `xmm1`: so `{i64, i1}`, the overflow checks' type, is `rax` and `dl`. One with more than two of a kind is written where a hidden
+first argument (`rdi`) says, and the callee gives the pointer back in `rax`. Every call says in `al` how many `xmm` registers it used, which
+a function of any number of arguments (`printf`) reads. Since `rdx`, `rcx`, `r8` and `r9` are both arguments and what an instruction is
+worked out in, a call writes every argument that is not a local to the scratch bytes first, each in its own place, and only then moves each
+from memory to its register: putting one in place never needs a register another already holds. One walk over the parts of a type does all
+five things (count, argument, parameter, result out, result in), as `a64call.walk` does.
+
+---
+
+## 11. Objects (step 4)
+
+`elf.cho` with x86-64's machine (62) and the unit of a byte (section 9). A name of the module is reached with `lea r, [rip + name]`
+(`R_X86_64_PC32`), another object's with `mov r, [rip + name@GOTPCREL]` (`R_X86_64_GOTPCREL`), a function called with `call name`
+(`R_X86_64_PLT32`), each with the addend less the four bytes of the field, which is the last four of the instruction; an address in the data is
+`R_X86_64_64`. `R_X86_64_32S` is not needed: no code names an address in 32 bits, since the program is position-independent as clang's are on
+Linux. The system's linker links the object as it links clang's.
+
+---
+
+## 12. What was measured (step 5)
+
+On linux-x86_64, clang 18.1.3 as the other compiler and the system's linker (started as `clang`) linking the objects; the machine shared
+with other builds, so the times are slow and only compare with each other.
+
+| what | result |
+|---|---|
+| `tests/native/gen/tricky.ll` (15 functions, every lowered form), `vars.ll`, and `narrow.ll` (the integers of fewer than 64 bits that have a sign, which no fixture divides) | each object linked and run prints what clang's build of the module prints, and exits with its status; tricky's object is kept (`tests/native/gen/tricky-x64.o.hex`, 7,623 bytes of code, 62 relocations) and written again by `tests/commands/native_x64gen.sh` |
+| Stage `walk` with `--backend native`: the 133 programs of `tests/accept` and the 16 examples, built and run, each held to what its fixture says | **all pass** |
+| The 27 `cancho test` runs of `tests/cancho-tests.txt`, every test built by the native backend | **all pass**, the counts they must (`native_reader` and `http_client` the longest, 69 s and 8 s) |
+| The 30 command tests of `tests/native/commands.txt`, their programs built by the native backend | **all pass**. The whole stage, `scripts/gate.sh --only native`, took 6 min 58 s. One earlier run, with two other builds on the machine, failed `directory_rename_new` once (its transcript cut short); alone it passed three times, and in the run that took those 7 minutes |
+| **The compiler itself**, built with `--backend native` (stage 2 of `scripts/build-standalone.sh --backend native`) | 13 s from sources to the program (the front end is most of it), 14.8 MB against clang's 4.9 MB. It runs: it **writes the compiler's own module, 33.6 MB, byte for byte as the clang-built compiler does**, in 103 s against clang's build's 12 s (every value in memory, as on AArch64 before N9) |
+| The fixed point | stage 3 (built by stage 2 with `--backend native`) is the same file as stage 2 (`build-standalone.sh` checks it); the objects the clang-built, the natively built and the twice natively built compilers write for the compiler are the same 16.5 MB |
+| Stage `walk` of the gate with the compiler the native backend built (`build-standalone.sh --backend native`, 3 min 17 s for its three stages) | **passes**: the 437 programs of `tests/reject` refused by their rules, the 133 of `tests/accept` and the 16 examples built (by the LLVM backend, as the walk asks) and run as their fixtures say |
+| AArch64's code after every change of this task | the same bytes: the 150 objects, the compiler's object with and without registers, cancho-os's `kernel8.img` (section 9) |
+
+**Tests that can fail.** Ten mistakes put into the generator one at a time, each built into a compiler that then built and ran the fixtures of
+`tests/accept` (stage `walk` with `--backend native`), and each tried against the three modules above (`tests/commands/native_x64gen.sh`):
+
+| the mistake | the fixtures | the three modules |
+|---|---|---|
+| the first two argument registers swapped | caught | caught |
+| a parameter on the stack read eight bytes too low | caught | caught |
+| `sdiv` of operands not sign-extended | **missed**: no fixture divides a negative integer of fewer than 64 bits | caught (`narrow.ll` was written for it) |
+| `icmp ugt` as `uge` | caught | caught |
+| `fcmp olt` not swapped | caught | caught |
+| a `phi` given its value in its own slot, not its second | caught (a program never ended) | caught |
+| a load of 16 bits sign-extended | caught | caught |
+| the loop of a long copy one piece short | **missed**: no fixture copies more than 128 bytes and reads the end | caught (`narrow.ll`'s copy of 200 bytes) |
+| a result's second register read from `rax` | caught | **missed**: no result of the three modules is two registers |
+| a name's address relocated without the field's four bytes | caught | caught |
+
+Each mistake is caught by one of the two; the kept bytes of `tricky.ll` change for eight of them, which is what the gate holds on a machine that
+cannot run x86-64.
+
+Stage `native` of the gate now runs on Linux on x86-64 as well (`scripts/gate.sh`; in CI a job for each machine, `gate-native`, beside
+`native-self-build` for each), and the other stages of the gate's first part skip it (`--skip native` in `.github/workflows/gate.yml`).
+
+---
+
+## 13. Not done
+
+- **Registers, and the clean-ups.** x86-64's generator is N3's: every value in memory, no inlining, no folding, no removal of the checks that
+  cannot fail (`native-backend.md` sections 17 to 22 are AArch64's). The passes are processor-independent but call `a64gen.cho`; making them
+  any generator's is the next entry of section 9's list.
+- **The constant-time mark** is kept trivially (nothing is optimised), but the informational trace of section 23 runs only AArch64's code.
+- **macOS** (N15), and x86-64 with no system (not in this task).

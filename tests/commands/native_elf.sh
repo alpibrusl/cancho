@@ -9,7 +9,7 @@ work=$2
 . tests/commands/script_lib.sh
 # The bytes of a file, sixteen to a line, written the same way whatever `od` this machine has (they space their columns differently).
 hex() { od -An -v -tx1 "$1" | tr -s ' \n' '\n\n' | grep . | awk '{ printf "%s%s", $0, (NR % 16 == 0 ? "\n" : " ") } END { if (NR % 16) print "" }'; }
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/elf.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/elf.cho"
 
 begin the_writer_writes_the_object_that_was_run
 # shellcheck disable=SC2086
@@ -85,10 +85,10 @@ end
 begin another_machine_is_refused_by_the_rule
 printf 'fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world);\n    release(io);\n    release(ffi);\n    release(fs);\n    release(heap);\n    release(args);\n    return 0;\n}\n' > "$work/plain.cho"
 mkdir "$work/out"
-for host in linux darwin; do
+for host in darwin; do
     "$cancho" build "$work/plain.cho" --backend native --host $host -o "$work/out/plain" > "$work/$host.txt" 2>&1
     same "$?" 1 "the status for $host"
-    same "$(sed -n 2p "$work/$host.txt")" "    a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system (x86-64 and macOS are later)" "what is said for $host"
+    same "$(sed -n 2p "$work/$host.txt")" "    a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system, and x86-64 on Linux (macOS is later)" "what is said for $host"
 done
 same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what was written"
 end
