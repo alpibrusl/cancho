@@ -175,7 +175,7 @@ changed no byte at all: from 8 on a register has REX already, so it was an equiv
 
 ---
 
-## 7. What D2 got wrong, so far
+## 7. What D2 got wrong: the first entry
 
 The measure of D2 is the list of what changed in the processor-independent part to make room for x86-64 (the issue's step 6). Step 1
 changed nothing in it, but it shows the first entry, which step 2 will have to make:
@@ -183,7 +183,11 @@ changed nothing in it, but it shows the first entry, which step 2 will have to m
 1. **The code is words.** `llout.cho` keeps a function's code as 32-bit words (`out.emit`), its relocations name a word, and the object
    writer counts the text in words. x86-64's instructions are bytes, so the place that holds the code, and the offsets of a relocation and
    of a function, have to be counted in bytes for both processors (AArch64's words are then four bytes each, which changes none of them).
-   That is a change to the processor-independent part, not a special case: it is recorded here before it is made.
+   That is a change to the processor-independent part, not a special case: it is recorded here before it is made. *Corrected at step 2:*
+   the offsets are not counted in bytes; a cell of the code is a unit the target sets (four bytes for AArch64, one for x86-64), and the
+   object writer multiplies by it, so that AArch64's code and every offset in it stay as they were (section 9).
+
+Steps 2 to 4 add to the list: section 9.
 
 ---
 
@@ -195,3 +199,27 @@ changed nothing in it, but it shows the first entry, which step 2 will have to m
   and where they lie in each form is what step 4 adds to this interface.
 - **The vectors were made on linux-x86_64 only**, with `llvm-mc` 18.1.3; `python3 tests/native/x64_vectors.py --check` is the command elsewhere.
 - **The forms the census leaves** (section 3, the end): vectors, `bt`, `bswap`, `shld`/`shrd`, the system instructions.
+
+---
+
+## 9. What D2 got wrong: the list
+
+The issue's step 6: what changed in the processor-independent part of the native backend to make room for x86-64. Each entry is a change
+made, with the files, and each left AArch64's code as it was: the objects of the 150 programs of `tests/accept` and `examples` that build
+alone (`--backend native --host linux-aarch64 --emit obj`), the compiler's own object with registers and with `--no-registers`, and
+cancho-os's `kernel8.img`, each the same bytes (`md5sum`) before and after the change, built from the same sources.
+
+1. **A cell of the code is a unit the target says** (section 7, corrected). `llout.cho` gains two cells of its header, `h_unit` (bytes a
+   cell holds: 4 by default, 1 for x86-64) and `h_machine` (0 AArch64, 1 x86-64), `emit_bytes` (an instruction of bytes, a cell each) and
+   `for_x64`; `elf.cho` multiplies every offset of a function and a relocation by the unit, writes each cell as that many bytes, and names
+   the machine (62) and its relocations (`R_X86_64_PC32`, `PLT32`, `GOTPCREL`, and `R_X86_64_64` for an address in the data, through
+   `value_for`, which takes the kind; `value` keeps AArch64's for the image writer).
+2. **What a type is to a code generator, and what a constant comes to, were in the AArch64 frame file.** `word_size`, `int_bits`,
+   `float_kind`, `is_wide`, `is_aggregate`, `defined_here`, `constant` (and its `Address`) and `hex` move from `a64frame.cho` to
+   `llvalue.cho`; `a64frame.cho` keeps each name as a call of the moved one, so no other AArch64 file changes, but `a64gen.cho`, which
+   builds an `Address` itself, names it `lv.Address` (three lines and an import). `elf.cho`, which is no processor's, no longer imports
+   `a64frame.cho`. That is the only file of the AArch64 backend edited, and the edit is that move.
+3. **The relocation kinds are the processor's.** `llout.cho`'s kinds (`r_call`, `r_page`, ...) are AArch64's instructions; x86-64's are
+   three more kinds beside them (`r_pc32`, `r_plt32`, `r_gotpcrel`), whose cell is the byte the field begins at and whose number is the
+   addend the object says. Nothing processor-independent reads a kind but the object writer.
+

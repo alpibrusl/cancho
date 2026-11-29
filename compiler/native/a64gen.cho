@@ -13,6 +13,7 @@ import selfhost.llout as out;
 import selfhost.a64;
 import selfhost.a64sys;
 import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.reduce;
 import selfhost.a64call as cc;
 import selfhost.a64share as sh;
@@ -91,16 +92,16 @@ fn mov[&o](o: &!o [int], rd: int, rm: int) -> [] int {
 
 // The operand at `at` as a number the instruction may take as its immediate, cut to its type's width as `a64frame.operand` would load it (sign-extended for
 // `signed`): `good` false when it is not a number, or when the code is written with `--no-registers`, which loads every constant into a register.
-fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] fr.Address {
+fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] lv.Address {
     let kind = lm.cell(m, at + 1);
     let value = fr.constant(m, at, 0);
     if o[out.h_registers()] != 1 || kind != lr.o_int() && kind != lr.o_word() || !value.good || value.slot >= 0 {
-        return fr.Address { slot: 0 - 1, offset: 0, good: false };
+        return lv.Address { slot: 0 - 1, offset: 0, good: false };
     }
     var n = value.offset;
     let bits = fr.int_bits(m, lm.cell(m, at));
     if bits <= 0 {
-        return fr.Address { slot: 0 - 1, offset: 0, good: false };
+        return lv.Address { slot: 0 - 1, offset: 0, good: false };
     }
     if bits < 64 {
         n = n & (1 << bits) - 1;
@@ -108,7 +109,7 @@ fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] fr.Addr
             n = n | 0 - (1 << bits);
         }
     }
-    return fr.Address { slot: 0 - 1, offset: n, good: true };
+    return lv.Address { slot: 0 - 1, offset: n, good: true };
 }
 
 // `add` (`sub` 0) or `sub` (1) of `n` to `a` into `d`, setting the flags or not (`s`), in one instruction if `n` (or its negation, with the other

@@ -324,8 +324,41 @@ pub fn marked[&o](o: &o [int]) -> [] int {
     return o[h_marked()];
 }
 
-pub fn header() -> [] int {
+// What a cell of the code is (`docs/native-x64.md` section 9, the first thing D2 got wrong): how many bytes of an instruction a cell holds, 4 for an AArch64
+// word and 1 for a byte of x86-64; and the processor the code is for, 0 AArch64 and 1 x86-64, which the object writer names. `layout` sets AArch64's.
+pub fn h_unit() -> [] int {
     return 63;
+}
+
+pub fn h_machine() -> [] int {
+    return 64;
+}
+
+pub fn unit[&o](o: &o [int]) -> [] int {
+    if len(o) < header() || o[h_unit()] < 1 {
+        return 4;
+    }
+    return o[h_unit()];
+}
+
+pub fn machine[&o](o: &o [int]) -> [] int {
+    if len(o) < header() {
+        return 0;
+    }
+    return o[h_machine()];
+}
+
+// The code of `o` made x86-64's: a cell a byte.
+pub fn for_x64[&o](o: &!o [int]) -> [] int {
+    if len(o) >= header() {
+        o[h_unit()] = 1;
+        o[h_machine()] = 1;
+    }
+    return 0;
+}
+
+pub fn header() -> [] int {
+    return 65;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----
@@ -449,6 +482,21 @@ pub fn r_got_lo12() -> [] int {
     return 5;
 }
 
+// x86-64's (`docs/native-x64.md` section 11): four bytes that are the distance from the end of the field, plus the number, to a name; the same to a
+// function, through the linker's table of jumps if it is another object's (`call`); and to the name's cell of the table of addresses. The cell of the
+// relocation is the field's first byte, and the number already counts the field's own four bytes (it is the addend the object says).
+pub fn r_pc32() -> [] int {
+    return 6;
+}
+
+pub fn r_plt32() -> [] int {
+    return 7;
+}
+
+pub fn r_gotpcrel() -> [] int {
+    return 8;
+}
+
 // ---- writing ----
 
 // One instruction, or a refusal if the encoder refused it (`word` -1) or there is no room. Answers the number of the word (from the start of the code).
@@ -464,6 +512,26 @@ pub fn emit[&o](o: &!o [int], word: int) -> [] int {
     }
     o[top] = word;
     o[h_top()] = top + 1;
+    return top - o[h_code()];
+}
+
+// `n` bytes of `b` (an instruction of x86-64, `x64.cho`), a cell each; `n` -1 is the encoder's refusal. Answers the cell of the first.
+pub fn emit_bytes[&b, &o](o: &!o [int], b: &b [byte], n: int) -> [] int {
+    let top = o[h_top()];
+    if n < 1 || n > len(b) {
+        fail(o, why_frame());
+        return top - o[h_code()];
+    }
+    if top + n > o[h_code_end()] {
+        fail(o, why_room());
+        return top - o[h_code()];
+    }
+    var k = 0;
+    while k < n {
+        o[top + k] = int_of(b[k]);
+        k = k + 1;
+    }
+    o[h_top()] = top + n;
     return top - o[h_code()];
 }
 
@@ -717,5 +785,6 @@ pub fn layout[&m, &o](m: &m [int], o: &!o [int]) -> [] int {
     o[h_top()] = next;
     o[h_code_end()] = len(o);
     o[h_sret()] = 0 - 1;
+    o[h_unit()] = 4;
     return 0;
 }

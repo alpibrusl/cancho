@@ -12,7 +12,7 @@ import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
-import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 
 // `n` bytes of `value`, the low one first.
 pub fn le[&h](heap: &!h Heap, b: buffer.Buffer, value: int, n: int) -> [heap] buffer.Buffer {
@@ -119,7 +119,7 @@ pub fn has_address[&m](m: &m [int], at: int, depth: int) -> [] bool {
         return false;
     }
     if which == lr.c_expr() {
-        return fr.constant(m, at, 0).slot >= 0;
+        return lv.constant(m, at, 0).slot >= 0;
     }
     var k = 0;
     while k < lm.cell(m, a + 4) {
@@ -144,9 +144,15 @@ fn rela[&h](heap: &!h Heap, b: buffer.Buffer, offset: int, symbol: int, kind: in
     return le(heap, o, addend, 8);
 }
 
-// The value of the constant operand at `at`, of type `ty`, as its bytes at the end of `bytes` (a section); an address in it is eight zeros and a relocation
-// at the end of `relocs`. The third answer is 1 for a value the object has no form for.
+// `value_for` with AArch64's relocation of an address (R_AARCH64_ABS64, 257), as the image for no system writes it.
 pub fn value[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], info: &i [int], bytes: buffer.Buffer, relocs: buffer.Buffer, at: int, ty: int, depth: int) -> [heap] (buffer.Buffer, buffer.Buffer, int) {
+    return value_for(heap, text, m, info, bytes, relocs, at, ty, depth, 257);
+}
+
+// The value of the constant operand at `at`, of type `ty`, as its bytes at the end of `bytes` (a section); an address in it is eight zeros and a relocation
+// at the end of `relocs`, of the kind `abs64` (the processor's relocation of an address of 64 bits). The third answer is 1 for a value the object has no
+// form for.
+pub fn value_for[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], info: &i [int], bytes: buffer.Buffer, relocs: buffer.Buffer, at: int, ty: int, depth: int, abs64: int) -> [heap] (buffer.Buffer, buffer.Buffer, int) {
     var b = bytes;
     var r = relocs;
     var bad = 0;
@@ -157,30 +163,30 @@ pub fn value[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], info:
     if depth > lm.deepest() {
         return (b, r, 1);
     }
-    if fr.word_size(m, ty) >= 0 || fr.is_wide(m, ty) {
-        let c = fr.constant(m, at, 0);
+    if lv.word_size(m, ty) >= 0 || lv.is_wide(m, ty) {
+        let c = lv.constant(m, at, 0);
         if !c.good {
             return (zeros(heap, b, size), r, 1);
         }
         if c.slot >= 0 {
-            // An address: the linker writes it. R_AARCH64_ABS64 is 257.
+            // An address: the linker writes it (R_AARCH64_ABS64 is 257, R_X86_64_64 is 1).
             if size != 8 || info[info_of(m, c.slot) + 3] == 0 {
                 bad = 1;
             }
             let (kept, here) = size_of_buffer(b);
-            r = rela(heap, r, here, info[info_of(m, c.slot) + 3], 257, c.offset);
+            r = rela(heap, r, here, info[info_of(m, c.slot) + 3], abs64, c.offset);
             return (zeros(heap, kept, 8), r, bad);
         }
         return (le(heap, b, c.offset, size), r, 0);
     }
-    if fr.float_kind(m, ty) >= 0 {
+    if lv.float_kind(m, ty) >= 0 {
         var bits = 0;
         if kind == lr.o_float() {
             bits = a;
         } else if kind != lr.o_word() {
             bad = 1;
         }
-        if fr.float_kind(m, ty) == 0 {
+        if lv.float_kind(m, ty) == 0 {
             bits = single_bits(bits);
         }
         return (le(heap, b, bits, size), r, bad);
@@ -210,7 +216,7 @@ pub fn value[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], info:
             var c = lm.at(text, i);
             i = i + 1;
             if c == '\\' {
-                c = fr.hex(lm.at(text, i)) * 16 + fr.hex(lm.at(text, i + 1));
+                c = lv.hex(lm.at(text, i)) * 16 + lv.hex(lm.at(text, i + 1));
                 i = i + 2;
             }
             b = buffer.push(heap, b, byte_of(c & 255));
@@ -225,7 +231,7 @@ pub fn value[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], info:
                 bad = 1;
             } else {
                 b = zeros(heap, b, start + offset - here);
-                let (b2, r2, bad2) = value(heap, text, m, info, b, r, items + 4 * k, lm.cell(m, items + 4 * k), depth + 1);
+                let (b2, r2, bad2) = value_for(heap, text, m, info, b, r, items + 4 * k, lm.cell(m, items + 4 * k), depth + 1, abs64);
                 b = b2;
                 r = r2;
                 bad = bad2;
@@ -340,14 +346,21 @@ fn section[&h](heap: &!h Heap, b: buffer.Buffer, name: int, kind: int, flags: in
     return le(heap, o, entry, 8);
 }
 
-// The object: the module in `m` (read from `text`) and its code in `o`, as the bytes of an ELF relocatable file for AArch64. The second answer is 0, or 1
-// for a module with a value the object has no form for, or with no code.
+// The object: the module in `m` (read from `text`) and its code in `o`, as the bytes of an ELF relocatable file for the processor `o` is for (AArch64, or
+// x86-64: `docs/native-x64.md` section 11), each cell of the code `out.unit(o)` bytes. The second answer is 0, or 1 for a module with a value the object
+// has no form for, or with no code.
 pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &o [int]) -> [heap] (buffer.Buffer, int) {
     var file = buffer.empty(heap, 4096);
     if len(m) < lm.header() || len(o) < out.header() || lm.failed(m) || out.failed(o) || lm.cell(m, lm.h_ready()) == 0 {
         return (file, 1);
     }
     var bad = 0;
+    let unit = out.unit(o);
+    let x64 = out.machine(o) == 1;
+    var abs64 = 257;
+    if x64 {
+        abs64 = 1;
+    }
     let slots = lm.cell(m, lm.h_gh_size());
     let table = box_slice(heap, 4 * slots + 4, 0);
     var rodata = buffer.empty(heap, 4096);
@@ -385,8 +398,8 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
         while f < out.functions(o) {
             let cell = info_of(m, lm.cell(m, out.function(o, f, 0) + 3));
             info[cell] = s_text();
-            info[cell + 1] = 4 * out.function(o, f, 1);
-            info[cell + 2] = 4 * (out.function(o, f, 2) - out.function(o, f, 1));
+            info[cell + 1] = unit * out.function(o, f, 1);
+            info[cell + 2] = unit * (out.function(o, f, 2) - out.function(o, f, 1));
             f = f + 1;
         }
         // The values, each in its section.
@@ -416,7 +429,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
                     let (kept, here) = size_of_buffer(data);
                     info[cell] = s_data();
                     info[cell + 1] = here;
-                    let (b2, r2, bad2) = value(heap, text, m, info, kept, rela_data, at + 8, ty, 0);
+                    let (b2, r2, bad2) = value_for(heap, text, m, info, kept, rela_data, at + 8, ty, 0, abs64);
                     data = b2;
                     rela_data = r2;
                     bad = bad | bad2;
@@ -426,7 +439,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
                     info[cell] = s_rodata();
                     info[cell + 1] = here;
                     // A constant with no address in it has no relocation: the buffer for them is passed and comes back as it went.
-                    let (b2, r2, bad2) = value(heap, text, m, info, kept, rela_data, at + 8, ty, 0);
+                    let (b2, r2, bad2) = value_for(heap, text, m, info, kept, rela_data, at + 8, ty, 0, abs64);
                     rodata = b2;
                     rela_data = r2;
                     bad = bad | bad2;
@@ -457,7 +470,20 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
             let which = out.relocation(o, k, 0);
             let sym = info[info_of(m, out.relocation(o, k, 2)) + 3];
             var kind = 283;
-            if which == out.r_page() {
+            if x64 {
+                // R_X86_64_PC32 2, PLT32 4, GOTPCREL 9; anything else is no relocation of this processor's.
+                kind = 0;
+                if which == out.r_pc32() {
+                    kind = 2;
+                } else if which == out.r_plt32() {
+                    kind = 4;
+                } else if which == out.r_gotpcrel() {
+                    kind = 9;
+                }
+                if kind == 0 {
+                    bad = 1;
+                }
+            } else if which == out.r_page() {
                 kind = 275;
             } else if which == out.r_lo12() {
                 kind = 277;
@@ -469,7 +495,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
             if sym == 0 {
                 bad = 1;
             }
-            rela_text = rela(heap, rela_text, 4 * out.relocation(o, k, 1), sym, kind, out.relocation(o, k, 3));
+            rela_text = rela(heap, rela_text, unit * out.relocation(o, k, 1), sym, kind, out.relocation(o, k, 3));
             k = k + 1;
         }
     }
@@ -484,7 +510,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
     let (rt, rt_size) = size_of_buffer(rela_text);
     let (rd, rd_size) = size_of_buffer(rela_data);
     let text_at = 64;
-    let ro_at = ly.up(text_at + 4 * words, 16);
+    let ro_at = ly.up(text_at + unit * words, 16);
     let da_at = ly.up(ro_at + ro_size, 16);
     let sy_at = ly.up(da_at + da_size, 8);
     let st_at = sy_at + sy_size;
@@ -492,7 +518,11 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
     let rt_at = ly.up(sh_at + len(names), 8);
     let rd_at = rt_at + rt_size;
     let headers_at = ly.up(rd_at + rd_size, 8);
-    // The identification: ELF, 64 bits, the low byte first; a relocatable file (1) for AArch64 (183).
+    // The identification: ELF, 64 bits, the low byte first; a relocatable file (1) for AArch64 (183) or x86-64 (62).
+    var machine = 183;
+    if x64 {
+        machine = 62;
+    }
     file = le(heap, file, 127, 1);
     file = buffer.append(heap, file, "ELF");
     file = le(heap, file, 2, 1);
@@ -500,7 +530,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
     file = le(heap, file, 1, 1);
     file = zeros(heap, file, 9);
     file = le(heap, file, 1, 2);
-    file = le(heap, file, 183, 2);
+    file = le(heap, file, machine, 2);
     file = le(heap, file, 1, 4);
     file = le(heap, file, 0, 8);
     file = le(heap, file, 0, 8);
@@ -514,7 +544,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
     file = le(heap, file, 7, 2);
     var w = 0;
     while w < words {
-        file = le(heap, file, out.word(o, w), 4);
+        file = le(heap, file, out.word(o, w), unit);
         w = w + 1;
     }
     file = pad(heap, file, 16);
@@ -544,7 +574,7 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
     // The sections: none; .text (1); .rodata (2); .data (3); .bss (4); .symtab (5); .strtab (6); .shstrtab (7); .rela.text (8); .rela.data (9); the note
     // that says the stack holds no code (10). The numbers after a name are where it is in `names`.
     file = zeros(heap, file, 64);
-    file = section(heap, file, 1, 1, 6, text_at, 4 * words, 0, 0, 4, 0);
+    file = section(heap, file, 1, 1, 6, text_at, unit * words, 0, 0, 4, 0);
     file = section(heap, file, 7, 1, 2, ro_at, ro_size, 0, 0, 16, 0);
     file = section(heap, file, 15, 1, 3, da_at, da_size, 0, 0, 16, 0);
     file = section(heap, file, 21, 8, 3, sy_at, bss, 0, 0, 16, 0);
