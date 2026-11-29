@@ -653,3 +653,24 @@ end-to-end test builds `tests/../examples/users/users.cho`; the first sibling CI
 path before `clibase.read_file` opens it (lexically: a link in `a` is not looked through, which a shell does not do either), and a path with nothing in front of its `..` is refused as before, since there is
 no current directory to look it up in. **Not done:** the same for directories (`fmt dir/../x`, `is_directory`, `below`), for paths that are written (`-o`, `store`), and for a leading `..`, which the Rust command
 accepts. `selfhost::cli::the_command_line_in_cancho_reads_a_path_with_dot_dot_like_cancho` compares `check`, `fmt --check` and `build` on four spellings against the Rust command and pins the refusal of `../p.cho`.
+
+## 41. `check` and `authority` with no `Exec` (`compiler/clifront.cho`)
+
+A kernel that lends a program its heap, its streams, its arguments and files to read (`docs/bare-system.md`) cannot
+run `cli.run`, which takes an `Exec` and a `Clock` because `build`, `run`, `test` and `check --backend` start other
+programs. `clifront.run(heap, args, fs, io)` is `check` and `authority` alone: the options of `cliprog.program_command`
+for those two commands, read the same way, and the same `cliprog.load_program`, `driver.run_many` (modes 5, 18 and
+19) and `clibase.report_check`, so its answers are `cancho check`'s and `cancho authority`'s. `--backend` is answered
+"not in this build"; any other command is a usage error (2). It is not in `cancho.files`: the `cancho` binary does
+not use it. Its row is `args err_write file_read fs_read("") heap io_write`.
+
+`tests/commands/cli_front.sh` builds it for this machine with a `main` of a few lines, from the closure of its
+imports, and holds sixteen commands (accepted, refused, as data, with the library, for no system and for WASI, a file
+not there, no file, an unknown option) to the same bytes on both streams and the same status as `cancho`.
+
+What it is for: cancho-os builds it into its kernel as the program `cancho` (that repository's `docs/compile.md`).
+Measured there: the image holds it (about 2.8 MB more natively), but `driver.run_many` asks for the compiler's
+whole state in one allocation, 877 words a token (`ast.size_for` and `ast.emit_size`), of which 800 are the four code
+buffers; a 64 MB program block holds the state of about 10 KB of source and no `--std` (which alone asks for 1.1 GB).
+On a system with paging the pages never touched cost nothing; with none, they all must be there. Sizing that state
+to what a program uses is the next step for compiling on a board.

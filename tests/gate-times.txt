@@ -88,6 +88,7 @@
 5 script_tests/capture
 67 script_tests/cli_build
 166 script_tests/cli_check
+38 script_tests/cli_front
 333 script_tests/cli_fmt
 16 script_tests/cli_messages
 13 script_tests/cli_origin
