@@ -134,12 +134,14 @@ fi
 end
 
 # And for what writes (docs/bare-system.md, step 4): `file_write`, `file_sync`, `file_lock`, `dir_rename` and `dir_rename_new`, `dir_remove` and `dir_sync` are
-# the module's `write`, `sync`, `lock`, `rename`, `remove` and `sync` again; `dir_open_new` and `dir_open_append` are its `step`. Both names of a rename, and
+# the module's `write`, `sync`, `lock`, `rename`, `remove` and `sync` again; `file_pwrite` and `file_truncate` its `write_at` and `cut` (11i); `dir_open_new` and `dir_open_append` are its `step`. Both names of a rename, and
 # the name removed, are held to being one component first.
 begin a_lent_system_writes_a_file
 if "$cancho" build tests/probes/bare_system_write.cho tests/probes/bare_system_fs.cho --target aarch64-none-elf --emit ll -o "$work/write.ll" > "$work/write.txt" 2>&1; then
     same "$(calls_undefined "$work/write.ll")" "" "what the module calls and does not define"
-    same "$(grep -c '^define i64 @cancho_fd_write(\|^define i64 @cancho_fd_sync(\|^define i64 @cancho_fd_lock(\|^define void @cancho_dir_rename(\|^define void @cancho_dir_remove(\|^define void @cancho_dir_sync(' "$work/write.ll")" 6 "the six functions the writing builtins call are the module's own"
+    same "$(grep -c '^define i64 @cancho_fd_write(\|^define i64 @cancho_fd_sync(\|^define i64 @cancho_fd_lock(\|^define void @cancho_dir_rename(\|^define void @cancho_dir_remove(\|^define void @cancho_dir_sync(\|^define i64 @cancho_fd_pwrite(\|^define i64 @cancho_fd_truncate(' "$work/write.ll")" 8 "the eight functions the writing builtins call are the module's own"
+    same "$(awk '/^define i64 @cancho_fd_pwrite\(/ { on = 1 } on && /call i64 @lexs_/ { print "asked"; exit } on && /^}/ { exit }' "$work/write.ll")" "asked" "bytes at an offset are the module's \`write_at\` (11i)"
+    same "$(awk '/^define i64 @cancho_fd_truncate\(/ { on = 1 } on && /call i64 @lexs_/ { print "asked"; exit } on && /^}/ { exit }' "$work/write.ll")" "asked" "and a file cut to a length is its \`cut\`"
     same "$(awk '/^define void @cancho_dir_rename\(/ { on = 1 } on && /call i1 @cancho_sys_component\(/ { n++ } on && /^}/ { print n; exit }' "$work/write.ll")" 2 "both names of a rename are held to being one component before the module is asked"
     same "$(awk '/^define void @cancho_dir_remove\(/ { on = 1 } on && /call i1 @cancho_sys_component\(/ { print "held"; exit } on && /^}/ { exit }' "$work/write.ll")" "held" "and so is a name that is removed"
 else
@@ -150,6 +152,7 @@ sed '/^\/\/ What is written: /,$d' tests/probes/bare_system_fs.cho > "$work/read
 if "$cancho" build tests/probes/bare_system_write.cho "$work/readonly_fs.cho" --target aarch64-none-elf --emit ll -o "$work/readonly.ll" > "$work/readonly.txt" 2>&1; then
     same "$(calls_undefined "$work/readonly.ll")" "" "what the module calls and does not define, when the system has nothing that writes"
     same "$(awk '/^define i64 @cancho_fd_write\(/ { on = 1 } on && /call void @cancho_trap\(/ { print "trap"; exit } on && /^}/ { exit }' "$work/readonly.ll")" "trap" "writing to a system that has no function for it is a trap"
+    same "$(awk '/^define i64 @cancho_fd_pwrite\(/ { on = 1 } on && /call void @cancho_trap\(/ { print "trap"; exit } on && /^}/ { exit }' "$work/readonly.ll")" "trap" "and so is writing at an offset"
 else
     fail "with a system that has nothing that writes, the build said: $(head -c 300 "$work/readonly.txt")"
 fi
