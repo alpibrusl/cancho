@@ -76,7 +76,9 @@ native/a64frame.cho
 native/a64gen.cho
 native/a64share.cho
 native/a64sys.cho
+native/dead.cho
 native/elf.cho
+native/folding.cho
 native/image.cho
 native/inline.cho
 native/layout.cho
@@ -89,7 +91,10 @@ native/llprint.cho
 native/llread.cho
 native/lltop.cho
 native/mem2reg.cho
+native/opt.cho
+native/passes.cho
 native/ranges.cho
+native/reduce.cho
 native/regalloc.cho
 nativert.cho
 netcode.cho

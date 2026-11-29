@@ -1,0 +1,120 @@
+edition 7;
+module selfhost.reduce;
+
+// reduce.cho -- strength reduction (`docs/native-backend.md` section 22.6): a multiplication by a power of two a shift, a division without a sign by one a
+// shift, and a division or remainder with a sign by any constant but 0, 1 and -1 the shifts of a power of two or the multiplication by a magic number
+// (Granlund and Montgomery; Hacker's Delight, chapter 10). Rounded toward zero, the remainder with the sign of the dividend, as LLVM's `sdiv` and `srem` are.
+// The code generator (`a64gen.binary`) asks it, with the operands in registers; what it writes uses `x12` and `x13`, and writes the result last. Pure.
+
+import selfhost.llout as out;
+import selfhost.a64;
+import selfhost.a64frame as fr;
+import selfhost.opt;
+
+// `k` when `c` is 2^k with `k` from 1 to 62, else -1.
+pub fn power(c: int) -> [] int {
+    if c < 2 || c & c - 1 != 0 {
+        return 0 - 1;
+    }
+    var k = 0;
+    while 1 << k != c && k < 62 {
+        k = k + 1;
+    }
+    return k;
+}
+
+fn umod(a: int, b: int) -> [] int {
+    return wrapping_sub(a, wrapping_mul(opt.udiv64(a, b), b));
+}
+
+// The magic number and the shift of a signed division by `d` (Hacker's Delight, figure 10-1, for 64 bits): `d` is not 0, 1 or -1, and not a power of two
+// or its negation.
+pub fn magic(d: int) -> [] (int, int) {
+    let two63 = 1 << 63;
+    var ad = d;
+    if d < 0 {
+        ad = wrapping_sub(0, d);
+    }
+    let t = wrapping_add(two63, opt.shift_right(d, 63));
+    let anc = wrapping_sub(wrapping_sub(t, 1), umod(t, ad));
+    var p = 63;
+    var q1 = opt.udiv64(two63, anc);
+    var r1 = wrapping_sub(two63, wrapping_mul(q1, anc));
+    var q2 = opt.udiv64(two63, ad);
+    var r2 = wrapping_sub(two63, wrapping_mul(q2, ad));
+    var going = true;
+    while going && p < 128 {
+        p = p + 1;
+        q1 = wrapping_mul(q1, 2);
+        r1 = wrapping_mul(r1, 2);
+        if !opt.below(r1, anc) {
+            q1 = wrapping_add(q1, 1);
+            r1 = wrapping_sub(r1, anc);
+        }
+        q2 = wrapping_mul(q2, 2);
+        r2 = wrapping_mul(r2, 2);
+        if !opt.below(r2, ad) {
+            q2 = wrapping_add(q2, 1);
+            r2 = wrapping_sub(r2, ad);
+        }
+        let delta = wrapping_sub(ad, r2);
+        going = opt.below(q1, delta) || q1 == delta && r1 == 0;
+    }
+    var mult = wrapping_add(q2, 1);
+    if d < 0 {
+        mult = wrapping_sub(0, mult);
+    }
+    return (mult, p - 64);
+}
+
+// May a signed division or remainder by `c` be written by `signed_division`?
+pub fn divides(c: int) -> [] bool {
+    return c != 0 && c != 1 && c != 0 - 1 && c != 0 - 9223372036854775807 - 1;
+}
+
+// `sdiv` (`rem` false) or `srem` of the value in `a` (64 bits, or sign-extended to them) by the constant `c` (`divides`), into `d`.
+pub fn signed_division[&o](o: &!o [int], a: int, c: int, d: int, rem: bool) -> [] int {
+    var ac = c;
+    if c < 0 {
+        ac = 0 - c;
+    }
+    let k = power(ac);
+    if k > 0 {
+        // a + (2^k - 1 when a < 0), shifted: the quotient rounded toward zero.
+        out.emit(o, a64.shift_imm(1, 2, 12, a, 63));
+        out.emit(o, a64.addsub_shift(1, 0, 0, 12, a, 12, 1, 64 - k));
+        if rem {
+            // The quotient times 2^k is that with its low bits cleared; the remainder what is left of `a`.
+            out.emit(o, a64.logic_imm(1, 0, 12, 12, 0 - (1 << k)));
+            out.emit(o, a64.addsub_shift(1, 1, 0, d, a, 12, 0, 0));
+            return 0;
+        }
+        if c < 0 {
+            out.emit(o, a64.shift_imm(1, 2, 12, 12, k));
+            out.emit(o, a64.addsub_shift(1, 1, 0, d, 31, 12, 0, 0));
+            return 0;
+        }
+        out.emit(o, a64.shift_imm(1, 2, d, 12, k));
+        return 0;
+    }
+    let (mult, shift) = magic(c);
+    fr.mov_imm(o, 12, mult);
+    out.emit(o, a64.mulh(0, 12, a, 12));
+    if c > 0 && mult < 0 {
+        out.emit(o, a64.addsub_shift(1, 0, 0, 12, 12, a, 0, 0));
+    } else if c < 0 && mult > 0 {
+        out.emit(o, a64.addsub_shift(1, 1, 0, 12, 12, a, 0, 0));
+    }
+    if shift > 0 {
+        out.emit(o, a64.shift_imm(1, 2, 12, 12, shift));
+    }
+    if !rem {
+        // One more when the quotient so far is below zero: rounded toward zero.
+        out.emit(o, a64.addsub_shift(1, 0, 0, d, 12, 12, 1, 63));
+        return 0;
+    }
+    out.emit(o, a64.addsub_shift(1, 0, 0, 12, 12, 12, 1, 63));
+    fr.mov_imm(o, 13, c);
+    out.emit(o, a64.madd(1, 1, d, 12, 13, a));
+    return 0;
+}

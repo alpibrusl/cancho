@@ -1,0 +1,228 @@
+edition 7;
+module selfhost.dead;
+
+// dead.cho -- dead code and the blocks no jump reaches (`docs/native-backend.md` section 22.4). The blocks the first reaches when every branch decided (by
+// `folding.cho`, by `ranges.cho`) goes one way only; every instruction of the others removed and their new phis taken out; then each instruction with no
+// effect whose value nothing left uses removed, and so on until none is. Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.a64gen as gen;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+
+// The block of label operand `at`, or -1.
+fn target[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_label() {
+        return 0 - 1;
+    }
+    return m2.block_of(s, lm.cell(m, at + 2));
+}
+
+// The blocks the first reaches, each marked in `r_live`, when a decided branch goes one way: how many are not reached that `mem2reg` reached.
+fn reach[&m, &s](m: &m [int], s: &!s [int], w: opt.Room) -> [] int {
+    var b = 0;
+    while b < w.nb {
+        opt.wr(s, w, opt.r_live(), b, 0);
+        b = b + 1;
+    }
+    if !m2.is_reached(s, 0) {
+        return 0;
+    }
+    opt.wr(s, w, opt.r_live(), 0, 1);
+    opt.wr(s, w, opt.r_work(), 0, 0);
+    var top = 1;
+    while top > 0 {
+        top = top - 1;
+        let u = opt.rd(s, w, opt.r_work(), top);
+        let last = m2.block_after(s, u) - 1;
+        let rec = m2.record_of(s, last);
+        let act = m2.action(s, last);
+        var only = 0 - 1;
+        var decided = false;
+        if last >= m2.block_first(s, u) && rec > 0 && opt.op_of(m, rec) == lr.op_br() && opt.count_of(m, rec) == 3 {
+            if act == m2.a_take() {
+                only = target(m, s, opt.opnd(rec, 1));
+                decided = true;
+            } else if act == m2.a_jump() {
+                only = target(m, s, opt.opnd(rec, 2));
+                decided = true;
+            }
+        }
+        var k = 0;
+        while k < m2.successors(s, u) {
+            let v = m2.successor_of(s, u, k);
+            if v >= 0 && v < w.nb && (!decided || v == only) && opt.rd(s, w, opt.r_live(), v) == 0 {
+                opt.wr(s, w, opt.r_live(), v, 1);
+                opt.wr(s, w, opt.r_work(), top, v);
+                top = top + 1;
+            }
+            k = k + 1;
+        }
+    }
+    var gone = 0;
+    b = 0;
+    while b < w.nb {
+        if opt.rd(s, w, opt.r_live(), b) == 0 {
+            if m2.is_reached(s, b) {
+                gone = gone + 1;
+            }
+            var i = m2.block_first(s, b);
+            while i >= 0 && i < m2.block_after(s, b) {
+                m2.set_action(s, i, m2.a_removed());
+                i = i + 1;
+            }
+            while m2.block_phis(s, b) > 0 {
+                m2.drop_phi(s, b, 0);
+            }
+        }
+        b = b + 1;
+    }
+    return gone;
+}
+
+pub fn live[&s](s: &s [int], w: opt.Room, b: int) -> [] bool {
+    return opt.rd(s, w, opt.r_live(), b) == 1;
+}
+
+// Is the instruction at `rec` one with no effect but its value?
+fn pure[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
+    let op = opt.op_of(m, rec);
+    if op >= 1 && op <= 31 || op == lr.op_gep() || op == lr.op_extractvalue() || op == lr.op_insertvalue() {
+        return true;
+    }
+    if op == lr.op_load() {
+        return lm.cell(m, rec + 3) & (lr.f_volatile() | lr.f_atomic()) == 0;
+    }
+    return op == lr.op_call() && gen.overflow_name(text, m, rec) >= 0;
+}
+
+// The local a use of local `u` is a use of: `u`, or what it is the alias of.
+fn used[&s](s: &s [int], w: opt.Room, u: int) -> [] int {
+    var v = u;
+    var steps = 0;
+    while steps <= 8 && v >= 0 && v < w.nv {
+        let i = m2.instruction_of(s, v);
+        if i < 0 || m2.action(s, i) != m2.a_replaced() || m2.kind(m2.replacement(s, i)) != m2.v_local() {
+            return v;
+        }
+        v = m2.value_of(m2.replacement(s, i));
+        steps = steps + 1;
+    }
+    return v;
+}
+
+fn add_use[&s](s: &!s [int], w: opt.Room, u: int, by: int) -> [] int {
+    if u < 0 || u >= w.nv {
+        return 0;
+    }
+    opt.wr(s, w, opt.r_uses(), u, opt.rd(s, w, opt.r_uses(), u) + by);
+    let v = used(s, w, u);
+    if v != u && v >= 0 && v < w.nv {
+        opt.wr(s, w, opt.r_uses(), v, opt.rd(s, w, opt.r_uses(), v) + by);
+    }
+    return 0;
+}
+
+// The uses instruction `i` makes (an instruction kept, a module's phi from a block that is reached, the condition of a `br` not decided), counted by `by`.
+fn uses_of[&m, &s](m: &m [int], s: &!s [int], w: opt.Room, i: int, by: int) -> [] int {
+    let rec = m2.record_of(s, i);
+    if rec <= 0 || m2.action(s, i) != m2.a_keep() {
+        return 0;
+    }
+    let phi = opt.op_of(m, rec) == lr.op_phi();
+    var k = 0;
+    while k < opt.count_of(m, rec) {
+        let at = opt.opnd(rec, k);
+        if lm.cell(m, at + 1) == lr.o_local() {
+            var counted = true;
+            if phi && k + 1 < opt.count_of(m, rec) {
+                let from = target(m, s, opt.opnd(rec, k + 1));
+                counted = from >= 0 && live(s, w, from);
+            }
+            if counted {
+                add_use(s, w, lm.cell(m, at + 2), by);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The pass, after the others, over the function `mem2reg` was last given: (the instructions removed, the blocks no longer reached).
+pub fn run[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], w: opt.Room) -> [] (int, int) {
+    let gone = reach(m, s, w);
+    var v = 0;
+    while v < w.nv {
+        opt.wr(s, w, opt.r_uses(), v, 0);
+        v = v + 1;
+    }
+    var i = 0;
+    while i < w.ni {
+        uses_of(m, s, w, i, 1);
+        i = i + 1;
+    }
+    let n = m2.names(s);
+    var b = 0;
+    while b < w.nb {
+        var p = 0;
+        while p < m2.block_phis(s, b) {
+            let k = m2.block_phi(s, b, p);
+            var j = 0;
+            while j < m2.phi_values(s, k) {
+                let value = m2.phi_value(s, k, j);
+                if m2.kind(value) == m2.v_local() && live(s, w, m2.phi_from(s, k, j)) {
+                    add_use(s, w, m2.value_of(value), 1);
+                }
+                j = j + 1;
+            }
+            p = p + 1;
+        }
+        b = b + 1;
+    }
+    // Removed until nothing more is: an instruction whose value is not used, and a new phi.
+    var removed = 0;
+    var again = true;
+    var rounds = 0;
+    while again && rounds < 64 {
+        again = false;
+        rounds = rounds + 1;
+        i = 0;
+        while i < w.ni {
+            let rec = m2.record_of(s, i);
+            let act = m2.action(s, i);
+            let id = lm.cell(m, rec + 4);
+            if rec > 0 && id >= 0 && id < n && (act == m2.a_keep() || act == m2.a_replaced() && m2.kind(m2.replacement(s, i)) != m2.v_local()) && opt.rd(s, w, opt.r_uses(), id) == 0 && pure(text, m, rec) {
+                uses_of(m, s, w, i, 0 - 1);
+                m2.set_action(s, i, m2.a_removed());
+                removed = removed + 1;
+                again = true;
+            }
+            i = i + 1;
+        }
+        b = 0;
+        while b < w.nb {
+            var p = 0;
+            while p < m2.block_phis(s, b) {
+                let k = m2.block_phi(s, b, p);
+                if opt.rd(s, w, opt.r_uses(), n + k) == 0 {
+                    var j = 0;
+                    while j < m2.phi_values(s, k) {
+                        let value = m2.phi_value(s, k, j);
+                        if m2.kind(value) == m2.v_local() && live(s, w, m2.phi_from(s, k, j)) {
+                            add_use(s, w, m2.value_of(value), 0 - 1);
+                        }
+                        j = j + 1;
+                    }
+                    m2.drop_phi(s, b, p);
+                    removed = removed + 1;
+                    again = true;
+                } else {
+                    p = p + 1;
+                }
+            }
+            b = b + 1;
+        }
+    }
+    return (removed, gone);
+}

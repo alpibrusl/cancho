@@ -31,6 +31,11 @@ pub res struct Judged {
     overflow_there: int,
     overflow_left: int,
     other_there: int,
+    folded: int,
+    decided: int,
+    reduced: int,
+    dead: int,
+    unreached: int,
 }
 
 pub fn native() -> [] int {
@@ -85,7 +90,7 @@ fn inlined[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int) -> [h
 // backend `backend`; for the native one with its variables made values (`registers`, section 17) or not (`--no-registers`), and with registers its small
 // functions copied into their callers (`limit`, -1 for `inline_limit()`, 0 for none: section 21.2) and the checks proven never to fail removed unless `keep`
 // (section 21.4). `--backend roundtrip` with a limit writes the module the inliner wrote.
-pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, limit: int, keep: bool) -> [heap] Judged {
+pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, limit: int, keep: bool, passes: int) -> [heap] Judged {
     var strict = 0;
     if backend == native() {
         strict = 1;
@@ -104,31 +109,32 @@ pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int,
     }
     if empty {
         buffer.drop(heap, copy);
-        return made(heap, ir, backend, target, registers, keep, strict, 0);
+        return made(heap, ir, backend, target, registers, keep, passes, strict, 0);
     }
-    var judged = Judged { text: buffer.empty(heap, 0), line: 0, why: 0, copies: 0, index_there: 0, index_left: 0, overflow_there: 0, overflow_left: 0, other_there: 0 };
+    var judged = Judged { text: buffer.empty(heap, 0), line: 0, why: 0, copies: 0, index_there: 0, index_left: 0, overflow_there: 0, overflow_left: 0, other_there: 0, folded: 0, decided: 0, reduced: 0, dead: 0, unreached: 0 };
     borrow copy as &cb in {
-        let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there } = judged;
+        let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
         buffer.drop(heap, text);
-        judged = made(heap, buffer.bytes(cb), backend, target, registers, keep, strict, written);
+        judged = made(heap, buffer.bytes(cb), backend, target, registers, keep, passes, strict, written);
     }
     buffer.drop(heap, copy);
-    let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there } = judged;
+    let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
     if why == 0 {
-        return Judged { text: text, line: line, why: why, copies: copies, index_there: index_there, index_left: index_left, overflow_there: overflow_there, overflow_left: overflow_left, other_there: other_there };
+        return Judged { text: text, line: line, why: why, copies: copies, index_there: index_there, index_left: index_left, overflow_there: overflow_there, overflow_left: overflow_left, other_there: other_there, folded: folded, decided: decided, reduced: reduced, dead: dead, unreached: unreached };
     }
     // The code generator refused what was copied: the module as it was written, so that a refusal names one of its lines (section 21.2).
     buffer.drop(heap, text);
-    return made(heap, ir, backend, target, registers, keep, strict, 0);
+    return made(heap, ir, backend, target, registers, keep, passes, strict, 0);
 }
 
 // The module `ir` read and made what `through` says, with `copies` the calls the inliner wrote as copies in it.
-fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, keep: bool, strict: int, copies: int) -> [heap] Judged {
+fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, keep: bool, passes: int, strict: int, copies: int) -> [heap] Judged {
     let table = box_slice(heap, lm.room(ir), 0);
     var text = buffer.empty(heap, 0);
     var line = 0;
     var why = 0;
     var counts = (0, 0, 0, 0, 0);
+    var cleaned = (0, 0, 0, 0, 0);
     borrow mut table as &!tw in {
         let m = contents(tw);
         if lt.read(ir, m, strict) != 0 {
@@ -149,7 +155,7 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
             borrow mut code as &!cw in {
                 borrow mut side as &!sw in {
                     let o = contents(cw);
-                    if a64fn.generate_checked(ir, m, contents(sw), o, !keep) != 0 {
+                    if a64fn.generate_cleaned(ir, m, contents(sw), o, !keep, passes) != 0 {
                         line = lm.cell(o, out.h_fail_line());
                         why = lm.cell(o, out.h_fail_why());
                         if why == 0 {
@@ -157,6 +163,7 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
                         }
                     } else {
                         counts = out.checks(o);
+                        cleaned = out.cleaned(o);
                         let (file, bad) = elf.object(heap, ir, m, o);
                         buffer.drop(heap, text);
                         text = file;
@@ -172,7 +179,8 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
     }
     unbox_slice(heap, table);
     let (ix, il, ox, ol, xx) = counts;
-    return Judged { text: text, line: line, why: why, copies: copies, index_there: ix, index_left: il, overflow_there: ox, overflow_left: ol, other_there: xx };
+    let (cf, cd, cr, cx, cu) = cleaned;
+    return Judged { text: text, line: line, why: why, copies: copies, index_there: ix, index_left: il, overflow_there: ox, overflow_left: ol, other_there: xx, folded: cf, decided: cd, reduced: cr, dead: cx, unreached: cu };
 }
 
 // The cells of the side table of `mem2reg.cho` for the module in `m`: none when the variables stay in memory.
@@ -200,7 +208,7 @@ pub res struct Imaged {
 // The module `ir` with the boot page `page` (`boot` false for none), placed as the layout `plan` says: the flat image, or with `executable` an ELF
 // executable that holds it. With `registers`, its small functions copied into their callers first (`limit`) and its checks proven never to fail removed
 // unless `keep`, as `through` does; a refusal of what was copied is made again of the module as it was written.
-pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, limit: int, keep: bool) -> [heap] Imaged {
+pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, limit: int, keep: bool, passes: int) -> [heap] Imaged {
     var copy = buffer.empty(heap, 0);
     if registers {
         buffer.drop(heap, copy);
@@ -213,13 +221,13 @@ pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte]
     }
     if empty {
         buffer.drop(heap, copy);
-        return imaged(heap, ir, plan, page, boot, executable, registers, keep);
+        return imaged(heap, ir, plan, page, boot, executable, registers, keep, passes);
     }
     var made_of = Imaged { file: buffer.empty(heap, 0), stage: 0, line: 0, why: 0, space: 0, from: 0, size: 0, number: 0 };
     borrow copy as &cb in {
         let Imaged { file, stage, line, why, space, from, size, number } = made_of;
         buffer.drop(heap, file);
-        made_of = imaged(heap, buffer.bytes(cb), plan, page, boot, executable, registers, keep);
+        made_of = imaged(heap, buffer.bytes(cb), plan, page, boot, executable, registers, keep, passes);
     }
     buffer.drop(heap, copy);
     let Imaged { file, stage, line, why, space, from, size, number } = made_of;
@@ -227,10 +235,10 @@ pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte]
         return Imaged { file: file, stage: stage, line: line, why: why, space: space, from: from, size: size, number: number };
     }
     buffer.drop(heap, file);
-    return imaged(heap, ir, plan, page, boot, executable, registers, keep);
+    return imaged(heap, ir, plan, page, boot, executable, registers, keep, passes);
 }
 
-fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, keep: bool) -> [heap] Imaged {
+fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, keep: bool, passes: int) -> [heap] Imaged {
     let table = box_slice(heap, lm.room(ir), 0);
     var result = buffer.empty(heap, 0);
     var stage = 0;
@@ -263,7 +271,7 @@ fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: 
                         let a = contents(aw);
                         var status = 0;
                         borrow mut side as &!sw in {
-                            status = a64fn.generate_checked(ir, m, contents(sw), o, !keep);
+                            status = a64fn.generate_cleaned(ir, m, contents(sw), o, !keep, passes);
                         }
                         if status != 0 {
                             stage = 1;

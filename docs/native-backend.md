@@ -1986,3 +1986,293 @@ corrected the same way (346), after the copies of `next`, `smaller` and `larger`
   outside, or its address taken); an internal one could go. The kernel's image grows by that.
 - Stage `native` of the gate and cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`) were not run; nor was anything on an AArch64
   machine or a real board.
+
+## 22. The ordinary clean-ups (N11): the design
+
+N11's issue (#852) asks for the small standard set, each only as far as it is cheap: constant folding and propagation, removal of dead
+code and of unreachable blocks, common subexpressions within a block and across dominated blocks, moving out of a loop what does not
+change in it, and strength reduction of a multiplication or a division by a constant; one pass for each, each switchable off, and each
+kept only if it pays for itself in the self-build's time or in cancho-os's kernel. This section is the design, written before the code,
+with the numbers it starts from; what was measured of each pass as it was added is section 22.9, and where building showed a claim here
+wrong it is corrected in place and says so.
+
+### 22.1 Where it starts
+
+The other implementation is LLVM's `opt` (18), given the module the native backend works on: the text the inliner writes (section 21.2,
+`--backend roundtrip --inline 16` for the compiler's sources and `linux-aarch64`; `tests/native/inline_dump.cho` at 16 over cancho-os
+0.0.56's kernel, `--target aarch64-none-elf`, whose `--backend roundtrip` refuses a `naked` function), after `opt -passes=mem2reg`, which
+is what section 17.2's pass makes of it. Its instructions are counted by a script over the text, and what each of `opt`'s passes would do
+by the instructions it leaves or the remarks it writes (`-pass-remarks`; this `opt` has no `-stats`). Neither script is kept: the counts
+the compiler makes itself (22.7) replace them once it does.
+
+| | the compiler | cancho-os's kernel |
+|---|---|---|
+| instructions after `mem2reg` | 295,203 | 139,562 |
+| an instruction whose operands are all constants (`mul i64 2, 8`, `icmp eq i64 16, -1`, ...) | 3,959 | 4,762 |
+| `instsimplify` (folding and the identities: `mul x, 1`, `and x, 0`, ...) leaves | 280,557 (14,646 fewer) | 125,813 (13,749 fewer) |
+| `sccp` (folding and propagation through `phi`s and branches, and the blocks that are then not reached) leaves | 265,228 (29,975 fewer) | 119,395 (20,167 fewer) |
+| of the conditional branches, `sccp` decides | 1,659 of 35,588 | 2,745 of 17,521 |
+| blocks no jump reaches as the front end writes them (`dead:` after a `return`, which `opt` notes as having no predecessors) | 16,939 | 4,525 |
+| `dce` (a value no instruction uses, with no effect) leaves | 294,273 (930 fewer) | 139,350 (212 fewer) |
+| `early-cse` (common subexpressions over the dominator tree, loads too) leaves | 273,773 (21,430 fewer) | 120,486 (19,076 fewer) |
+| `gvn` (the same, global, and loads through memory) leaves | 256,831 (38,372 fewer) | 113,126 (26,436 fewer) |
+| `licm` moves out of a loop (the remarks `hoisting ...`) | 5,426: 1,408 `icmp`, 1,041 `getelementptr`, 1,018 `extractvalue`, 877 `mul`, 462 `call`, 75 `load` | 3,775: 1,217, 724, 645, 650, 247, 18 |
+| `mul i64 x, c`, `c` not 0 or 1: by a power of two; by another | 1,691; 6 | 1,072; 20 |
+| `mul i64 x, 1` | 1,152 | 1,161 |
+| `sdiv i64 x, c`: by a power of two; by another (and `udiv` 1 in the compiler) | 104; 52 | 61; 43 |
+| `srem i64 x, c`: by a power of two; by another | 73; 22 | 102; 35 |
+| `llvm.*.with.overflow.i64` with a constant second operand (`smul ..., 8` of an index) | 6,583 | 3,544 |
+
+Most of the all-constant instructions are not left by inlining but written by the front end: `xs[2]` of an array of `int` is `mul i64 2,
+8` and a `getelementptr` of the product, and `a / 16` is checked by `icmp eq i64 16, 0` and `icmp eq i64 16, -1` before the `sdiv` (before
+inlining the compiler's module already has 3,213 of them). How the code generator writes them today (section 18) is the cost: `mul i64 2,
+8` is two `mov`s and a `mul`, the `getelementptr` of it a `mov` of the base, a `mov` of 1 and a `madd`; a check of a constant divisor is a
+`mov`, a `cmp`, a `cset` and a branch, twice; a block no jump reaches is still written (its `b` or its `udf`, 16,939 words in the compiler).
+
+### 22.2 Where the passes are, and what they change
+
+The passes run in the code generator, per function, after `mem2reg` (so a variable is a value and a constant stored to it is that
+constant) and before `ranges.cho` and the allocation, in this order: folding (22.3), strength reduction (22.6), `ranges.decide` (section
+21.4), common subexpressions (22.5), moving out of loops (22.6), dead code (22.4). Each is a file of its own under `compiler/native/`;
+they share one region of `mem2reg`'s side table, and the dominator tree, the predecessors and the reverse postorder are `mem2reg`'s
+(section 17.2), which `ranges.cho` reads too: none is computed again.
+
+What a pass changes is of two kinds, and both are what the code generator already reads:
+
+- **An operand of the function's instructions in the reader's table**: a local that is a constant becomes that constant (kind `o_int`,
+  the number, its type as it was), and a local that is another value becomes that local. The table stays a module that means what it
+  meant (every instruction computes what it computed), so a function written a second time (section 18.4's long branches) is given the
+  same passes again and they find the same; and every part of the generator that knows what to do with a constant operand (the immediates
+  of section 18.5, a `store` of a constant, a constant argument) does it with no change. This is the one place the reader's table is
+  written after it is read: the code generator is given it mutable (`a64fn.generate` and the others take `&!m`), and nothing reads an
+  instruction's operands after its function is written.
+- **An action of the side table** (section 17.2): an instruction *replaced* by another value (section 17.2's alias, which costs nothing:
+  it has the other's slot and register), or by a constant (a new kind of value, `v_int`, whose number is kept in the pass's region:
+  written into its register where it was, for the `phi`s of `mem2reg` that name it); *removed* (an instruction of no use, or of a block no
+  jump reaches); a `br` that *goes to its second block* (section 21.4's `a_jump`), or, new, *to its first*.
+
+`--no-registers` gives the generator an empty side table, so none of this runs and the code is the same words as before (section 17.5).
+
+*Corrected when it was built*, in four places. **Strength reduction is not a rewrite of the table** but the code generator's
+(`a64gen.reduced`, with `reduce.cho`): `mul x, 2^k` and `udiv x, 2^k` are an `lsl` and an `lsr`, and a signed division or remainder by
+a constant 22.6's sequence, written where the instruction is; and a `getelementptr` whose index is scaled by a power of two adds the
+index shifted (`add x9, base, i, lsl #k`) where it moved 1, or the size, into `x11` for a `madd`. **A function with nothing to
+promote** had no dominator tree: `mem2reg` returned before the renaming that built it (`mem2reg.tree` is now built for every
+function), and the walk of 22.5 over such a function's stale cells went round forever; such a function is given the passes too, so
+the generator takes it through the side table whenever a pass is on (with none on, exactly as before). **The number of a `v_int`**
+is the local's (`mem2reg.number_of(id)`), kept sign-extended from its width, and written zero-extended into a register (section 17.3's
+rule: what is in a register is what its slot would give back); written sign-extended at first, an `i1` true was all ones in its
+register, which the random differential of 22.9 found and no unit test did. And **two lowerings had to change for folding to pay**:
+a call's argument that is a number went through the scratch bytes of the frame (`str` and `ldr`), and a `ret` of a number through
+its slot; folding turns many registers into numbers there, and with folding alone (and those two as they were) the compiler's code
+was larger than with no pass (5,657,044 bytes against 5,635,780) and the one run of its workload that was made took 44 s against 38.
+Both now make the number where it is wanted (`mov` into `x0`...), when folding is on: folding alone is then 5,308,136.
+
+### 22.3 Folding and propagation
+
+Over the blocks in reverse postorder, each instruction that `mem2reg` left, of an integer type of at most 64 bits, whose operands are
+constants (of the module, or found so here, or a variable `mem2reg` found a constant stored to): `add`, `sub`, `mul`, `and`, `or`,
+`xor`, `shl`, `lshr`, `ashr` (a shift of the width or more is not folded), `icmp`, `select`, `trunc`, `zext`, `sext`, `udiv`, `urem`,
+`sdiv`, `srem` (not by 0, and not of the least number by -1, which are the front end's checks' to stop), and `extractvalue` of
+`llvm.{s,u}{add,sub,mul}.with.overflow.i64` of two constants, each worked out as LLVM defines it at the instruction's width (a value of
+`n` bits is kept sign-extended and cut after each operation); a `phi` whose values are all one constant, or all one value besides
+itself. The identities: `x + 0`, `x - 0`, `x * 1`, `x | 0`, `x ^ 0`, `x << 0`, `x >> 0`, `x / 1`, `x & -1` are `x`; `x * 0`, `x & 0`,
+`x % 1` are 0; `select c, a, a` is `a`. One pass in that order: a value of a `phi` from a loop's back edge is not known yet when the
+`phi` is met, so such a `phi` is not folded (no optimism, as `sccp` has; that is not cheap). A conditional `br` whose condition is now a
+constant jumps; the blocks the first then reaches no longer (and those it never reached, 22.1's dead blocks) have every instruction
+removed and nothing written but their label.
+
+What is proven: a check of a constant divisor (`icmp eq i64 16, 0`, and `icmp eq i64 16, -1` with its `and`) is false, so its branch is
+a jump and the trap is not reached. The checks counted by `--report-checks` (section 21.5) are counted before; the branches this pass
+decides are counted apart (22.7). Nothing is assumed that the instructions do not say: a value read from memory is not a constant.
+
+### 22.4 Dead code
+
+After the others: an instruction that defines a value no instruction left uses (an operand of an instruction kept or a module's `phi`, or
+a value of `mem2reg`'s new `phi`s), and that has no effect, is removed, and so on until none is: the arithmetic, `icmp`, `select`, the
+conversions, `getelementptr`, `extractvalue`, `insertvalue`, a `phi`, a `load` that is neither `volatile` nor `atomic`, and a call of
+`llvm.*.with.overflow.*`. A call, a `store`, a check's branch and anything with an effect stay. The blocks no jump reaches are the second
+half of this item (22.3 makes more of them); they are this pass's to remove, so `--without dead` keeps them.
+
+### 22.5 Common subexpressions
+
+A walk of the dominator tree with a table of the expressions met on the way down (an operation, its flags, its type and its operands,
+after 22.3's replacements; the operands of `add`, `mul`, `and`, `or`, `xor` and `icmp eq`/`ne` in one order), whose entries are taken out
+again when the walk goes back up: an instruction whose expression is in the table is replaced by the value that is there, which
+dominates it. Only what reads no memory and has no effect: the arithmetic, the conversions, `getelementptr`, `extractvalue` of a value
+(not of memory), `select`; and of a scalar type, so that the replacement is section 17.2's alias. An `icmp` is not taken: its only use is
+nearly always the `br` after it, which reads its flags (section 17.4), and a second use would make the first written as a value too.
+Not `load` (memory may have changed between) and not a call.
+
+*As built, measured and taken out* (section 22.9): it found 1,594 expressions again in the compiler and made its code 712 bytes larger,
+took 916 instructions (0.3 %) off cancho-os's kernel, and made the natively built compiler's workload slower in each of three interleaved
+series (section 22.9): a value found again lives longer, across the calls between, in a register a callee keeps or in its slot. It is in
+the commit that measured it (its `cse.cho`, e750874), not in the tree.
+
+### 22.6 Strength reduction, and moving out of loops
+
+**Multiplication and division by a constant.** `mul x, 2^k` is `shl x, k`, `udiv x, 2^k` is `lshr x, k`, `urem x, 2^k` is `and x, 2^k -
+1`: each written so in the table (the instruction means the same). `sdiv x, 2^k` and `srem x, 2^k` round toward zero and give the sign
+of `x`: the generator writes them `asr`, `add ... lsr`, `asr` (and for the remainder the `sub` of the quotient shifted back), as LLVM
+does. A division by any other constant is a multiplication by its magic number and a shift (Granlund and Montgomery; Hacker's Delight,
+chapter 10), `smulh` and an `add` of the sign; a remainder is that and a `msub`. Only the division itself changes: the checks before it
+stay where 22.3 has not proven them (a constant divisor proves both, which is what makes the rewrite safe to read in isolation: the
+divisor is not 0, and it is not -1, so the least number divided by it does not overflow). Held to clang: every 64-bit `sdiv` and `srem` of
+every `x` in `[-2048, 2048]` and of the ends of the numbers, by every constant in `[-64, 64]` and the powers of two and their
+neighbours, and a few thousand random pairs, the generator's words and clang's run under qemu and the results compared.
+
+**Moving out of loops.** The loops are the back edges of `mem2reg`'s dominator tree (an edge `t -> h` where `h` dominates `t`) and the
+blocks that reach `t` without passing `h`; a loop with one predecessor of `h` outside it has that block as its preheader (a loop with
+none is left as it is: no block is made). An instruction of the loop of 22.5's kinds, all of whose operands are defined outside the
+loop (or are constants, or moved already), and that cannot trap (no division), is moved: the generator writes it at the end of the
+preheader, before its last instruction, and not where it was, and the allocation takes its definition to be there. It is the one pass
+that needs the generator and the allocator to walk an instruction somewhere else than where it is in the table, and so the one most
+likely not to be cheap: it is built last, and measured as the others are.
+
+*As built, measured and taken out* (section 22.9): it moved 638 instructions of the compiler, whose code grew by 17,700 bytes, and
+cancho-os's kernel grew by 1,888 instructions; the workload's time with it could not be told from the noise. It is in e750874
+(its `hoist.cho`, and the walk of moved instructions by `regalloc.cho` and `a64fn.cho`), not in the tree. Building it found one
+thing worth keeping: an operand that is a number by its value may still be read from a register written inside the loop (a `load` that
+`mem2reg` replaced by a constant is written where it is), so what is invariant is where the generator reads the operand, not what it is;
+the random differential found that, as it found the `v_int` of 22.2.
+
+### 22.7 Switched off, and counted
+
+`--without NAME` (not in `--help`, as `--inline N` and `--keep-checks` are not), once for each of `fold`, `strength` and `dead` (*as built*:
+the two passes taken out have no name any more), builds with that pass not run, so that a program that runs wrongly with all of them can be bisected to one; `--no-registers` runs
+none. `--report-checks` prints, after the checks, how many instructions each pass folded, replaced, moved or removed, and the branches 22.3
+decided. Every pass is run on every function `mem2reg` did not leave as it is. *As built*, after the checks (the compiler's own sources for
+`--host linux-aarch64`):
+
+```
+folded: 6901
+branches decided: 1545
+reduced: 5131
+removed: 12436
+blocks no longer reached: 4913
+```
+
+values found to be a number or another value, conditional branches decided, multiplications, divisions and scaled indices written another
+way, instructions removed, and blocks a decided branch no longer reaches (the front end's own dead blocks, which `mem2reg` never reached, are
+removed too and not counted). For cancho-os's kernel: 9,799, 2,389, 3,941, 12,265 and 4,843.
+
+### 22.8 What will say it worked
+
+From the issue, each able to fail: for each pass a unit suite (`tests/native/opt_test.cho`), each test shown to fail with the pass broken
+on purpose; the division by a constant against clang as in 22.6; the random differentials of sections 17.9 and 18.6 and N10's `INLINE=`
+with every pass on; the 152 programs of `tests/accept` and `examples` natively against LLVM; `tests/commands/checks_needed.cho`; the
+command tests; the fixed point; cancho-os booted, its programs' traps as before and `hash hello.txt`; the gate. And for each pass, as it
+is added, what N10 measured (section 21.7): the natively built compiler's code, the time it takes under qemu to build `gen_dump.cho` and
+the sixteen files of the code generator (the same frozen copy, two runs at a time when nothing else runs), and cancho-os's kernel's
+instructions and image. A pass that takes neither the time down by more than the two runs differ nor the kernel's code down is left out,
+with its numbers here.
+
+### 22.9 What was measured
+
+On Linux x86-64; AArch64 code under `qemu-aarch64` and `qemu-system-aarch64` 8.2.2 as in sections 20.5 and 21.7. Nothing was run on an
+AArch64 machine or a real board, and stage `native` of the gate and the CI job `native-self-build` were not run. cancho-os is its 0.0.56 (the
+scratch worktree of section 21.7, at cecc0b9), built with its own `build.sh` and `BACKEND=native`; its instructions are those of `--emit obj`
+of the same files, counted by `llvm-objdump -d`, and its image is `--layout board/pi.layout`. The compiler's code is `size`'s text of its
+`--emit obj`. The workload is section 21.7's: the natively built compiler, under qemu, building the frozen `gen_dump.cho` and sixteen files of
+the code generator to an object, with the same flags it was built with; every natively built compiler wrote the same object for it as the
+x86-64 compiler that built it.
+
+*Corrected when it was measured:* "two runs at a time when nothing else runs" (22.8) did not tell the passes apart. The machine's four
+cores are shared with other work this container does not see (nothing else ran in it, and the load was 1.0), and the same compiler took
+from 36.5 s to 45.7 s for the same workload within the hour. So the times below are **interleaved series**: every compiler of a series runs
+the workload once in turn, six rounds, and the median is given with the least and the most.
+
+**Each pass as it was added** (the five, at e750874; the compiler built with the passes named, `--without` the others):
+
+| passes | the compiler's code | cancho-os: instructions | its image |
+|---|---|---|---|
+| none | 5,636,576 | 341,451 | 1,454,320 |
+| folding | 5,308,136 (-5.8 %) | 333,586 (-2.3 %) | 1,425,648 |
+| and dead code | 5,059,276 (-10.2 %) | 283,065 (-17.1 %) | 1,224,944 |
+| and strength reduction | 5,032,792 (-10.7 %) | 278,201 (-18.5 %) | 1,208,560 |
+| and common subexpressions | 5,033,504 (+712 bytes) | 277,285 (-916) | 1,204,464 |
+| strength reduction's and moving out of loops (no common subexpressions) | 5,050,492 (+17,700 bytes) | 280,089 (+1,888) | 1,216,752 |
+| all five | 5,043,144 | 278,434 | 1,208,560 |
+
+| series of six rounds: the workload's time, median (least, most) | | | | |
+|---|---|---|---|---|
+| none 38.4 s (36.5, 42.2) | folding and dead code 40.7 (37.0, 44.1) | and strength 37.3 (35.9, 40.6) | and common subexpressions 40.0 (39.4, 49.4) | all five 37.5 (37.1, 44.3) |
+| and strength 37.8 (35.0, 42.6) | and common subexpressions 39.8 (37.7, 42.5) | strength's and moving out of loops 36.6 (35.8, 39.7) | all five 38.0 (37.0, 39.7) | |
+
+Common subexpressions were the slower in both series (and in a first one of four rounds, 43.8 s against 38.2 by the mean) and took 0.3 %
+off the kernel: **taken out**. Moving out of loops made both the compiler and the kernel larger, and its 1.2 s off the median is inside the
+spread of the series it was measured in (7 s): **taken out**. Both are in e750874 for whoever measures them again.
+
+**What is kept** (9be152c: folding, strength reduction and dead code; built by the stamped compiler):
+
+| | the compiler's code | cancho-os: instructions | its image | the workload, median of six (least, most) |
+|---|---|---|---|---|
+| no pass (`--without` the three) | 5,617,948 | 341,451 (N10's exactly) | 1,454,320 (N10's exactly) | 40.4 s (37.4, 45.7) |
+| **the three** | **5,016,256 (-10.7 %)** | **278,201 (-18.5 %)** | **1,208,560 (-16.9 %)** | **38.8 s (37.3, 48.7)** |
+| `--without fold` | 5,456,840 | 320,383 | 1,372,400 | 42.3 s (39.9, 44.1) |
+| `--without strength` | 5,042,740 | 283,065 | 1,224,944 | 44.1 s (41.8, 46.4) |
+| `--without dead` | 5,263,276 | 328,715 | 1,409,264 | 41.9 s (40.1, 45.1) |
+
+Each of the three pays in N8's numbers, which is what keeps it: folding 42,068 instructions of the kernel (with the dead code it leaves
+taken out), dead code 50,514, strength reduction 4,864; and in the compiler's code 440,584, 247,020 and 26,484 bytes. The time is not what
+keeps any: the three together have the lower median by 1.6 s (4 %), inside the spread, and the time never fell by the third N9 asked of
+its own step. What the workload does is mostly the front end's work, whose code these passes change as they change the rest; why they buy
+so little time for so much code was not measured. The passes' own cost is inside the noise too: the x86-64 compiler builds the workload in
+1.3 to 1.7 s with them and without.
+
+The kernel's image is 16.9 % smaller than N10's 1,454,320 bytes, and the frames are no larger (the passes add no value to a frame).
+
+The checks (`--report-checks`, the compiler and the kernel): folding decides 1,545 and 2,389 branches, many of them checks of a constant
+divisor or a constant index that `ranges.cho` proved before (it now removes 3,367 and 2,423 where N10's 4,203 and 3,839, since what folding
+decided is no longer there for it), and the traps left in the objects are 13,698 of the compiler's 14,233 without the passes, and 7,031 of the
+kernel's 7,849 (10.4 % fewer).
+
+What says it works, at 440de26 (the stamped compiler of `scripts/build-standalone.sh`, and `tests/native/gen_dump.cho` built by it):
+
+| what | result |
+|---|---|
+| The unit suites | `native_opt` 11 tests, and the eleven `native_*` suites of section 21, all pass |
+| `tests/accept` and `examples` (152 files), each built natively and by LLVM for `linux-aarch64`, run under qemu, output and status compared | **150 the same**; `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end both ways, as in sections 17.8 and 21.7. No program there ends by a trap (the three that end other than 0 end 7, both ways). Run at 9be152c; the commits after it rename a module and change the code generator only where a sum is removed, which no module the front end writes has (the kernel's and the compiler's objects are the same bytes either side of them) |
+| The division by a constant against clang (`tests/native/division_check.sh`: 1,912 functions, `sdiv` and `srem` of 64 bits by 675 divisors and of 32 bits by the 281 of them that fit, each over 7,106 dividends) | **the same 1,912 lines**; 1,904 of the divisions written by 22.6's sequences (the other eight are by 1 and -1: folded, or left a `sdiv`) |
+| The random differentials with every pass on (`CLEAN=1`) and N10's `INLINE=` at 64: 100 modules of `regalloc_random.py` of 50 functions, 100 of `share_random.py` of 20; clang, the generator with and without registers, with the passes, and the inlined text by clang, by the generator, and by the generator with the passes | **all the same seven ways**: 62,238 and 4,414 values folded, 97,846 and 5,698 instructions removed. Before they were: an `i1` true written all ones into a register (22.2), an operand moved out of a loop that was written inside it (22.6), and an overflow check written as one with a sum the passes had removed (refused, the share modules) |
+| `tests/commands/checks_needed.cho`, with LLVM and natively; `tests/commands/traps.cho` natively | `ok` each: every check a program needs still traps |
+| The command tests `freestanding`, `native_gen`, `native_subset`, `native_elf`, `native_image` | their expected outputs, unchanged (they build with `--no-registers` or without the passes) |
+| `--no-registers` | the empty side table: no pass runs, and the code is what it was |
+| **The fixed point** | the natively built compiler building the compiler to an object writes **the same object, byte for byte**, as the x86-64 compiler writes for it (303 s under qemu, beside other work) |
+| cancho-os booted (QEMU's raspi3b), its image 1,208,560 bytes | `about` answers; on a FAT32 card `fail trap`, `fail memory`, `fail deep` end with `programs.trap`, `programs.memory`, `programs.stack` and the board goes on (`echo` after each); `hash hello.txt` is `4e47996f...b4c8`, which `mtype` and `sha256sum` give; `fsck.fat -n` finds nothing wrong |
+
+The tests broken on purpose (`tests/native/opt_test.cho`, then the division check and one random module for what it did not catch):
+
+| the change | what fails |
+|---|---|
+| a shift by the width folded | 1 unit test |
+| the least number divided by -1 folded | 1 unit test |
+| `ult` worked out as `slt` | 1 unit test |
+| `x * c` taken as `x` | 2 unit tests |
+| a phi's values not compared with each other | 1 unit test |
+| an overflow of two numbers not seen | 1 unit test |
+| a volatile load taken as having no effect | 1 unit test |
+| a decided branch's other side still reached | 3 unit tests |
+| the magic number one too large | 1 unit test |
+| a remainder by 2^k masked one bit short | no unit test; the division check |
+| a number of fewer bits not zero-extended in its register | no unit test, nor the division check; the random module |
+| a check written as one with a sum that was removed (the fix of 5fd6951 taken out) | 1 unit test |
+| a result not cut to its width in `opt.binary` | nothing: every reader cuts again (`opt.resolve`), so the cut there is not needed for what is right. Equivalent, and kept as it is |
+
+`scripts/gate.sh --skip native --jobs 2 --keep-going` with the compiler stamped at 440de26 (46 minutes): stages `fmt`, `files`, `links`,
+`seed`, `walk` and `reject` pass; of stage `tests` every test passes but the three that fail in this container on `main` too (`cli_origin`,
+`cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port could be used) and `duplication`, whose count of files walked is 351 now
+with the five new files where it said 346: its expected output is corrected (113f517), and run again alone it passes; `bootstrap`'s count of
+the closure of the command line is 147 (it was 142), and it passes once `compiler/cancho.files` is in the closure's order.
+
+### 22.10 Not done
+
+- **Optimism**: a value of a loop's back edge is not known when its phi is met (22.3), so a variable a loop never changes is not folded.
+  `sccp` decided 1,659 branches of the compiler where this pass decides 1,545.
+- **Why so much code buys so little time** (22.9) was not measured: the passes take 10.7 % off the compiler's code and the workload's time
+  does not move outside the noise.
+- **Common subexpressions and moving out of loops** were built and taken out (22.5, 22.6); an allocator that splits an interval, or a limit
+  on how far a value found again may live, might make the first pay; neither was tried.
+- **Algebra beyond the identities** (`(x + 1) + 1`, `x * 3` as a shift and an add, a compare of a sum with a constant) and a `switch` on a
+  number are not done.
+- Stage `native` of the gate, cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`), an AArch64 machine and a real board: not run.

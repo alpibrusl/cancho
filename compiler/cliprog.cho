@@ -174,14 +174,15 @@ pub fn make_binary[&h, &i, &a, &f, &x, &r, &o, &c](heap: &!h Heap, io: &!i Io, a
 // The module `ir` judged by the backend `backend` (not the LLVM one) for `check`, with the variables made values or not (`registers`): 0 if it takes it, else
 // the refusal said and 1.
 pub fn judge[&h, &i, &r, &p, &a](heap: &!h Heap, io: &!i Io, args: &a Args, ir: &r [byte], backend: int, target: int, path: &p [byte], json: bool) -> [heap, io_write, err_write, args] int {
-    let judged = llback.through(heap, ir, backend, target, clibase.registers(args), clibase.inline_limit(args), clibase.has_flag(args, "--keep-checks"));
-    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there } = judged;
+    let judged = llback.through(heap, ir, backend, target, clibase.registers(args), clibase.inline_limit(args), clibase.has_flag(args, "--keep-checks"), clibase.passes(args));
+    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
     buffer.drop(heap, text);
     if why != 0 {
         return clibase.refuse_backend(heap, io, path, json, line, why);
     }
     if clibase.has_flag(args, "--report-checks") {
         report_checks(heap, io, copies, index_there, index_left, overflow_there, overflow_left, other_there);
+        report_cleaned(heap, io, folded, decided, reduced, dead, unreached);
     }
     return 0;
 }
@@ -195,6 +196,21 @@ fn report_checks[&h, &i](heap: &!h Heap, io: &!i Io, copies: int, index_there: i
     b = check_row(heap, b, "overflow ", overflow_there, overflow_left);
     b = check_row(heap, b, "other    ", other_there, other_there);
     b = check_row(heap, b, "all      ", index_there + overflow_there + other_there, index_left + overflow_left + other_there);
+    borrow b as &bb in {
+        buffer.write(io, bb);
+    }
+    buffer.drop(heap, b);
+    return 0;
+}
+
+// What `--report-checks` prints of the clean-ups (`docs/native-backend.md` section 22.7): what each pass did over the program.
+fn report_cleaned[&h, &i](heap: &!h Heap, io: &!i Io, folded: int, decided: int, reduced: int, dead: int, unreached: int) -> [heap, io_write] int {
+    var b = buffer.append(heap, buffer.empty(heap, 256), "folded: ");
+    b = buffer.append(heap, buffer.push_nat(heap, b, folded), "\nbranches decided: ");
+    b = buffer.append(heap, buffer.push_nat(heap, b, decided), "\nreduced: ");
+    b = buffer.append(heap, buffer.push_nat(heap, b, reduced), "\nremoved: ");
+    b = buffer.append(heap, buffer.push_nat(heap, b, dead), "\nblocks no longer reached: ");
+    b = buffer.append(heap, buffer.push_nat(heap, b, unreached), "\n");
     borrow b as &bb in {
         buffer.write(io, bb);
     }
@@ -311,11 +327,12 @@ pub fn make_through[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i 
         // `--layout`: the image itself, with no linker (`docs/native-backend.md` section 16).
         return cliimage.make(heap, io, args, fs, ir, out, path);
     }
-    let judged = llback.through(heap, ir, backend, target, clibase.registers(args), clibase.inline_limit(args), clibase.has_flag(args, "--keep-checks"));
-    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there } = judged;
+    let judged = llback.through(heap, ir, backend, target, clibase.registers(args), clibase.inline_limit(args), clibase.has_flag(args, "--keep-checks"), clibase.passes(args));
+    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
     var status = 0;
     if why == 0 && clibase.has_flag(args, "--report-checks") {
         report_checks(heap, io, copies, index_there, index_left, overflow_there, overflow_left, other_there);
+        report_cleaned(heap, io, folded, decided, reduced, dead, unreached);
     }
     if why != 0 {
         status = clibase.refuse_backend(heap, io, path, false, line, why);
@@ -651,6 +668,13 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
         } else if !ids && !layout && authority == 0 && (bytes.equal(word, "--keep-checks") || bytes.equal(word, "--report-checks")) {
             // What the native backend removes and counts (`docs/native-backend.md` section 21): ways to test it, not in `--help`.
             tuned = true;
+        } else if !ids && !layout && authority == 0 && bytes.equal(word, "--without") {
+            // A clean-up of the native backend left out (`docs/native-backend.md` section 22.7), for bisection; not in `--help`.
+            n = n + 1;
+            if n >= arg_count(args) || clibase.pass_named(arg(args, n)) == 0 {
+                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength or dead");
+            }
+            tuned = true;
         } else if !ids && !layout && authority == 0 && bytes.equal(word, "--inline") {
             n = n + 1;
             if n >= arg_count(args) || clibase.small_number(arg(args, n)) < 0 {
@@ -740,7 +764,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
         return clibase.usage_error(heap, io, "`--no-registers` keeps every value of the native backend in memory: it goes with `--backend native`");
     }
     if tuned && backend == 0 {
-        return clibase.usage_error(heap, io, "`--inline`, `--keep-checks` and `--report-checks` are of the native backend: they go with `--backend native`");
+        return clibase.usage_error(heap, io, "`--inline`, `--without`, `--keep-checks` and `--report-checks` are of the native backend: they go with `--backend native`");
     }
     if image_asked && layout_at < 0 {
         return clibase.usage_error(heap, io, "`--emit image` needs `--layout`: the file that says where the image's parts go");
