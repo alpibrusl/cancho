@@ -1613,3 +1613,44 @@ pub fn pr_script[&h, &x, &c, &f, &b, &m, &k, &n, &s, &e](heap: &!h Heap, exec: &
     buffer.drop(heap, env);
     return rep;
 }
+
+// ---- choosing scripts (`docs/gate.md` section 6: `scripts/gate.sh --jobs` and `--shard` run a runner's scripts a few at a time) ----------------------------
+
+// Which field of `names` (comma-separated) is not a field of `list` (each name followed by a NUL), 1-based; 0 if every one is. An empty field is never listed.
+pub fn unlisted[&s, &l](names: &s [byte], list: &l [byte]) -> [] int {
+    let count = bytes.count_byte(names, 44) + 1;
+    let total = bytes.count_byte(list, 0);
+    var at = 1;
+    while at <= count {
+        let name = bytes.field(names, 44, at);
+        var found = false;
+        var k = 1;
+        while k <= total {
+            if len(name) > 0 && bytes.equal(bytes.field(list, 0, k), name) {
+                found = true;
+            }
+            k = k + 1;
+        }
+        if !found {
+            return at;
+        }
+        at = at + 1;
+    }
+    return 0;
+}
+
+// Is `name` one of the comma-separated fields of `names`? An empty `names` chooses every name.
+pub fn chosen[&s, &n](names: &s [byte], name: &n [byte]) -> [] bool {
+    if len(names) == 0 {
+        return true;
+    }
+    let count = bytes.count_byte(names, 44) + 1;
+    var at = 1;
+    while at <= count {
+        if bytes.equal(bytes.field(names, 44, at), name) {
+            return true;
+        }
+        at = at + 1;
+    }
+    return false;
+}
