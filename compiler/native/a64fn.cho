@@ -269,7 +269,7 @@ fn leave[&o](o: &!o [int]) -> [] int {
     return 0;
 }
 
-// A `ret` once its value is where the caller takes it: the end; with registers, the end the first `ret` wrote, jumped to (section 19.3).
+// A `ret` once its value is where the caller takes it: the end; with registers, the end the first `ret` wrote, jumped to (section 20.3).
 fn finish[&o](o: &!o [int]) -> [] int {
     if o[out.h_registers()] == 1 && o[out.h_end_at()] >= 0 {
         out.emit(o, a64.branch(0, o[out.h_end_at()] - out.here(o)));
@@ -883,7 +883,7 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
                 out.set_reg(o, id, ra.register(s, id));
                 id = id + 1;
             }
-            // Only those a callee keeps are saved and restored (section 19.2).
+            // Only those a callee keeps are saved and restored (section 20.2).
             o[out.h_saved()] = ra.kept(s);
             o[out.h_allocated()] = o[out.h_allocated()] + ra.allocated(s);
             o[out.h_spilled()] = o[out.h_spilled()] + ra.spilled(s);

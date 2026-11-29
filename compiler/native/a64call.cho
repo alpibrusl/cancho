@@ -188,7 +188,7 @@ pub fn from_register[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int, way: in
         if way == w_argument() || way == w_result_out() {
             if v == 1 && k != r {
                 // Of its own precision: a `float` moved as a single clears the half above it (a register holds one so already: nothing to move when it is
-                // the register itself, section 19.2).
+                // the register itself, section 20.2).
                 out.emit(o, a64.fp1(fr.float_kind(m, ty), 0, k, r));
                 return 0;
             }

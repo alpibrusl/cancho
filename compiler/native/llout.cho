@@ -215,7 +215,7 @@ pub fn h_again() -> [] int {
 }
 
 // Where the end of the function being written is (the word its first `ret` wrote it at, -1 before), with registers: each later `ret` is a jump to it
-// (`docs/native-backend.md` section 19.3).
+// (`docs/native-backend.md` section 20.3).
 pub fn h_end_at() -> [] int {
     return 48;
 }
