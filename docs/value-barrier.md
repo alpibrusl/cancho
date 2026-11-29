@@ -55,6 +55,9 @@ value_barrier(x: int) -> [] int
 - **LLVM:** `call i64 asm "", "=r,0"(i64 %x)`, an empty assembly statement whose output register is tied to its input.
   BoringSSL's `value_barrier_w` and Rust's `subtle` crate do the same.
 - **Cranelift:** the identity. Cranelift does not turn a `select` or an `and` into a branch, so it has nothing to stop.
+- **The native backend** (`docs/native-backend.md` section 23): a move. Every pass of its own takes the barrier for a call, so none sees through it,
+  and a function that calls it is *marked* as constant-time: what the backend may not do in one is section 23.3 there, and
+  `tests/commands/ct_trace.sh` traces each such function of `std` for four secrets.
 
 **Edition 6, the latest.** A new builtin is additive (`docs/editions.md` §5). `value_barrier` is a name a program could
 already declare, so it exists from the current edition on, as `flush_out` did in edition 5. `std/bigmod.cho` and

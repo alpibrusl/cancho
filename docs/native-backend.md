@@ -46,7 +46,7 @@ it changes what D1 costs but not D1.
 | **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs |
 | **D4** | Differential testing is the definition of correct: a program built by both backends prints the same bytes and exits with the same status | There is an oracle, and it is the backend every release has shipped with. `docs/differential.md` is how the compiler in cancho was held to the Rust one | A difference where LLVM is the one that is wrong; then it is recorded, with the program, in this document |
 | **D5** | Every value in memory first; no register allocation until the whole suite passes without it | The first code generator has one way to be wrong per instruction, not two | Nothing: it is an order of work |
-| **D6** | A function that must run in constant time is marked, and the mark survives every optimisation; until N12 the native backend optimises nothing | Today the mark reaches the text as `call i64 asm "", "=r,0"(i64 x)`, a value barrier for LLVM's optimiser (section 3.2). A backend that does nothing clever keeps constant time by construction; one that does needs the mark on the function | N12 designs the mark. If it cannot be carried in the text, D1 gains a comment line the reader keeps, which is still one text |
+| **D6** | A function that must run in constant time is marked, and the mark survives every optimisation; until N12 the native backend optimises nothing. *Corrected at N12:* N9 to N11 optimised before N12 landed; the mark is the barrier itself, and section 23 is what keeps it | Today the mark reaches the text as `call i64 asm "", "=r,0"(i64 x)`, a value barrier for LLVM's optimiser (section 3.2). A backend that does nothing clever keeps constant time by construction; one that does needs the mark on the function | N12 designs the mark. If it cannot be carried in the text, D1 gains a comment line the reader keeps, which is still one text |
 | **D7** | The repository's rules: no file over 2,000 lines, design before code, every refusal a rule tag, no input reaches a panic | `CONTRIBUTING.md` | Nothing |
 
 ---
@@ -2409,18 +2409,129 @@ interpreter that knows the few vector instructions clang writes (`dup`, `movi`, 
 
 | | instructions, the native backend | LLVM's | with the barrier as in `std` | the barrier taken out of the function |
 |---|---|---|---|---|
-| 1 `field25519.cswap` | 711 | 297 | both: the same for 4 secrets | both the same |
+| 1 `field25519.cswap` | 712 | 297 | both: the same for 4 secrets | both the same |
 | 2 `field25519.pack` (`cswap_at`) | 7,339 | 2,818 | both the same | both the same |
-| 3 `field25519_51.cswap` | 182 | 88 | both the same | both the same |
+| 3 `field25519_51.cswap` | 183 | 88 | both the same | both the same |
 | 4 `x25519.scalarmult` | 6,758,381 | 705,142 | both the same | (through 3) |
 | 5 `canon_p`, `canon_n` | 933 | 532 | both the same | both the same, each |
 | 6 `p256_pt.base_multiply` (`comb_multiply`) | 6,068,982 | 797,849 | both the same | **native the same; LLVM not**: the loads of `new ^ (old ^ new) & keep` become one load from a `csel` of the two addresses, on `keep`'s sign, which is whether the secret digit is 0 |
 | 7 `bigmod` `add`, `sub`, `mul` | 5,239 | 1,302 | both the same | both the same, `ct_reduce` and `sub` each |
-| 8 `ecdh.public_key`, P-384 | 83,691,564 | 24,389,285 | both the same (two secrets) | not run |
+| 8 `ecdh.public_key`, P-384 (`ecdh.select`) | 83,691,564 | 24,389,285 | both the same | both the same |
 | 9 `chacha20.poly1305` | 7,590 | 1,144 | both the same | both the same |
 | 10 `p256_pt.point_multiply` (`select`) | 23,330,807 | 3,191,480 | both the same | both the same |
 
 So with the barriers `std` has, **clang 18 for AArch64 keeps every marked function constant-time** in this sense; without them it breaks
 one, as `docs/value-barrier.md` §1 says it broke two on x86-64 (which were `bigmod.ct_reduce` and `ecdh.select` there; on AArch64
-`ct_reduce` stays branch-free without it, `ecdh.select` was not run without it, and the one it breaks is another). The native backend's code is 2 to 10 times as many instructions as
+both stay branch-free without it, and the one it breaks is another). The native backend's code is 2 to 10 times as many instructions as
 LLVM's for the same sections.
+
+*Corrected when it was built:* the first table of this section had `p256_pt.select` reached through `base_multiply`, and so "the same without
+its barrier" for it; the generator's comb has its own selection, and `select` is reached only through `point_multiply` (section 10, added),
+where it is the same without its barrier too. And row 8 was first run with two secrets and not without the barrier; it is now four, both
+ways.
+
+### 23.7 What was measured
+
+On Linux x86-64, at the commits of this slice, with the compiler stamped by `scripts/build-standalone.sh` at 9541ff3 (`main`, the one
+before) and the compiler of this slice built by it; AArch64 code under `qemu-aarch64` 8.2.2 and the interpreter of 23.5. Nothing was run on
+an AArch64 machine or a real board; stage `native` of the gate and the CI job `native-self-build` were not run.
+
+**As built.** `compiler/native/ct.cho` (the mark, 49 lines); `a64fn.function` asks it of each function before writing it and keeps the
+answer in the output's header (`llout.h_ct`, `llout.h_marked`); `a64gen.select` refuses a `select` of an aggregate in a marked function
+(`unsupported-by-backend`, reason 31 of `llout.why_text`); `--report-checks` prints `constant-time functions: N` (`llback.Judged.marked`).
+The generator's comment that there was no optimiser is corrected in place. Nothing of N9 to N11 is changed.
+
+**What the mark costs: nothing, measured as bytes.** No rewrite is skipped (23.3), so the code is the code of before:
+
+| built by the compiler before and by this one | result |
+|---|---|
+| each single file of `tests/accept`, `examples` and `examples/*/` (205 builds), `--backend native --host linux-aarch64 --emit obj` | **the same bytes**, 205 of 205 (or refused by both) |
+| the compiler's own object (`--backend native --host linux-aarch64`, this slice's sources) | the same bytes (5,023,820 bytes of code) |
+| the trace program (`--target aarch64-none-elf`) | the same bytes |
+| cancho-os's kernel image (`board/pi.layout`, this slice's compiler sources in it as its program `check`) | the same bytes (3,822,400) |
+
+So the 150 programs of section 22.9 that run the same natively and by LLVM run the same now, by the same bytes; they were not run again
+under qemu.
+
+**The marked functions** (`--report-checks`): the trace program 11; the compiler's own module 2; cancho-os's kernel (with cancho-ssh):
+4 (cancho-os at ce86299, built with `BACKEND=native`, counted by `check --report-checks` of the same files). In the kernel they are what
+cancho-ssh reaches: `field25519_51.cswap` (X25519, its key exchange), `chacha20.poly_finish` (the Poly1305 of `chacha20-poly1305`), and
+`field25519.cswap` and `cswap_at` (`std.ed25519`'s, as in the compiler, whose two are those); the `std.aes` and `std.gcm` that cancho-ssh also
+imports make no mask with the barrier and are not marked (their audits are `scripts/gcm_branches.py` and `scripts/gcm_ctgrind.sh`, on LLVM's
+code). **cancho-ssh signs
+with `std.ed25519.sign`, which says itself it is not constant-time** (its header: ordinary branching on the scalar; #290): the host key's
+signature is outside anything the mark or this test covers.
+
+**The trace test** (`tests/commands/ct_trace.sh`, 2 minutes here): the five checks pass. The nine sections natively, with every pass:
+
+| the native backend's code built with | result |
+|---|---|
+| the default (every pass of N9 to N11, inlining at 16) | the same for 4 secrets, every section; P-384 (section 8) by hand: the same for 4 secrets, 83,691,564 instructions, 4 minutes |
+| `--no-registers`, `--inline 0`, `--inline 64`, `--keep-checks`, `--without fold`, `--without dead`, `--without strength` | the same for 4 secrets, each (sections 1, 2, 3, 5, 7, 9) |
+| the barrier taken out of each of the 11 functions in turn (a copy of its module, called by its section) | the same for 4 secrets, each (23.6's last column) |
+| LLVM's, with the barriers | the same for 4 secrets, every section, and the same answers as the native build's |
+
+**The test fails when it should.** The controls of the command test: a branch on the bit planted in a copy of `field25519_51.cswap`
+(`NOT the same: secret 1: instruction 40 differs`, at the copy's branch), and `q[bit] = q[bit]` planted (`access 15 differs`, the
+instructions the same). LLVM's code without `comb_multiply`'s barriers (23.6). And **the issue's acceptance, with a mutant of the kind
+N10 would make**: no rewrite of N9 to N11 turns data into control, so one was written for the purpose and not kept: an `and` one of whose
+operands is (through `mem2reg`'s replacements) an `ashr` by 63, a value its interval says is 0 or -1, written as `cbz` on that operand over
+a `mov` of the other and a `mov` of zero. That is what LLVM did to `std.ecdh` (`docs/value-barrier.md` §1), here with the knowledge
+N10's intervals have. It was built into the compiler twice, held back in a marked function (`!llout.constant_time(o)`) and not:
+
+| the mutant | `std` as it is | `canon_p` without its barrier | `canon_n` without its barrier |
+|---|---|---|---|
+| held back by the mark | **every section the same** (it writes 3 branches, all in functions that are not marked) | **NOT the same** (section 5) | **NOT the same** (section 5) |
+| not held back | **NOT the same**: sections 5 and 10, in `canon_p` and `canon_n`, where `u = v >> 63 & 1` (the borrow of the subtraction from a secret limb) became a branch | | |
+
+So with the mark, the test passes for every marked function of `std`; taking the mark off `canon_p` or `canon_n` (its barrier out of the
+source) and letting a rewrite of N10's kind run makes it fail; and the mark, not the barrier, is what held it back (the `and` it rewrote
+there is not of the barrier's value: `canon_p` makes its mask from `u` through the barrier, but the borrows before it are plain shifts).
+The mutant's code is in this section and not in the tree.
+
+**The unit tests** (`tests/native/ct_test.cho`, `native_ct`, 7), each mutant built into the suite:
+
+| the change | what fails |
+|---|---|
+| `ct.marked` never true | 2 tests (the mark, the aggregate `select`) |
+| any inline assembly taken for the barrier | 1 (the trap's assembly is not the mark) |
+| the refusal of an aggregate `select` taken out | 1 |
+| the inliner copying a function with assembly | 1 |
+| dead code removing a barrier whose value is not used | 1 |
+| the intervals giving the barrier its operand's interval | 1 |
+| folding taking the barrier for its operand | 3 (folding, and the two that then see through it) |
+| the walk of `ct.marked` without its bounds | nothing: a module the reader read always ends a function with its end record. Equivalent, and kept |
+
+**The interpreter is checked** by what it runs: X25519 of the first secret, run on both backends' code, is RFC 7748's ladder in Python; the
+two backends give the same answers for every section and secret; and a program it does not understand is status 2. Of the vector instructions it knows
+those clang writes for this program (`fmov`, `dup`, `movi`, the compares, the logical ones with `bit` and `bsl`, `not`, `ext`, `add`, `umov`,
+`ins`, and the loads and stores of `q` registers); the native backend writes none.
+
+| what | result |
+|---|---|
+| The unit suites | `native_ct` 7, and the twelve `native_*` suites of section 22, all pass |
+| The command tests `freestanding`, `native_gen`, `native_subset`, `native_elf`, `native_image`, `native_asm`, `cli_front`, `ct_trace` | their expected outputs |
+| `tests/commands/checks_needed.cho` with LLVM | `ok` (natively: the same bytes as before, above) |
+| The random differentials (40 modules of `regalloc_random.py` of 50 functions, 40 of `share_random.py` of 20; `CLEAN=1`, `INLINE=` at 64) | **all the same seven ways** |
+| **The fixed point** | the natively built compiler building the compiler to an object writes **the same object, byte for byte**, as the x86-64 compiler writes for it (5 min 16 s under qemu) |
+| cancho-os booted (QEMU's raspi3b), its image 3,822,400 bytes | on a FAT32 card `fail trap`, `fail memory`, `fail deep` end with `programs.trap`, `programs.memory`, `programs.stack` and the board goes on (`echo` after each); `about` answers; `hash hello.txt` is `4e47996f...b4c8` |
+| `duplication`, `bootstrap` | the files walked are 353 (were 352) and the closure of the command line 148 (was 147), with `ct.cho`: their expected outputs corrected |
+
+`scripts/gate.sh --skip native --jobs 2 --keep-going` with the compiler stamped at 0221bc5 (about 75 minutes, beside the other runs of this
+section): stages `fmt`, `files`, `links`, `seed` and `walk` pass, and `reject` alone after it; of stage `tests`, 178 of the 181 pass
+(`native_ct` and `ct_trace` among them), and the three that fail are the three that fail in this container on `main` too (`cli_origin`,
+`cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port could be used).
+
+### 23.8 Not done
+
+- **A branch-free aggregate `select`.** It is refused in a marked function, not written another way; none is in `std`.
+- **The functions that make no mask.** `std.x25519`'s ladder, the field arithmetic, `std.aes`, `std.gcm`, the hashes: their code is traced
+  where a marked function's section reaches them (X25519, P-256, P-384 whole), and was the same for every secret, but they are not marked,
+  so a future pass may do there what 23.3 does not allow in a marked function, and the guarantee does not name them. A mark for them would
+  be an attribute of the source (23.2).
+- **`std.ed25519.sign`** is not constant-time, and cancho-os signs its SSH host key with it (23.7).
+- **The time of an instruction** (a `udiv` or `sdiv` by a secret, a multiplication on a core whose multiplier is not constant-time), power and
+  speculation: outside the guarantee, as the issue says.
+- **Every clang.** The informational run is clang 18's code for AArch64 without a system; Apple's clang, and code for x86-64, were not run
+  (the interpreter is of AArch64). Stage `native` of the gate, an AArch64 machine and a real board: not run.
+
