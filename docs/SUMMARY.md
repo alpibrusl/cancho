@@ -154,6 +154,7 @@
 - [What Cranelift can and cannot do](backend-limits.md)
 - [The LLVM backend](llvm-backend.md)
 - [A backend of cancho's own](native-backend.md)
+- [The x86-64 encoder](native-x64.md)
 - [WebAssembly target](wasm.md)
 - [No system: a bare-metal target](freestanding.md)
 - [The memory of the machine, by address: `Mmio`](mmio.md)

@@ -2535,3 +2535,11 @@ section): stages `fmt`, `files`, `links`, `seed` and `walk` pass, and `reject` a
 - **Every clang.** The informational run is clang 18's code for AArch64 without a system; Apple's clang, and code for x86-64, were not run
   (the interpreter is of AArch64). Stage `native` of the gate, an AArch64 machine and a real board: not run.
 
+
+---
+
+## 25. The second processor: x86-64 (N14)
+
+Kept in its own document, [`native-x64.md`](native-x64.md), since this one is long: the x86-64 encoder (step 1 of N14), its form table
+measured against what clang writes for the compiler on linux-x86_64, how prefixes, REX, ModRM, SIB, displacements and immediates are chosen
+(the shortest, which is LLVM's choice), the vectors from `llvm-mc`, and the list of what D2 got wrong, which the later steps of N14 add to.
