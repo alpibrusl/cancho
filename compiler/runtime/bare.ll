@@ -430,6 +430,78 @@ no:
 }
 
 ; Is `name[0..len]` a host, and `port` a port, that the bound `bound[0..blen]` of a `Net` reaches? A trap if not, as the
+; `conn_detach` and `conn_attach` (11h): a connection kept by number, as `std.conns` keeps one, and taken back. A handle
+; here is the system's number for what the program holds, and the system checks it on every call: the ticket is the
+; handle itself. (On a hosted target the ticket carries an epoch against a number reused; here a number the program
+; closed and was given again is its own mistake, and reaches nothing it does not hold.)
+define i64 @cancho_conn_detach(i64 %fd, i64 %udp) {
+entry:
+  %bad = icmp slt i64 %fd, 0
+  %t = select i1 %bad, i64 -1, i64 %fd
+  ret i64 %t
+}
+
+define void @cancho_conn_attach(i64 %ticket, i64 %udp, ptr %out) {
+entry:
+  %bad = icmp slt i64 %ticket, 0
+  %tag = select i1 %bad, i64 1, i64 0
+  store i64 %tag, ptr %out
+  %o1 = getelementptr inbounds i64, ptr %out, i64 1
+  %fd = select i1 %bad, i64 -1, i64 %ticket
+  store i64 %fd, ptr %o1
+  %o2 = getelementptr inbounds i64, ptr %out, i64 2
+  %why = select i1 %bad, i64 9, i64 0
+  store i64 %why, ptr %o2
+  ret void
+}
+
+; `tcp_listen` held to its `net_in` bound (`docs/bare-system.md`, 11h), as `runtime/net.c` holds it: what follows the bound's last
+; `:`, or the whole bound if it has none, is its port when it is not empty; a bound that is not a number is a port nothing can ask
+; for. A port that is not the bound's is a trap, before the system is asked.
+define void @cancho_sys_listen_check(i64 %port, ptr %b, i64 %bl) {
+entry:
+  br label %find
+find:
+  %i = phi i64 [ %bl, %entry ], [ %j, %look ]
+  %none = icmp sle i64 %i, 0
+  br i1 %none, label %start, label %look
+look:
+  %j = sub i64 %i, 1
+  %p = getelementptr inbounds i8, ptr %b, i64 %j
+  %c = load i8, ptr %p
+  %colon = icmp eq i8 %c, 58
+  br i1 %colon, label %start, label %find
+start:
+  %from = phi i64 [ 0, %find ], [ %i, %look ]
+  %empty = icmp sge i64 %from, %bl
+  br i1 %empty, label %ok, label %digit
+digit:
+  %k = phi i64 [ %from, %start ], [ %k1, %more ]
+  %v = phi i64 [ 0, %start ], [ %v1, %more ]
+  %q = getelementptr inbounds i8, ptr %b, i64 %k
+  %d = load i8, ptr %q
+  %lo = icmp ult i8 %d, 48
+  %hi = icmp ugt i8 %d, 57
+  %not = or i1 %lo, %hi
+  br i1 %not, label %bad, label %more
+more:
+  %dz = zext i8 %d to i64
+  %v10 = mul i64 %v, 10
+  %v0 = add i64 %v10, %dz
+  %v1 = sub i64 %v0, 48
+  %k1 = add i64 %k, 1
+  %end = icmp sge i64 %k1, %bl
+  br i1 %end, label %compare, label %digit
+compare:
+  %same = icmp eq i64 %v1, %port
+  br i1 %same, label %ok, label %bad
+bad:
+  call void @cancho_trap()
+  unreachable
+ok:
+  ret void
+}
+
 ; hosted runtime traps (`netrt_dial` and `netrt_checked_host` of net.c), for a system that is lent (docs/bare-system.md):
 ; a byte 1 in front of the bound says the host is matched exactly (edition 10), and `*.` there stands for one label;
 ; otherwise the host is a prefix of the name. What follows the bound's last `:` is its port, if it is not empty.

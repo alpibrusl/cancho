@@ -416,7 +416,7 @@ fn borrow_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
 // Is `cap` a capability a lent system answers, and so one `as` can make (docs/bare-system.md, 11e)?
 fn made_by_system[&s](st: &!s [int], cap: int) -> [] bool {
     let i = types.prelude_index(st, cap);
-    return i == scope.heap_index() || i == netcode.prelude_named("Io") || i == netcode.prelude_named("Args") || i == netcode.prelude_named("Fs") || i == netcode.prelude_named("Clock") || i == netcode.prelude_named("Out");
+    return i == scope.heap_index() || i == netcode.prelude_named("Io") || i == netcode.prelude_named("Args") || i == netcode.prelude_named("Fs") || i == netcode.prelude_named("Clock") || i == netcode.prelude_named("Out") || i == netcode.prelude_named("Ports");
 }
 
 // The function called `name` of module `target`, or -1.
@@ -676,6 +676,15 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         let watch = system_function(st, text, target, "watch");
         let unwatch = system_function(st, text, target, "unwatch");
         let wait = system_function(st, text, target, "wait");
+        // listening (11h): a port listened on, and a connection taken from it
+        let listen = system_function(st, text, target, "listener");
+        let accept = system_function(st, text, target, "take");
+        if ast.ok(st) && listen >= 0 {
+            system_fits(st, text, listen, lt, lent, 111, from, to);
+        }
+        if ast.ok(st) && accept >= 0 {
+            system_fits(st, text, accept, lt, lent, 1, from, to);
+        }
         if ast.ok(st) && poller >= 0 {
             system_fits(st, text, poller, lt, lent, 0, from, to);
         }
@@ -773,6 +782,8 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
             syscode.system_files(st, 28, watch, pushed);
             syscode.system_files(st, 29, unwatch, pushed);
             syscode.system_files(st, 30, wait, pushed);
+            syscode.system_files(st, 31, listen, pushed);
+            syscode.system_files(st, 32, accept, pushed);
             syscode.system_glue(st, 1, out, pushed);
             syscode.system_glue(st, 2, err, pushed);
             syscode.system_glue(st, 3, key, pushed);
@@ -836,6 +847,9 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         if poller >= 0 && watch >= 0 && unwatch >= 0 && wait >= 0 && close >= 0 {
             answers = answers + effects.label_bit(st, "poll");
         }
+        if accept >= 0 && close >= 0 {
+            answers = answers + effects.label_bit(st, "conn_accept");
+        }
         // the labels with an argument, by their numbers (`effects.arg_label_name`): each was held to its capability's bound before the module is asked
         var args = 0;
         if open >= 0 && folder >= 0 {
@@ -845,6 +859,10 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         if dial >= 0 && close >= 0 {
             // `net_out`, whatever its argument: a host and a port
             args = args + 8;
+        }
+        if listen >= 0 && accept >= 0 && close >= 0 {
+            // `net_in`, whatever its argument: a port
+            args = args + 16;
         }
         if args > 0 {
             answers = answers + effects.arg_flag(st) + args * effects.two_to(st, 40);

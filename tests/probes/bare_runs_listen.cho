@@ -1,0 +1,135 @@
+edition 14;
+
+// bare_runs_listen.cho -- a program for no system that listens (`docs/bare-system.md`, 11h), in a block of its own: it listens on
+// port 7000 with a `Ports` the block makes, accepts one connection, reads what comes on it, prints it, and ends with how many bytes
+// came. Its system answers `tcp_accept` with "later" twice (nobody has connected yet), so the program leaves its block twice and is
+// entered again before a connection is taken. tests/commands/freestanding.sh boots it in QEMU as `virt`.
+import probe_listen;
+
+fn program[&i, &p](io: &!i Io, ports: &p Ports("7000")) -> [io_write, net_in("7000"), conn_accept, conn_read] int {
+    var got = 0;
+    match tcp_listen(ports, 7000, 4, 0) {
+        Listening::Ok(l) => {
+            var listener = l;
+            borrow mut listener as &!lh in {
+                match tcp_accept(lh) {
+                    Accepted::Ok(c) => {
+                        var conn = c;
+                        region r {
+                            let into = alloc_slice[r](8, byte_of(0));
+                            borrow mut conn as &!ch in {
+                                match conn_read(ch, into) {
+                                    Received::Data(n) => {
+                                        got = n;
+                                        write_bytes(io, into[0..n]);
+                                        flush_out(io);
+                                    }
+                                    Received::End => {
+                                        got = 0 - 1;
+                                    }
+                                    Received::Again => {
+                                        got = 0 - 2;
+                                    }
+                                    Received::Failed(e) => {
+                                        got = 0 - 10 - e;
+                                    }
+                                }
+                            }
+                        }
+                        conn_close(conn);
+                    }
+                    Accepted::Again => {
+                        got = 0 - 100;
+                    }
+                    Accepted::Failed(e) => {
+                        got = 0 - 200 - e;
+                    }
+                }
+            }
+            listener_close(listener);
+        }
+        Listening::Failed(e) => {
+            got = 0 - 300 - e;
+        }
+    }
+    return got;
+}
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    release(cpu);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48400000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            region r {
+                let who = alloc_slice[r](3, 0);
+                mmio_write64(m, 0x48100000, 0);
+                mmio_write64(m, 0x48200000, 0);
+                var turns = 0;
+                var going = true;
+                while going && turns < 20 {
+                    going = false;
+                    var which = 1;
+                    while which <= 1 {
+                        let block = 0x48000000 + which * 1048576;
+                        let before = mmio_read64(m, block);
+                        if before == 0 || before == 4 {
+                            who[0] = which;
+                            who[1] = 0;
+                            if before == 4 {
+                                who[1] = 1;
+                            }
+                            system probe_listen(c, who) runs (m, block, 1048576) as (io: Io, ports: Ports("7000")) in {
+                                return program(io, ports);
+                            }
+                            let state = mmio_read64(m, block);
+                            put(c, ' ');
+                            number(c, which);
+                            put(c, ':');
+                            number(c, state);
+                            if state != 4 {
+                                put(c, '=');
+                                number(c, mmio_read64(m, block + 8));
+                            }
+                            put(c, 10);
+                            going = true;
+                        }
+                        which = which + 1;
+                    }
+                    turns = turns + 1;
+                }
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    return 0;
+}
