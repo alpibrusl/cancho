@@ -7,7 +7,9 @@ module selfhost.llvalue;
 
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
+import selfhost.llbody as lb;
 import selfhost.lllayout as ly;
+import selfhost.llout as out;
 
 // ---- what a type is to the code generator ----
 // A value a general register holds: the size of its access (0 to 3 for 1 to 8 bytes), or -1 for a type that is none (floating point, wider, in parts).
@@ -171,4 +173,34 @@ pub fn hex(c: int) -> [] int {
         return c - 'a' + 10;
     }
     return c - '0' & 15;
+}
+
+// ---- the module's records ----
+
+// The record of the block whose label is local `id` of the function at `func`.
+pub fn block_of[&m](m: &m [int], func: int, id: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    if id < 0 || id >= lm.cell(m, names + 2) {
+        return 0;
+    }
+    return lm.cell(m, names + 3 + 4 * id + 1);
+}
+
+// Where the indices of an `extractvalue` or `insertvalue` (operands `from` on) lead in a value of type `ty`: the offset, and the type there.
+pub fn part[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, from: int) -> [] (int, int) {
+    var at = 0;
+    var t = lm.resolved(m, ty);
+    var k = from;
+    while k < lm.cell(m, rec + 9) {
+        let index = lm.cell(m, rec + lb.instr_head() + 4 * k + 2);
+        let offset = ly.offset_of(m, t, index);
+        if offset < 0 {
+            out.fail(o, out.why_operand());
+            return (0, t);
+        }
+        at = at + offset;
+        t = lm.resolved(m, ly.part_of(m, t, index));
+        k = k + 1;
+    }
+    return (at, t);
 }
