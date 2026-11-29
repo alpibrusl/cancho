@@ -1126,7 +1126,8 @@ pub fn naked_function[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], fu
         } else if kind == lr.r_instr() {
             o[out.h_line()] = lm.cell(m, at + 8);
             let op = op_of(m, at);
-            if op == lr.op_call() && lm.cell(m, opnd(m, at, 0) + 1) == lr.o_asm() && count_of(m, at) == 1 {
+            if op == lr.op_call() && lm.cell(m, opnd(m, at, 0) + 1) == lr.o_asm() && count_of(m, at) == 1 && result_of(m, at) < 0 {
+                // (no operand and no result: a naked function has no frame to keep either in)
                 let callee = opnd(m, at, 0);
                 assembly(text, m, o, at, lm.cell(m, callee + 2), lm.cell(m, callee + 3));
             } else if op != lr.op_unreachable() {

@@ -1516,8 +1516,8 @@ it fails, and that nothing outside its block is written, are the same: what the 
   (`it runs 1 2 42 s 2 3 1 @ s 3 3 2 s 4 3 3 s 5 3 3 s 1 g d`), and the place the program failed is in the same function of the
   probe in LLVM's ELF and in the native one (`nm`). It holds the switch's words as above, and that the native module has no
   `module asm`, the same number of checks of the stack as LLVM's, and its own two numbers of 19.3.
-- `native_gen.sh`: a naked function with other assembly, with an instruction that is not assembly, with a jump, and
-  `llvm.returnaddress` of depth 1, each refused with its line.
+- `native_gen.sh`: a naked function with other assembly, with an instruction that is not assembly, with a jump, with
+  assembly that has a value (there is no frame to keep it in), and `llvm.returnaddress` of depth 1, each refused with its line.
 - `native_subset.sh` counts the probe's module as the native backend is given it: the new forms are in `tests/native/subset.txt`
   (`asm "mov $0, sp", "=r"`, the switch's string, `intrinsic llvm.returnaddress`, `word define naked`, `word store
   getelementptr`, `word store inbounds`). `module asm` is not: no module for the native backend has it. `lowering.txt` says that
@@ -1552,6 +1552,7 @@ The tests broken on purpose, each a change to one line of the compiler, built an
 | a function marked `naked` given a frame as any other | the size of the switch only. **The probe still printed its line**: the switch then saves the frame pointer and stack of its own frame, and the caller's frame record below them happens to hold what it would have restored. So the size is checked |
 | `mov $0, sp` written as `sp + 16 MiB` | the fifth program built with `--no-registers`: the room is never asked, the kernel's answer overruns the program's stack, the trap is the kernel's, and the machine stops. With registers the answer (a flush) is small enough that the program's own check ends it first, and that boot passes |
 | `naked` taken out of `tests/native/subset.txt`; `llvm.returnaddress` out of `lowering.txt` | `native_subset.sh` names the form; `native_gen.sh` names the difference |
+| a naked function's assembly allowed a value | `native_gen.sh`: two words written where a refusal was wanted |
 
 ### 19.6 Not done
 

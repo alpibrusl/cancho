@@ -88,7 +88,7 @@ printf 'define i64 @f(i64 %%a) {\nentry:\n  br label %%next\nnext:\n  %%p = phi 
 refused phi "generate: line 3: an instruction whose operands are not of a type the native backend has code for"
 printf 'define void @f() {\nentry:\n  call void @llvm.nothing()\n  %%u = frobnicate i64 1\n  ret void\n}\n' > "$work/unread.ll"
 refused unread "read: line 4: an instruction the native backend does not read"
-# a function marked `naked` is its assembly and nothing else (docs/native-backend.md section 19): other assembly, another instruction, a jump; and the
+# a function marked `naked` is its assembly and nothing else (docs/native-backend.md section 19): other assembly, another instruction, a jump, assembly with a value; and the
 # address a function was called from is asked of the function itself only
 printf 'define void @f() naked {\nentry:\n  call void asm sideeffect "ret", ""()\n  unreachable\n}\n' > "$work/naked.ll"
 refused naked "generate: line 3: inline assembly the native backend has no instruction for"
@@ -96,6 +96,8 @@ printf 'define void @f(ptr %%p) naked {\nentry:\n  store i64 0, ptr %%p\n  unrea
 refused nakedstore "generate: line 3: inline assembly the native backend has no instruction for"
 printf 'define void @f() naked {\nentry:\n  br label %%next\nnext:\n  unreachable\n}\n' > "$work/nakedblocks.ll"
 refused nakedblocks "generate: line 3: inline assembly the native backend has no instruction for"
+printf 'define void @f() naked {\nentry:\n  %%s = call i64 asm "mov $0, sp", "=r"()\n  unreachable\n}\n' > "$work/nakedvalue.ll"
+refused nakedvalue "generate: line 3: inline assembly the native backend has no instruction for"
 printf 'declare ptr @llvm.returnaddress(i32)\ndefine ptr @f() {\nentry:\n  %%a = call ptr @llvm.returnaddress(i32 1)\n  ret ptr %%a\n}\n' > "$work/caller.ll"
 refused caller "generate: line 4: a function of LLVM's own the native backend has no code for"
 end
