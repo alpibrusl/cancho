@@ -1,0 +1,270 @@
+// ct_test.cho -- the constant-time mark of the native backend (`docs/native-backend.md` sections 23.2 and 23.3): a function that calls `value_barrier`
+// is marked and no other is (another inline assembly is not the barrier), and the module's marked functions are counted; every pass takes the barrier for
+// a call, so the inliner does not copy its function, folding does not make it a number, the intervals prove no check by what went into it, and dead code
+// keeps it; a `select` of an aggregate, which the code generator writes as a branch, is refused in a marked function and written in another; and no
+// damaged byte or truncation of a module that reads reaches a trap in the mark.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/llprint.cho compiler/native/inline.cho tests/native/ct_test.cho
+
+import std.test;
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+import selfhost.ct;
+import selfhost.inline as inl;
+
+fn declarations() -> [] &static [byte] {
+    return "declare void @cancho_trap()\n";
+}
+
+// Three functions: one with the barrier, one with another inline assembly (the trap's), one with none.
+fn three() -> [] &static [byte] {
+    return "define i64 @with(i64 %x) {\nentry:\n  %m = call i64 asm \"\", \"=r,0\"(i64 %x)\n  %a = and i64 %m, 7\n  ret i64 %a\n}\ndefine i64 @other(i64 %x) {\nentry:\n  %c = icmp eq i64 %x, 0\n  br i1 %c, label %t, label %ok\nt:\n  call void asm sideeffect \"udf #0xc11f\", \"\"()\n  unreachable\nok:\n  ret i64 %x\n}\ndefine i64 @none(i64 %x) {\nentry:\n  %a = and i64 %x, 7\n  ret i64 %a\n}\n";
+}
+
+// Whether each function of `text` is marked, as bits in the order of the module (the first function bit 0), and the count the code generator kept; -1
+// when the module did not read or was refused.
+fn marks[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] (int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var bits = 0 - 1;
+    var counted = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 1) == 0 {
+            bits = 0;
+            var k = 0;
+            var at = lm.cell(m, lm.h_rec());
+            while at > 0 && at < lm.cell(m, lm.h_top()) {
+                if lm.cell(m, at) == lr.r_func() {
+                    if ct.marked(text, m, at) {
+                        bits = bits | 1 << k;
+                    }
+                    k = k + 1;
+                }
+                let size = lm.cell(m, at + 1);
+                if size < 2 {
+                    at = 0;
+                } else {
+                    at = at + size;
+                }
+            }
+            let side = box_slice(heap, m2.room(m), 0);
+            let code = box_slice(heap, out.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut code as &!cw in {
+                    let o = contents(cw);
+                    if a64fn.generate_cleaned(text, m, contents(sw), o, true, opt.p_all()) == 0 {
+                        counted = out.marked(o);
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, code);
+        }
+    }
+    unbox_slice(heap, table);
+    return (bits, counted);
+}
+
+fn test_a_function_that_calls_the_barrier_is_marked_and_no_other[&h](heap: &!h Heap) -> [heap] int {
+    let (bits, counted) = marks(heap, three());
+    test.assert_eq(bits, 1);
+    test.assert_eq(counted, 1);
+    return 0;
+}
+
+// What the code generator, with every pass, made of the last function of `text`: its status, the reason it was refused (0 for none), the kind of the
+// operand of its last `ret` (`llread.o_int` once folding found a number), the action of the instruction on line `line`, and the index checks left.
+pub struct Made {
+    status: int,
+    why: int,
+    returned: int,
+    action: int,
+    left: int,
+}
+
+fn made[&h, &t](heap: &!h Heap, text: &t [byte], line: int) -> [heap] Made {
+    let table = box_slice(heap, lm.room(text), 0);
+    var seen = Made { status: 0 - 1, why: 0, returned: 0, action: 0 - 1, left: 0 - 1 };
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 1), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let code = box_slice(heap, out.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                let s = contents(sw);
+                let status = a64fn.generate_cleaned(text, m, s, o, true, opt.p_all());
+                var why = 0;
+                if status != 0 {
+                    why = lm.cell(o, out.h_fail_why());
+                }
+                var returned = 0;
+                var action = 0 - 1;
+                var i = 0;
+                while status == 0 && i < m2.instructions(s) {
+                    let rec = m2.record_of(s, i);
+                    if lm.cell(m, rec + 2) == lr.op_ret() && lm.cell(m, rec + 9) == 1 {
+                        returned = lm.cell(m, rec + lb.instr_head() + 1);
+                    }
+                    if lm.cell(m, rec + 8) == line {
+                        action = m2.action(s, i);
+                    }
+                    i = i + 1;
+                }
+                let (index, index_left, overflow, overflow_left, other) = out.checks(o);
+                seen = Made { status: status, why: why, returned: returned, action: action, left: index_left };
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return seen;
+}
+
+fn one[&h](heap: &!h Heap, head: &static [byte], body: &static [byte], line: int) -> [heap] Made {
+    var b = buffer.append(heap, buffer.empty(heap, 1024), head);
+    b = buffer.append(heap, b, body);
+    b = buffer.append(heap, b, declarations());
+    var seen = Made { status: 0 - 1, why: 0, returned: 0, action: 0 - 1, left: 0 - 1 };
+    borrow b as &bb in {
+        seen = made(heap, buffer.bytes(bb), line);
+    }
+    buffer.drop(heap, b);
+    return seen;
+}
+
+fn test_folding_makes_no_number_of_the_barrier[&h](heap: &!h Heap) -> [heap] int {
+    // Its operand is a number, and what comes out of it is still not one: the `and` of it is left, and the `ret` returns a value.
+    let barred = one(heap, "define i64 @f(i64 %x) {\nentry:\n", "  %m = call i64 asm \"\", \"=r,0\"(i64 5)\n  %a = and i64 %m, 7\n  ret i64 %a\n}\n", 0 - 1);
+    test.assert_eq(barred.status, 0);
+    test.assert_eq(barred.returned, lr.o_local());
+    // The same without the barrier is folded to 5: the test sees folding.
+    let open = one(heap, "define i64 @f(i64 %x) {\nentry:\n", "  %m = add i64 5, 0\n  %a = and i64 %m, 7\n  ret i64 %a\n}\n", 0 - 1);
+    test.assert_eq(open.returned, lr.o_int());
+    return 0;
+}
+
+fn test_dead_code_keeps_the_barrier_whose_value_is_not_used[&h](heap: &!h Heap) -> [heap] int {
+    // Line 3 is the barrier, line 4 an `and` of nothing used: the `and` is removed, the barrier kept.
+    let seen = one(heap, "define i64 @f(i64 %x) {\nentry:\n", "  %m = call i64 asm \"\", \"=r,0\"(i64 %x)\n  %u = and i64 %x, 7\n  ret i64 0\n}\n", 3);
+    test.assert_eq(seen.status, 0);
+    test.assert_eq(seen.action, m2.a_keep());
+    let other = one(heap, "define i64 @f(i64 %x) {\nentry:\n", "  %m = call i64 asm \"\", \"=r,0\"(i64 %x)\n  %u = and i64 %x, 7\n  ret i64 0\n}\n", 4);
+    test.assert_eq(other.action, m2.a_removed());
+    return 0;
+}
+
+fn checked() -> [] &static [byte] {
+    return "\n  %bad = icmp uge i64 %m, 2\n  br i1 %bad, label %trap, label %ok\ntrap:\n  call void @cancho_trap()\n  unreachable\nok:\n  ret i64 %m\n}\n";
+}
+
+fn test_the_intervals_prove_no_check_by_what_went_into_the_barrier[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 512), "  %b = and i64 %x, 1\n  %m = call i64 asm \"\", \"=r,0\"(i64 %b)");
+    b = buffer.append(heap, b, checked());
+    var barred = Made { status: 0 - 1, why: 0, returned: 0, action: 0 - 1, left: 0 - 1 };
+    borrow b as &bb in {
+        var t = buffer.append(heap, buffer.empty(heap, 1024), "define i64 @f(i64 %x) {\nentry:\n");
+        t = buffer.append(heap, t, buffer.bytes(bb));
+        t = buffer.append(heap, t, declarations());
+        borrow t as &tb in {
+            barred = made(heap, buffer.bytes(tb), 0 - 1);
+        }
+        buffer.drop(heap, t);
+    }
+    buffer.drop(heap, b);
+    test.assert_eq(barred.status, 0);
+    test.assert_eq(barred.left, 1);
+    // `x & 1` itself, below 2, is proven: the test sees the intervals.
+    var c = buffer.append(heap, buffer.empty(heap, 1024), "define i64 @f(i64 %x) {\nentry:\n  %m = and i64 %x, 1");
+    c = buffer.append(heap, c, checked());
+    c = buffer.append(heap, c, declarations());
+    var open = Made { status: 0 - 1, why: 0, returned: 0, action: 0 - 1, left: 0 - 1 };
+    borrow c as &cb in {
+        open = made(heap, buffer.bytes(cb), 0 - 1);
+    }
+    buffer.drop(heap, c);
+    test.assert_eq(open.left, 0);
+    return 0;
+}
+
+fn aggregate() -> [] &static [byte] {
+    return "  %a = insertvalue {i64, i64} zeroinitializer, i64 %m, 0\n  %b = insertvalue {i64, i64} zeroinitializer, i64 1, 1\n  %s = select i1 %c, {i64, i64} %a, {i64, i64} %b\n  %v = extractvalue {i64, i64} %s, 0\n  ret i64 %v\n}\n";
+}
+
+fn test_a_select_of_an_aggregate_is_refused_in_a_marked_function_only[&h](heap: &!h Heap) -> [heap] int {
+    let barred = one(heap, "define i64 @f(i1 %c, i64 %x) {\nentry:\n  %m = call i64 asm \"\", \"=r,0\"(i64 %x)\n", aggregate(), 0 - 1);
+    test.assert_eq(barred.status, 1);
+    test.assert_eq(barred.why, out.why_constant_time());
+    let open = one(heap, "define i64 @f(i1 %c, i64 %x) {\nentry:\n  %m = add i64 %x, 1\n", aggregate(), 0 - 1);
+    test.assert_eq(open.status, 0);
+    // A scalar `select` is a `csel`, marked or not.
+    let scalar = one(heap, "define i64 @f(i1 %c, i64 %x) {\nentry:\n", "  %m = call i64 asm \"\", \"=r,0\"(i64 %x)\n  %s = select i1 %c, i64 %m, i64 3\n  ret i64 %s\n}\n", 0 - 1);
+    test.assert_eq(scalar.status, 0);
+    return 0;
+}
+
+fn test_the_inliner_copies_no_function_with_the_barrier[&h](heap: &!h Heap) -> [heap] int {
+    let text = "define i64 @b(i64 %a) {\nentry:\n  %m = call i64 asm \"\", \"=r,0\"(i64 %a)\n  ret i64 %m\n}\ndefine i64 @u(i64 %a) {\nentry:\n  ret i64 %a\n}\ndefine i64 @t(i64 %a) {\nentry:\n  %v1 = call i64 @b(i64 %a)\n  %v2 = call i64 @u(i64 %v1)\n  ret i64 %v2\n}\n";
+    let table = box_slice(heap, lm.room(text), 0);
+    var copies = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let plan = box_slice(heap, inl.room(m), 0);
+        borrow mut plan as &!pw in {
+            let p = contents(pw);
+            copies = inl.plan(text, m, p, 16);
+        }
+        unbox_slice(heap, plan);
+    }
+    unbox_slice(heap, table);
+    // Of the two calls, only `@u`'s.
+    test.assert_eq(copies, 1);
+    return 0;
+}
+
+// Every truncation of `text`, and each byte of it replaced by `with`'s: what reads is asked for its marks, and nothing traps.
+fn damage[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap] int {
+    var n = 0;
+    while n <= len(text) {
+        marks(heap, text[0..n]);
+        n = n + 1;
+    }
+    let copy = box_slice(heap, len(text), byte_of(0));
+    borrow mut copy as &!cw in {
+        let c = contents(cw);
+        var i = 0;
+        while i < len(text) {
+            c[i] = text[i];
+            i = i + 1;
+        }
+        i = 0;
+        while i < len(text) {
+            var k = 0;
+            while k < len(with) {
+                let was = c[i];
+                c[i] = with[k];
+                marks(heap, c);
+                c[i] = was;
+                k = k + 1;
+            }
+            i = i + 1;
+        }
+    }
+    unbox_slice(heap, copy);
+    return 0;
+}
+
+fn test_no_damage_to_a_module_reaches_a_trap_in_the_mark[&h](heap: &!h Heap) -> [heap] int {
+    damage(heap, three(), "\"%0,= x");
+    return 0;
+}

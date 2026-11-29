@@ -599,7 +599,11 @@ fn select[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [
         out.emit(o, a64.fcsel(fr.float_kind(m, ty), d, a, b, 1));
         return put_fp(m, o, rec, ty, d);
     }
-    // A value in parts: one of two copies, the condition tested again where it is jumped on.
+    // A value in parts: one of two copies, the condition tested again where it is jumped on. That is a branch on a value the text uses as data, which a
+    // function marked as constant-time may not have (`docs/native-backend.md` section 23.3).
+    if out.constant_time(o) {
+        return out.fail(o, out.why_constant_time());
+    }
     let branch = out.emit(o, 0);
     fr.add_offset(o, 14, fr.sp(), result_place(m, o, rec));
     fr.store_value(text, m, o, opnd(m, rec, 1), ty, 0, 0);
@@ -1061,7 +1065,9 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
         return 0;
     }
     if is(text, from, to, "\"\", \"=r,0\"") {
-        // The value barrier: the value, through a place the optimiser cannot see into. There is no optimiser here.
+        // The value barrier: the value, in a register. Every pass of the native backend takes it for a call, so none sees through it: the inliner copies
+        // no function with assembly, the intervals give it every number, folding and dead code leave it (`docs/native-backend.md` section 23.3). *Corrected
+        // at N12:* this said there was no optimiser here, which was true until N10.
         fr.operand(m, o, opnd(m, rec, 1), 9, false);
         return put(m, o, rec, ty, 9);
     }

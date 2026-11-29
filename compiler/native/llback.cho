@@ -36,6 +36,8 @@ pub res struct Judged {
     reduced: int,
     dead: int,
     unreached: int,
+    // The functions marked as constant-time (section 23.2).
+    marked: int,
 }
 
 pub fn native() -> [] int {
@@ -111,16 +113,16 @@ pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int,
         buffer.drop(heap, copy);
         return made(heap, ir, backend, target, registers, keep, passes, strict, 0);
     }
-    var judged = Judged { text: buffer.empty(heap, 0), line: 0, why: 0, copies: 0, index_there: 0, index_left: 0, overflow_there: 0, overflow_left: 0, other_there: 0, folded: 0, decided: 0, reduced: 0, dead: 0, unreached: 0 };
+    var judged = Judged { text: buffer.empty(heap, 0), line: 0, why: 0, copies: 0, index_there: 0, index_left: 0, overflow_there: 0, overflow_left: 0, other_there: 0, folded: 0, decided: 0, reduced: 0, dead: 0, unreached: 0, marked: 0 };
     borrow copy as &cb in {
-        let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
+        let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached, marked } = judged;
         buffer.drop(heap, text);
         judged = made(heap, buffer.bytes(cb), backend, target, registers, keep, passes, strict, written);
     }
     buffer.drop(heap, copy);
-    let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
+    let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached, marked } = judged;
     if why == 0 {
-        return Judged { text: text, line: line, why: why, copies: copies, index_there: index_there, index_left: index_left, overflow_there: overflow_there, overflow_left: overflow_left, other_there: other_there, folded: folded, decided: decided, reduced: reduced, dead: dead, unreached: unreached };
+        return Judged { text: text, line: line, why: why, copies: copies, index_there: index_there, index_left: index_left, overflow_there: overflow_there, overflow_left: overflow_left, other_there: other_there, folded: folded, decided: decided, reduced: reduced, dead: dead, unreached: unreached, marked: marked };
     }
     // The code generator refused what was copied: the module as it was written, so that a refusal names one of its lines (section 21.2).
     buffer.drop(heap, text);
@@ -135,6 +137,7 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
     var why = 0;
     var counts = (0, 0, 0, 0, 0);
     var cleaned = (0, 0, 0, 0, 0);
+    var marked = 0;
     borrow mut table as &!tw in {
         let m = contents(tw);
         if lt.read(ir, m, strict) != 0 {
@@ -164,6 +167,7 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
                     } else {
                         counts = out.checks(o);
                         cleaned = out.cleaned(o);
+                        marked = out.marked(o);
                         let (file, bad) = elf.object(heap, ir, m, o);
                         buffer.drop(heap, text);
                         text = file;
@@ -180,7 +184,7 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
     unbox_slice(heap, table);
     let (ix, il, ox, ol, xx) = counts;
     let (cf, cd, cr, cx, cu) = cleaned;
-    return Judged { text: text, line: line, why: why, copies: copies, index_there: ix, index_left: il, overflow_there: ox, overflow_left: ol, other_there: xx, folded: cf, decided: cd, reduced: cr, dead: cx, unreached: cu };
+    return Judged { text: text, line: line, why: why, copies: copies, index_there: ix, index_left: il, overflow_there: ox, overflow_left: ol, other_there: xx, folded: cf, decided: cd, reduced: cr, dead: cx, unreached: cu, marked: marked };
 }
 
 // The cells of the side table of `mem2reg.cho` for the module in `m`: none when the variables stay in memory.

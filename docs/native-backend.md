@@ -46,7 +46,7 @@ it changes what D1 costs but not D1.
 | **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs |
 | **D4** | Differential testing is the definition of correct: a program built by both backends prints the same bytes and exits with the same status | There is an oracle, and it is the backend every release has shipped with. `docs/differential.md` is how the compiler in cancho was held to the Rust one | A difference where LLVM is the one that is wrong; then it is recorded, with the program, in this document |
 | **D5** | Every value in memory first; no register allocation until the whole suite passes without it | The first code generator has one way to be wrong per instruction, not two | Nothing: it is an order of work |
-| **D6** | A function that must run in constant time is marked, and the mark survives every optimisation; until N12 the native backend optimises nothing | Today the mark reaches the text as `call i64 asm "", "=r,0"(i64 x)`, a value barrier for LLVM's optimiser (section 3.2). A backend that does nothing clever keeps constant time by construction; one that does needs the mark on the function | N12 designs the mark. If it cannot be carried in the text, D1 gains a comment line the reader keeps, which is still one text |
+| **D6** | A function that must run in constant time is marked, and the mark survives every optimisation; until N12 the native backend optimises nothing. *Corrected at N12:* N9 to N11 optimised before N12 landed; the mark is the barrier itself, and section 23 is what keeps it | Today the mark reaches the text as `call i64 asm "", "=r,0"(i64 x)`, a value barrier for LLVM's optimiser (section 3.2). A backend that does nothing clever keeps constant time by construction; one that does needs the mark on the function | N12 designs the mark. If it cannot be carried in the text, D1 gains a comment line the reader keeps, which is still one text |
 | **D7** | The repository's rules: no file over 2,000 lines, design before code, every refusal a rule tag, no input reaches a panic | `CONTRIBUTING.md` | Nothing |
 
 ---
@@ -2276,3 +2276,262 @@ the closure of the command line is 147 (it was 142), and it passes once `compile
 - **Algebra beyond the identities** (`(x + 1) + 1`, `x * 3` as a shift and an add, a compare of a sum with a constant) and a `switch` on a
   number are not done.
 - Stage `native` of the gate, cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`), an AArch64 machine and a real board: not run.
+
+## 23. Constant time, kept through every optimisation (N12): the design
+
+N12's issue (#853) asks for four things: the guarantee written down, a mark that says which functions it is for, a rule for each rewrite
+of N9 to N11 in a marked function, and a test that can fail, run on both backends. It was to land with N10, not after; **it lands after
+N10 (#884) and N11 (#886)**, so from those two merges until this one the native backend's inliner, intervals, folding, dead code and
+strength reduction ran over `std`'s constant-time code with no rule at all. What that cost is measured here (23.7): nothing was broken, and
+that was luck of the passes' shape, not a property anything checked. This section is the design, written before the code, with the numbers
+it starts from; what was measured as it was built is 23.7, and where building showed a claim here wrong it is corrected in place and says so.
+
+### 23.1 The guarantee
+
+**Within a marked function, the native backend introduces no branch, no load and no store whose condition or address depends on a value
+that was not already used that way in the text** (the module the front end writes, section 3). A conditional branch of the code is one
+of the text's `br`, `switch` or check, on the same condition; an address of a load or a store is one the text computes for a `load`, a
+`store` or a call of `llvm.memset`, or a place of the frame (a slot, a spill, a saved register), whose offset is a constant. Nothing is
+said of what the text itself does: a marked function that branches on a secret in its source does so in its code too, and it is the
+library's to be right (`docs/value-barrier.md` §4, `docs/x25519.md` §3). Not in scope, as the issue says: power, and speculation; nor the
+time an instruction takes for its operands (a `udiv` by a secret, a multiplication on a core whose multiplier is not constant-time).
+
+What it is checked by, and so what it means in practice (23.5): for each marked function of `std`, reached as a program reaches it, the
+sequence of the addresses of the instructions executed and the sequence of the addresses (and sizes) of the memory read and written are the
+same for different secrets.
+
+### 23.2 The mark
+
+**A function is marked when its text calls `value_barrier`** (`call i64 asm "", "=r,0"(i64 x)`, `docs/value-barrier.md` §3), counted
+after inlining, on the text the code generator is given. Nothing new is written by the front end, and D1 stays one text: D6 already said
+the mark reaches the text as the barrier, and the library's own rule puts a barrier in every function that makes a mask from a secret
+(`docs/value-barrier.md` §4: "a mask that hides a secret passes through `value_barrier` once, where it is made"), which is where an
+optimiser that knows a value is 0 or -1 has something to turn into a branch (§1 there is the case LLVM made of it).
+
+The other ways were weighed and not taken:
+
+- **An attribute from a marker in the source.** The language has none (no attribute syntax; `docs/editions.md`), so it would be a new
+  feature and an edition, for a mark the text already carries. It would be the way if the library's constant-time functions that make no
+  mask (the field arithmetic, the ladder) needed the guarantee by name; 23.3 shows no rewrite of N9 to N11 can reach them that would.
+- **A module's every function, when one of them calls the barrier.** The text has no module (a function is `@lexs_<node>`, and the
+  names of `std` are not in it), and `std.x25519`'s ladder, the module the secret scalar is in, calls no barrier itself.
+- **The barrier's callers, up the call graph.** From `x25519.scalarmult` it reaches the TLS handshake and everything above it; the rules
+  of 23.3 would then hold back the passes in most of a program, for a guarantee about code that has no mask.
+
+**Counted** at 9541ff3 (a script over `--emit ll`, not kept): `std` has **11** functions that call the barrier (`field25519.cswap` and
+`cswap_at`, `field25519_51.cswap`, `p256_kernels.canon_p` and `canon_n`, `p256_pt.comb_multiply` (three barriers) and `select`,
+`bigmod.ct_reduce` and `sub`, `chacha20.poly_finish`, `ecdh.select`); the compiler's own module has 2 of its 4,358 functions; the trace
+program of 23.5 has all 11 in its module. A function with the barrier is never
+copied into its caller today: the inliner copies no function with inline assembly (section 21.2), so the mark cannot be lost by inlining,
+and a callee copied into a marked function is code of the marked function from then on.
+
+### 23.3 Each rewrite, in a marked function
+
+What can introduce a branch or an address that depends on a value is a rewrite that turns data into control: a `select` (or an `and`
+with a mask known to be 0 or -1) made into a branch, a choice between two values made into a choice between two addresses, a loop
+unswitched on a value, a case split on a range. Each pass of N9 to N11, read for that:
+
+| pass | its rewrites | in a marked function |
+|---|---|---|
+| `mem2reg` (17.2) | a variable's `load`s and `store`s become values; `phi`s on existing edges | allowed: it removes loads and stores of slots (constant offsets), and a `phi`'s moves are on an edge the text has |
+| the allocation (17.3, 20) | a value in a register, or spilled to its slot; callee-saved registers saved | allowed: a spill's address is the frame's, a constant offset |
+| aggregates sharing a place (18.2) | a copy between two places not written | allowed: removes copies, adds none |
+| a jump to the next block, a compare and its branch, the long form (18.3, 18.4) | the text's `br` written as `b.cond`, `cbz`, inverted, or over a `b` | allowed: the same condition, and the same branch |
+| constant operands (18.5) | immediates | allowed |
+| inlining (21.2) | a callee's body copied | allowed: the callee's branches were the text's, executed by the call; the mark is counted after it, so a copy of a marked function would make its caller marked (none is copied: it has assembly) |
+| intervals and the checks they prove (21.3, 21.4) | a check's branch made a jump, its compare and trap removed | allowed: it removes a branch, never adds one; the intervals are used for nothing else. The barrier's result is a call's: every number (21.3's table), so nothing is proven of a mask |
+| folding (22.3) | a value found to be a number; a branch on a number made a jump; blocks no longer reached removed | allowed: what is decided is decided for every input. The barrier is a call, so it is not folded, whatever its operand |
+| dead code (22.4) | an instruction of no use with no effect removed | allowed: it removes; a call (the barrier) is kept |
+| strength reduction (22.6) | a multiplication or division by a constant written as shifts, a multiplication by a magic number | allowed: by a constant only, and the sequence is the same for every operand (it removes a `sdiv`, whose time depends on its operands on many cores) |
+| the code generator's `select` (12, 18) | of a scalar, `csel` or `fcsel`; **of an aggregate, a `tbz` on the condition over one copy, then the other** | scalar: allowed. **Aggregate: not allowed**: it is a branch on a value the text used as data. In a marked function it is refused (`unsupported-by-backend`), since no branch-free copy is written today; 23.4 counts how often the front end writes one |
+
+So **no rewrite of N9 to N11 is skipped in a marked function**: none turns data into control. The one thing that does is the code
+generator's lowering of an aggregate `select`, which is not one of N9 to N11 but of N2, and it is the one place the mark changes the code.
+The mark, the rule and the test are what keep the next pass honest: a pass that wants to turn a mask into a branch, or a `select` into
+a choice of address (what LLVM did, 23.6), must not do it in a marked function, and the trace test fails if it does.
+
+And everywhere, marked or not, **the barrier stays opaque to every pass**, which is what it promises (`docs/value-barrier.md` §3: no range,
+no known bits, no relation to `x`): the generator's comment that "there is no optimiser here" (`a64gen.assembly`) was true at N2 and is not
+since N10. Each pass treats an inline-assembly call as a call: the inliner does not copy its function (21.2), the intervals give it every
+number, folding does not fold it, dead code keeps it. Each of the four is a unit test (23.5).
+
+### 23.4 Counted
+
+`--report-checks` (section 21.5) prints, after the clean-ups, `constant-time functions: N`, the marked functions of the module. And what
+the refusal of 23.3 can meet: in the trace program's module (`--emit ll`) there are 8 `select`s, all of `ptr` or `i1` and all in the runtime's own text
+(`malloc`, the arena, the paths of a capability), none in a marked function and none of an aggregate (measured at 9541ff3); a `select` of an
+aggregate is written by no front end path that was found.
+
+### 23.5 The test
+
+**A small interpreter of the encoded instructions** (`tests/native/ct_trace.py`), not QEMU. QEMU's user mode here (8.2.2) has no plugins
+(`-plugin` and `libexeclog`/`libmem` are not built in the Ubuntu package), so `-d exec,nochain` gives the blocks executed and nothing of
+memory; and the gate runs on macOS too, where there is no `qemu-aarch64`. The interpreter is in Python, which the gate already needs
+(`native_subset.sh`), and runs anywhere:
+
+- **It links.** The program is `tests/native/ct_trace.cho`, built with `--target aarch64-none-elf --emit obj` (no system, so no libc to
+  interpret), and the interpreter lays out the object's sections in a memory of its own, applies its relocations (the six the native
+  backend writes, section 13, and the four more clang's objects have), gives `__cancho_heap_start` and `__cancho_heap_end` a heap and the
+  stack a top, and runs its C `main`.
+- **The machine is three foreign functions**: `ct_word(i)` answers word `i` of the run's secret, `ct_mark(k)` begins section `k` (0
+  ends it), `ct_out(v)` takes a word of the answer. Each section is one marked function of `std`, reached through the call a program
+  makes (`x25519.scalarmult` for `field25519_51.cswap`, `field25519.pack` for `cswap_at`, `p256_pt.base_multiply` for `comb_multiply`,
+  `p256_pt.point_multiply` for `select`, `bigmod`'s `add`, `sub` and `mul` for `ct_reduce` and `sub`, `chacha20.poly1305` for `poly_finish`, `ecdh.public_key` on P-384
+  for `ecdh.select`); the program puts the secret in by position and takes the answer out by position, so it branches on no secret itself.
+- **Four secrets**: two of random words, all zeros and all ones (the scalars kept in range; a scalar of one, which kept LLVM's P-256
+  accumulator at infinity, `docs/ecdh.md` §3, is the zero secret's). Within a section every instruction's address, and every load's and
+  store's address and size, are kept; the first secret's two sequences are compared with each other's. A section passes when they are the
+  same for all four.
+- **The answers** are hashed too, so that the two backends (and a backend and a mutant) are held to the same answers: the interpreter
+  is then checked by the programs it runs, and X25519's answer is checked against RFC 7748's ladder in Python.
+- **What it refuses**: an instruction it does not know (by its word and the function it is in), a relocation it does not apply, a trap,
+  a fault. Each is status 2, not a pass.
+
+The command test is `tests/commands/ct_trace.sh`: the program built natively with every pass on (the default), the test run, and two
+controls that must fail, each a copy of a function of `std` with a secret planted in it: a branch on the bit in `cswap` (the instruction
+sequences differ) and a table read at the bit's index (the accesses differ). P-384 (section 8) takes 84 million instructions natively,
+a minute a secret under this interpreter, so the command test runs the other nine sections and section 8 is run by hand (23.7).
+
+**What says the mark matters** (the issue's acceptance: the test passes for every marked function with N9 to N11 on, and taking the mark
+off one function and letting N10 run makes it fail): the mark is the barrier, so taking it off is taking the barrier out of the source.
+Measured before any code (23.6): with the barrier taken out of each of the eleven functions in turn, **the native backend's code still
+passes**, because no pass of N9 to N11 turns data into control (23.3); the same functions built by LLVM pass too, but one:
+`p256_pt.comb_multiply` without its barriers fails. So the acceptance's second half cannot be met by N10 as built: there is no rewrite of
+N10 that the mark holds back. What is shown instead (23.7): the test fails on LLVM's code without the barrier, on the two planted
+controls, and on a mutant of N10 that does what LLVM did (an `and` with a value whose interval is `[-1, 0]` written as a branch), which
+the mark holds back in a marked function and lets through once the barrier is gone.
+
+### 23.6 The LLVM backend's code, as information
+
+The same program built by LLVM (`clang -O2 --target=aarch64-none-elf -mstrict-align`, clang 18), measured at 9541ff3 with an
+interpreter that knows the few vector instructions clang writes (`dup`, `movi`, `cmgt`/`cmeq`, `bit`, `bsl`, `not`, `ext`, the
+`q` registers):
+
+| | instructions, the native backend | LLVM's | with the barrier as in `std` | the barrier taken out of the function |
+|---|---|---|---|---|
+| 1 `field25519.cswap` | 712 | 297 | both: the same for 4 secrets | both the same |
+| 2 `field25519.pack` (`cswap_at`) | 7,339 | 2,818 | both the same | both the same |
+| 3 `field25519_51.cswap` | 183 | 88 | both the same | both the same |
+| 4 `x25519.scalarmult` | 6,758,381 | 705,142 | both the same | (through 3) |
+| 5 `canon_p`, `canon_n` | 933 | 532 | both the same | both the same, each |
+| 6 `p256_pt.base_multiply` (`comb_multiply`) | 6,068,982 | 797,849 | both the same | **native the same; LLVM not**: the loads of `new ^ (old ^ new) & keep` become one load from a `csel` of the two addresses, on `keep`'s sign, which is whether the secret digit is 0 |
+| 7 `bigmod` `add`, `sub`, `mul` | 5,239 | 1,302 | both the same | both the same, `ct_reduce` and `sub` each |
+| 8 `ecdh.public_key`, P-384 (`ecdh.select`) | 83,691,564 | 24,389,285 | both the same | both the same |
+| 9 `chacha20.poly1305` | 7,590 | 1,144 | both the same | both the same |
+| 10 `p256_pt.point_multiply` (`select`) | 23,330,807 | 3,191,480 | both the same | both the same |
+
+So with the barriers `std` has, **clang 18 for AArch64 keeps every marked function constant-time** in this sense; without them it breaks
+one, as `docs/value-barrier.md` §1 says it broke two on x86-64 (which were `bigmod.ct_reduce` and `ecdh.select` there; on AArch64
+both stay branch-free without it, and the one it breaks is another). The native backend's code is 2 to 10 times as many instructions as
+LLVM's for the same sections.
+
+*Corrected when it was built:* the first table of this section had `p256_pt.select` reached through `base_multiply`, and so "the same without
+its barrier" for it; the generator's comb has its own selection, and `select` is reached only through `point_multiply` (section 10, added),
+where it is the same without its barrier too. And row 8 was first run with two secrets and not without the barrier; it is now four, both
+ways.
+
+### 23.7 What was measured
+
+On Linux x86-64, at the commits of this slice, with the compiler stamped by `scripts/build-standalone.sh` at 9541ff3 (`main`, the one
+before) and the compiler of this slice built by it; AArch64 code under `qemu-aarch64` 8.2.2 and the interpreter of 23.5. Nothing was run on
+an AArch64 machine or a real board; stage `native` of the gate and the CI job `native-self-build` were not run.
+
+**As built.** `compiler/native/ct.cho` (the mark, 49 lines); `a64fn.function` asks it of each function before writing it and keeps the
+answer in the output's header (`llout.h_ct`, `llout.h_marked`); `a64gen.select` refuses a `select` of an aggregate in a marked function
+(`unsupported-by-backend`, reason 31 of `llout.why_text`); `--report-checks` prints `constant-time functions: N` (`llback.Judged.marked`).
+The generator's comment that there was no optimiser is corrected in place. Nothing of N9 to N11 is changed.
+
+**What the mark costs: nothing, measured as bytes.** No rewrite is skipped (23.3), so the code is the code of before:
+
+| built by the compiler before and by this one | result |
+|---|---|
+| each single file of `tests/accept`, `examples` and `examples/*/` (205 builds), `--backend native --host linux-aarch64 --emit obj` | **the same bytes**, 205 of 205 (or refused by both) |
+| the compiler's own object (`--backend native --host linux-aarch64`, this slice's sources) | the same bytes (5,023,820 bytes of code) |
+| the trace program (`--target aarch64-none-elf`) | the same bytes |
+| cancho-os's kernel image (`board/pi.layout`, this slice's compiler sources in it as its program `check`) | the same bytes (3,822,400) |
+
+So the 150 programs of section 22.9 that run the same natively and by LLVM run the same now, by the same bytes; they were not run again
+under qemu.
+
+**The marked functions** (`--report-checks`): the trace program 11; the compiler's own module 2; cancho-os's kernel (with cancho-ssh):
+4 (cancho-os at ce86299, built with `BACKEND=native`, counted by `check --report-checks` of the same files). In the kernel they are what
+cancho-ssh reaches: `field25519_51.cswap` (X25519, its key exchange), `chacha20.poly_finish` (the Poly1305 of `chacha20-poly1305`), and
+`field25519.cswap` and `cswap_at` (`std.ed25519`'s, as in the compiler, whose two are those); the `std.aes` and `std.gcm` that cancho-ssh also
+imports make no mask with the barrier and are not marked (their audits are `scripts/gcm_branches.py` and `scripts/gcm_ctgrind.sh`, on LLVM's
+code). **cancho-ssh signs
+with `std.ed25519.sign`, which says itself it is not constant-time** (its header: ordinary branching on the scalar; #290): the host key's
+signature is outside anything the mark or this test covers.
+
+**The trace test** (`tests/commands/ct_trace.sh`, 2 minutes here): the five checks pass. The nine sections natively, with every pass:
+
+| the native backend's code built with | result |
+|---|---|
+| the default (every pass of N9 to N11, inlining at 16) | the same for 4 secrets, every section; P-384 (section 8) by hand: the same for 4 secrets, 83,691,564 instructions, 4 minutes |
+| `--no-registers`, `--inline 0`, `--inline 64`, `--keep-checks`, `--without fold`, `--without dead`, `--without strength` | the same for 4 secrets, each (sections 1, 2, 3, 5, 7, 9) |
+| the barrier taken out of each of the 11 functions in turn (a copy of its module, called by its section) | the same for 4 secrets, each (23.6's last column) |
+| LLVM's, with the barriers | the same for 4 secrets, every section, and the same answers as the native build's |
+
+**The test fails when it should.** The controls of the command test: a branch on the bit planted in a copy of `field25519_51.cswap`
+(`NOT the same: secret 1: instruction 40 differs`, at the copy's branch), and `q[bit] = q[bit]` planted (`access 15 differs`, the
+instructions the same). LLVM's code without `comb_multiply`'s barriers (23.6). And **the issue's acceptance, with a mutant of the kind
+N10 would make**: no rewrite of N9 to N11 turns data into control, so one was written for the purpose and not kept: an `and` one of whose
+operands is (through `mem2reg`'s replacements) an `ashr` by 63, a value its interval says is 0 or -1, written as `cbz` on that operand over
+a `mov` of the other and a `mov` of zero. That is what LLVM did to `std.ecdh` (`docs/value-barrier.md` §1), here with the knowledge
+N10's intervals have. It was built into the compiler twice, held back in a marked function (`!llout.constant_time(o)`) and not:
+
+| the mutant | `std` as it is | `canon_p` without its barrier | `canon_n` without its barrier |
+|---|---|---|---|
+| held back by the mark | **every section the same** (it writes 3 branches, all in functions that are not marked) | **NOT the same** (section 5) | **NOT the same** (section 5) |
+| not held back | **NOT the same**: sections 5 and 10, in `canon_p` and `canon_n`, where `u = v >> 63 & 1` (the borrow of the subtraction from a secret limb) became a branch | | |
+
+So with the mark, the test passes for every marked function of `std`; taking the mark off `canon_p` or `canon_n` (its barrier out of the
+source) and letting a rewrite of N10's kind run makes it fail; and the mark, not the barrier, is what held it back (the `and` it rewrote
+there is not of the barrier's value: `canon_p` makes its mask from `u` through the barrier, but the borrows before it are plain shifts).
+The mutant's code is in this section and not in the tree.
+
+**The unit tests** (`tests/native/ct_test.cho`, `native_ct`, 7), each mutant built into the suite:
+
+| the change | what fails |
+|---|---|
+| `ct.marked` never true | 2 tests (the mark, the aggregate `select`) |
+| any inline assembly taken for the barrier | 1 (the trap's assembly is not the mark) |
+| the refusal of an aggregate `select` taken out | 1 |
+| the inliner copying a function with assembly | 1 |
+| dead code removing a barrier whose value is not used | 1 |
+| the intervals giving the barrier its operand's interval | 1 |
+| folding taking the barrier for its operand | 3 (folding, and the two that then see through it) |
+| the walk of `ct.marked` without its bounds | nothing: a module the reader read always ends a function with its end record. Equivalent, and kept |
+
+**The interpreter is checked** by what it runs: X25519 of the first secret, run on both backends' code, is RFC 7748's ladder in Python; the
+two backends give the same answers for every section and secret; and a program it does not understand is status 2. Of the vector instructions it knows
+those clang writes for this program (`fmov`, `dup`, `movi`, the compares, the logical ones with `bit` and `bsl`, `not`, `ext`, `add`, `umov`,
+`ins`, and the loads and stores of `q` registers); the native backend writes none.
+
+| what | result |
+|---|---|
+| The unit suites | `native_ct` 7, and the twelve `native_*` suites of section 22, all pass |
+| The command tests `freestanding`, `native_gen`, `native_subset`, `native_elf`, `native_image`, `native_asm`, `cli_front`, `ct_trace` | their expected outputs |
+| `tests/commands/checks_needed.cho` with LLVM | `ok` (natively: the same bytes as before, above) |
+| The random differentials (40 modules of `regalloc_random.py` of 50 functions, 40 of `share_random.py` of 20; `CLEAN=1`, `INLINE=` at 64) | **all the same seven ways** |
+| **The fixed point** | the natively built compiler building the compiler to an object writes **the same object, byte for byte**, as the x86-64 compiler writes for it (5 min 16 s under qemu) |
+| cancho-os booted (QEMU's raspi3b), its image 3,822,400 bytes | on a FAT32 card `fail trap`, `fail memory`, `fail deep` end with `programs.trap`, `programs.memory`, `programs.stack` and the board goes on (`echo` after each); `about` answers; `hash hello.txt` is `4e47996f...b4c8` |
+| `duplication`, `bootstrap` | the files walked are 353 (were 352) and the closure of the command line 148 (was 147), with `ct.cho`: their expected outputs corrected |
+
+`scripts/gate.sh --skip native --jobs 2 --keep-going` with the compiler stamped at 0221bc5 (about 75 minutes, beside the other runs of this
+section): stages `fmt`, `files`, `links`, `seed` and `walk` pass, and `reject` alone after it; of stage `tests`, 178 of the 181 pass
+(`native_ct` and `ct_trace` among them), and the three that fail are the three that fail in this container on `main` too (`cli_origin`,
+`cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port could be used).
+
+### 23.8 Not done
+
+- **A branch-free aggregate `select`.** It is refused in a marked function, not written another way; none is in `std`.
+- **The functions that make no mask.** `std.x25519`'s ladder, the field arithmetic, `std.aes`, `std.gcm`, the hashes: their code is traced
+  where a marked function's section reaches them (X25519, P-256, P-384 whole), and was the same for every secret, but they are not marked,
+  so a future pass may do there what 23.3 does not allow in a marked function, and the guarantee does not name them. A mark for them would
+  be an attribute of the source (23.2).
+- **`std.ed25519.sign`** is not constant-time, and cancho-os signs its SSH host key with it (23.7).
+- **The time of an instruction** (a `udiv` or `sdiv` by a secret, a multiplication on a core whose multiplier is not constant-time), power and
+  speculation: outside the guarantee, as the issue says.
+- **Every clang.** The informational run is clang 18's code for AArch64 without a system; Apple's clang, and code for x86-64, were not run
+  (the interpreter is of AArch64). Stage `native` of the gate, an AArch64 machine and a real board: not run.
+
