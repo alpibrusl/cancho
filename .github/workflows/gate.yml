@@ -69,10 +69,10 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP/cancho/cancho"
           case "${{ matrix.part }}" in
-            tests*) times="--times $RUNNER_TEMP/gate-times.txt" ;;
-            *) times= ;;
+            tests*) set -- --times "$RUNNER_TEMP/gate-times.txt" ;;
+            *) set -- ;;
           esac
-          scripts/gate.sh --cancho "$RUNNER_TEMP/cancho/cancho" ${{ matrix.args }} $times
+          scripts/gate.sh --cancho "$RUNNER_TEMP/cancho/cancho" ${{ matrix.args }} "$@"
       - if: always() && startsWith(matrix.part, 'tests')
         uses: actions/upload-artifact@v4
         with:
