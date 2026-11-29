@@ -41,7 +41,7 @@ pub fn roundtrip() -> [] int {
     return 2;
 }
 
-// The size of the functions copied into their callers when the command line does not say (`--inline N`, section 21.2): chosen by the curve of section 21.6.
+// The size of the functions copied into their callers when the command line does not say (`--inline N`, section 21.2): chosen by the curve of section 21.7.
 pub fn inline_limit() -> [] int {
     return 16;
 }
