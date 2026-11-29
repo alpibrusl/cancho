@@ -331,6 +331,26 @@ same "$(grep -c '"unsupported-on-target"' "$work/host.txt")" 1 "a block that run
 same "$(grep -c '"unsupported-by-backend"' "$work/native.txt")" 1 "a block that runs, with the backend of cancho's own"
 end
 
+# Two programs in blocks of their own, each told "later" by its system three times (docs/bare-system.md, 11f): the kernel enters
+# whichever waits, in turn, and each goes on where it was, with its own argument; one ends with 42, the other traps after its waits.
+begin a_block_that_runs_is_left_to_wait_and_entered_again
+if "$cancho" build tests/probes/bare_runs_wait.cho tests/probes/bare_runs_wait_sys.cho --target aarch64-none-elf --emit ll -o "$work/wait.ll" > "$work/wait.txt" 2>&1; then
+    same "$(calls_undefined "$work/wait.ll" | sed 's/cancho_switch //')" "" "what the module calls and does not define"
+    same "$(grep -c '^define internal void @cancho_runs_resume(' "$work/wait.ll")" 1 "a program that waits is entered again by one function"
+else
+    fail "a program that waits said: $(head -c 300 "$work/wait.txt")"
+fi
+if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs_wait.cho tests/probes/bare_runs_wait_sys.cho --target aarch64-none-elf --emit obj -o "$work/wait.o" > "$work/waito.txt" 2>&1; then
+    clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/waitboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/waitboot.o" "$work/wait.o" -o "$work/wait.elf"
+    rm -f "$work/wait.serial"
+    (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/wait.serial" -kernel "$work/wait.elf" > /dev/null 2>&1 &
+     pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/wait.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+    same "$(tr '\n' '/' < "$work/wait.serial")" " 1:4/ 2:4/a 1:4/b 2:4/a 1:4/b 2:4/a 1:2=42/b 2:3=1/d/" "what the probe prints on the serial line"
+else
+    echo "freestanding: no qemu-system-aarch64 or ld.lld here: the blocks that wait were built and not booted" >&2
+fi
+end
+
 begin an_object_for_no_system_is_an_elf_for_aarch64
 if "$cancho" build tests/probes/freestanding.cho --std --target aarch64-none-elf --emit obj -o "$work/bare.o" > "$work/obj.txt" 2>&1; then
     # The four bytes of the magic, then (at 18) the machine: 183, AArch64, little-endian.

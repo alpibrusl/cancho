@@ -1,0 +1,57 @@
+edition 14;
+module probe_wait;
+
+// bare_runs_wait_sys.cho -- the system of tests/probes/bare_runs_wait.cho (`docs/bare-system.md`, 11f). What a program writes
+// goes to the PL011 of QEMU's `virt` machine. `who[0]` is the program the kernel is entering (1 or 2): its one argument is
+// that program's letter. A wait is "later" unless the kernel has just entered the program again (`who[1]` 1): then it is over,
+// with nothing ready.
+
+pub fn out[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: &p [byte]) -> [mmio("0x9000000..0x9000048")] int {
+    var i = 0;
+    while i < len(p) {
+        mmio_write8(con, 0x9000000, int_of(p[i]));
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn err[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: &p [byte]) -> [mmio("0x9000000..0x9000048")] int {
+    return out(con, who, p);
+}
+
+pub fn flush[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int]) -> [] int {
+    return 0;
+}
+
+pub fn arguments[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int]) -> [] int {
+    return 1;
+}
+
+pub fn argument[&m, &w, &b](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], n: int, into: &!b [byte]) -> [] int {
+    into[0] = byte_of('a' + who[0] - 1);
+    return 1;
+}
+
+pub fn poller[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int]) -> [] int {
+    return 7;
+}
+
+pub fn watch[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: int, h: int, token: int, events: int, modify: int) -> [] int {
+    return 0;
+}
+
+pub fn unwatch[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: int, h: int) -> [] int {
+    return 0;
+}
+
+pub fn wait[&m, &w, &q](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: int, pairs: &!q [int], timeout: int) -> [] int {
+    if who[1] == 1 {
+        who[1] = 0;
+        return 0;
+    }
+    return 0 - 9223372036854775807 - 1;
+}
+
+pub fn close[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], h: int) -> [] int {
+    return 0;
+}

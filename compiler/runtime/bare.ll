@@ -22,6 +22,10 @@ declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 @cancho_runs_hook = global ptr null
 @cancho_stack_end = internal global i64 0
 @cancho_sys_why = global i64 0
+; And (11f) the function a program that is told "later" leaves the block by (null when none runs, so that the answer goes to the
+; program as it is), and where a running program's arguments are kept, in its own block (null: the module's `@cancho_sys_args`).
+@cancho_runs_waiter = global ptr null
+@cancho_args_at = global ptr null
 
 ; The check every function makes first, after its frame is taken: the stack pointer (here, the address of a cell of this
 ; function's own frame) below the end is a trap, why 3. One call, so that a function LLVM writes into another does not bring a
