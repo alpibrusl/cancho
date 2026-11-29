@@ -1092,7 +1092,8 @@ After `mem2reg` the values are SSA values with one definition each. For each fun
 4. **Which registers.** The first version allocates only those a callee must keep: `x19` to `x28` (ten) and `d8` to `d15`
    (eight), saved in the prologue and restored before each `ret` only if used. Then nothing changes at a call, and the
    convention cannot be broken by it. `x0` to `x15` stay what they are today (arguments, results, scratch). Caller-saved
-   registers for intervals that cross no call are the second version, measured against the first.
+   registers for intervals that cross no call are the second version, measured against the first. *Built* in slice 4: section 20,
+   which also lets a value that ends at a call stay in the register it is passed in, and a parameter in the one it arrives in.
 5. **Values that never get a register**: aggregates, `i128`, an `alloca`'s address (a frame offset already), and anything of a
    function that has an instruction the generator lowers through memory as a whole (section 12.3). Each keeps its slot.
 
@@ -1173,7 +1174,7 @@ image size of section 16.5, 1.71 MB for cancho-os, which must come under its 2 M
 2. Liveness, intervals, linear scan over `x19`-`x28` and `d8`-`d15`, register moves for `phi`s. **Done**: section 17.9.
 3. The fused compare and branch. **Done**, with the copies of aggregates, the jump to the next block and constant operands:
    section 18.
-4. Caller-saved registers, if 2 leaves a third of the self-build time still to find.
+4. Caller-saved registers, if 2 leaves a third of the self-build time still to find. **Done**, with one end a function: section 20.
 
 ### 17.8 What was measured
 
@@ -1566,3 +1567,125 @@ The tests broken on purpose, each a change to one line of the compiler, built an
   section 16.3 and a way to place what it makes, as 19.2 says.
 - Stage `native` of the gate runs on Linux on AArch64 only, and was not run; nothing it builds is changed (the 300 objects above).
 - cancho-os's own workflow (its native row is still allowed to fail) and its `netout.sh`, `keys.sh`, `agents.sh`: not run here.
+## 20. Registers a caller keeps, and one end a function (N9 slice 4): the design
+
+Section 18.6 left four things. This section is the design of the two that are done here, written before the code, and what was
+measured of each step as it was built is section 20.5; where building showed a claim here wrong it is corrected in place and says so.
+
+### 20.1 What the generator keeps for itself
+
+Slices 2 and 3 give values only `x19` to `x28` and `d8` to `d15`, which a callee keeps, so that nothing changes at a call; the price
+is that every function that uses one saves and restores it, and that ten general registers are all there are. To use the others, the
+registers the generator writes without asking were found by reading every place it names one (`a64frame.cho`, `a64gen.cho`,
+`a64call.cho`, `a64fn.cho`):
+
+| registers | what writes them |
+|---|---|
+| `x9` to `x15` | the operands, results and addresses of one instruction of the module, free between two |
+| `x16`, `x17` | the address of a name and of what an indirect call calls; an offset the immediates do not reach, a constant on its way to a `d` register, the register a cycle of `phi` moves is broken through |
+| `d16`, `d17` | floating-point operands; `d17` is also a value on its way through the stack and the cycle's register |
+| `x0` to `x7`, `d0` to `d7` | the arguments of a call, the parameters at the entry, the result at a call and at a `ret`: written at those three places and nowhere else |
+| `x8` | the address of a result in memory: read at the entry, written before a call that returns one |
+| `x18`, `x29`, `x30` | never: the platform's register, the frame pointer and the return address |
+
+So the registers a caller keeps that no instruction of the module writes are `x0` to `x8` and `d0` to `d7`, between the places
+above, and `d18` to `d31`, always. The only instruction that writes all of them is a call that calls: a `call` whose callee is
+neither inline assembly nor a function of LLVM's (`@llvm.`), which the generator writes inline (section 12.3; nothing else it
+writes is a `bl` or a `blr`).
+
+### 20.2 Which interval may have which register
+
+Positions are section 17.3's. A call is at the position of its instruction `p`; its operands are read at `p` and its result is
+defined at `p + 1`. For an interval `[a, e]`:
+
+1. **It meets no call** (no call at a position `p` with `a <= p <= e`): any register of its kind. `x0` to `x8`, `d0` to `d7` and
+   `d18` to `d31` are tried before the ones a callee keeps, which cost a save and a restore; of them the highest free is taken, so
+   that the low ones, which arguments and results are in, are left for the values below.
+2. **It meets one call, at its last position `e`, and is an operand of it**: a value that ends where it is passed. If it is an
+   argument passed in a register, `x<k>` or `d<k>`, it may have that register and no other a caller keeps: the arguments are moved one
+   at a time, and `x<k>` is written only by the argument that goes in it, which is this value, so every other move that reads this
+   value (it passed twice, or as the callee's address) still finds it. A value that is only the callee's address or an argument on the
+   stack may have none a caller keeps.
+3. **It meets a call anywhere else**: it is live after a call, and only the registers a callee keeps hold it.
+4. **It begins where the function does** (a parameter, `a` = 0): the parameters are moved from where the caller put them one at a
+   time, so of `x0` to `x8` and `d0` to `d7` it may have only the one it arrives in (and the move is no instruction); `d18` to `d31`
+   are free. With 2 or 3 this narrows further: a parameter passed on in the same register.
+
+Which argument goes in which register is worked out by the allocator as `a64call.walk` does for scalars: an integer of at most 64 bits
+or a pointer takes the next of `x0` to `x7`, a `float` or a `double` the next of `d0` to `d7`; at the first argument (or parameter) of
+another type (in parts, or of 128 bits) the counting stops and no later one has a register of its own, which is always right.
+
+A value that is a call's result prefers `x0` (`d0`), where the call leaves it, and one that a `ret` returns prefers the same: when it
+is free and allowed, the move is no instruction. When no register the interval may have is free, the active interval of its kind that
+holds one it may have and ends last is given back to its slot, if it ends after this one; otherwise this one keeps its slot
+(section 17.3's rule, over the registers it may have).
+
+Only the registers a callee keeps are saved at the entry and restored at the end.
+
+The data: four cells more a value (the last call it is an operand of, the register it is passed in there, the register it arrives in,
+and the register it is best in), and one a position (how many calls come at or before it, so that whether an interval meets a call,
+and how many, is a difference of two cells). *Corrected when it was built:* the design said three, folding the last two into one; but one
+is a bound and the other a wish (a call's result is best in `x0` and may have any register; a parameter may have no other of `x0` to
+`x8` than its own), so they are two.
+
+What will say it is right: a unit test each for 1 to 4 (a value live across a call in a register a callee keeps, a value passed in
+its own argument register, a parameter left where it arrives, a result left in `x0`), each shown able to fail by the allocator broken
+to allow what it must not; the random differentials of sections 17.9 and 18.6 with the step on; the 152 programs against LLVM; the
+self-build's fixed point.
+
+### 20.3 One end a function
+
+With registers, the first `ret` of a function written is its end as before (the registers a callee keeps restored, the frame given
+back, `ret`), and each later `ret`, once its value is in `x0` or `d0`, is a `b` to that end. 2,745 `ret`s in 1,482 functions of
+section 18.1's kernel each wrote the end again.
+
+### 20.4 Not in this slice
+
+An `alloca`'s address (an offset from the stack pointer, stored in a slot at the `alloca` and loaded at each use); a call's arguments
+moved as one parallel copy (rule 2 keeps only the ones already in place); a call's aggregate arguments and results walked through
+`x14`. Section 20.5 says what the first was measured to be worth.
+
+### 20.5 What was measured
+
+At the commit of the slice, on Linux x86-64; AArch64 code under `qemu-aarch64` and `qemu-system-aarch64` 8.2.2 as in section 18.6, on
+a machine other work shared (a load of 3 to 9). Nothing below was run on an AArch64 machine or a real board; stage `native` of the
+gate and the CI job `native-self-build` were not run for it. cancho-os is at its 0.0.55, built from a scratch worktree with its own
+`build.sh` and `BACKEND=native`; its instructions are those of `--emit obj` of the same files, counted by `llvm-objdump -d`, and agree
+with `gen_dump`'s words for the module's text.
+
+```sh
+cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc,a64share}.cho tests/native/regalloc_test.cho    # and branch_test.cho
+seq 1 100 | xargs -P 3 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 WORK      # and GEN=share ... {} 20
+```
+
+| step | cancho-os's kernel: instructions | its image (`kernel8.img`) |
+|---|---|---|
+| slice 3 (section 18), for 0.0.55 | 338,690 | 1,466,608 bytes |
+| 20.2, registers a caller keeps | 324,490 (-14,200, 4.2 %) | 1,409,264 |
+| 20.3, one end a function | **317,597** (-6,893) | **1,384,688** (-81,920 against slice 3) |
+
+What moved, in the kernel's disassembly, slice 3 against this slice: `stp`/`ldp` of `x19` to `x28` 11,891 and 5,166; `str`/`ldr` of
+them at the stack pointer 4,286 and 3,034; `ret` 2,811 and 1,509 (at most one in each of the 1,510 functions); register-to-register `mov` 27,539
+and 22,858. The `mov`s left are mostly arguments moved into `x0`... from the registers a callee keeps, which rule 2 does not reach
+(20.4).
+
+| what | result |
+|---|---|
+| **The natively built compiler building the compiler** (sources to an object, `--backend native --no-registers` in both runs, under qemu, one after the other) | two pairs, at a load of 8 to 13: **300 s with this slice and 313 s with slice 3's generator**, then in the other order **258 s and 287 s**: 4 % and 10 % less, within what the machine's other work moves a run by, so less than slice 3's 23 % and not measured more closely than that. The objects the two wrote are the same bytes, and the same as the x86-64 compiler's with `--no-registers` |
+| **The fixed point** | the natively built compiler of this slice building the compiler with registers (281 s) writes the same object, byte for byte, as the x86-64 compiler writes for it: stage 2 and stage 3 have the same code |
+| The compiler's own object (`--emit obj --host linux-aarch64`) | `size`'s text 5,315,268 against slice 3's 5,565,004 (4.5 % less) and `--no-registers`' 10,392,276 |
+| `tests/native/gen/vars.ll` and `tricky.ll` with registers | 306 words (slice 3: 380) and 931 (1,066); both, linked and run, printed what clang's build prints (`vars.printed`, `tricky.printed`); `vars.s` and `tricky-registers.s` are that code. `--no-registers` writes `vars-no-registers.s` and `tricky.s` as before |
+| `tests/accept` and `examples` (152 files), each built natively with registers and by LLVM, run under qemu, output and status compared | **150 the same**, counting `process_group_kill`, whose LLVM build ended by the 20 s limit in the run of three at a time and once in three alone (the native build ended 0 each time: the race of section 17.8); `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end, as before |
+| The same 152, and the compiler's own object, built with `--no-registers` by this compiler and by slice 3's | **the same bytes**, the 2 refused by both |
+| The random differentials (100 modules of `regalloc_random.py` of 50 functions, 100 of `share_random.py` of 20), each by clang and by the generator with and without registers | **all the same three ways**, after 20.2 and after 20.3: 293,378 values given registers, 3,952 left in slots (slice 2's run of the same modules: 280,241 and 17,089). With every conditional branch taken to reach eight words (`short`), 30 of each, the same |
+| cancho-os's kernel booted | through `board/pi.layout` in QEMU's raspi3b and through `board/virt.layout` in QEMU's virt (a copy of `test.sh` with `-nic none` and its forwarded ports moved, as in section 18.6): `about`, `echo ci`, `ticks`, `heap` answer and `crash` reports the trap and halts as slice 3's image does; on virt `net up` brings the link up, and with a key built into the image OpenSSH logged in and ran `about`, exit status 0 |
+| The tests broken on purpose (`native_regalloc`, 10 tests; `native_branch`, 7; the two random differentials, 20 modules each) | a value that meets a call anywhere allowed the registers a caller keeps (rule 3 removed): 1 unit test, 20 and 20 random; the register a value is passed in not required (rule 2 allowing all of them): 1 unit test, 20 and 20; a parameter not held to the register it arrives in (rule 4 removed): 1 unit test, 9 and 1 random; every `ret` writing the end again: 2 unit tests (the code is right, only longer); the jump of a later `ret` one word past the end: the unit test that follows it |
+| `alloca`s of the kernel's module that stay `alloca`s | 919 of 13,480 (the rest are promoted); 548 of them are used only as the address of `load`s and `store`s (3,764 uses), whose address would be computed from `sp` in as many words as it is loaded; the 548 `add`/`str` pairs at the `alloca`s are about 1,100 instructions, 0.3 % of the kernel, which is why 20.4 leaves it (counted by a script over the module's text, not kept) |
+
+`scripts/gate.sh --skip native` with the stamped compiler: every stage passes but the command tests that fail in this container on
+`main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6), and `http_server`, which failed once in the
+gate's run and passed alone, where slice 3's compiler, run alone just after, failed it twice in another of its tests: the load of the machine.
+
+What is left: a call's arguments moved as one parallel copy, so that a value need not be in a register a callee keeps only to be
+passed (the largest share of the `mov`s above); an interval split at a call rather than kept whole in a register a callee keeps;
+the `alloca` addresses of 20.4; a call's aggregates walked through `x14`.

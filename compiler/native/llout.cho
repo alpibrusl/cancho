@@ -214,8 +214,14 @@ pub fn h_again() -> [] int {
     return 47;
 }
 
-pub fn header() -> [] int {
+// Where the end of the function being written is (the word its first `ret` wrote it at, -1 before), with registers: each later `ret` is a jump to it
+// (`docs/native-backend.md` section 20.3).
+pub fn h_end_at() -> [] int {
     return 48;
+}
+
+pub fn header() -> [] int {
+    return 49;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----
