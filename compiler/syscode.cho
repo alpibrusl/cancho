@@ -272,7 +272,8 @@ fn system_triple[&s](st: &!s [int]) -> [] int {
 // 1 read, 2 write, and whether it changes what was watched: 0, or the reason it failed, as the runtime answers), 29 `unwatch` (a
 // poller and a handle: 0 or why), 30 `wait` (a poller, the pairs of token and what happened to write into, and how long: how many
 // pairs, minus why, or "later", the least whole number, when a program is to wait for it: section 11f). A poller is closed by
-// `close`, as a file is.
+// `close`, as a file is. And listening (11h): 31 `listener` (a port, a backlog, and an address or 0: the listener's handle), 32
+// `take` (a listener: a connection's handle, or "later" when nobody is waiting). A listener is watched by `watch` and closed by `close`.
 // Each of the program's functions answers a whole number: a handle or a count, or minus the reason it failed, which is
 // what the runtime's own answer. A path was held to the capability's prefix, and a name to being one component, before
 // the program's function is asked: those are the language's promises, not the system's.
@@ -328,6 +329,11 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "define i64 @cancho_poller_remove(ptr %poller, ptr %handle, i64 %packed) {\nentry:\n");
     } else if op == 30 {
         emit.str(st, "define i64 @cancho_poller_wait(ptr %poller, ptr %pairs, i64 %length, i64 %timeout, i64 %packed) {\nentry:\n");
+    } else if op == 31 {
+        // the port is held to the capability's bound first, on every target the same: a trap if not (11h)
+        emit.str(st, "define void @cancho_net_tcp_listen(i64 %port, i64 %backlog, i64 %flags, ptr %bound, i64 %bound_len, i64 %host, ptr %out) {\nentry:\n  call void @cancho_sys_listen_check(i64 %port, ptr %bound, i64 %bound_len)\n");
+    } else if op == 32 {
+        emit.str(st, "define void @cancho_net_tcp_accept(ptr %listener, ptr %out) {\nentry:\n");
     } else {
         emit.str(st, "define i64 @cancho_fd_close(i64 %fd) {\nentry:\n");
     }
@@ -475,6 +481,20 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "i64 %p, ptr %pairs, i64 %length, i64 %timeout)\n");
         system_later(st, "took");
         emit.str(st, "  ret i64 %r\n}\n");
+    } else if op == 31 {
+        // what `tcp_listen` reads: whether it failed, the listener's handle, and why
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %port, i64 %backlog, i64 %host)\n");
+        system_later(st, "took");
+        system_triple(st);
+    } else if op == 32 {
+        // what `tcp_accept` reads: 0 a connection, 2 a failure (1, not yet, is never answered: a program here is entered
+        // again instead, 11h); its handle; why
+        emit.str(st, "  %h = load i64, ptr %listener\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %h)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %tag = select i1 %bad, i64 2, i64 0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
     } else if op == 9 || op == 17 {
         system_call(st, callee, n, true);
         emit.str(st, "i64 %fd, ptr %p, i64 %n)\n");

@@ -521,7 +521,7 @@ system ksys(con, vio, dma, k, line, h) runs (mem, at, size) as (heap: Heap, args
   the kernel's (it is the kernel that chose them).
 - **`as (name: Type, ...)`**: the capabilities the block makes, which exist in it and nowhere else (§4 proposed
   `as (args, fs, io)` by position; the types are written, since the list has grown with §11b and §11c and will grow
-  again). Each type is one the system answers: `Heap`, `Args`, `Io`, `Fs("..")`, `Clock`, `Out("..")`. In the block
+  again). Each type is one the system answers: `Heap`, `Args`, `Io`, `Fs("..")`, `Clock`, `Out("..")`, `Ports("..")` (11h). In the block
   each is a unique borrow (`Heap`, `Io`) or a shared one (the others) whose region is the block's, so none can leave it.
   None has any bytes in the code.
 - **What the body may name of the function around it**: whole numbers and booleans, which are copied into the
@@ -710,6 +710,34 @@ that; it is the system's to keep. A system that says "later" after a write was h
 **Shown**: `tests/probes/bare_runs_turns.cho` in QEMU as `virt`, built by LLVM and by the backend of cancho's own:
 two programs whose every call of the clock is "later" once, each leaving its block at each of its five calls; each
 prints its letter after each answer, in the order the kernel entered them, and each ends with its own count.
+
+## 11h. Listening, from a lent system
+
+For cancho-os `docs/programs.md` slice 5 (section 14, decided 2026-11-29): a program that answers on a port.
+
+**What is lent.** `tcp_listen` (`tcp_listen_on` is not, yet), `tcp_accept`, `poller_add_listener` and `listener_close`
+are answered on this target by the module's `listener` (a port, a backlog, and an address or 0: the listener's handle,
+or minus why) and `take` (a listener: a connection's handle, minus why, or "later" when nobody is waiting), laid out
+as `runtime/net.c` lays out `Listening` and `Accepted`; a listener is watched by `watch` (what `poller_add_listener`
+asks, wanting reading) and closed by `close`. (`listen` and `accept` are names of the prelude, which a module may not
+take.) `Accepted::Again` is never answered: a program here is entered again instead. A block makes a `Ports("..")`
+for its body as it makes an `Out`.
+
+**The bound.** The port is held to the `Ports` bound before the system is asked, as `runtime/net.c` holds it on every
+other target: what follows the bound's last `:`, or the whole bound, is its port when it is not empty; a port that
+is not the bound's is a trap (`@cancho_sys_listen_check` in `bare.ll`).
+
+**Discharged.** A block whose module has `listener`, `take` and `close` discharges `net_in`, whatever its argument,
+and `conn_accept`.
+
+**A connection kept by number.** `conn_detach` and `conn_attach`, which `std.conns` keeps a table of connections
+with, are `bare.ll`'s own: the ticket is the handle, since a handle here is the system's number for what the program
+holds, checked on every call. A hosted ticket carries an epoch against a number used again; here a number the program
+closed and was given again is its own mistake, and reaches nothing it does not hold.
+
+**Shown**: `tests/probes/bare_runs_listen.cho` in QEMU as `virt`, built by LLVM and by the backend of cancho's own: a
+program listens on 7000, is told "later" twice by `tcp_accept`, takes the connection its system then gives it, reads
+"hi" from it, and ends with 2.
 
 ## 12. The discharge of §6, designed against the checker
 
