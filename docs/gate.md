@@ -204,7 +204,7 @@ runs in the worktree, and it passed in every later run). `api` and `http_server`
   a test is refused (`gate: tests/gate-serial.txt names what is no test of stage tests: ...`).
 * **CI** (`ci.yml`, `gate.yml`): for each machine, one job builds the compiler from the seed and hands it on as an artifact; five jobs then run
   `gate.sh --cancho IT` at once: `--skip tests` (every other stage, `seed` included: it still builds the seed, which is what it checks) and
-  `--only tests --shard I/4 --jobs 2` for I = 1..4. `gate (linux-x86_64)` and `gate (darwin-aarch64)`, the names `main` requires, are now jobs that
+  `--only tests --shard I/4 --jobs 2 --keep-going --times F` for I = 1..4 (F kept as an artifact). `gate (linux-x86_64)` and `gate (darwin-aarch64)`, the names `main` requires, are now jobs that
   pass only if every part passed (`if: always()`, so a part that failed or never ran makes them fail rather than be skipped, which a required check
   would count as passed).
 * **The compiler from the seed is cached** (`.github/actions/seed-compiler`, used by every job that built one: the gate's, `gate-native`, `tls-perf`,
