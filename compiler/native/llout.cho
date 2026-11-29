@@ -220,8 +220,42 @@ pub fn h_end_at() -> [] int {
     return 48;
 }
 
-pub fn header() -> [] int {
+// The checks of the module (`docs/native-backend.md` section 21.4): 1 when the ones proven never to fail are removed (`ranges.cho`); then how many of each
+// kind there are, an index, an overflow and another, and how many of the first two were removed.
+pub fn h_ranges() -> [] int {
     return 49;
+}
+
+pub fn h_index() -> [] int {
+    return 50;
+}
+
+pub fn h_overflow() -> [] int {
+    return 51;
+}
+
+pub fn h_other() -> [] int {
+    return 52;
+}
+
+pub fn h_index_gone() -> [] int {
+    return 53;
+}
+
+pub fn h_overflow_gone() -> [] int {
+    return 54;
+}
+
+// The checks counted: of an index there and left, of an overflow there and left, and the others.
+pub fn checks[&o](o: &o [int]) -> [] (int, int, int, int, int) {
+    if len(o) < header() {
+        return (0, 0, 0, 0, 0);
+    }
+    return (o[h_index()], o[h_index()] - o[h_index_gone()], o[h_overflow()], o[h_overflow()] - o[h_overflow_gone()], o[h_other()]);
+}
+
+pub fn header() -> [] int {
+    return 55;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----

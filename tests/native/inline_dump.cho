@@ -1,0 +1,138 @@
+edition 7;
+module inline_dump;
+
+// inline_dump.cho -- a module of LLVM text with its small functions copied into their callers (`docs/native-backend.md` section 21.2), written out as the
+// LLVM text the native backend reads instead: what `--backend roundtrip --inline N` gives clang, for a module that is a file. It is how the inliner is held
+// to clang (the text it writes must build a program that does what the module did) and how it is read by a person.
+//
+//     cancho build tests/native/inline_dump.cho compiler/native/{llmod,llread,llbody,lltop,llprint,inline}.cho --std -o EXE
+//     EXE MODULE.ll LIMIT > OUT.ll
+//
+// On the standard error: `ok: copied C functions F`, the calls written as copies and the functions that may be, or `read:` with the line and the reason
+// and status 1. A module where nothing is copied is written as the printer writes it.
+
+import std.buffer;
+import std.io as console;
+import std.bytes;
+import selfhost.llmod as lm;
+import selfhost.lltop as lt;
+import selfhost.llprint as lp;
+import selfhost.inline as inl;
+
+fn number_of[&w](word: &w [byte]) -> [] int {
+    var value = 0;
+    var i = 0;
+    while i < len(word) && i < 6 && int_of(word[i]) >= '0' && int_of(word[i]) <= '9' {
+        value = value * 10 + int_of(word[i]) - '0';
+        i = i + 1;
+    }
+    return value;
+}
+
+fn read_all[&h, &f, &p](heap: &!h Heap, fs: &f Fs(""), path: &p [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var b = buffer.empty(heap, 4096);
+    match open_read(fs, path) {
+        Opened::Failed(reason) => {
+            return b;
+        }
+        Opened::Ok(opened) => {
+            var file = opened;
+            var chunk = buffer.empty(heap, 1048576);
+            borrow mut file as &!handle in {
+                var going = true;
+                while going {
+                    borrow mut chunk as &!c in {
+                        match file_read(handle, buffer.room(c)) {
+                            Read::Got(n) => {
+                                buffer.filled(c, n);
+                                b = buffer.append(heap, b, buffer.bytes(c));
+                                buffer.clear(c);
+                            }
+                            Read::End => {
+                                going = false;
+                            }
+                            Read::Failed(reason) => {
+                                going = false;
+                            }
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, chunk);
+            file_close(file);
+        }
+    }
+    return b;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            borrow args as &a in {
+                borrow fs as &f in {
+                    let text = read_all(h, f, arg(a, 1));
+                    var limit = 16;
+                    if arg_count(a) > 2 {
+                        limit = number_of(arg(a, 2));
+                    }
+                    borrow text as &tb in {
+                        let t = buffer.bytes(tb);
+                        let table = box_slice(h, lm.room(t), 0);
+                        borrow mut table as &!tw in {
+                            let m = contents(tw);
+                            status = lt.read(t, m, 0);
+                            var said = buffer.empty(h, 256);
+                            if status != 0 {
+                                said = buffer.append(h, said, "read: line ");
+                                said = buffer.push_nat(h, said, m[lm.h_fail_line()]);
+                                said = buffer.append(h, said, ": ");
+                                said = buffer.append(h, said, lm.why_text(m[lm.h_fail_why()]));
+                            } else {
+                                let plan = box_slice(h, inl.room(m), 0);
+                                borrow mut plan as &!pw in {
+                                    let p = contents(pw);
+                                    var written = buffer.empty(h, 0);
+                                    if inl.plan(t, m, p, limit) > 0 {
+                                        buffer.drop(h, written);
+                                        written = inl.write(h, t, m, p);
+                                    } else {
+                                        buffer.drop(h, written);
+                                        written = lp.print(h, t, m);
+                                    }
+                                    borrow written as &wb in {
+                                        buffer.write(i, wb);
+                                    }
+                                    buffer.drop(h, written);
+                                    said = buffer.append(h, said, "ok: copied ");
+                                    said = buffer.push_nat(h, said, inl.written(p));
+                                    said = buffer.append(h, said, " functions ");
+                                    said = buffer.push_nat(h, said, inl.copied(p));
+                                }
+                                unbox_slice(h, plan);
+                            }
+                            said = buffer.append(h, said, "\n");
+                            borrow said as &sb in {
+                                console.error_all(i, buffer.bytes(sb));
+                            }
+                            buffer.drop(h, said);
+                        }
+                        unbox_slice(h, table);
+                    }
+                    buffer.drop(h, text);
+                }
+            }
+        }
+    }
+    release(fs);
+    release(args);
+    release(heap);
+    release(io);
+    return status;
+}

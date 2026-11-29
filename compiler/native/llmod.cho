@@ -671,6 +671,15 @@ pub fn put[&m](m: &!m [int], value: int) -> [] int {
     return top;
 }
 
+// The record after `rec`, walking the records by their sizes: the end of the records at one too small to be one (what every walk of the table uses).
+pub fn next_record[&m](m: &m [int], rec: int) -> [] int {
+    let size = cell(m, rec + 1);
+    if size < 2 {
+        return cell(m, h_top());
+    }
+    return rec + size;
+}
+
 // A cell of the table read with its index checked: 0 outside it.
 pub fn cell[&m](m: &m [int], i: int) -> [] int {
     if i < 0 || i >= len(m) {

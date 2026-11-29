@@ -1,0 +1,136 @@
+edition 7;
+module checks_needed_test;
+
+// checks_needed.cho -- the checks the native backend may remove, held to the programs that need them (`docs/native-backend.md` section 21.6). Each case
+// is a program built and run, as in `traps.cho`: one whose check is needed must still be killed by a signal (a trap), and one whose checks can all be
+// proven never to fail must still exit 0. The first kind are the ways an interval could be taken too narrow: an index one past the end, a mask or a
+// remainder as wide as the length, an index below zero, a bound of another length, a counter stepped past the bound it was checked against, a sum and a
+// product that overflow at their last step, a counter that counts down, an index and a bound read from memory. With LLVM (stage `tests`) they say what
+// the program does; with the native backend (stage `native`, `tests/native/commands.txt`) they say the analysis removed no check a program needs.
+//
+//     cancho build tests/commands/checks_needed.cho tests/support/harness.cho --std -o EXE && EXE CANCHO [--compiler NAME] [--cache DIR]
+//
+// Run from the root of the repository. Prints `ok: checks_needed` or what is wrong, and exits 0 or 1.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import harness;
+
+// `text` built and run: killed by a signal when `trap`, otherwise exit 0.
+fn one[&h, &x, &c, &f, &b, &e, &d, &n, &t](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, fs: &f Fs(""), bin: &b [byte], env: &e [byte], dir: &d [byte], name: &n [byte], text: &t [byte], trap: bool, report: buffer.Buffer) -> [heap, exec(""), clock, poll, fs_write("")] buffer.Buffer {
+    var rep = report;
+    let ended = harness.rt_build_run(heap, exec, clock, fs, bin, env, dir, name, text, "");
+    let harness.Ended { out, err, kind, code } = ended;
+    borrow err as &eb in {
+        if kind == 6 || kind == 5 {
+            rep = harness.failure(heap, rep, "checks_needed", name, "should compile (the value is a runtime one), but the compiler said", buffer.bytes(eb));
+        } else if trap && kind != 1 {
+            rep = harness.failure(heap, rep, "checks_needed", name, "should be killed by a signal, not exit", buffer.bytes(eb));
+        } else if !trap && (kind != 0 || code != 0) {
+            rep = harness.failure(heap, rep, "checks_needed", name, "should exit 0", buffer.bytes(eb));
+        }
+    }
+    buffer.drop(heap, out);
+    buffer.drop(heap, err);
+    return rep;
+}
+
+fn check[&h, &x, &c, &f, &b, &m, &k](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, fs: &f Fs(""), bin: &b [byte], compiler: &m [byte], cache: &k [byte]) -> [heap, exec(""), clock, poll, fs_write("")] buffer.Buffer {
+    let env = harness.base_env(heap, compiler, cache);
+    let dir = harness.scratch_dir(heap, exec, clock, "cancho-checks");
+    var report = buffer.empty(heap, 64);
+    borrow dir as &db in {
+        borrow env as &eb in {
+            if len(buffer.bytes(db)) == 0 {
+                report = harness.failure(heap, report, "checks_needed", "scratch", "mktemp -d made no directory", "");
+            } else {
+                let d = buffer.bytes(db);
+                let e = buffer.bytes(eb);
+                // one past the end, in a loop of i <= len
+                report = one(heap, exec, clock, fs, bin, e, d, "one_past_the_end_in_a_loop_of_le", "fn sum[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i <= len(xs) {\n        t = t + xs[i];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](4, 1); n = sum(xs); }\n    return n;\n}\n", true, report);
+                // an index from a mask one bit too wide
+                report = one(heap, exec, clock, fs, bin, e, d, "a_mask_one_bit_too_wide", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](8, 1);\n        var k = 0;\n        while k < 20 {\n            n = n + xs[k & 15];\n            k = k + 1;\n        }\n    }\n    return n;\n}\n", true, report);
+                // a sum that overflows at its last step
+                report = one(heap, exec, clock, fs, bin, e, d, "a_sum_that_overflows_at_its_last_step", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var t = 9223372036854775800;\n    var i = 0;\n    while i < 10 {\n        t = t + 1;\n        i = i + 1;\n    }\n    return t & 255;\n}\n", true, report);
+                // an index below zero: i - 1 at i = 0
+                report = one(heap, exec, clock, fs, bin, e, d, "an_index_below_zero", "fn back[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < len(xs) {\n        t = t + xs[i - 1];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](3, 1); n = back(xs); }\n    return n;\n}\n", true, report);
+                // the loop bounded by one slice, the index into a shorter one
+                report = one(heap, exec, clock, fs, bin, e, d, "the_bound_of_one_slice_the_index_of_another", "fn mix[&r, &q](xs: &r [int], ys: &q [int]) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < len(xs) {\n        t = t + ys[i];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](4, 1); let ys = alloc_slice[a](3, 1); n = mix(xs, ys); }\n    return n;\n}\n", true, report);
+                // a counter stepped by two, the index one past it, the bound checked for the counter
+                report = one(heap, exec, clock, fs, bin, e, d, "a_counter_stepped_by_two_the_index_one_past_it", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var t = 0;\n    region a {\n        let xs = alloc_slice[a](5, 1);\n        var i = 0;\n        while i < len(xs) {\n            t = t + xs[i + 1];\n            i = i + 2;\n        }\n    }\n    return t;\n}\n", true, report);
+                // a product that overflows inside a loop that looks bounded
+                report = one(heap, exec, clock, fs, bin, e, d, "a_product_that_overflows_in_a_bounded_loop", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var p = 1;\n    var i = 0;\n    while i < 70 {\n        p = p * 2;\n        i = i + 1;\n    }\n    return p & 255;\n}\n", true, report);
+                // the bound is the length, the counter counts down past zero
+                report = one(heap, exec, clock, fs, bin, e, d, "a_counter_that_counts_down_past_zero", "fn down[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = len(xs) - 1;\n    while i < len(xs) {\n        t = t + xs[i];\n        i = i - 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](3, 1); n = down(xs); }\n    return n;\n}\n", true, report);
+                // a length read from memory, an index read from memory
+                report = one(heap, exec, clock, fs, bin, e, d, "an_index_read_from_memory", "fn at[&r](xs: &r [int]) -> [] int {\n    return xs[xs[0]];\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](3, 3); n = at(xs); }\n    return n;\n}\n", true, report);
+                // i < n where n is not the length
+                report = one(heap, exec, clock, fs, bin, e, d, "a_bound_that_is_not_the_length", "fn first[&r](xs: &r [int], n: int) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < n {\n        t = t + xs[i];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](3, 1); n = first(xs, 4); }\n    return n;\n}\n", true, report);
+                // an index from a mask as wide as the length, not below it
+                report = one(heap, exec, clock, fs, bin, e, d, "a_mask_as_wide_as_the_length", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](7, 1);\n        var k = 0;\n        while k < 20 {\n            n = n + xs[k & 7];\n            k = k + 1;\n        }\n    }\n    return n;\n}\n", true, report);
+                // an index from a remainder as large as the length
+                report = one(heap, exec, clock, fs, bin, e, d, "a_remainder_as_large_as_the_length", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](7, 1);\n        var k = 0;\n        while k < 20 {\n            n = n + xs[k % 8];\n            k = k + 1;\n        }\n    }\n    return n;\n}\n", true, report);
+                // every element, in a loop of i < len: no check can fail
+                report = one(heap, exec, clock, fs, bin, e, d, "every_element_in_a_loop_of_lt", "fn sum[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < len(xs) {\n        t = t + xs[i];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](4, 3); n = sum(xs); }\n    if n != 12 { return 1; }\n    return 0;\n}\n", false, report);
+                // masks and remainders below the length
+                report = one(heap, exec, clock, fs, bin, e, d, "masks_and_remainders_below_the_length", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](8, 1);\n        var k = 0;\n        while k < 20 {\n            n = n + xs[k & 7] + xs[k % 8];\n            k = k + 1;\n        }\n    }\n    if n != 40 { return 1; }\n    return 0;\n}\n", false, report);
+                // a counter stepped by three below ten, into twelve
+                report = one(heap, exec, clock, fs, bin, e, d, "a_counter_stepped_by_three_below_ten", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var t = 0;\n    region a {\n        let xs = alloc_slice[a](12, 2);\n        var i = 0;\n        while i < 10 {\n            t = t + xs[i];\n            i = i + 3;\n        }\n    }\n    if t != 8 { return 1; }\n    return 0;\n}\n", false, report);
+                // the slice's last element and the whole of it as a range, with constants
+                report = one(heap, exec, clock, fs, bin, e, d, "the_last_element_and_whole_ranges", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](5, 2);\n        let ys = xs[0..len(xs)];\n        n = xs[4] + ys[len(ys) - 1] + len(xs[2..5]);\n    }\n    if n != 7 { return 1; }\n    return 0;\n}\n", false, report);
+                harness.remove_tree(heap, exec, clock, d);
+            }
+        }
+    }
+    buffer.drop(heap, dir);
+    buffer.drop(heap, env);
+    return report;
+}
+
+fn run[&h, &i, &a, &x, &c, &f](heap: &!h Heap, io: &!i Io, args: &a Args, exec: &x Exec(""), clock: &c Clock, fs: &f Fs("")) -> [heap, io_write, err_write, args, exec(""), clock, poll, fs_write("")] int {
+    if arg_count(args) < 2 {
+        console.error_all(io, "usage: checks_needed CANCHO [--compiler NAME] [--cache DIR]\n");
+        return 2;
+    }
+    let report = check(heap, exec, clock, fs, arg(args, 1), harness.option(args, "--compiler"), harness.option(args, "--cache"));
+    var status = 0;
+    borrow report as &rb in {
+        if len(buffer.bytes(rb)) > 0 {
+            console.error_all(io, buffer.bytes(rb));
+            status = 1;
+        } else {
+            console.write_all(io, "ok: checks_needed\n");
+        }
+    }
+    buffer.drop(heap, report);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi);
+    release(net);
+    release(signals);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            borrow args as &a in {
+                borrow exec as &x in {
+                    borrow clock as &c in {
+                        borrow fs as &f in {
+                            status = run(h, i, a, x, c, f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(exec);
+    release(clock);
+    release(args);
+    release(heap);
+    release(io);
+    release(fs);
+    return status;
+}

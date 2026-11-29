@@ -1,0 +1,354 @@
+// ranges_test.cho -- the checks the native backend proves never to fail, and those it must not (`docs/native-backend.md` sections 21.3 and 21.4): a loop of
+// `i < n` proves its index into `n` and its step, and one of `i <= n` proves neither; a bound of another value, an index one below the counter, a mask or a
+// remainder as wide as the length, a counter stepped past the bound, a sum of values read from memory, a product of masks too wide, and a check in a block no
+// jump reaches are not proven; a check removed takes its compare and its trap with it, and a compare another instruction uses stays; and no damaged byte or
+// truncation of a module reaches a trap in the analysis or in the code generated with it.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho tests/native/ranges_test.cho
+
+import std.test;
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.mem2reg as m2;
+import selfhost.ranges as rg;
+
+fn declarations() -> [] &static [byte] {
+    return "declare void @cancho_trap()\ndeclare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)\ndeclare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)\n";
+}
+
+// A loop as the front end writes one: `i` from 0 while `cond` (of `%iv`, and `%n`, `%m`), in its body the index `index` (with the lines `before` that make
+// it, of `%iw`) checked against `bound`, then `i` stepped by `step` with its overflow checked.
+fn looped[&h](heap: &!h Heap, cond: &static [byte], before: &static [byte], index: &static [byte], bound: &static [byte], step: &static [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 1024), "define i64 @f(i64 %n, i64 %m) {\nentry:\n  %i = alloca i64\n  store i64 0, ptr %i\n  br label %head\nhead:\n  %iv = load i64, ptr %i\n  %c = ");
+    b = buffer.append(heap, b, cond);
+    b = buffer.append(heap, b, "\n  br i1 %c, label %body, label %done\nbody:\n  %iw = load i64, ptr %i\n");
+    b = buffer.append(heap, b, before);
+    b = buffer.append(heap, b, "  %bad = icmp uge i64 ");
+    b = buffer.append(heap, b, index);
+    b = buffer.append(heap, b, ", ");
+    b = buffer.append(heap, b, bound);
+    b = buffer.append(heap, b, "\n  br i1 %bad, label %trap1, label %ok1\ntrap1:\n  call void @cancho_trap()\n  unreachable\nok1:\n  %pair = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %iw, i64 ");
+    b = buffer.append(heap, b, step);
+    b = buffer.append(heap, b, ")\n  %next = extractvalue {i64, i1} %pair, 0\n  %of = extractvalue {i64, i1} %pair, 1\n  br i1 %of, label %trap2, label %ok2\ntrap2:\n  call void @cancho_trap()\n  unreachable\nok2:\n  store i64 %next, ptr %i\n  br label %head\ndone:\n  ret i64 0\n}\n");
+    return buffer.append(heap, b, declarations());
+}
+
+// The first function of `m`, or 0.
+fn first_function[&m](m: &m [int]) -> [] int {
+    var at = lm.cell(m, lm.h_rec());
+    while at < lm.cell(m, lm.h_top()) && at > 0 {
+        if lm.cell(m, at) == lr.r_func() {
+            return at;
+        }
+        let size = lm.cell(m, at + 1);
+        if size < 2 {
+            return 0;
+        }
+        at = at + size;
+    }
+    return 0;
+}
+
+// The module read, the first function's variables made values and its checks decided: how many of them were removed, of an index and of an overflow
+// (`10 * index + overflow`), and the action of the instruction on line `line` after it (-1 for none asked).
+fn decided[&h, &t](heap: &!h Heap, text: &t [byte], line: int) -> [heap] (int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var removed = 0 - 1;
+    var action = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 1), 0);
+        let func = first_function(m);
+        let side = box_slice(heap, m2.room(m), 0);
+        let code = box_slice(heap, out.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let s = contents(sw);
+                let o = contents(cw);
+                out.layout(m, o);
+                test.assert_eq(m2.layout(m, s), 0);
+                test.assert_eq(m2.promote(m, s, func), 0);
+                rg.decide(text, m, s, o, func);
+                removed = 10 * o[out.h_index_gone()] + o[out.h_overflow_gone()];
+                var i = 0;
+                while i < m2.instructions(s) {
+                    if lm.cell(m, m2.record_of(s, i) + 8) == line {
+                        action = m2.action(s, i);
+                    }
+                    i = i + 1;
+                }
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return (removed, action);
+}
+
+fn removed_from[&h](heap: &!h Heap, b: buffer.Buffer) -> [heap] int {
+    var n = 0;
+    borrow b as &bb in {
+        let (r, a) = decided(heap, buffer.bytes(bb), 0 - 1);
+        n = r;
+    }
+    buffer.drop(heap, b);
+    return n;
+}
+
+fn test_a_loop_of_i_below_n_proves_its_index_into_n_and_its_step[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "", "%iw", "%n", "1")), 11);
+    // The same written the other way round; and with the condition without its sign, the index only: `n` may be below 0, which is past every number at
+    // least 0 without the sign, so `i` may reach the largest number and its step overflow.
+    test.assert_eq(removed_from(heap, looped(heap, "icmp sgt i64 %n, %iv", "", "%iw", "%n", "1")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp ult i64 %iv, %n", "", "%iw", "%n", "1")), 10);
+    return 0;
+}
+
+fn test_a_loop_of_i_at_most_n_proves_neither[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(removed_from(heap, looped(heap, "icmp sle i64 %iv, %n", "", "%iw", "%n", "1")), 0);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp sge i64 %n, %iv", "", "%iw", "%n", "1")), 0);
+    return 0;
+}
+
+fn test_a_bound_of_another_value_proves_the_step_and_not_the_index[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "", "%iw", "%m", "1")), 1);
+    return 0;
+}
+
+fn test_an_index_one_below_the_counter_is_not_proven[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = sub i64 %iw, 1\n", "%ix", "%n", "1")), 1);
+    // One above it is not either: at the last step it is `n`.
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = add i64 %iw, 1\n", "%ix", "%n", "1")), 1);
+    return 0;
+}
+
+fn test_a_mask_proves_an_index_below_its_bound_and_not_one_as_wide[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = and i64 %m, 7\n", "%ix", "8", "1")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = and i64 %m, 7\n", "%ix", "7", "1")), 1);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = and i64 %m, -1\n", "%ix", "8", "1")), 1);
+    // Of two numbers at least 0, at most the smaller.
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = and i64 %iw, 7\n", "%ix", "8", "1")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = and i64 %iw, 7\n", "%ix", "7", "1")), 1);
+    return 0;
+}
+
+fn test_a_remainder_and_a_shift_prove_an_index_below_what_bounds_them[&h](heap: &!h Heap) -> [heap] int {
+    // `srem` of a number at least 0 is below the divisor; of any number, it may be below 0.
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = srem i64 %iw, 8\n", "%ix", "8", "1")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = srem i64 %iw, 8\n", "%ix", "7", "1")), 1);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = srem i64 %m, 8\n", "%ix", "8", "1")), 1);
+    // A shift without the sign of any number by 61 is below 8; with the sign, it may be below 0.
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = lshr i64 %m, 61\n", "%ix", "8", "1")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, %n", "  %ix = ashr i64 %m, 61\n", "%ix", "8", "1")), 1);
+    return 0;
+}
+
+fn test_a_counter_stepped_by_three_below_ten_is_below_twelve_and_not_nine[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, 10", "", "%iw", "12", "3")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, 10", "", "%iw", "10", "3")), 11);
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, 10", "", "%iw", "9", "3")), 1);
+    // A step that is not known: the counter may go anywhere, and below 0.
+    test.assert_eq(removed_from(heap, looped(heap, "icmp slt i64 %iv, 10", "", "%iw", "12", "%m")), 0);
+    return 0;
+}
+
+fn sums() -> [] &static [byte] {
+    return "define i64 @f(ptr %p, i64 %x, i64 %y) {\nentry:\n  %a = load i64, ptr %p\n  %b = load i64, ptr %p\n  %one = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %a, i64 %b)\n  %f1 = extractvalue {i64, i1} %one, 1\n  br i1 %f1, label %t1, label %k1\nt1:\n  call void @cancho_trap()\n  unreachable\nk1:\n  %u = and i64 %x, 255\n  %v = and i64 %y, 4294967295\n  %two = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %u, i64 1000)\n  %f2 = extractvalue {i64, i1} %two, 1\n  br i1 %f2, label %t2, label %k2\nt2:\n  call void @cancho_trap()\n  unreachable\nk2:\n  %three = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %v, i64 %v)\n  %f3 = extractvalue {i64, i1} %three, 1\n  br i1 %f3, label %t3, label %k3\nt3:\n  call void @cancho_trap()\n  unreachable\nk3:\n  %four = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %u, i64 %v)\n  %f4 = extractvalue {i64, i1} %four, 1\n  br i1 %f4, label %t4, label %k4\nt4:\n  call void @cancho_trap()\n  unreachable\nk4:\n  %s = alloca i64\n  store i64 0, ptr %s\n  ret i64 0\n}\n";
+}
+
+fn test_overflows_are_proven_only_where_the_operands_cannot_overflow[&h](heap: &!h Heap) -> [heap] int {
+    // Of the four: two values read from memory, no; a byte times 1000, yes; two 32-bit masks multiplied, no (2^64 - 2^33 + 1 > 2^63); a byte times a 32-bit
+    // mask, yes.
+    var b = buffer.append(heap, buffer.empty(heap, 2048), sums());
+    b = buffer.append(heap, b, declarations());
+    test.assert_eq(removed_from(heap, b), 2);
+    return 0;
+}
+
+fn ranges() -> [] &static [byte] {
+    return "define i64 @r(i64 %n, i64 %m) {\nentry:\n  %s = alloca i64\n  store i64 0, ptr %s\n  %a = icmp ugt i64 %n, %n\n  br i1 %a, label %t1, label %k1\nt1:\n  call void @cancho_trap()\n  unreachable\nk1:\n  %b = icmp ugt i64 0, %m\n  br i1 %b, label %t2, label %k2\nt2:\n  call void @cancho_trap()\n  unreachable\nk2:\n  %c = icmp ugt i64 %m, %n\n  br i1 %c, label %t3, label %k3\nt3:\n  call void @cancho_trap()\n  unreachable\nk3:\n  %d = icmp uge i64 2, 3\n  br i1 %d, label %t4, label %k4\nt4:\n  call void @cancho_trap()\n  unreachable\nk4:\n  %e = icmp uge i64 3, 3\n  br i1 %e, label %t5, label %k5\nt5:\n  call void @cancho_trap()\n  unreachable\nk5:\n  ret i64 0\n}\n";
+}
+
+fn test_the_ends_of_a_range_and_constant_indices[&h](heap: &!h Heap) -> [heap] int {
+    // `n..n`'s end, an empty start, and an index 2 of 3, yes; `m` past `n`, and an index 3 of 3, no.
+    var b = buffer.append(heap, buffer.empty(heap, 2048), ranges());
+    b = buffer.append(heap, b, declarations());
+    test.assert_eq(removed_from(heap, b), 30);
+    return 0;
+}
+
+fn unreached() -> [] &static [byte] {
+    return "define i64 @f(i64 %n) {\nentry:\n  %s = alloca i64\n  store i64 0, ptr %s\n  ret i64 0\nlost:\n  %d = icmp uge i64 2, 3\n  br i1 %d, label %t4, label %k4\nt4:\n  call void @cancho_trap()\n  unreachable\nk4:\n  ret i64 1\n}\n";
+}
+
+fn test_a_check_no_jump_reaches_stays[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 2048), unreached());
+    b = buffer.append(heap, b, declarations());
+    test.assert_eq(removed_from(heap, b), 0);
+    return 0;
+}
+
+fn kept_compare() -> [] &static [byte] {
+    return "define i1 @f(i64 %n) {\nentry:\n  %s = alloca i64\n  store i64 0, ptr %s\n  %d = icmp uge i64 2, 3\n  br i1 %d, label %t4, label %k4\nt4:\n  call void @cancho_trap()\n  unreachable\nk4:\n  ret i1 %d\n}\n";
+}
+
+fn test_a_check_removed_takes_its_compare_and_its_trap_unless_the_compare_is_used[&h](heap: &!h Heap) -> [heap] int {
+    // In the loop, lines 12 to 15: the compare, the branch, the trap's call, `unreachable`.
+    let b = looped(heap, "icmp slt i64 %iv, %n", "", "%iw", "%n", "1");
+    borrow b as &bb in {
+        let (r1, compare) = decided(heap, buffer.bytes(bb), 12);
+        let (r2, branch) = decided(heap, buffer.bytes(bb), 13);
+        let (r3, call) = decided(heap, buffer.bytes(bb), 15);
+        test.assert_eq(compare, m2.a_removed());
+        test.assert_eq(branch, m2.a_jump());
+        test.assert_eq(call, m2.a_removed());
+    }
+    buffer.drop(heap, b);
+    var c = buffer.append(heap, buffer.empty(heap, 2048), kept_compare());
+    c = buffer.append(heap, c, declarations());
+    borrow c as &cb in {
+        let (r, compare) = decided(heap, buffer.bytes(cb), 5);
+        let (r2, branch) = decided(heap, buffer.bytes(cb), 6);
+        test.assert_eq(r, 10);
+        test.assert_eq(compare, m2.a_keep());
+        test.assert_eq(branch, m2.a_jump());
+    }
+    buffer.drop(heap, c);
+    return 0;
+}
+
+// `x & 1` plus the largest number: the sum overflows when `x` is odd, and is then the least number. The compare before the overflow check sees what was
+// computed (`early`), the one after it only the sum that did not overflow.
+fn guarded(early: bool) -> [] &static [byte] {
+    if early {
+        return "define i64 @f(i64 %x) {\nentry:\n  %s = alloca i64\n  store i64 0, ptr %s\n  %a = and i64 %x, 1\n  %pair = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %a, i64 9223372036854775807)\n  %v = extractvalue {i64, i1} %pair, 0\n  %f = extractvalue {i64, i1} %pair, 1\n  %big = icmp ugt i64 %v, 9223372036854775807\n  br i1 %big, label %t1, label %k1\nt1:\n  call void @cancho_trap()\n  unreachable\nk1:\n  br i1 %f, label %t2, label %k2\nt2:\n  call void @cancho_trap()\n  unreachable\nk2:\n  ret i64 %v\n}\n";
+    }
+    return "define i64 @f(i64 %x) {\nentry:\n  %s = alloca i64\n  store i64 0, ptr %s\n  %a = and i64 %x, 1\n  %pair = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %a, i64 9223372036854775807)\n  %v = extractvalue {i64, i1} %pair, 0\n  %f = extractvalue {i64, i1} %pair, 1\n  br i1 %f, label %t2, label %k2\nt2:\n  call void @cancho_trap()\n  unreachable\nk2:\n  %big = icmp ugt i64 %v, 9223372036854775807\n  br i1 %big, label %t1, label %k1\nt1:\n  call void @cancho_trap()\n  unreachable\nk1:\n  ret i64 %v\n}\n";
+}
+
+fn test_a_sum_is_taken_as_exact_only_where_its_overflow_check_found_none[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 2048), guarded(false));
+    b = buffer.append(heap, b, declarations());
+    test.assert_eq(removed_from(heap, b), 10);
+    var c = buffer.append(heap, buffer.empty(heap, 2048), guarded(true));
+    c = buffer.append(heap, c, declarations());
+    test.assert_eq(removed_from(heap, c), 0);
+    return 0;
+}
+
+// The checks of a module through the code generator, as `--backend native` makes them: the counts there and removed.
+fn counted[&h, &t](heap: &!h Heap, text: &t [byte], ranges: bool) -> [heap] (int, int, int, int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var counts = (0 - 1, 0, 0, 0, 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 1), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let code = box_slice(heap, out.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                test.assert_eq(a64fn.generate_checked(text, m, contents(sw), o, ranges), 0);
+                counts = out.checks(o);
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return counts;
+}
+
+fn test_the_code_generator_counts_each_kind_and_removes_only_when_asked[&h](heap: &!h Heap) -> [heap] int {
+    var b = buffer.append(heap, buffer.empty(heap, 4096), sums());
+    b = buffer.append(heap, b, ranges());
+    b = buffer.append(heap, b, "define i64 @g(i64 %x) {\nentry:\n  %z = icmp eq i64 %x, 0\n  br i1 %z, label %t, label %k\nt:\n  call void @cancho_trap()\n  unreachable\nk:\n  ret i64 %x\n}\n");
+    b = buffer.append(heap, b, declarations());
+    borrow b as &bb in {
+        let (ix, il, ox, ol, xx) = counted(heap, buffer.bytes(bb), true);
+        test.assert_eq(ix, 5);
+        test.assert_eq(il, 2);
+        test.assert_eq(ox, 4);
+        test.assert_eq(ol, 2);
+        test.assert_eq(xx, 1);
+        let (jx, jl, px, pl, yx) = counted(heap, buffer.bytes(bb), false);
+        test.assert_eq(jx, 5);
+        test.assert_eq(jl, 5);
+        test.assert_eq(px, 4);
+        test.assert_eq(pl, 4);
+        test.assert_eq(yx, 1);
+    }
+    buffer.drop(heap, b);
+    return 0;
+}
+
+// The module read and each function through the pass, the analysis and the code generator with checks removed: the test is that it returns.
+fn through[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let table = box_slice(heap, lm.room(text), 0);
+    var removed = 0;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 1) == 0 {
+            let side = box_slice(heap, m2.room(m), 0);
+            let code = box_slice(heap, out.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut code as &!cw in {
+                    let o = contents(cw);
+                    a64fn.generate_checked(text, m, contents(sw), o, true);
+                    if len(o) >= out.header() {
+                        removed = o[out.h_index_gone()] + o[out.h_overflow_gone()];
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, code);
+        }
+    }
+    unbox_slice(heap, table);
+    return removed;
+}
+
+// Every byte of a module made each byte of `with`, and every beginning of it, through `through`: how many removed a check.
+fn damage[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap] int {
+    var had = 0;
+    let copy = box_slice(heap, len(text), byte_of(0));
+    borrow mut copy as &!cw in {
+        let c = contents(cw);
+        var k = 0;
+        while k < len(text) {
+            c[k] = text[k];
+            k = k + 1;
+        }
+        k = 0;
+        while k < len(text) {
+            var j = 0;
+            while j < len(with) {
+                c[k] = with[j];
+                if through(heap, c) > 0 {
+                    had = had + 1;
+                }
+                j = j + 1;
+            }
+            c[k] = text[k];
+            through(heap, text[0..k]);
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, copy);
+    return had;
+}
+
+fn test_no_damage_to_a_module_reaches_a_trap_in_the_analysis[&h](heap: &!h Heap) -> [heap] int {
+    let b = looped(heap, "icmp slt i64 %iv, %n", "  %ix = srem i64 %iw, 8\n", "%ix", "8", "1");
+    borrow b as &bb in {
+        let had = damage(heap, buffer.bytes(bb), " %0,x\n9-");
+        test.assert(had > 100);
+    }
+    buffer.drop(heap, b);
+    return 0;
+}

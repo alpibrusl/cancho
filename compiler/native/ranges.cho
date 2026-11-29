@@ -1,0 +1,1339 @@
+edition 7;
+module selfhost.ranges;
+
+// ranges.cho -- the checks of a function, and which of them cannot fail (`docs/native-backend.md` sections 21.3 and 21.4). A check is a `br` whose first
+// block is the trap the front end writes (`call void @cancho_trap()` and `unreachable`); its kind is what its condition is: an index (`icmp uge` or `ugt`),
+// an overflow (the flag of `llvm.*.with.overflow.i64`), or another. Pure, and no trap on any module the reader read.
+
+import std.math;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.llout as out;
+import selfhost.a64gen as gen;
+import selfhost.mem2reg as m2;
+
+fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+fn opnd(rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+fn next[&m](m: &m [int], rec: int) -> [] int {
+    return lm.next_record(m, rec);
+}
+
+// The first instruction at or after `rec` (constants are records too, and come before what uses them): its record, or 0 at the end of the block.
+pub fn instruction_at[&m](m: &m [int], rec: int) -> [] int {
+    var at = rec;
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) == lr.r_const() {
+        at = next(m, at);
+    }
+    if lm.cell(m, at) == lr.r_instr() {
+        return at;
+    }
+    return 0;
+}
+
+// What defines local `id` of the function at `func`: its record, or 0.
+fn definition[&m](m: &m [int], func: int, id: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    if id < 0 || lm.cell(m, names) != lr.r_locals() || id >= lm.cell(m, names + 2) {
+        return 0;
+    }
+    return lm.cell(m, names + 3 + 4 * id + 1);
+}
+
+// The predicates of `icmp`, by their number in `llread.icmp_words`.
+pub fn p_eq() -> [] int {
+    return 1;
+}
+
+pub fn p_ne() -> [] int {
+    return 2;
+}
+
+pub fn p_ugt() -> [] int {
+    return 3;
+}
+
+pub fn p_uge() -> [] int {
+    return 4;
+}
+
+pub fn p_ult() -> [] int {
+    return 5;
+}
+
+pub fn p_ule() -> [] int {
+    return 6;
+}
+
+pub fn p_sgt() -> [] int {
+    return 7;
+}
+
+pub fn p_sge() -> [] int {
+    return 8;
+}
+
+pub fn p_slt() -> [] int {
+    return 9;
+}
+
+pub fn p_sle() -> [] int {
+    return 10;
+}
+
+// ---- checks ----
+
+pub fn k_none() -> [] int {
+    return 0;
+}
+
+pub fn k_index() -> [] int {
+    return 1;
+}
+
+pub fn k_overflow() -> [] int {
+    return 2;
+}
+
+pub fn k_other() -> [] int {
+    return 3;
+}
+
+// Is the block of label `id` (of the function at `func`) the trap of a check: `call void @cancho_trap()`, then `unreachable`, and nothing else?
+pub fn is_trap[&t, &m](text: &t [byte], m: &m [int], func: int, id: int) -> [] bool {
+    let block = definition(m, func, id);
+    if block == 0 || lm.cell(m, block) != lr.r_block() {
+        return false;
+    }
+    let call = instruction_at(m, next(m, block));
+    if call == 0 || op_of(m, call) != lr.op_call() || lm.cell(m, call + 9) != 1 || lm.cell(m, opnd(call, 0) + 1) != lr.o_global() {
+        return false;
+    }
+    let name = lm.cell(m, opnd(call, 0) + 3);
+    if !lm.spells(text, name, lm.name_end(text, name), "@cancho_trap") {
+        return false;
+    }
+    let end = instruction_at(m, next(m, call));
+    if end == 0 || op_of(m, end) != lr.op_unreachable() {
+        return false;
+    }
+    let after = next(m, end);
+    return lm.cell(m, after) == lr.r_block() || lm.cell(m, after) == lr.r_end();
+}
+
+// The kind of check the `br` at `rec` (of the function at `func`) is: none if it is not one.
+pub fn kind_of[&t, &m](text: &t [byte], m: &m [int], func: int, rec: int) -> [] int {
+    if op_of(m, rec) != lr.op_br() || lm.cell(m, rec + 9) != 3 || !is_trap(text, m, func, lm.cell(m, opnd(rec, 1) + 2)) {
+        return k_none();
+    }
+    let c = opnd(rec, 0);
+    if lm.cell(m, c + 1) != lr.o_local() {
+        return k_other();
+    }
+    let def = definition(m, func, lm.cell(m, c + 2));
+    if def == 0 || lm.cell(m, def) != lr.r_instr() {
+        return k_other();
+    }
+    if op_of(m, def) == lr.op_icmp() && (lm.cell(m, def + 7) == p_uge() || lm.cell(m, def + 7) == p_ugt()) {
+        return k_index();
+    }
+    if op_of(m, def) == lr.op_extractvalue() && lm.cell(m, def + 9) == 2 && lm.cell(m, opnd(def, 1) + 1) == lr.o_index() && lm.cell(m, opnd(def, 1) + 2) == 1 && lm.cell(m, opnd(def, 0) + 1) == lr.o_local() {
+        let pair = definition(m, func, lm.cell(m, opnd(def, 0) + 2));
+        if pair != 0 && lm.cell(m, pair) == lr.r_instr() && gen.overflow_name(text, m, pair) >= 0 {
+            return k_overflow();
+        }
+    }
+    return k_other();
+}
+
+// The checks of the function at `func`, counted by kind into the header of `o`.
+pub fn count[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int) -> [] int {
+    if len(o) < out.header() {
+        return 0;
+    }
+    var at = next(m, func);
+    let top = lm.cell(m, lm.h_top());
+    while at < top && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_br() {
+            let kind = kind_of(text, m, func, at);
+            if kind == k_index() {
+                o[out.h_index()] = o[out.h_index()] + 1;
+            } else if kind == k_overflow() {
+                o[out.h_overflow()] = o[out.h_overflow()] + 1;
+            } else if kind == k_other() {
+                o[out.h_other()] = o[out.h_other()] + 1;
+            }
+        }
+        at = next(m, at);
+    }
+    return 0;
+}
+
+// ---- intervals (section 21.3) ----
+//
+// The cells are `mem2reg`'s region for this pass (`mem2reg.range_room`), laid out for each function: for each value (its names, then `mem2reg`'s new phis)
+// its least and greatest number, whether it has an interval yet (0: empty, which is where every value starts; 2: every number, for a value the iteration
+// does not give one), how many times it grew, the first fact about it, and where an overflow check guards it; for each instruction its block; for each block its place in a walk of the dominator tree (in, out) and a stack for that walk; then the facts,
+// four cells each (the block whose one way in says it, the `icmp`, whether it holds or its negation does, the next fact about the same value).
+
+fn most() -> [] int {
+    return 9223372036854775807;
+}
+
+fn least() -> [] int {
+    return 0 - 9223372036854775807 - 1;
+}
+
+fn r_lo() -> [] int {
+    return 0;
+}
+
+fn r_hi() -> [] int {
+    return 1;
+}
+
+fn r_has() -> [] int {
+    return 2;
+}
+
+fn r_grew() -> [] int {
+    return 3;
+}
+
+fn r_fact() -> [] int {
+    return 4;
+}
+
+// 0, or 1 + the block where every use of an `i64` the overflow check of `P` makes is (its way on when `P` did not overflow): there it is the sum, difference
+// or product itself, even when the operands' intervals could overflow (`computed`).
+fn r_guard() -> [] int {
+    return 5;
+}
+
+fn r_block() -> [] int {
+    return 6;
+}
+
+fn r_in() -> [] int {
+    return 7;
+}
+
+fn r_out() -> [] int {
+    return 8;
+}
+
+fn r_stack() -> [] int {
+    return 9;
+}
+
+fn r_facts() -> [] int {
+    return 10;
+}
+
+// Where region `r` begins, for `nv` values, `ni` instructions and `nb` blocks; its uses: `r_facts` holds 4 facts of 4 cells for each block.
+fn start(r: int, nv: int, ni: int, nb: int) -> [] int {
+    if r <= r_guard() {
+        return 16 + r * nv;
+    }
+    if r == r_block() {
+        return 16 + 6 * nv;
+    }
+    return 16 + 6 * nv + ni + (r - r_in()) * nb;
+}
+
+// The cells a function of `nv` values, `ni` instructions and `nb` blocks needs: no more than `mem2reg.range_room` gives one with `nv` at most twice its
+// names and eight (six for each value, one for each instruction, nineteen for each block).
+fn need(nv: int, ni: int, nb: int) -> [] int {
+    return start(r_facts(), nv, ni, nb) + 16 * nb;
+}
+
+pub struct Room {
+    base: int,
+    nv: int,
+    ni: int,
+    nb: int,
+}
+
+fn at_cell(w: Room, r: int, k: int) -> [] int {
+    return w.base + start(r, w.nv, w.ni, w.nb) + k;
+}
+
+fn rd[&s](s: &s [int], w: Room, r: int, k: int) -> [] int {
+    if k < 0 {
+        return 0 - 1;
+    }
+    return lm.cell(s, at_cell(w, r, k));
+}
+
+fn wr[&s](s: &!s [int], w: Room, r: int, k: int, value: int) -> [] int {
+    let i = at_cell(w, r, k);
+    if k >= 0 && i >= w.base && i < len(s) {
+        s[i] = value;
+    }
+    return 0;
+}
+
+// ---- arithmetic that cannot trap ----
+
+fn add_fits(a: int, b: int) -> [] bool {
+    if b > 0 {
+        return a <= most() - b;
+    }
+    return a >= least() - b;
+}
+
+fn sub_fits(a: int, b: int) -> [] bool {
+    if b > 0 {
+        return a >= least() + b;
+    }
+    return a <= most() + b;
+}
+
+fn mul_fits(a: int, b: int) -> [] bool {
+    if a == 0 || b == 0 || a == 1 || b == 1 {
+        return true;
+    }
+    if a == least() || b == least() {
+        return false;
+    }
+    var x = a;
+    if x < 0 {
+        x = 0 - x;
+    }
+    var y = b;
+    if y < 0 {
+        y = 0 - y;
+    }
+    return x <= most() / y;
+}
+
+// `a + b`, `a - b`, `a * b`, or the end of the numbers they pass.
+fn sat_add(a: int, b: int) -> [] int {
+    if add_fits(a, b) {
+        return a + b;
+    }
+    if b > 0 {
+        return most();
+    }
+    return least();
+}
+
+fn sat_sub(a: int, b: int) -> [] int {
+    if sub_fits(a, b) {
+        return a - b;
+    }
+    if b > 0 {
+        return least();
+    }
+    return most();
+}
+
+fn sat_mul(a: int, b: int) -> [] int {
+    if mul_fits(a, b) {
+        return a * b;
+    }
+    if a > 0 == b > 0 {
+        return most();
+    }
+    return least();
+}
+
+
+
+// An interval: whether it holds a number at all (`some`), and its two ends.
+pub struct Iv {
+    some: bool,
+    lo: int,
+    hi: int,
+}
+
+fn none() -> [] Iv {
+    return Iv { some: false, lo: 0, hi: 0 };
+}
+
+fn every() -> [] Iv {
+    return Iv { some: true, lo: least(), hi: most() };
+}
+
+fn exactly(c: int) -> [] Iv {
+    return Iv { some: true, lo: c, hi: c };
+}
+
+fn between(lo: int, hi: int) -> [] Iv {
+    if lo > hi {
+        return none();
+    }
+    return Iv { some: true, lo: lo, hi: hi };
+}
+
+fn hull(a: Iv, b: Iv) -> [] Iv {
+    if !a.some {
+        return b;
+    }
+    if !b.some {
+        return a;
+    }
+    return Iv { some: true, lo: math.min(a.lo, b.lo), hi: math.max(a.hi, b.hi) };
+}
+
+fn meet(a: Iv, b: Iv) -> [] Iv {
+    if !a.some || !b.some {
+        return none();
+    }
+    return between(math.max(a.lo, b.lo), math.min(a.hi, b.hi));
+}
+
+// What `a + b`, `a - b` and `a * b` are, when no numbers of the two can wrap; else every number.
+fn plus(a: Iv, b: Iv) -> [] Iv {
+    if !a.some || !b.some {
+        return none();
+    }
+    if add_fits(a.lo, b.lo) && add_fits(a.hi, b.hi) {
+        return Iv { some: true, lo: a.lo + b.lo, hi: a.hi + b.hi };
+    }
+    return every();
+}
+
+fn minus(a: Iv, b: Iv) -> [] Iv {
+    if !a.some || !b.some {
+        return none();
+    }
+    if sub_fits(a.lo, b.hi) && sub_fits(a.hi, b.lo) {
+        return Iv { some: true, lo: a.lo - b.hi, hi: a.hi - b.lo };
+    }
+    return every();
+}
+
+fn times(a: Iv, b: Iv) -> [] Iv {
+    if !a.some || !b.some {
+        return none();
+    }
+    if !mul_fits(a.lo, b.lo) || !mul_fits(a.lo, b.hi) || !mul_fits(a.hi, b.lo) || !mul_fits(a.hi, b.hi) {
+        return every();
+    }
+    let p = a.lo * b.lo;
+    let q = a.lo * b.hi;
+    let r = a.hi * b.lo;
+    let t = a.hi * b.hi;
+    return Iv { some: true, lo: math.min(math.min(p, q), math.min(r, t)), hi: math.max(math.max(p, q), math.max(r, t)) };
+}
+
+// The least `2^k - 1` at or above `n` (`n` at least 0).
+fn ones_above(n: int) -> [] int {
+    var x = 0;
+    while x < n && x < most() / 2 {
+        x = 2 * x + 1;
+    }
+    if x < n {
+        return most();
+    }
+    return x;
+}
+
+// What the bitwise and shift instructions, and division by a constant, are: what their operands bound, else every number.
+fn bits(op: int, a: Iv, b: Iv) -> [] Iv {
+    if !a.some || !b.some {
+        return none();
+    }
+    let c = b.lo == b.hi;
+    if op == 7 {
+        // and: at most an operand that is at least 0
+        if a.lo >= 0 && b.lo >= 0 {
+            return between(0, math.min(a.hi, b.hi));
+        }
+        if a.lo >= 0 {
+            return between(0, a.hi);
+        }
+        if b.lo >= 0 {
+            return between(0, b.hi);
+        }
+        return every();
+    }
+    if op == 8 || op == 9 {
+        // or, xor: below the next power of two of both
+        if a.lo >= 0 && b.lo >= 0 {
+            return between(0, ones_above(math.max(a.hi, b.hi)));
+        }
+        return every();
+    }
+    if op == 4 && c && b.lo > 0 {
+        // sdiv by a positive constant, which rounds towards zero: the same order
+        return between(a.lo / b.lo, a.hi / b.lo);
+    }
+    if op == 5 && c && b.lo > 0 {
+        // srem by a positive constant: its sign is the dividend's, and it is smaller than the divisor
+        var lo = 0 - (b.lo - 1);
+        var hi = b.lo - 1;
+        if a.lo >= 0 {
+            lo = 0;
+            hi = math.min(hi, a.hi);
+        }
+        if a.hi <= 0 {
+            hi = 0;
+            lo = math.max(lo, a.lo);
+        }
+        return between(lo, hi);
+    }
+    if op == 6 && c && b.lo > 0 && a.lo >= 0 {
+        return between(a.lo / b.lo, a.hi / b.lo);
+    }
+    if op == 11 && c && b.lo >= 0 && b.lo <= 63 {
+        // ashr: the same order
+        return between(a.lo >> b.lo, a.hi >> b.lo);
+    }
+    if op == 12 && c && b.lo >= 1 && b.lo <= 63 {
+        // lshr: of a number at least 0, the same order; of any, below 2^(64 - amount)
+        if a.lo >= 0 {
+            return between(a.lo >> b.lo, a.hi >> b.lo);
+        }
+        return between(0, most() >> b.lo - 1);
+    }
+    if op == 12 && c && b.lo == 0 {
+        return a;
+    }
+    return every();
+}
+
+// The numbers an integer of `bits` holds, read without its sign (`zext`) and with it (`sext`).
+fn of_width(bits: int, signed: bool) -> [] Iv {
+    if bits < 1 || bits >= 64 {
+        return every();
+    }
+    if signed {
+        return between(0 - (1 << bits - 1), (1 << bits - 1) - 1);
+    }
+    return between(0, (1 << bits) - 1);
+}
+
+// ---- values ----
+
+// A value of the function, after `mem2reg`'s replacements: a local (`kind` 1, its number), a constant (`kind` 2, the number), or something else (0).
+pub struct Val {
+    kind: int,
+    x: int,
+}
+
+fn of_value[&m, &s](m: &m [int], s: &s [int], v: int) -> [] Val {
+    if m2.kind(v) == m2.v_zero() {
+        return Val { kind: 2, x: 0 };
+    }
+    if m2.kind(v) == m2.v_local() {
+        return Val { kind: 1, x: m2.value_of(v) };
+    }
+    return constant_at(m, m2.value_of(v));
+}
+
+fn constant_at[&m](m: &m [int], at: int) -> [] Val {
+    if lm.cell(m, at + 1) == lr.o_int() {
+        return Val { kind: 2, x: lm.cell(m, at + 2) };
+    }
+    return Val { kind: 0, x: 0 };
+}
+
+// The value the operand at `at` is.
+fn value_at[&m, &s](m: &m [int], s: &s [int], at: int) -> [] Val {
+    let kind = lm.cell(m, at + 1);
+    if kind == lr.o_local() {
+        let id = lm.cell(m, at + 2);
+        let i = m2.instruction_of(s, id);
+        if i >= 0 && m2.action(s, i) == m2.a_replaced() {
+            return of_value(m, s, m2.replacement(s, i));
+        }
+        return Val { kind: 1, x: id };
+    }
+    return constant_at(m, at);
+}
+
+fn same(a: Val, b: Val) -> [] bool {
+    return a.kind != 0 && a.kind == b.kind && a.x == b.x;
+}
+
+// The interval a value has wherever it is (its own, from its definition).
+fn held[&s](s: &s [int], w: Room, v: Val) -> [] Iv {
+    if v.kind == 2 {
+        return exactly(v.x);
+    }
+    if v.kind != 1 || v.x < 0 || v.x >= w.nv {
+        return every();
+    }
+    if rd(s, w, r_has(), v.x) == 2 {
+        return every();
+    }
+    if rd(s, w, r_has(), v.x) != 1 {
+        return none();
+    }
+    return Iv { some: true, lo: rd(s, w, r_lo(), v.x), hi: rd(s, w, r_hi(), v.x) };
+}
+
+// Does block `d` dominate block `u` (both reached)?
+fn dominates[&s](s: &s [int], w: Room, d: int, u: int) -> [] bool {
+    return d >= 0 && u >= 0 && rd(s, w, r_in(), d) <= rd(s, w, r_in(), u) && rd(s, w, r_out(), u) <= rd(s, w, r_out(), d) && rd(s, w, r_in(), d) >= 0 && rd(s, w, r_in(), u) >= 0;
+}
+
+// The predicate that holds when `p` does not; and the one of the same two values written the other way round.
+fn negated(p: int) -> [] int {
+    if p == p_eq() {
+        return p_ne();
+    }
+    if p == p_ne() {
+        return p_eq();
+    }
+    if p == p_ugt() {
+        return p_ule();
+    }
+    if p == p_ule() {
+        return p_ugt();
+    }
+    if p == p_uge() {
+        return p_ult();
+    }
+    if p == p_ult() {
+        return p_uge();
+    }
+    if p == p_sgt() {
+        return p_sle();
+    }
+    if p == p_sle() {
+        return p_sgt();
+    }
+    if p == p_sge() {
+        return p_slt();
+    }
+    if p == p_slt() {
+        return p_sge();
+    }
+    return 0;
+}
+
+fn swapped(p: int) -> [] int {
+    if p == p_ugt() {
+        return p_ult();
+    }
+    if p == p_ult() {
+        return p_ugt();
+    }
+    if p == p_uge() {
+        return p_ule();
+    }
+    if p == p_ule() {
+        return p_uge();
+    }
+    if p == p_sgt() {
+        return p_slt();
+    }
+    if p == p_slt() {
+        return p_sgt();
+    }
+    if p == p_sge() {
+        return p_sle();
+    }
+    if p == p_sle() {
+        return p_sge();
+    }
+    return p;
+}
+
+// What fact `f` says about `v`: the predicate `v P other` (0 if it says nothing of `v`), with `other`.
+pub struct Said {
+    p: int,
+    other: Val,
+}
+
+fn said_of[&m, &s](m: &m [int], s: &s [int], w: Room, f: int, v: Val) -> [] Said {
+    let rec = rd(s, w, r_facts(), 4 * f + 1);
+    var p = lm.cell(m, rec + 7);
+    if rd(s, w, r_facts(), 4 * f + 2) == 0 {
+        p = negated(p);
+    }
+    let x = value_at(m, s, opnd(rec, 0));
+    let y = value_at(m, s, opnd(rec, 1));
+    if same(x, v) {
+        return Said { p: p, other: y };
+    }
+    if same(y, v) {
+        return Said { p: swapped(p), other: x };
+    }
+    return Said { p: 0, other: x };
+}
+
+// `iv`, the interval of `v`, narrowed by what `v P other` says of it.
+fn narrowed(iv: Iv, p: int, o: Iv) -> [] Iv {
+    if !iv.some || !o.some {
+        return iv;
+    }
+    var lo = iv.lo;
+    var hi = iv.hi;
+    if p == p_slt() && o.hi > least() {
+        hi = math.min(hi, o.hi - 1);
+    } else if p == p_sle() {
+        hi = math.min(hi, o.hi);
+    } else if p == p_sgt() && o.lo < most() {
+        lo = math.max(lo, o.lo + 1);
+    } else if p == p_sge() {
+        lo = math.max(lo, o.lo);
+    } else if p == p_eq() {
+        lo = math.max(lo, o.lo);
+        hi = math.min(hi, o.hi);
+    } else if p == p_ne() && o.lo == o.hi {
+        if lo == o.lo && lo < most() {
+            lo = lo + 1;
+        } else if hi == o.lo && hi > least() {
+            hi = hi - 1;
+        }
+    } else if (p == p_ult() || p == p_ule()) && o.lo >= 0 {
+        // Below a number at least 0 without its sign: at least 0 with it, and below it.
+        lo = math.max(lo, 0);
+        if p == p_ult() {
+            hi = math.min(hi, o.hi - 1);
+        } else {
+            hi = math.min(hi, o.hi);
+        }
+    } else if (p == p_ugt() || p == p_uge()) && o.lo >= 0 && lo >= 0 {
+        if p == p_ugt() && o.lo < most() {
+            lo = math.max(lo, o.lo + 1);
+        } else if p == p_uge() {
+            lo = math.max(lo, o.lo);
+        }
+    }
+    return between(lo, hi);
+}
+
+// The interval of value `v` in block `u`: its own, narrowed by each fact about it that a block dominating `u` says.
+fn at_block[&m, &s](m: &m [int], s: &s [int], w: Room, v: Val, u: int) -> [] Iv {
+    var iv = held(s, w, v);
+    if v.kind != 1 || !iv.some {
+        return iv;
+    }
+    var f = rd(s, w, r_fact(), v.x);
+    var steps = 0;
+    while f >= 0 && steps < 4 * w.nb + 4 {
+        if dominates(s, w, rd(s, w, r_facts(), 4 * f), u) {
+            let said = said_of(m, s, w, f, v);
+            if said.p != 0 {
+                iv = narrowed(iv, said.p, held(s, w, said.other));
+            }
+        }
+        f = rd(s, w, r_facts(), 4 * f + 3);
+        steps = steps + 1;
+    }
+    return iv;
+}
+
+// The operand at `at` in block `u`, if it is an `i64` (anything else is every number).
+fn operand_at[&m, &s](m: &m [int], s: &s [int], w: Room, at: int, u: int) -> [] Iv {
+    if lm.cell(m, at) != lm.ty_i64() {
+        return every();
+    }
+    return at_block(m, s, w, value_at(m, s, at), u);
+}
+
+// Is there a fact in block `u` that `a P b` (of these two values), for `P` one of `p1`, `p2`?
+fn known[&m, &s](m: &m [int], s: &s [int], w: Room, a: Val, b: Val, u: int, p1: int, p2: int) -> [] bool {
+    if a.kind != 1 {
+        return false;
+    }
+    var f = rd(s, w, r_fact(), a.x);
+    var steps = 0;
+    while f >= 0 && steps < 4 * w.nb + 4 {
+        if dominates(s, w, rd(s, w, r_facts(), 4 * f), u) {
+            let said = said_of(m, s, w, f, a);
+            if (said.p == p1 || said.p == p2) && same(said.other, b) {
+                return true;
+            }
+        }
+        f = rd(s, w, r_facts(), 4 * f + 3);
+        steps = steps + 1;
+    }
+    return false;
+}
+
+// ---- the function's shape ----
+
+// The block of the instruction whose record is `rec`: -1 if it is not one of the function's.
+fn block_of_record[&s](s: &s [int], w: Room, rec: int, id: int) -> [] int {
+    let i = m2.instruction_of(s, id);
+    if i < 0 || m2.record_of(s, i) != rec {
+        return 0 - 1;
+    }
+    return rd(s, w, r_block(), i);
+}
+
+// Each block's place in a walk of the dominator tree, so that one dominates another when its place holds the other's.
+fn number_tree[&s](s: &!s [int], w: Room) -> [] int {
+    var b = 0;
+    while b < w.nb {
+        wr(s, w, r_in(), b, 0 - 1);
+        wr(s, w, r_out(), b, 0 - 1);
+        b = b + 1;
+    }
+    var clock = 0;
+    var depth = 1;
+    wr(s, w, r_stack(), 0, 0);
+    wr(s, w, r_in(), 0, clock);
+    clock = clock + 1;
+    var next_child = m2.dom_child(s, 0);
+    // The stack holds the blocks on the way down; `next_child` is the next child of the top one to visit.
+    while depth > 0 && clock <= 2 * w.nb + 2 {
+        if next_child >= 0 && depth < w.nb {
+            wr(s, w, r_stack(), depth, next_child);
+            wr(s, w, r_in(), next_child, clock);
+            clock = clock + 1;
+            depth = depth + 1;
+            next_child = m2.dom_child(s, next_child);
+        } else {
+            let top = rd(s, w, r_stack(), depth - 1);
+            wr(s, w, r_out(), top, clock);
+            clock = clock + 1;
+            depth = depth - 1;
+            next_child = m2.dom_sibling(s, top);
+        }
+    }
+    return 0;
+}
+
+// The fact a block knows from its one way in: the `icmp` (or each of an `and` that held, an `or` that did not) its predecessor branched on.
+fn add_fact[&m, &s](m: &m [int], s: &!s [int], w: Room, d: int, rec: int, holds: int, top: int) -> [] int {
+    if lm.cell(m, rec) != lr.r_instr() || op_of(m, rec) != lr.op_icmp() || top >= 4 * w.nb {
+        return top;
+    }
+    var t = top;
+    var k = 0;
+    while k < 2 {
+        let v = value_at(m, s, opnd(rec, k));
+        if v.kind == 1 && v.x >= 0 && v.x < w.nv && t < 4 * w.nb && (k == 0 || !same(v, value_at(m, s, opnd(rec, 0)))) {
+            wr(s, w, r_facts(), 4 * t, d);
+            wr(s, w, r_facts(), 4 * t + 1, rec);
+            wr(s, w, r_facts(), 4 * t + 2, holds);
+            wr(s, w, r_facts(), 4 * t + 3, rd(s, w, r_fact(), v.x));
+            wr(s, w, r_fact(), v.x, t);
+            t = t + 1;
+        }
+        k = k + 1;
+    }
+    return t;
+}
+
+// The record that defines value `v`, if it is an instruction of the function that stays.
+fn defining[&s](s: &s [int], v: Val) -> [] int {
+    if v.kind != 1 {
+        return 0;
+    }
+    let i = m2.instruction_of(s, v.x);
+    if i < 0 || m2.action(s, i) != m2.a_keep() {
+        return 0;
+    }
+    return m2.record_of(s, i);
+}
+
+fn facts[&m, &s](m: &m [int], s: &!s [int], w: Room) -> [] int {
+    var top = 0;
+    var d = 1;
+    while d < w.nb {
+        var p = 0 - 1;
+        var ways = 0;
+        var k = 0;
+        while k < m2.predecessors(s, d) {
+            let q = m2.predecessor_of(s, d, k);
+            if m2.is_reached(s, q) {
+                if ways == 0 || q != p {
+                    ways = ways + 1;
+                }
+                p = q;
+            }
+            k = k + 1;
+        }
+        if m2.is_reached(s, d) && ways == 1 {
+            let end = m2.record_of(s, m2.block_after(s, p) - 1);
+            if op_of(m, end) == lr.op_br() && lm.cell(m, end + 9) == 3 {
+                let t = m2.block_of(s, lm.cell(m, opnd(end, 1) + 2));
+                let f = m2.block_of(s, lm.cell(m, opnd(end, 2) + 2));
+                if t != f && (d == t || d == f) {
+                    var holds = 0;
+                    if d == t {
+                        holds = 1;
+                    }
+                    let c = defining(s, value_at(m, s, opnd(end, 0)));
+                    if c != 0 && op_of(m, c) == lr.op_icmp() {
+                        top = add_fact(m, s, w, d, c, holds, top);
+                    } else if c != 0 && (op_of(m, c) == 7 && holds == 1 || op_of(m, c) == 8 && holds == 0) && lm.cell(m, c + 9) == 2 {
+                        // `and` of two that held, `or` of two that did not: each of the two.
+                        top = add_fact(m, s, w, d, defining(s, value_at(m, s, opnd(c, 0))), holds, top);
+                        top = add_fact(m, s, w, d, defining(s, value_at(m, s, opnd(c, 1))), holds, top);
+                    }
+                }
+            }
+        }
+        d = d + 1;
+    }
+    return top;
+}
+
+// ---- the fixed point ----
+
+// The interval the instruction at `rec` (in block `b`) gives its `i64` result, from its operands there.
+fn computed[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: Room, rec: int, b: int) -> [] Iv {
+    let id = lm.cell(m, rec + 4);
+    let op = op_of(m, rec);
+    let n = lm.cell(m, rec + 9);
+    if op >= 1 && op <= 12 && n == 2 {
+        let a = operand_at(m, s, w, opnd(rec, 0), b);
+        let c = operand_at(m, s, w, opnd(rec, 1), b);
+        if op == 1 {
+            return plus(a, c);
+        }
+        if op == 2 {
+            return minus(a, c);
+        }
+        if op == 3 {
+            return times(a, c);
+        }
+        return bits(op, a, c);
+    }
+    if op == lr.op_select() && n == 3 {
+        return hull(operand_at(m, s, w, opnd(rec, 1), b), operand_at(m, s, w, opnd(rec, 2), b));
+    }
+    if op == lr.op_phi() {
+        var iv = none();
+        var k = 0;
+        while k + 1 < n {
+            let from = m2.block_of(s, lm.cell(m, opnd(rec, k + 1) + 2));
+            if m2.is_reached(s, from) {
+                iv = hull(iv, operand_at(m, s, w, opnd(rec, k), from));
+            }
+            k = k + 2;
+        }
+        return iv;
+    }
+    if (op == 23 || op == 24) && n >= 1 {
+        // zext, sext: what the narrower type holds
+        let from = lm.resolved(m, lm.cell(m, opnd(rec, 0)));
+        if lm.type_kind(m, from) == lm.k_int() {
+            return of_width(lm.type_count(m, from), op == 24);
+        }
+        return every();
+    }
+    if op == lr.op_extractvalue() && n == 2 && lm.cell(m, opnd(rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(rec, 1) + 2) == 0 {
+        // The value of an overflow check: what the operation is when it does not overflow.
+        let pair = defining(s, value_at(m, s, opnd(rec, 0)));
+        let from = gen.overflow_name(text, m, pair);
+        if pair != 0 && from >= 0 {
+            let pb = block_of_record(s, w, pair, lm.cell(m, pair + 4));
+            let a = operand_at(m, s, w, opnd(pair, 1), pb);
+            let c = operand_at(m, s, w, opnd(pair, 2), pb);
+            let signed = lm.at(text, from) == 's';
+            let what = lm.at(text, from + 1);
+            if !signed && !(a.some && c.some && a.lo >= 0 && c.lo >= 0) {
+                return every();
+            }
+            var exact = times(a, c);
+            if what == 'a' {
+                exact = plus(a, c);
+            } else if what == 's' {
+                exact = minus(a, c);
+            }
+            if signed && a.some && c.some && rd(s, w, r_guard(), id) > 0 {
+                // Used only where the check found no overflow: the exact result, which is within the ends of what the operands' ends give.
+                if what == 'a' {
+                    return between(sat_add(a.lo, c.lo), sat_add(a.hi, c.hi));
+                }
+                if what == 's' {
+                    return between(sat_sub(a.lo, c.hi), sat_sub(a.hi, c.lo));
+                }
+                let p = sat_mul(a.lo, c.lo);
+                let q = sat_mul(a.lo, c.hi);
+                let r = sat_mul(a.hi, c.lo);
+                let t = sat_mul(a.hi, c.hi);
+                return between(math.min(math.min(p, q), math.min(r, t)), math.max(math.max(p, q), math.max(r, t)));
+            }
+            return exact;
+        }
+    }
+    return every();
+}
+
+// Value `id` given `iv` too: the hull of what it had and `iv`; a `phi` (`widen`) grown to every number on a side it grows on a third time, which is what
+// ends the iteration (every cycle of values goes through a `phi`, so the others settle when the phis have). Whether it changed.
+fn grow[&s](s: &!s [int], w: Room, id: int, iv: Iv, widen: bool) -> [] bool {
+    if !iv.some || id < 0 || id >= w.nv {
+        return false;
+    }
+    if rd(s, w, r_has(), id) == 2 {
+        return false;
+    }
+    if rd(s, w, r_has(), id) != 1 {
+        wr(s, w, r_has(), id, 1);
+        wr(s, w, r_lo(), id, iv.lo);
+        wr(s, w, r_hi(), id, iv.hi);
+        return true;
+    }
+    var lo = rd(s, w, r_lo(), id);
+    var hi = rd(s, w, r_hi(), id);
+    if iv.lo >= lo && iv.hi <= hi {
+        return false;
+    }
+    let times_grown = rd(s, w, r_grew(), id) + 1;
+    wr(s, w, r_grew(), id, times_grown);
+    if iv.lo < lo {
+        lo = iv.lo;
+        if widen && times_grown >= 3 {
+            lo = least();
+        }
+    }
+    if iv.hi > hi {
+        hi = iv.hi;
+        if widen && times_grown >= 3 {
+            hi = most();
+        }
+    }
+    wr(s, w, r_lo(), id, lo);
+    wr(s, w, r_hi(), id, hi);
+    return true;
+}
+
+// Does a block block `b` dominates jump to it (it is the head of a loop)? Only the phis of such a block are widened: every cycle of a function whose loops
+// each have one way in goes through one, and a function with another cycle that does not settle in 64 passes is given up on.
+fn heads_loop[&s](s: &s [int], w: Room, b: int) -> [] bool {
+    var k = 0;
+    while k < m2.predecessors(s, b) {
+        let p = m2.predecessor_of(s, b, k);
+        if m2.is_reached(s, p) && dominates(s, w, b, p) {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// Every value's interval, to the fixed point: false if it did not settle in 64 passes.
+fn settle[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], w: Room) -> [] bool {
+    let n = m2.names(s);
+    var pass = 0;
+    var changed = true;
+    while changed {
+        if pass >= 64 {
+            return false;
+        }
+        changed = false;
+        pass = pass + 1;
+        var j = 0;
+        while j < m2.reached_blocks(s) {
+            let b = m2.in_order(s, j);
+            let head = heads_loop(s, w, b);
+            // The new phis of the block, each from the value it has from each block that jumps to it.
+            var q = 0;
+            while q < m2.block_phis(s, b) {
+                let k = m2.block_phi(s, b, q);
+                if m2.phi_type(s, k) == lm.ty_i64() {
+                    var iv = none();
+                    var e = 0;
+                    while e < m2.phi_values(s, k) {
+                        let from = m2.phi_from(s, k, e);
+                        if m2.is_reached(s, from) {
+                            iv = hull(iv, at_block(m, s, w, of_value(m, s, m2.phi_value(s, k, e)), from));
+                        }
+                        e = e + 1;
+                    }
+                    if grow(s, w, n + k, iv, head) {
+                        changed = true;
+                    }
+                }
+                q = q + 1;
+            }
+            var i = m2.block_first(s, b);
+            while i < m2.block_after(s, b) {
+                let rec = m2.record_of(s, i);
+                let id = lm.cell(m, rec + 4);
+                if m2.action(s, i) == m2.a_keep() && id >= 0 && lm.cell(m, rec + 6) == lm.ty_i64() {
+                    if grow(s, w, id, computed(text, m, s, w, rec, b), head && op_of(m, rec) == lr.op_phi()) {
+                        changed = true;
+                    }
+                }
+                i = i + 1;
+            }
+            j = j + 1;
+        }
+    }
+    return true;
+}
+
+// ---- the checks (section 21.4) ----
+
+// Is the index check whose compare is at `rec` (in block `u`) one that cannot fail?
+fn index_proven[&m, &s](m: &m [int], s: &s [int], w: Room, rec: int, u: int) -> [] bool {
+    let a = value_at(m, s, opnd(rec, 0));
+    let b = value_at(m, s, opnd(rec, 1));
+    let ia = operand_at(m, s, w, opnd(rec, 0), u);
+    let ib = operand_at(m, s, w, opnd(rec, 1), u);
+    if lm.cell(m, opnd(rec, 0)) != lm.ty_i64() || !ia.some || !ib.some {
+        return false;
+    }
+    if lm.cell(m, rec + 7) == p_uge() {
+        // It traps when `a >=u b`: proven when `a <u b`.
+        if ia.lo >= 0 && ib.lo >= 0 && ia.hi < ib.lo {
+            return true;
+        }
+        if known(m, s, w, a, b, u, p_ult(), p_ult()) || known(m, s, w, b, a, u, p_ugt(), p_ugt()) {
+            return true;
+        }
+        return ia.lo >= 0 && (known(m, s, w, a, b, u, p_slt(), p_slt()) || known(m, s, w, b, a, u, p_sgt(), p_sgt()));
+    }
+    // `icmp ugt`: it traps when `a >u b`: proven when `a <=u b`.
+    if ia.lo == 0 && ia.hi == 0 || same(a, b) {
+        return true;
+    }
+    if ia.lo >= 0 && ib.lo >= 0 && ia.hi <= ib.lo {
+        return true;
+    }
+    if known(m, s, w, a, b, u, p_ult(), p_ule()) || known(m, s, w, b, a, u, p_ugt(), p_uge()) {
+        return true;
+    }
+    return ia.lo >= 0 && (known(m, s, w, a, b, u, p_slt(), p_sle()) || known(m, s, w, b, a, u, p_sgt(), p_sge()) || known(m, s, w, a, b, u, p_eq(), p_eq()));
+}
+
+// Is the overflow check of the call at `pair` (in block `u`) one that cannot fail?
+fn overflow_proven[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: Room, pair: int, u: int) -> [] bool {
+    let from = gen.overflow_name(text, m, pair);
+    let a = operand_at(m, s, w, opnd(pair, 1), u);
+    let c = operand_at(m, s, w, opnd(pair, 2), u);
+    if from < 0 || !a.some || !c.some || lm.cell(m, opnd(pair, 1)) != lm.ty_i64() {
+        return false;
+    }
+    let what = lm.at(text, from + 1);
+    if lm.at(text, from) == 's' {
+        if what == 'a' {
+            return add_fits(a.lo, c.lo) && add_fits(a.hi, c.hi);
+        }
+        if what == 's' {
+            return sub_fits(a.lo, c.hi) && sub_fits(a.hi, c.lo);
+        }
+        return mul_fits(a.lo, c.lo) && mul_fits(a.lo, c.hi) && mul_fits(a.hi, c.lo) && mul_fits(a.hi, c.hi);
+    }
+    // Without the sign: both at least 0, and the result within what a number at least 0 holds (or, for `usub`, not below 0).
+    if a.lo < 0 || c.lo < 0 {
+        return false;
+    }
+    if what == 'a' {
+        return add_fits(a.hi, c.hi);
+    }
+    if what == 's' {
+        return a.lo >= c.hi;
+    }
+    return mul_fits(a.hi, c.hi);
+}
+
+// How many times local `id` is an operand of the function's instructions that stay, or a value of a new phi.
+fn uses_of[&m, &s](m: &m [int], s: &s [int], id: int) -> [] int {
+    var count = 0;
+    var i = 0;
+    while i < m2.instructions(s) {
+        let rec = m2.record_of(s, i);
+        if m2.action(s, i) == m2.a_keep() {
+            var k = 0;
+            while k < lm.cell(m, rec + 9) {
+                if lm.cell(m, opnd(rec, k) + 1) == lr.o_local() && lm.cell(m, opnd(rec, k) + 2) == id {
+                    count = count + 1;
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    var k = 0;
+    while k < m2.phis(s) {
+        var e = 0;
+        while e < m2.phi_values(s, k) {
+            let v = m2.phi_value(s, k, e);
+            if m2.kind(v) == m2.v_local() && m2.value_of(v) == id {
+                count = count + 1;
+            }
+            e = e + 1;
+        }
+        k = k + 1;
+    }
+    return count;
+}
+
+// The one block that jumps to block `d`, if one does (two edges from it count as two): or -1.
+fn one_way_in[&s](s: &s [int], d: int) -> [] int {
+    var p = 0 - 1;
+    var ways = 0;
+    var k = 0;
+    while k < m2.predecessors(s, d) {
+        let q = m2.predecessor_of(s, d, k);
+        if m2.is_reached(s, q) {
+            ways = ways + 1;
+            p = q;
+        }
+        k = k + 1;
+    }
+    if ways != 1 {
+        return 0 - 1;
+    }
+    return p;
+}
+
+// A use of value `v` in block `u`: if `v` is guarded by an overflow check and `u` is not where the check found none, it is not.
+fn used_at[&s](s: &!s [int], w: Room, v: Val, u: int) -> [] int {
+    if v.kind == 1 && v.x >= 0 && v.x < w.nv && rd(s, w, r_guard(), v.x) > 0 && !dominates(s, w, rd(s, w, r_guard(), v.x) - 1, u) {
+        wr(s, w, r_guard(), v.x, 0 - 1);
+    }
+    return 0;
+}
+
+// The values an overflow check guards (`r_guard`): the first part of each `llvm.s*.with.overflow` whose second is the condition of a check, when every use
+// of it is in the block the check goes to when it holds, and that block has no other way in.
+fn guards[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], w: Room, func: int) -> [] int {
+    var i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        if m2.action(s, i) == m2.a_keep() && op_of(m, rec) == lr.op_br() && kind_of(text, m, func, rec) == k_overflow() {
+            let def = defining(s, value_at(m, s, opnd(rec, 0)));
+            let pair = value_at(m, s, opnd(def, 0));
+            let ok = m2.block_of(s, lm.cell(m, opnd(rec, 2) + 2));
+            if pair.kind == 1 && pair.x >= 0 && pair.x < w.nv && ok >= 0 && one_way_in(s, ok) == rd(s, w, r_block(), i) {
+                wr(s, w, r_guard(), pair.x, ok + 1);
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        let id = lm.cell(m, rec + 4);
+        if m2.action(s, i) == m2.a_keep() && op_of(m, rec) == lr.op_extractvalue() && lm.cell(m, rec + 9) == 2 && lm.cell(m, opnd(rec, 1) + 2) == 0 && id >= 0 && id < w.nv {
+            let pair = value_at(m, s, opnd(rec, 0));
+            if pair.kind == 1 && pair.x >= 0 && pair.x < w.nv && rd(s, w, r_guard(), pair.x) > 0 {
+                wr(s, w, r_guard(), id, rd(s, w, r_guard(), pair.x));
+            }
+        }
+        i = i + 1;
+    }
+    // Every use: an operand where its instruction is, and a phi's where it comes from.
+    i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        if m2.action(s, i) == m2.a_keep() {
+            let u = rd(s, w, r_block(), i);
+            var k = 0;
+            while k < lm.cell(m, rec + 9) {
+                let at = opnd(rec, k);
+                if lm.cell(m, at + 1) == lr.o_local() {
+                    var place = u;
+                    if op_of(m, rec) == lr.op_phi() && k % 2 == 0 {
+                        place = m2.block_of(s, lm.cell(m, opnd(rec, k + 1) + 2));
+                    }
+                    used_at(s, w, value_at(m, s, at), place);
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    var q = 0;
+    while q < m2.phis(s) {
+        var e = 0;
+        while e < m2.phi_values(s, q) {
+            used_at(s, w, of_value(m, s, m2.phi_value(s, q, e)), m2.phi_from(s, q, e));
+            e = e + 1;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// The checks of the function at `func` that cannot fail, removed (section 21.4): each `br` a jump to its second block, the compare or the flag that only it
+// used removed, and the trap's call, which nothing reaches then. With the side table of `mem2reg` for this function (which promoted something); counted
+// into the header of `o`. How many were removed.
+pub fn decide[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], func: int) -> [] int {
+    let n = m2.names(s);
+    let w = Room { base: m2.range_base(s), nv: n + m2.phis(s), ni: m2.instructions(s), nb: m2.blocks(s) };
+    if m2.status(s) != 0 || w.nb < 1 || need(w.nv, w.ni, w.nb) > m2.range_cells(s) || len(o) < out.header() {
+        return 0;
+    }
+    // Every value is every number (2), but those the iteration gives an interval, which start empty: an `i64` an instruction that stays defines, and a new
+    // phi of an `i64`.
+    var k = 0;
+    while k < w.nv {
+        wr(s, w, r_has(), k, 2);
+        wr(s, w, r_grew(), k, 0);
+        wr(s, w, r_fact(), k, 0 - 1);
+        wr(s, w, r_guard(), k, 0);
+        if k >= n && m2.phi_type(s, k - n) == lm.ty_i64() {
+            wr(s, w, r_has(), k, 0);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < w.ni {
+        let rec = m2.record_of(s, k);
+        let id = lm.cell(m, rec + 4);
+        if m2.action(s, k) == m2.a_keep() && id >= 0 && id < n && lm.cell(m, rec + 6) == lm.ty_i64() {
+            wr(s, w, r_has(), id, 0);
+        }
+        k = k + 1;
+    }
+    var b = 0;
+    while b < w.nb {
+        var i = m2.block_first(s, b);
+        while i < m2.block_after(s, b) && i >= 0 {
+            wr(s, w, r_block(), i, b);
+            i = i + 1;
+        }
+        b = b + 1;
+    }
+    number_tree(s, w);
+    facts(m, s, w);
+    guards(text, m, s, w, func);
+    if !settle(text, m, s, w) {
+        return 0;
+    }
+    var removed = 0;
+    var i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        let u = rd(s, w, r_block(), i);
+        if m2.action(s, i) == m2.a_keep() && op_of(m, rec) == lr.op_br() && m2.is_reached(s, u) {
+            let kind = kind_of(text, m, func, rec);
+            let flag = value_at(m, s, opnd(rec, 0));
+            let def = defining(s, flag);
+            var proven = false;
+            if kind == k_index() && def != 0 {
+                proven = index_proven(m, s, w, def, block_of_record(s, w, def, flag.x));
+            } else if kind == k_overflow() && def != 0 {
+                let pair = defining(s, value_at(m, s, opnd(def, 0)));
+                proven = pair != 0 && overflow_proven(text, m, s, w, pair, block_of_record(s, w, pair, lm.cell(m, pair + 4)));
+            }
+            if proven {
+                m2.set_action(s, i, m2.a_jump());
+                if uses_of(m, s, flag.x) == 0 {
+                    m2.set_action(s, m2.instruction_of(s, flag.x), m2.a_removed());
+                }
+                // The trap, which nothing else jumps to.
+                let trap = m2.block_of(s, lm.cell(m, opnd(rec, 1) + 2));
+                if m2.predecessors(s, trap) == 1 {
+                    m2.set_action(s, m2.block_first(s, trap), m2.a_removed());
+                }
+                if kind == k_index() {
+                    o[out.h_index_gone()] = o[out.h_index_gone()] + 1;
+                } else {
+                    o[out.h_overflow_gone()] = o[out.h_overflow_gone()] + 1;
+                }
+                removed = removed + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return removed;
+}
+
+// The interval of local `id` of the function `decide` was last given (for the tests, and for reading what it found).
+pub fn interval[&s](s: &s [int], id: int) -> [] Iv {
+    let w = Room { base: m2.range_base(s), nv: m2.names(s) + m2.phis(s), ni: m2.instructions(s), nb: m2.blocks(s) };
+    return held(s, w, Val { kind: 1, x: id });
+}

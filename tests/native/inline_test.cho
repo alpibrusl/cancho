@@ -1,0 +1,154 @@
+// inline_test.cho -- small functions copied into their callers (`docs/native-backend.md` section 21.2): a copy inside a copy, its names renamed, its parameters
+// the call's arguments, its `alloca`s in the caller's first block, its `ret`s a store and a jump, no check of the stack, and a `phi` that names the block a
+// call was in naming where the copy ends; nothing copied of a function that is recursive (itself or with another), has an attribute, inline assembly or
+// `llvm.returnaddress`, or is larger than the limit; a plan smaller than its room plans nothing; and no damaged byte or truncation of a module that reads
+// reaches a trap in the plan or the writer, and what is written reads again.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/llprint.cho compiler/native/inline.cho tests/native/inline_test.cho
+
+import std.test;
+import std.buffer;
+import std.bytes;
+import selfhost.llmod as lm;
+import selfhost.lltop as lt;
+import selfhost.inline as inl;
+
+fn nested() -> [] &static [byte] {
+    return "define i64 @h(i64 %a) {\nentry:\n  call void @cancho_stack_check()\n  %s = alloca i64\n  store i64 %a, ptr %s\n  %v = load i64, ptr %s\n  ret i64 %v\n}\ndefine i64 @g(i64 %a, i1 %c) {\nentry:\n  br i1 %c, label %yes, label %no\nyes:\n  %b = call i64 @h(i64 %a)\n  ret i64 %b\nno:\n  ret i64 7\n}\ndefine i64 @f(i64 %x) {\nentry:\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %entry ], [ %y, %loop ]\n  %y = call i64 @g(i64 %i, i1 true)\n  %d = icmp slt i64 %y, %x\n  br i1 %d, label %loop, label %out\nout:\n  ret i64 %y\n}\ndeclare void @cancho_stack_check()\n";
+}
+
+fn nested_written() -> [] &static [byte] {
+    return "define i64 @h(i64 %a) {\nentry:\n  call void @cancho_stack_check()\n  %s = alloca i64\n  store i64 %a, ptr %s\n  %v = load i64, ptr %s\n  ret i64 %v\n}\ndefine i64 @g(i64 %a, i1 %c) {\nentry:\n  %c$0r = alloca i64\n  %c$0.s = alloca i64\n  br i1 %c, label %yes, label %no\nyes:\n  br label %c$0.entry\nc$0.entry:\n  store i64 %a, ptr %c$0.s\n  %c$0.v = load i64, ptr %c$0.s\n  store i64 %c$0.v, ptr %c$0r\n  br label %c$0\nc$0:\n  %b = load i64, ptr %c$0r\n  ret i64 %b\nno:\n  ret i64 7\n}\ndefine i64 @f(i64 %x) {\nentry:\n  %c$0r = alloca i64\n  %c$0.c$0r = alloca i64\n  %c$0.c$0.s = alloca i64\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %entry ], [ %y, %c$0 ]\n  br label %c$0.entry\nc$0.entry:\n  br i1 true, label %c$0.yes, label %c$0.no\nc$0.yes:\n  br label %c$0.c$0.entry\nc$0.c$0.entry:\n  store i64 %i, ptr %c$0.c$0.s\n  %c$0.c$0.v = load i64, ptr %c$0.c$0.s\n  store i64 %c$0.c$0.v, ptr %c$0.c$0r\n  br label %c$0.c$0\nc$0.c$0:\n  %c$0.b = load i64, ptr %c$0.c$0r\n  store i64 %c$0.b, ptr %c$0r\n  br label %c$0\nc$0.no:\n  store i64 7, ptr %c$0r\n  br label %c$0\nc$0:\n  %y = load i64, ptr %c$0r\n  %d = icmp slt i64 %y, %x\n  br i1 %d, label %loop, label %out\nout:\n  ret i64 %y\n}\ndeclare void @cancho_stack_check()\n";
+}
+
+fn not_copied() -> [] &static [byte] {
+    return "define i64 @r(i64 %a) {\nentry:\n  %b = call i64 @r(i64 %a)\n  ret i64 %b\n}\ndefine i64 @p(i64 %a) {\nentry:\n  %b = call i64 @q(i64 %a)\n  ret i64 %b\n}\ndefine i64 @q(i64 %a) {\nentry:\n  %b = call i64 @p(i64 %a)\n  ret i64 %b\n}\ndefine i64 @n(i64 %a) noinline {\nentry:\n  ret i64 %a\n}\ndefine i64 @s() {\nentry:\n  %x = call i64 asm \"mov $0, sp\", \"=r\"()\n  ret i64 %x\n}\ndefine ptr @w() {\nentry:\n  %x = call ptr @llvm.returnaddress(i32 0)\n  ret ptr %x\n}\ndefine i64 @t(i64 %a) {\nentry:\n  %v1 = call i64 @r(i64 %a)\n  %v2 = call i64 @p(i64 %a)\n  %v3 = call i64 @n(i64 %a)\n  %v4 = call i64 @s()\n  %v5 = call ptr @w()\n  %v6 = call i64 @u(i64 %a)\n  ret i64 %v6\n}\ndefine i64 @u(i64 %a) {\nentry:\n  ret i64 %a\n}\ndeclare ptr @llvm.returnaddress(i32)\n";
+}
+
+// `text` read, planned with `limit` and written: the text (empty when nothing was copied) and how many calls were copied; -1 if it did not read.
+fn inlined[&h, &t](heap: &!h Heap, text: &t [byte], limit: int, room: int) -> [heap] (buffer.Buffer, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var written = buffer.empty(heap, 0);
+    var copies = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            var size = room;
+            if size < 0 {
+                size = inl.room(m);
+            }
+            let plan = box_slice(heap, size, 0);
+            borrow mut plan as &!pw in {
+                let p = contents(pw);
+                copies = 0;
+                if inl.plan(text, m, p, limit) > 0 {
+                    buffer.drop(heap, written);
+                    written = inl.write(heap, text, m, p);
+                    copies = inl.written(p);
+                }
+            }
+            unbox_slice(heap, plan);
+        }
+    }
+    unbox_slice(heap, table);
+    return (written, copies);
+}
+
+fn test_a_copy_inside_a_copy_is_named_inside_its_names_and_a_phi_names_where_it_ends[&h](heap: &!h Heap) -> [heap] int {
+    let (text, copies) = inlined(heap, nested(), 16, 0 - 1);
+    test.assert_eq(copies, 3);
+    borrow text as &tb in {
+        test.assert(bytes.equal(buffer.bytes(tb), nested_written()));
+    }
+    buffer.drop(heap, text);
+    return 0;
+}
+
+fn test_what_is_recursive_has_an_attribute_assembly_or_a_return_address_is_not_copied[&h](heap: &!h Heap) -> [heap] int {
+    // Of the six calls of `@t`, only the one of `@u`.
+    let (text, copies) = inlined(heap, not_copied(), 16, 0 - 1);
+    test.assert_eq(copies, 1);
+    buffer.drop(heap, text);
+    return 0;
+}
+
+fn test_a_function_larger_than_the_limit_is_not_copied[&h](heap: &!h Heap) -> [heap] int {
+    // `@h` is four instructions (its check of the stack is not one), `@g` with `@h` in it ten (its own three, `@h`'s four, and an `alloca`, a jump and a
+    // `load` for the copy).
+    let (a, none) = inlined(heap, nested(), 3, 0 - 1);
+    test.assert_eq(none, 0);
+    buffer.drop(heap, a);
+    let (b, one) = inlined(heap, nested(), 4, 0 - 1);
+    test.assert_eq(one, 1);
+    buffer.drop(heap, b);
+    let (c, still) = inlined(heap, nested(), 9, 0 - 1);
+    test.assert_eq(still, 1);
+    buffer.drop(heap, c);
+    let (e, three) = inlined(heap, nested(), 10, 0 - 1);
+    test.assert_eq(three, 3);
+    buffer.drop(heap, e);
+    let (d, zero) = inlined(heap, nested(), 0, 0 - 1);
+    test.assert_eq(zero, 0);
+    buffer.drop(heap, d);
+    return 0;
+}
+
+fn test_a_plan_smaller_than_its_room_plans_nothing[&h](heap: &!h Heap) -> [heap] int {
+    var size = 0;
+    while size < 40 {
+        let (text, copies) = inlined(heap, nested(), 16, size);
+        test.assert_eq(copies, 0);
+        buffer.drop(heap, text);
+        size = size + 1;
+    }
+    return 0;
+}
+
+// `text` through the plan and the writer: 1 if it read and something was copied, and what was written read again; the test is that it returns.
+fn through[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let (written, copies) = inlined(heap, text, 16, 0 - 1);
+    var status = 0;
+    if copies > 0 {
+        borrow written as &wb in {
+            let w = buffer.bytes(wb);
+            let table = box_slice(heap, lm.room(w), 0);
+            borrow mut table as &!tw in {
+                test.assert_eq(lt.read(w, contents(tw), 0), 0);
+            }
+            unbox_slice(heap, table);
+        }
+        status = 1;
+    }
+    buffer.drop(heap, written);
+    return status;
+}
+
+fn test_no_damage_to_a_module_reaches_a_trap_and_what_is_written_reads[&h](heap: &!h Heap) -> [heap] int {
+    let text = nested();
+    let with = " %0,x\n9-@";
+    var had = 0;
+    let copy = box_slice(heap, len(text), byte_of(0));
+    borrow mut copy as &!cw in {
+        let c = contents(cw);
+        var k = 0;
+        while k < len(text) {
+            c[k] = text[k];
+            k = k + 1;
+        }
+        k = 0;
+        while k < len(text) {
+            var j = 0;
+            while j < len(with) {
+                c[k] = with[j];
+                had = had + through(heap, c);
+                j = j + 1;
+            }
+            c[k] = text[k];
+            through(heap, text[0..k]);
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, copy);
+    test.assert(had > 100);
+    return 0;
+}
