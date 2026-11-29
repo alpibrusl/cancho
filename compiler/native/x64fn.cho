@@ -1,0 +1,357 @@
+edition 7;
+module selfhost.x64fn;
+
+// x64fn.cho -- a function of the module into x86-64 instructions (`docs/native-x64.md` section 10): its frame, its entry, its blocks and the jumps between
+// them, and its end; and `generate`, which does it for every function of a module. What one instruction is, is `x64gen.cho`'s. Every value is in memory
+// (decision D5, as N3 was on AArch64): there is no register allocation and no clean-up here yet.
+//
+// The frame, from the stack pointer up: the arguments of the calls the function makes that go on the stack; the scratch bytes; a slot for each value; the
+// bytes of each `alloca`; then, at the frame pointer, the caller's `rbp`, and above it the return address. The stack pointer does not move between the entry
+// and the end, so a slot is at one offset from it throughout, and it is a multiple of sixteen at every call, as the System V convention asks.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lltop as lt;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.x64emit as e;
+import selfhost.x64frame as fr;
+import selfhost.x64call as cc;
+import selfhost.x64gen as gen;
+
+fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+fn opnd[&m](m: &m [int], rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+// The first instruction from `rec` on, past the constants that come before what uses them: its record, or 0 at the end of the block.
+fn first_instruction[&m](m: &m [int], rec: int) -> [] int {
+    var at = rec;
+    let top = lm.cell(m, lm.h_top());
+    while at < top {
+        let kind = lm.cell(m, at);
+        if kind == lr.r_instr() {
+            return at;
+        }
+        if kind != lr.r_const() {
+            return 0;
+        }
+        at = lm.next_record(m, at);
+    }
+    return 0;
+}
+
+// ---- the frame ----
+
+// The frame of the function at `func`: a slot for every value (two for a `phi`), the bytes of every `alloca`, the stack its calls need, and the scratch
+// bytes, as large as the largest value any instruction works on and the arguments of any call that are not locals.
+fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    let n = lm.cell(m, names + 2);
+    var stack = 0;
+    var largest = 16;
+    var at = lm.next_record(m, func);
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            o[out.h_line()] = lm.cell(m, at + 8);
+            let bytes = gen.call_stack(m, o, at);
+            if bytes > stack {
+                stack = bytes;
+            }
+            let result = ly.size_of(m, lm.cell(m, at + 6));
+            if result > largest {
+                largest = result;
+            }
+            let staged = gen.staging(m, at);
+            if staged > largest {
+                largest = staged;
+            }
+            var k = 0;
+            while k < lm.cell(m, at + 9) {
+                let size = ly.size_of(m, lm.cell(m, opnd(m, at, k)));
+                if size > largest && lm.cell(m, opnd(m, at, k) + 1) != lr.o_type() {
+                    largest = size;
+                }
+                k = k + 1;
+            }
+        }
+        at = lm.next_record(m, at);
+    }
+    o[out.h_out_area()] = (stack + 15) / 16 * 16;
+    o[out.h_frame()] = o[out.h_out_area()];
+    o[cc.h_scratch()] = out.reserve(o, largest, 16);
+    if cc.in_memory(m, lm.cell(m, func + 5)) {
+        o[out.h_sret()] = out.reserve(o, 8, 8);
+    }
+    var id = 0;
+    while id < n && !out.failed(o) {
+        let info = names + 3 + 4 * id;
+        let ty = lm.cell(m, info + 2);
+        let def = lm.cell(m, info + 1);
+        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() {
+            if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
+                o[out.h_line()] = lm.cell(m, def + 8);
+                return out.fail(o, out.why_vector());
+            }
+            var align = ly.align_of(m, ty);
+            out.set_slot(o, id, out.reserve(o, ly.size_of(m, ty), align));
+            if lm.cell(m, def) == lr.r_instr() && op_of(m, def) == lr.op_phi() {
+                out.set_phi_slot(o, id, out.reserve(o, ly.size_of(m, ty), align));
+            }
+            if lm.cell(m, def) == lr.r_instr() && op_of(m, def) == lr.op_alloca() {
+                let of = lm.cell(m, opnd(m, def, 0));
+                var count = 1;
+                if lm.cell(m, def + 3) & lr.f_counted() != 0 {
+                    let c = lv.constant(m, opnd(m, def, 1), 0);
+                    if !c.good || c.slot >= 0 || c.offset < 0 || c.offset > 1 << 30 {
+                        o[out.h_line()] = lm.cell(m, def + 8);
+                        return out.fail(o, out.why_alloca());
+                    }
+                    count = c.offset;
+                }
+                align = ly.align_of(m, of);
+                if lm.cell(m, def + 7) > align {
+                    align = lm.cell(m, def + 7);
+                }
+                if align > 16 || ly.size_of(m, of) > 1 << 30 {
+                    o[out.h_line()] = lm.cell(m, def + 8);
+                    return out.fail(o, out.why_frame());
+                }
+                out.set_phi_slot(o, id, out.reserve(o, ly.size_of(m, of) * count, align));
+            }
+        }
+        id = id + 1;
+    }
+    o[out.h_frame()] = (o[out.h_frame()] + 15) / 16 * 16;
+    if o[out.h_frame()] > 2147483647 - 4096 {
+        return out.fail(o, out.why_frame());
+    }
+    return 0;
+}
+
+// The entry: `rbp` pushed and set, the frame made, the hidden pointer of a result in memory kept, and each parameter moved from where the caller put it
+// into its slot.
+fn entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
+    e.stack(o, 0, fr.fp());
+    e.mov_rr(o, 8, fr.fp(), fr.sp());
+    if o[out.h_frame()] > 0 {
+        e.alu_ri(o, 5, 8, fr.sp(), o[out.h_frame()]);
+    }
+    cc.reset(o);
+    if o[out.h_sret()] >= 0 {
+        fr.access(o, 8, 0, 7, fr.sp(), o[out.h_sret()]);
+        o[cc.h_gp()] = 1;
+    }
+    var k = 0;
+    while k < lm.cell(m, func + 6) && !out.failed(o) {
+        let p = func + lt.func_head() + 3 * k;
+        let ty = lm.cell(m, p);
+        let id = lm.cell(m, p + 1);
+        if id >= 0 && out.slot(o, id) >= 0 {
+            fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, id));
+            cc.walk(m, o, ty, 0, cc.w_parameter(), 0);
+        } else {
+            // A parameter with no name still took its registers.
+            cc.walk(m, o, ty, 0, cc.w_count(), 0);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The end: the frame given back and `rbp` restored (`leave`), and the return.
+fn leave[&o](o: &!o [int]) -> [] int {
+    e.plain(o, 5);
+    return e.plain(o, 0);
+}
+
+// ---- blocks ----
+
+// A jump from the block being written to the block of label `id`: each `phi` of that block is given the value it has when it is come to from here, into its
+// second slot (the block moves them all into the first when it begins, so that one `phi` may read another's old value), and then the jump, of 32 bits,
+// given its distance when the function is whole.
+fn jump[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, id: int) -> [] int {
+    let block = lv.block_of(m, func, id);
+    if block == 0 || lm.cell(m, block) != lr.r_block() {
+        return out.fail(o, out.why_operand());
+    }
+    var at = first_instruction(m, lm.next_record(m, block));
+    while at != 0 && op_of(m, at) == lr.op_phi() && !out.failed(o) {
+        let phi = lm.cell(m, at + 4);
+        var found = false;
+        var k = 0;
+        while k + 1 < lm.cell(m, at + 9) && !found {
+            if lm.cell(m, opnd(m, at, k + 1) + 2) == o[cc.h_block()] {
+                found = true;
+                fr.add_offset(o, fr.dst(), fr.sp(), out.phi_slot(o, phi));
+                fr.store_value(text, m, o, opnd(m, at, k), lm.cell(m, at + 6), 0, 0);
+            }
+            k = k + 2;
+        }
+        if !found || out.phi_slot(o, phi) < 0 {
+            // A `phi` with no value for a block that jumps to it.
+            return out.fail(o, out.why_operand());
+        }
+        at = first_instruction(m, lm.next_record(m, at));
+    }
+    let after = gen.jump_placeholder(o, 0 - 1);
+    return out.fixup(o, after, id);
+}
+
+// A block begins: its label is here, and each of its `phi`s takes the value the jump left for it.
+fn begin_block[&m, &o](m: &m [int], o: &!o [int], block: int) -> [] int {
+    let id = lm.cell(m, block + 2);
+    o[cc.h_block()] = id;
+    if id >= 0 {
+        out.set_label(o, id, out.here(o));
+    }
+    var at = first_instruction(m, lm.next_record(m, block));
+    while at != 0 && op_of(m, at) == lr.op_phi() && !out.failed(o) {
+        let phi = lm.cell(m, at + 4);
+        fr.add_offset(o, fr.src(), fr.sp(), out.phi_slot(o, phi));
+        fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, phi));
+        fr.copy(o, ly.size_of(m, lm.cell(m, at + 6)), 8, 0);
+        at = first_instruction(m, lm.next_record(m, at));
+    }
+    return 0;
+}
+
+// The instruction that ends a block, or one whose meaning is the frame's.
+fn control[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, rec: int) -> [] int {
+    let op = op_of(m, rec);
+    let n = lm.cell(m, rec + 9);
+    if op == lr.op_phi() {
+        return 0;
+    }
+    if op == lr.op_alloca() {
+        let id = lm.cell(m, rec + 4);
+        if id < 0 {
+            return 0;
+        }
+        fr.add_offset(o, fr.ra(), fr.sp(), out.phi_slot(o, id));
+        return fr.access(o, 8, 0, fr.ra(), fr.sp(), out.slot(o, id));
+    }
+    if op == lr.op_ret() {
+        if n > 0 {
+            let ty = lm.cell(m, opnd(m, rec, 0));
+            let place = fr.in_frame(text, m, o, opnd(m, rec, 0), ty, o[cc.h_scratch()]);
+            if o[out.h_sret()] >= 0 {
+                // Into the caller's place, whose address is given back in `rax`.
+                fr.add_offset(o, fr.src(), fr.sp(), place);
+                fr.access(o, 8, 1, fr.dst(), fr.sp(), o[out.h_sret()]);
+                fr.copy(o, ly.size_of(m, ty), 8, 0);
+                fr.access(o, 8, 1, fr.ra(), fr.sp(), o[out.h_sret()]);
+            } else {
+                cc.reset(o);
+                fr.add_offset(o, fr.dst(), fr.sp(), place);
+                cc.walk(m, o, ty, 0, cc.w_result_out(), 0);
+            }
+        }
+        return leave(o);
+    }
+    if op == lr.op_br() {
+        if n == 1 {
+            return jump(text, m, o, func, lm.cell(m, opnd(m, rec, 0) + 2));
+        }
+        // The condition's low bit clear: over the jump to the first block and its `phi` values, to the jump to the second.
+        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
+        e.tst_ri(o, 1, fr.ra(), 1);
+        let over = gen.jump_placeholder(o, 4);
+        jump(text, m, o, func, lm.cell(m, opnd(m, rec, 1) + 2));
+        gen.land(o, over);
+        return jump(text, m, o, func, lm.cell(m, opnd(m, rec, 2) + 2));
+    }
+    if op == lr.op_switch() {
+        // A compare a case, in the order written; then the default.
+        let ty = lm.cell(m, opnd(m, rec, 0));
+        if lv.word_size(m, ty) < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        var k = 2;
+        while k + 1 < n && !out.failed(o) {
+            fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
+            fr.operand(m, o, opnd(m, rec, k), fr.rc(), false);
+            e.alu_rr(o, 7, 8, fr.ra(), fr.rc());
+            let skip = gen.jump_placeholder(o, 5);
+            jump(text, m, o, func, lm.cell(m, opnd(m, rec, k + 1) + 2));
+            gen.land(o, skip);
+            k = k + 2;
+        }
+        return jump(text, m, o, func, lm.cell(m, opnd(m, rec, 1) + 2));
+    }
+    return gen.lower(text, m, o, rec);
+}
+
+// The function whose record is at `func`.
+fn function[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    let n = lm.cell(m, names + 2);
+    o[out.h_line()] = lm.cell(m, func + 13);
+    out.begin_function(o, func, n);
+    frame(m, o, func);
+    if out.failed(o) {
+        return 0;
+    }
+    entry(m, o, func);
+    var at = lm.next_record(m, func);
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() && !out.failed(o) {
+        let kind = lm.cell(m, at);
+        if kind == lr.r_block() {
+            begin_block(m, o, at);
+        } else if kind == lr.r_instr() {
+            o[out.h_line()] = lm.cell(m, at + 8);
+            control(text, m, o, func, at);
+        }
+        at = lm.next_record(m, at);
+    }
+    // Every jump to a block is given its distance.
+    var f = o[out.h_fix()];
+    while f < o[out.h_fix_top()] && !out.failed(o) {
+        let target = out.label(o, o[f + 1]);
+        if target < 0 {
+            out.fail(o, out.why_operand());
+        } else {
+            gen.set_distance(o, o[f], target - o[f]);
+        }
+        f = f + 2;
+    }
+    if out.failed(o) {
+        return 0;
+    }
+    return out.end_function(o);
+}
+
+// The cells `generate` needs for the module in `m`: `llout.room`, and as many again for the code, whose cells are bytes here.
+pub fn room[&m](m: &m [int]) -> [] int {
+    return out.room(m) + 96 * lm.cell(m, lm.h_ninstr()) + 4096;
+}
+
+// The code of every function of the module in `m` (read from `text` with no refusal), into `o`, which has `room(m)` cells: 0, or 1 for a refusal, its line
+// and its reason in the header of `o`.
+pub fn generate[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int]) -> [] int {
+    out.layout(m, o);
+    if len(o) < out.header() {
+        return 1;
+    }
+    out.for_x64(o);
+    if len(m) < lm.header() || lm.failed(m) || lm.cell(m, lm.h_ready()) == 0 {
+        out.fail(o, out.why_room());
+        return 1;
+    }
+    var at = lm.cell(m, lm.h_rec());
+    while at < lm.cell(m, lm.h_top()) && !out.failed(o) {
+        if lm.cell(m, at) == lr.r_func() {
+            function(text, m, o, at);
+        }
+        at = lm.next_record(m, at);
+    }
+    if out.failed(o) {
+        return 1;
+    }
+    return 0;
+}

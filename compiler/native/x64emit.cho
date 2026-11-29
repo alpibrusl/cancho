@@ -1,0 +1,325 @@
+edition 7;
+module selfhost.x64emit;
+
+// x64emit.cho -- each form of `x64.cho` written into the code of `llout.cho` (`docs/native-x64.md` section 9): the instruction is encoded into sixteen bytes
+// of a region of its own and its bytes become cells of the code, one a byte (`out.emit_bytes`). An operand the encoder refuses is the code generator's
+// refusal (`out.why_frame`, as an AArch64 word refused is). Each answers the cell of the instruction's first byte. Written from the forms by hand once and
+// kept in their order; a form added to `x64.cho` that the code generator needs is added here.
+
+import selfhost.llout as out;
+import selfhost.x64;
+
+pub fn alu_rr[&o](o: &!o [int], op: int, w: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.alu_rr(b, 0, op, w, rd, rs));
+    }
+}
+
+pub fn alu_rm[&o](o: &!o [int], op: int, w: int, rd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.alu_rm(b, 0, op, w, rd, m));
+    }
+}
+
+pub fn alu_mr[&o](o: &!o [int], op: int, w: int, m: x64.Mem, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.alu_mr(b, 0, op, w, m, rs));
+    }
+}
+
+pub fn alu_ri[&o](o: &!o [int], op: int, w: int, rd: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.alu_ri(b, 0, op, w, rd, imm));
+    }
+}
+
+pub fn alu_mi[&o](o: &!o [int], op: int, w: int, m: x64.Mem, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.alu_mi(b, 0, op, w, m, imm));
+    }
+}
+
+pub fn tst_rr[&o](o: &!o [int], w: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.tst_rr(b, 0, w, rd, rs));
+    }
+}
+
+pub fn tst_ri[&o](o: &!o [int], w: int, rd: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.tst_ri(b, 0, w, rd, imm));
+    }
+}
+
+pub fn mov_rr[&o](o: &!o [int], w: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.mov_rr(b, 0, w, rd, rs));
+    }
+}
+
+pub fn mov_rm[&o](o: &!o [int], w: int, rd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.mov_rm(b, 0, w, rd, m));
+    }
+}
+
+pub fn mov_mr[&o](o: &!o [int], w: int, m: x64.Mem, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.mov_mr(b, 0, w, m, rs));
+    }
+}
+
+pub fn mov_ri[&o](o: &!o [int], w: int, rd: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.mov_ri(b, 0, w, rd, imm));
+    }
+}
+
+pub fn mov_mi[&o](o: &!o [int], w: int, m: x64.Mem, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.mov_mi(b, 0, w, m, imm));
+    }
+}
+
+pub fn movabs[&o](o: &!o [int], rd: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.movabs(b, 0, rd, imm));
+    }
+}
+
+pub fn extend_rr[&o](o: &!o [int], signed: int, wd: int, ws: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.extend_rr(b, 0, signed, wd, ws, rd, rs));
+    }
+}
+
+pub fn extend_rm[&o](o: &!o [int], signed: int, wd: int, ws: int, rd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.extend_rm(b, 0, signed, wd, ws, rd, m));
+    }
+}
+
+pub fn lea[&o](o: &!o [int], w: int, rd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.lea(b, 0, w, rd, m));
+    }
+}
+
+pub fn imul_rr[&o](o: &!o [int], w: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.imul_rr(b, 0, w, rd, rs));
+    }
+}
+
+pub fn imul_rm[&o](o: &!o [int], w: int, rd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.imul_rm(b, 0, w, rd, m));
+    }
+}
+
+pub fn imul_rri[&o](o: &!o [int], w: int, rd: int, rs: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.imul_rri(b, 0, w, rd, rs, imm));
+    }
+}
+
+pub fn unary_r[&o](o: &!o [int], op: int, w: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.unary_r(b, 0, op, w, r));
+    }
+}
+
+pub fn unary_m[&o](o: &!o [int], op: int, w: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.unary_m(b, 0, op, w, m));
+    }
+}
+
+pub fn shift_ri[&o](o: &!o [int], op: int, w: int, r: int, n: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.shift_ri(b, 0, op, w, r, n));
+    }
+}
+
+pub fn shift_rc[&o](o: &!o [int], op: int, w: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.shift_rc(b, 0, op, w, r));
+    }
+}
+
+pub fn sign_ax[&o](o: &!o [int], kind: int, w: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sign_ax(b, 0, kind, w));
+    }
+}
+
+pub fn setcc[&o](o: &!o [int], cc: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.setcc(b, 0, cc, r));
+    }
+}
+
+pub fn cmov_rr[&o](o: &!o [int], cc: int, w: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.cmov_rr(b, 0, cc, w, rd, rs));
+    }
+}
+
+pub fn cmov_rm[&o](o: &!o [int], cc: int, w: int, rd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.cmov_rm(b, 0, cc, w, rd, m));
+    }
+}
+
+pub fn jcc[&o](o: &!o [int], cc: int, d: int, long: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.jcc(b, 0, cc, d, long));
+    }
+}
+
+pub fn jmp[&o](o: &!o [int], d: int, long: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.jmp(b, 0, d, long));
+    }
+}
+
+pub fn call[&o](o: &!o [int], d: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.call(b, 0, d));
+    }
+}
+
+pub fn branch_r[&o](o: &!o [int], call: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.branch_r(b, 0, call, r));
+    }
+}
+
+pub fn branch_m[&o](o: &!o [int], call: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.branch_m(b, 0, call, m));
+    }
+}
+
+pub fn stack[&o](o: &!o [int], pop: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.stack(b, 0, pop, r));
+    }
+}
+
+pub fn plain[&o](o: &!o [int], n: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.plain(b, 0, n));
+    }
+}
+
+pub fn atomic[&o](o: &!o [int], op: int, w: int, m: x64.Mem, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.atomic(b, 0, op, w, m, rs));
+    }
+}
+
+pub fn bit_count[&o](o: &!o [int], op: int, w: int, rd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.bit_count(b, 0, op, w, rd, rs));
+    }
+}
+
+pub fn sse_rr[&o](o: &!o [int], op: int, double: int, xd: int, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sse_rr(b, 0, op, double, xd, xs));
+    }
+}
+
+pub fn sse_rm[&o](o: &!o [int], op: int, double: int, xd: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sse_rm(b, 0, op, double, xd, m));
+    }
+}
+
+pub fn sse_store[&o](o: &!o [int], double: int, m: x64.Mem, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sse_store(b, 0, double, m, xs));
+    }
+}
+
+pub fn sse_compare[&o](o: &!o [int], op: int, double: int, xa: int, xb: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sse_compare(b, 0, op, double, xa, xb));
+    }
+}
+
+pub fn sse_cmp[&o](o: &!o [int], pred: int, double: int, xd: int, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sse_cmp(b, 0, pred, double, xd, xs));
+    }
+}
+
+pub fn sse_logic[&o](o: &!o [int], op: int, double: int, xd: int, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.sse_logic(b, 0, op, double, xd, xs));
+    }
+}
+
+pub fn cvt_from_int[&o](o: &!o [int], double: int, w: int, xd: int, rs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.cvt_from_int(b, 0, double, w, xd, rs));
+    }
+}
+
+pub fn cvtt_to_int[&o](o: &!o [int], double: int, w: int, rd: int, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.cvtt_to_int(b, 0, double, w, rd, xs));
+    }
+}
+
+pub fn movq_xr[&o](o: &!o [int], to_xmm: int, w: int, x: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, x64.movq_xr(b, 0, to_xmm, w, x, r));
+    }
+}

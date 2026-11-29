@@ -1,0 +1,903 @@
+edition 7;
+module selfhost.x64gen;
+
+// x64gen.cho -- one instruction of the module into x86-64 instructions (`docs/native-x64.md` section 10.4): every value in a slot of the frame, loaded into
+// `rax` and `rcx`, worked on, and stored, as `a64gen.cho` does for AArch64 with every value in memory. Nothing is kept in a register between two
+// instructions of the module, so each is lowered alone. `x64fn.cho` puts the instructions of a function together; this file is what each of them is.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.x64;
+import selfhost.x64emit as e;
+import selfhost.x64frame as fr;
+import selfhost.x64call as cc;
+
+fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+fn flags_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 3);
+}
+
+fn result_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 4);
+}
+
+fn type_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 6);
+}
+
+fn aux_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 7);
+}
+
+fn count_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 9);
+}
+
+fn opnd[&m](m: &m [int], rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+// The result of the instruction at `rec`, in `rax` (or `xmm0`), to its slot.
+fn put[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int) -> [] int {
+    return fr.set_result(m, o, result_of(m, rec), ty, fr.ra());
+}
+
+fn put_fp[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int) -> [] int {
+    return fr.set_result_fp(m, o, result_of(m, rec), ty, 0);
+}
+
+// Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it.
+pub fn result_place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
+    let id = result_of(m, rec);
+    if id < 0 || out.slot(o, id) < 0 {
+        return o[cc.h_scratch()];
+    }
+    return out.slot(o, id);
+}
+
+// `rax` = 1 if the condition `cc` holds, else 0 (`setcc` and the byte made the whole register).
+fn set_bit[&o](o: &!o [int], r: int, cond: int) -> [] int {
+    e.setcc(o, cond, r);
+    e.extend_rr(o, 0, 4, 1, r, r);
+    return 0;
+}
+
+// ---- arithmetic ----
+
+// The integer operations 1 to 12 on values of at most 64 bits: both operands extended to 64 bits (by sign for the three that read it) into `rax` and `rcx`,
+// one instruction of 64 bits, and the result stored at its own width, which cuts it. A division takes `rdx` as the high half of what is divided; a shift's
+// count is `cl`.
+fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = op_of(m, rec);
+    let ty = type_of(m, rec);
+    if lv.is_wide(m, ty) {
+        return wide(m, o, rec);
+    }
+    if lv.word_size(m, ty) < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    let signed = op == 4 || op == 5 || op == 11;
+    fr.operand(m, o, opnd(m, rec, 0), fr.ra(), signed);
+    fr.operand(m, o, opnd(m, rec, 1), fr.rc(), signed);
+    if op == 1 {
+        e.alu_rr(o, 0, 8, fr.ra(), fr.rc());
+    } else if op == 2 {
+        e.alu_rr(o, 5, 8, fr.ra(), fr.rc());
+    } else if op == 3 {
+        e.imul_rr(o, 8, fr.ra(), fr.rc());
+    } else if op == 4 || op == 5 {
+        // `sdiv`, `srem`: the sign of `rax` into `rdx`, and `idiv`; the remainder is `rdx`.
+        e.sign_ax(o, 1, 8);
+        e.unary_r(o, 7, 8, fr.rc());
+        if op == 5 {
+            fr.mov(o, fr.ra(), fr.rd());
+        }
+    } else if op == 6 {
+        fr.mov_imm(o, fr.rd(), 0);
+        e.unary_r(o, 6, 8, fr.rc());
+    } else if op == 7 {
+        e.alu_rr(o, 4, 8, fr.ra(), fr.rc());
+    } else if op == 8 {
+        e.alu_rr(o, 1, 8, fr.ra(), fr.rc());
+    } else if op == 9 {
+        e.alu_rr(o, 6, 8, fr.ra(), fr.rc());
+    } else if op == 10 {
+        e.shift_rc(o, 4, 8, fr.ra());
+    } else if op == 11 {
+        e.shift_rc(o, 7, 8, fr.ra());
+    } else {
+        e.shift_rc(o, 5, 8, fr.ra());
+    }
+    return put(m, o, rec, ty);
+}
+
+// An integer of 128 bits is two words in memory, the low one first. What the compiler writes of them is the multiply of two that were 64 bits, and the shift
+// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. Anything else is refused.
+fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = op_of(m, rec);
+    let a = opnd(m, rec, 0);
+    let b = opnd(m, rec, 1);
+    let place = result_place(m, o, rec);
+    if op == 3 && lm.cell(m, a + 1) == lr.o_local() && lm.cell(m, b + 1) == lr.o_local() {
+        let sa = out.slot(o, lm.cell(m, a + 2));
+        let sb = out.slot(o, lm.cell(m, b + 2));
+        if sa < 0 || sb < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        // `rdx:rax` = a.low * b.low; the high word gains the two cross products, in `r9`.
+        fr.access(o, 8, 1, fr.piece(), fr.sp(), sa);
+        e.imul_rm(o, 8, fr.piece(), fr.place_at(o, fr.sp(), sb + 8));
+        fr.access(o, 8, 1, fr.rc(), fr.sp(), sa + 8);
+        e.imul_rm(o, 8, fr.rc(), fr.place_at(o, fr.sp(), sb));
+        e.alu_rr(o, 0, 8, fr.piece(), fr.rc());
+        fr.access(o, 8, 1, fr.ra(), fr.sp(), sa);
+        e.unary_m(o, 4, 8, fr.place_at(o, fr.sp(), sb));
+        e.alu_rr(o, 0, 8, fr.rd(), fr.piece());
+        fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
+        return fr.access(o, 8, 0, fr.rd(), fr.sp(), place + 8);
+    }
+    if op == 12 && lm.cell(m, a + 1) == lr.o_local() && lm.cell(m, b + 1) == lr.o_int() && lm.cell(m, b + 2) >= 64 && lm.cell(m, b + 2) < 128 {
+        let sa = out.slot(o, lm.cell(m, a + 2));
+        if sa < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        fr.access(o, 8, 1, fr.ra(), fr.sp(), sa + 8);
+        if lm.cell(m, b + 2) > 64 {
+            e.shift_ri(o, 5, 8, fr.ra(), lm.cell(m, b + 2) - 64);
+        }
+        fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
+        return e.mov_mi(o, 8, fr.place_at(o, fr.sp(), place + 8), 0);
+    }
+    return out.fail(o, out.why_wide());
+}
+
+// The sign bit of a `double` (`double` 1) or a `float` into `xmm1`, through `rax`.
+fn sign_mask[&o](o: &!o [int], double: int) -> [] int {
+    if double == 1 {
+        fr.mov_imm(o, fr.ra(), 0 - 9223372036854775807 - 1);
+    } else {
+        fr.mov_imm(o, fr.ra(), 2147483648);
+    }
+    e.movq_xr(o, 1, 8, 1, fr.ra());
+    return 0;
+}
+
+// The floating-point operations 13 to 16, and `fneg` (the sign flipped by `xorpd`).
+fn binary_fp[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = op_of(m, rec);
+    let ty = type_of(m, rec);
+    let double = lv.float_kind(m, ty);
+    if double < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    fr.operand_fp(m, o, opnd(m, rec, 0), 0);
+    if op == lr.op_fneg() {
+        sign_mask(o, double);
+        e.sse_logic(o, 3, double, 0, 1);
+        return put_fp(m, o, rec, ty);
+    }
+    fr.operand_fp(m, o, opnd(m, rec, 1), 1);
+    // fadd, fsub, fmul, fdiv are 13 to 16; the encoder's are add 0, sub 2, mul 1, div 3.
+    var which = 0;
+    if op == 14 {
+        which = 2;
+    } else if op == 15 {
+        which = 1;
+    } else if op == 16 {
+        which = 3;
+    }
+    e.sse_rr(o, which, double, 0, 1);
+    return put_fp(m, o, rec, ty);
+}
+
+// The condition of each predicate of `icmp`, by its number: eq ne ugt uge ult ule sgt sge slt sle are `e ne a ae b be g ge l le`.
+fn int_condition(predicate: int) -> [] int {
+    let each = " 4 5 7 3 2 6 15 13 12 14 ";
+    var k = 1;
+    var i = 1;
+    while i < len(each) {
+        var n = 0;
+        while i < len(each) && int_of(each[i]) != ' ' {
+            n = n * 10 + int_of(each[i]) - '0';
+            i = i + 1;
+        }
+        if k == predicate {
+            return n;
+        }
+        k = k + 1;
+        i = i + 1;
+    }
+    return 4;
+}
+
+// `icmp`: both operands extended (by sign for the four signed predicates), a compare of 64 bits, and the condition as 0 or 1.
+fn compare[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let of = lm.cell(m, opnd(m, rec, 0));
+    if lv.word_size(m, of) < 0 {
+        if lm.type_kind(m, lm.resolved(m, of)) == lm.k_vector() {
+            return out.fail(o, out.why_vector());
+        }
+        return out.fail(o, out.why_operand());
+    }
+    let predicate = aux_of(m, rec);
+    let signed = predicate >= 7;
+    fr.operand(m, o, opnd(m, rec, 0), fr.ra(), signed);
+    fr.operand(m, o, opnd(m, rec, 1), fr.rc(), signed);
+    e.alu_rr(o, 7, 8, fr.ra(), fr.rc());
+    set_bit(o, fr.ra(), int_condition(predicate));
+    return put(m, o, rec, lm.ty_i1());
+}
+
+// `fcmp` (predicates oeq ogt oge olt ole one ord ueq ugt uge ult ule une uno, 1 to 14; 0 false, 15 true). `ucomisd` of two values says less (CF), equal
+// (ZF) or unordered (all three of ZF, PF, CF): `a` against `b` for the predicates that hold when `a` is the greater, `b` against `a` for those that hold
+// when it is the less, so that each is one condition, but `oeq` (ZF and not PF) and `une` (not ZF, or PF), which are two.
+fn compare_fp[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let double = lv.float_kind(m, lm.cell(m, opnd(m, rec, 0)));
+    if double < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    let p = aux_of(m, rec);
+    fr.operand_fp(m, o, opnd(m, rec, 0), 0);
+    fr.operand_fp(m, o, opnd(m, rec, 1), 1);
+    if p == 0 || p == 15 {
+        fr.mov_imm(o, fr.ra(), p / 15);
+        return put(m, o, rec, lm.ty_i1());
+    }
+    // Swapped: `olt ole ugt uge`.
+    let swapped = p == 4 || p == 5 || p == 9 || p == 10;
+    if swapped {
+        e.sse_compare(o, 0, double, 1, 0);
+    } else {
+        e.sse_compare(o, 0, double, 0, 1);
+    }
+    var cond = 4;
+    var second = 0 - 1;
+    var join = 4;
+    if p == 1 {
+        cond = 4;
+        second = 11;
+    } else if p == 2 || p == 4 {
+        cond = 7;
+    } else if p == 3 || p == 5 {
+        cond = 3;
+    } else if p == 6 {
+        cond = 5;
+    } else if p == 7 {
+        cond = 11;
+    } else if p == 8 {
+        cond = 4;
+    } else if p == 9 || p == 11 {
+        cond = 2;
+    } else if p == 10 || p == 12 {
+        cond = 6;
+    } else if p == 13 {
+        cond = 5;
+        second = 10;
+        join = 1;
+    } else if p == 14 {
+        cond = 10;
+    }
+    set_bit(o, fr.ra(), cond);
+    if second >= 0 {
+        set_bit(o, fr.rc(), second);
+        e.alu_rr(o, join, 4, fr.ra(), fr.rc());
+    }
+    return put(m, o, rec, lm.ty_i1());
+}
+
+// The conversions 22 to 31.
+fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = op_of(m, rec);
+    let to = type_of(m, rec);
+    let from = lm.cell(m, opnd(m, rec, 0));
+    if op == 25 || op == 26 {
+        // fptrunc, fpext: `cvtsd2ss`, `cvtss2sd`.
+        if lv.float_kind(m, from) < 0 || lv.float_kind(m, to) != 1 - lv.float_kind(m, from) {
+            return out.fail(o, out.why_operand());
+        }
+        fr.operand_fp(m, o, opnd(m, rec, 0), 0);
+        e.sse_rr(o, 8, lv.float_kind(m, from), 0, 0);
+        return put_fp(m, o, rec, to);
+    }
+    if op == 27 {
+        // fptosi: toward zero, to 64 bits, stored at the width asked for.
+        if lv.float_kind(m, from) < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        fr.operand_fp(m, o, opnd(m, rec, 0), 0);
+        e.cvtt_to_int(o, lv.float_kind(m, from), 8, fr.ra(), 0);
+        return put(m, o, rec, to);
+    }
+    if op == 28 {
+        // sitofp: the integer sign-extended to 64 bits first.
+        if lv.float_kind(m, to) < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), true);
+        e.cvt_from_int(o, lv.float_kind(m, to), 8, 0, fr.ra());
+        return put_fp(m, o, rec, to);
+    }
+    if op == 29 && (lv.word_size(m, from) < 0 || lv.word_size(m, to) < 0) {
+        // bitcast between an integer and a floating-point value of its size: the same bytes.
+        if ly.size_of(m, from) != ly.size_of(m, to) || result_of(m, rec) < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+        return fr.store_value(text, m, o, opnd(m, rec, 0), from, 0, 0);
+    }
+    if lv.is_wide(m, to) {
+        // zext to 128 bits: the value and a zero above it.
+        if op != 23 || lv.word_size(m, from) < 0 {
+            return out.fail(o, out.why_wide());
+        }
+        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
+        fr.access(o, 8, 0, fr.ra(), fr.sp(), result_place(m, o, rec));
+        return e.mov_mi(o, 8, fr.place_at(o, fr.sp(), result_place(m, o, rec) + 8), 0);
+    }
+    if lv.is_wide(m, from) {
+        // trunc from 128 bits: its low word.
+        let a = opnd(m, rec, 0);
+        if op != 22 || lm.cell(m, a + 1) != lr.o_local() || out.slot(o, lm.cell(m, a + 2)) < 0 {
+            return out.fail(o, out.why_wide());
+        }
+        fr.access(o, 8, 1, fr.ra(), fr.sp(), out.slot(o, lm.cell(m, a + 2)));
+        return put(m, o, rec, to);
+    }
+    // trunc, zext, sext, inttoptr, ptrtoint, and bitcast of an integer: the value extended as the conversion says, stored at the new width. An `i1` to be
+    // sign-extended is fetched as it is, 0 or 1, and negated (`a64gen.convert` has why).
+    let bit = op == 24 && lv.int_bits(m, from) == 1;
+    fr.operand(m, o, opnd(m, rec, 0), fr.ra(), op == 24 && !bit);
+    if bit {
+        e.unary_r(o, 3, 8, fr.ra());
+    }
+    if lv.int_bits(m, to) == 1 {
+        e.alu_ri(o, 4, 4, fr.ra(), 1);
+    }
+    return put(m, o, rec, to);
+}
+
+// `select`: the condition's low bit chooses. Of a scalar, `cmovz`; of a floating-point value, a short jump over the move of the second; of a value in parts,
+// one of two copies, which a function marked as constant-time may not have (`docs/native-backend.md` section 23.3).
+fn select[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let ty = type_of(m, rec);
+    fr.operand(m, o, opnd(m, rec, 0), fr.rd(), false);
+    if lv.word_size(m, ty) >= 0 {
+        fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+        fr.operand(m, o, opnd(m, rec, 2), fr.rc(), false);
+        e.tst_ri(o, 1, fr.rd(), 1);
+        e.cmov_rr(o, 4, 8, fr.ra(), fr.rc());
+        return put(m, o, rec, ty);
+    }
+    if lv.float_kind(m, ty) >= 0 {
+        fr.operand_fp(m, o, opnd(m, rec, 1), 0);
+        fr.operand_fp(m, o, opnd(m, rec, 2), 1);
+        e.tst_ri(o, 1, fr.rd(), 1);
+        // `jne` over the four bytes of `movsd xmm0, xmm1`.
+        e.jcc(o, 5, 6, 0);
+        e.sse_rr(o, 7, 1, 0, 1);
+        return put_fp(m, o, rec, ty);
+    }
+    if out.constant_time(o) {
+        return out.fail(o, out.why_constant_time());
+    }
+    e.tst_ri(o, 1, fr.rd(), 1);
+    let branch = jump_placeholder(o, 4);
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    fr.store_value(text, m, o, opnd(m, rec, 1), ty, 0, 0);
+    let skip = jump_placeholder(o, 0 - 1);
+    land(o, branch);
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    fr.store_value(text, m, o, opnd(m, rec, 2), ty, 0, 0);
+    return land(o, skip);
+}
+
+// A jump of 32 bits whose distance is given later (`land`): on the condition `cond`, or always (-1). Answers the cell after it, where its distance counts
+// from.
+pub fn jump_placeholder[&o](o: &!o [int], cond: int) -> [] int {
+    if cond < 0 {
+        e.jmp(o, 0, 1);
+    } else {
+        e.jcc(o, cond, 0, 1);
+    }
+    return out.here(o);
+}
+
+// The jump that ends at the cell `after` made to land here.
+pub fn land[&o](o: &!o [int], after: int) -> [] int {
+    return set_distance(o, after, out.here(o) - after);
+}
+
+// The four bytes before the cell `after` are the distance `d`.
+pub fn set_distance[&o](o: &!o [int], after: int, d: int) -> [] int {
+    if d < 0 - 2147483648 || d > 2147483647 {
+        return out.fail(o, out.why_frame());
+    }
+    var k = 0;
+    while k < 4 {
+        out.patch(o, after - 4 + k, d >> 8 * k & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// ---- memory ----
+
+// `load`: through the pointer in `r11`. A load of any ordering is a `mov` (x86's memory order keeps loads in order, and LLVM writes the same).
+fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let ty = type_of(m, rec);
+    let w = fr.width(m, ty);
+    fr.operand(m, o, opnd(m, rec, 0), fr.dst(), false);
+    if w > 0 {
+        fr.access(o, w, 1, fr.ra(), fr.dst(), 0);
+        if lv.int_bits(m, ty) == 1 {
+            e.alu_ri(o, 4, 4, fr.ra(), 1);
+        }
+        return put(m, o, rec, ty);
+    }
+    if lv.float_kind(m, ty) >= 0 {
+        fr.access_fp(o, lv.float_kind(m, ty), 1, 0, fr.dst(), 0);
+        return put_fp(m, o, rec, ty);
+    }
+    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
+        return out.fail(o, out.why_vector());
+    }
+    fr.mov(o, fr.src(), fr.dst());
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    return fr.copy(o, ly.size_of(m, ty), ly.align_of(m, ty), 0);
+}
+
+// `store`; one that is `seq_cst` is an `xchg`, as LLVM writes it.
+fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let value = opnd(m, rec, 0);
+    let ty = lm.cell(m, value);
+    let ordering = flags_of(m, rec) >> lr.ordering_shift() & 7;
+    let w = fr.width(m, ty);
+    if w > 0 && ordering == 6 {
+        fr.operand(m, o, value, fr.ra(), false);
+        fr.operand(m, o, opnd(m, rec, 1), fr.dst(), false);
+        return e.atomic(o, 0, w, x64.based(fr.dst(), 0), fr.ra());
+    }
+    if lv.is_aggregate(m, ty) && lm.cell(m, value + 1) == lr.o_local() {
+        let slot = out.slot(o, lm.cell(m, value + 2));
+        if slot < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        fr.operand(m, o, opnd(m, rec, 1), fr.dst(), false);
+        fr.add_offset(o, fr.src(), fr.sp(), slot);
+        return fr.copy(o, ly.size_of(m, ty), ly.align_of(m, ty), 0);
+    }
+    fr.operand(m, o, opnd(m, rec, 1), fr.dst(), false);
+    return fr.store_value(text, m, o, value, ty, 0, 0);
+}
+
+// `getelementptr`: the pointer, plus each index times the size of what it counts. The indices that are numbers are added up as the program is built.
+fn element[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let n = count_of(m, rec);
+    var ty = lm.cell(m, opnd(m, rec, 0));
+    fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+    var fixed = 0;
+    var k = 2;
+    while k < n && !out.failed(o) {
+        let index = opnd(m, rec, k);
+        let known = lv.constant(m, index, 0);
+        let t = lm.resolved(m, ty);
+        var each = ly.size_of(m, ty);
+        if k > 2 {
+            if lm.type_kind(m, t) == lm.k_struct() {
+                if !known.good || known.slot >= 0 || ly.offset_of(m, t, known.offset) < 0 {
+                    return out.fail(o, out.why_operand());
+                }
+                fixed = fixed + ly.offset_of(m, t, known.offset);
+                ty = ly.part_of(m, t, known.offset);
+                each = 0 - 1;
+            } else if lm.type_kind(m, t) == lm.k_array() {
+                ty = ly.part_of(m, t, 0);
+                each = ly.size_of(m, ty);
+            } else {
+                return out.fail(o, out.why_operand());
+            }
+        }
+        if each >= 0 {
+            if known.good && known.slot < 0 {
+                fixed = wrapping_add(fixed, wrapping_mul(known.offset, each));
+            } else {
+                fr.operand(m, o, index, fr.rc(), true);
+                if each >= 0 - 2147483648 && each <= 2147483647 {
+                    e.imul_rri(o, 8, fr.rc(), fr.rc(), each);
+                } else {
+                    fr.mov_imm(o, fr.rd(), each);
+                    e.imul_rr(o, 8, fr.rc(), fr.rd());
+                }
+                e.alu_rr(o, 0, 8, fr.ra(), fr.rc());
+            }
+        }
+        k = k + 1;
+    }
+    if fixed >= 0 - 2147483648 && fixed <= 2147483647 && fixed != 0 {
+        fr.add_offset(o, fr.ra(), fr.ra(), fixed);
+    } else if fixed != 0 {
+        fr.mov_imm(o, fr.rc(), fixed);
+        e.alu_rr(o, 0, 8, fr.ra(), fr.rc());
+    }
+    return put(m, o, rec, lm.ty_ptr());
+}
+
+// `extractvalue`: the bytes of a part.
+fn extract[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let whole = lm.cell(m, opnd(m, rec, 0));
+    let (offset, ty) = lv.part(m, o, rec, whole, 1);
+    let source = fr.in_frame(text, m, o, opnd(m, rec, 0), whole, o[cc.h_scratch()]);
+    if result_of(m, rec) < 0 || out.failed(o) {
+        return 0;
+    }
+    fr.add_offset(o, fr.src(), fr.sp(), source + offset);
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    return fr.copy(o, ly.size_of(m, ty), 8, 0);
+}
+
+// `insertvalue`: the whole value, and then the part written over it.
+fn insert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let whole = lm.cell(m, opnd(m, rec, 0));
+    let (offset, ty) = lv.part(m, o, rec, whole, 2);
+    if result_of(m, rec) < 0 || out.failed(o) {
+        return 0;
+    }
+    let agg = opnd(m, rec, 0);
+    let in_place = lm.cell(m, agg + 1) == lr.o_local() && out.slot(o, lm.cell(m, agg + 2)) == result_place(m, o, rec);
+    if !in_place {
+        fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+        fr.store_value(text, m, o, agg, whole, 0, 0);
+    }
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    return fr.store_value(text, m, o, opnd(m, rec, 1), ty, offset, 0);
+}
+
+// `atomicrmw` (xchg add sub and nand or xor, 1 to 7): `xchg` and `lock xadd` where there is one instruction, else a loop of `lock cmpxchg` that tries
+// until no other processor wrote between the load and the store. The old value is the result.
+fn atomic_update[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let ty = type_of(m, rec);
+    let w = fr.width(m, ty);
+    let which = flags_of(m, rec) >> lr.rmw_shift() & 15;
+    if w < 0 || which < 1 || which > 7 || which == 5 {
+        return out.fail(o, out.why_operand());
+    }
+    fr.operand(m, o, opnd(m, rec, 0), fr.dst(), false);
+    fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+    let place = x64.based(fr.dst(), 0);
+    if which == 1 {
+        e.atomic(o, 0, w, place, fr.ra());
+        return put(m, o, rec, ty);
+    }
+    if which == 2 || which == 3 {
+        if which == 3 {
+            e.unary_r(o, 3, 8, fr.ra());
+        }
+        e.atomic(o, 1, w, place, fr.ra());
+        return put(m, o, rec, ty);
+    }
+    fr.mov(o, fr.rc(), fr.ra());
+    fr.access(o, w, 1, fr.ra(), fr.dst(), 0);
+    let top = out.here(o);
+    fr.mov(o, fr.rd(), fr.ra());
+    var alu = 4;
+    if which == 6 {
+        alu = 1;
+    } else if which == 7 {
+        alu = 6;
+    }
+    e.alu_rr(o, alu, 8, fr.rd(), fr.rc());
+    e.atomic(o, 2, w, place, fr.rd());
+    e.jcc(o, 5, top - out.here(o), 0);
+    return put(m, o, rec, ty);
+}
+
+// `cmpxchg`: `lock cmpxchg` of what was expected (in `rax`) and the new value; the result is what was there (`rax` after it), and 1 if the store was made
+// (the flag of equal).
+fn atomic_exchange[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let of = lm.cell(m, opnd(m, rec, 1));
+    let w = fr.width(m, of);
+    if w < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    fr.operand(m, o, opnd(m, rec, 0), fr.dst(), false);
+    fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+    fr.operand(m, o, opnd(m, rec, 2), fr.rc(), false);
+    e.atomic(o, 2, w, x64.based(fr.dst(), 0), fr.rc());
+    set_bit(o, fr.rd(), 4);
+    if result_of(m, rec) < 0 {
+        return 0;
+    }
+    let place = result_place(m, o, rec);
+    fr.access(o, w, 0, fr.ra(), fr.sp(), place);
+    return fr.access(o, 1, 0, fr.rd(), fr.sp(), place + ly.offset_of(m, type_of(m, rec), 1));
+}
+
+// ---- calls ----
+
+fn is[&t, &w](text: &t [byte], from: int, to: int, word: &w [byte]) -> [] bool {
+    return lm.spells(text, from, to, word);
+}
+
+// A function of LLVM's own, by its name (after `@llvm.`): the instructions it is. The ones the compiler writes; any other is refused.
+fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, from: int, to: int) -> [] int {
+    let ty = type_of(m, rec);
+    let place = result_place(m, o, rec);
+    if to - from == 22 && lm.spells(text, from + 4, to, ".with.overflow.i64") {
+        // sadd ssub smul uadd usub umul: the result, and 1 if it did not fit (OF for a signed one, CF for an unsigned sum or difference; `mul` sets both
+        // when the high half is not zero).
+        fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+        fr.operand(m, o, opnd(m, rec, 2), fr.rc(), false);
+        let unsigned = lm.at(text, from) == 'u';
+        let what = lm.at(text, from + 1);
+        var cond = 0;
+        if what == 'a' {
+            e.alu_rr(o, 0, 8, fr.ra(), fr.rc());
+        } else if what == 's' {
+            e.alu_rr(o, 5, 8, fr.ra(), fr.rc());
+        } else if what == 'm' && unsigned {
+            e.unary_r(o, 4, 8, fr.rc());
+        } else if what == 'm' {
+            e.imul_rr(o, 8, fr.ra(), fr.rc());
+        } else {
+            return out.fail(o, out.why_intrinsic());
+        }
+        if unsigned && what != 'm' {
+            cond = 2;
+        }
+        set_bit(o, fr.rc(), cond);
+        fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
+        return fr.access(o, 1, 0, fr.rc(), fr.sp(), place + 8);
+    }
+    if is(text, from, to, "memset.p0.i64") {
+        // Byte by byte: the place in `r11`, the byte in `al`, how many in `rcx`.
+        fr.operand(m, o, opnd(m, rec, 1), fr.dst(), false);
+        fr.operand(m, o, opnd(m, rec, 2), fr.ra(), false);
+        fr.operand(m, o, opnd(m, rec, 3), fr.rc(), false);
+        e.tst_rr(o, 8, fr.rc(), fr.rc());
+        let over = jump_placeholder(o, 4);
+        let top = out.here(o);
+        e.mov_mr(o, 1, x64.based(fr.dst(), 0), fr.ra());
+        fr.add_offset(o, fr.dst(), fr.dst(), 1);
+        e.unary_r(o, 1, 8, fr.rc());
+        e.jcc(o, 5, top - out.here(o), 0);
+        return land(o, over);
+    }
+    if is(text, from, to, "sqrt.f64") || is(text, from, to, "sqrt.f32") {
+        fr.operand_fp(m, o, opnd(m, rec, 1), 0);
+        e.sse_rr(o, 4, lv.float_kind(m, ty), 0, 0);
+        return put_fp(m, o, rec, ty);
+    }
+    if is(text, from, to, "ctlz.i64") {
+        // `bsr` (no `lzcnt` on every x86-64): the index of the highest one, or `rax` 127 for zero, so that 63 minus it is 64.
+        fr.operand(m, o, opnd(m, rec, 1), fr.rc(), false);
+        fr.mov_imm(o, fr.rd(), 127);
+        e.bit_count(o, 1, 8, fr.ra(), fr.rc());
+        e.cmov_rr(o, 4, 8, fr.ra(), fr.rd());
+        e.alu_ri(o, 6, 8, fr.ra(), 63);
+        return put(m, o, rec, ty);
+    }
+    if is(text, from, to, "cttz.i64") {
+        fr.operand(m, o, opnd(m, rec, 1), fr.rc(), false);
+        fr.mov_imm(o, fr.rd(), 64);
+        e.bit_count(o, 0, 8, fr.ra(), fr.rc());
+        e.cmov_rr(o, 4, 8, fr.ra(), fr.rd());
+        return put(m, o, rec, ty);
+    }
+    if is(text, from, to, "ctpop.i64") {
+        // The count of ones without `popcnt` (not on every x86-64): pairs, fours, bytes, and the bytes added by a multiply.
+        fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+        fr.mov(o, fr.rc(), fr.ra());
+        e.shift_ri(o, 5, 8, fr.rc(), 1);
+        fr.mov_imm(o, fr.rd(), 0x55555555 << 32 | 0x55555555);
+        e.alu_rr(o, 4, 8, fr.rc(), fr.rd());
+        e.alu_rr(o, 5, 8, fr.ra(), fr.rc());
+        fr.mov_imm(o, fr.rd(), 0x33333333 << 32 | 0x33333333);
+        fr.mov(o, fr.rc(), fr.ra());
+        e.shift_ri(o, 5, 8, fr.rc(), 2);
+        e.alu_rr(o, 4, 8, fr.rc(), fr.rd());
+        e.alu_rr(o, 4, 8, fr.ra(), fr.rd());
+        e.alu_rr(o, 0, 8, fr.ra(), fr.rc());
+        fr.mov(o, fr.rc(), fr.ra());
+        e.shift_ri(o, 5, 8, fr.rc(), 4);
+        e.alu_rr(o, 0, 8, fr.ra(), fr.rc());
+        fr.mov_imm(o, fr.rd(), 0x0f0f0f0f << 32 | 0x0f0f0f0f);
+        e.alu_rr(o, 4, 8, fr.ra(), fr.rd());
+        fr.mov_imm(o, fr.rd(), 0x01010101 << 32 | 0x01010101);
+        e.imul_rr(o, 8, fr.ra(), fr.rd());
+        e.shift_ri(o, 5, 8, fr.ra(), 56);
+        return put(m, o, rec, ty);
+    }
+    if is(text, from, to, "trap") {
+        return e.plain(o, 1);
+    }
+    if is(text, from, to, "returnaddress") && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_int() && lm.cell(m, opnd(m, rec, 1) + 2) == 0 {
+        // Where the function was called from: above the `rbp` the entry pushed.
+        fr.access(o, 8, 1, fr.ra(), fr.fp(), 8);
+        return put(m, o, rec, ty);
+    }
+    return out.fail(o, out.why_intrinsic());
+}
+
+// Inline assembly: the strings the compiler writes for x86-64, and no other: the trap (`ud2`), and the value barrier, a copy (`docs/native-backend.md`
+// section 23.3: every pass takes it for a call, and there is none here).
+fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, from: int, to: int) -> [] int {
+    if is(text, from, to, "\"ud2\", \"\"") {
+        return e.plain(o, 1);
+    }
+    if is(text, from, to, "\"\", \"=r,0\"") {
+        fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+        return put(m, o, rec, type_of(m, rec));
+    }
+    return out.fail(o, out.why_asm());
+}
+
+// The bytes of the scratch area each argument of a call that is not a local is written to before any is put where the callee wants it: eight-aligned, one
+// after another (`x64fn.frame` makes the scratch area as large as the largest sum).
+pub fn staging[&m](m: &m [int], rec: int) -> [] int {
+    if op_of(m, rec) != lr.op_call() {
+        return 0;
+    }
+    var bytes = 0;
+    var k = 1;
+    while k < count_of(m, rec) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() && lm.cell(m, a + 1) != lr.o_local() {
+            bytes = bytes + (ly.size_of(m, lm.cell(m, a)) + 7) / 8 * 8;
+        }
+        k = k + 1;
+    }
+    return bytes;
+}
+
+// `call`: every argument in memory first (a local is in its slot; anything else is written to the scratch bytes), then each from there to where the callee
+// expects it, so that putting one in its register never needs a register another has taken; then the call, and the result from where it left it.
+fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    let kind = lm.cell(m, callee + 1);
+    let ty = type_of(m, rec);
+    let n = count_of(m, rec);
+    if kind == lr.o_asm() {
+        return assembly(text, m, o, rec, lm.cell(m, callee + 2), lm.cell(m, callee + 3));
+    }
+    if kind == lr.o_global() {
+        let name = lm.cell(m, callee + 3);
+        if lm.spells(text, name, name + 6, "@llvm.") {
+            return intrinsic(text, m, o, rec, name + 6, lm.name_end(text, name));
+        }
+    }
+    // The places: written into the cells of the scratch area's own, in the output's moves room (`h_moves`), one an argument.
+    var scratch = o[cc.h_scratch()];
+    var k = 1;
+    while k < n && !out.failed(o) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() {
+            let of = lm.cell(m, a);
+            let place = fr.in_frame(text, m, o, a, of, scratch);
+            if lm.cell(m, a + 1) != lr.o_local() {
+                scratch = scratch + (ly.size_of(m, of) + 7) / 8 * 8;
+            }
+            if k >= out.moves_room() {
+                return out.fail(o, out.why_room());
+            }
+            o[o[out.h_moves()] + k] = place;
+        }
+        k = k + 1;
+    }
+    cc.reset(o);
+    let memory = cc.in_memory(m, ty);
+    if memory {
+        // The hidden first argument: where the result is to be written.
+        fr.add_offset(o, 7, fr.sp(), result_place(m, o, rec));
+        o[cc.h_gp()] = 1;
+    }
+    k = 1;
+    while k < n && !out.failed(o) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() {
+            fr.add_offset(o, fr.dst(), fr.sp(), o[o[out.h_moves()] + k]);
+            cc.walk(m, o, lm.cell(m, a), 0, cc.w_argument(), 0);
+        }
+        k = k + 1;
+    }
+    if kind == lr.o_local() {
+        fr.load_local(m, o, lm.ty_ptr(), fr.src(), lm.cell(m, callee + 2), false);
+    } else if kind != lr.o_global() {
+        return out.fail(o, out.why_operand());
+    }
+    // How many vector registers were used: what a function of any number of arguments reads in `al`.
+    fr.mov_imm(o, fr.ra(), o[cc.h_fp()]);
+    if kind == lr.o_global() {
+        e.call(o, 0);
+        out.relocate(o, out.r_plt32(), out.here(o) - 4, lm.cell(m, callee + 2), 0 - 4);
+    } else {
+        e.branch_r(o, 1, fr.src());
+    }
+    if memory || result_of(m, rec) < 0 || ly.size_of(m, ty) == 0 {
+        return 0;
+    }
+    cc.reset(o);
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    return cc.walk(m, o, ty, 0, cc.w_result_in(), 0);
+}
+
+// The stack a call's arguments take, in bytes (for the frame), and nothing written.
+pub fn call_stack[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    if op_of(m, rec) != lr.op_call() || lm.cell(m, callee + 1) == lr.o_asm() {
+        return 0;
+    }
+    cc.reset(o);
+    if cc.in_memory(m, type_of(m, rec)) {
+        o[cc.h_gp()] = 1;
+    }
+    var k = 1;
+    while k < count_of(m, rec) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() {
+            cc.walk(m, o, lm.cell(m, a), 0, cc.w_count(), 0);
+        }
+        k = k + 1;
+    }
+    return o[cc.h_stack()];
+}
+
+// One instruction that is not the end of a block: `phi` is the blocks' (`x64fn.cho`), and so are `ret`, `br`, `switch` and `alloca`'s frame.
+pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = op_of(m, rec);
+    if op >= 1 && op <= 12 {
+        return binary(m, o, rec);
+    }
+    if op >= 13 && op <= 17 {
+        return binary_fp(m, o, rec);
+    }
+    if op == lr.op_icmp() {
+        return compare(m, o, rec);
+    }
+    if op == lr.op_fcmp() {
+        return compare_fp(m, o, rec);
+    }
+    if op == lr.op_select() {
+        return select(text, m, o, rec);
+    }
+    if op >= 22 && op <= 31 {
+        return convert(text, m, o, rec);
+    }
+    if op == lr.op_load() {
+        return load(m, o, rec);
+    }
+    if op == lr.op_store() {
+        return store(text, m, o, rec);
+    }
+    if op == lr.op_gep() {
+        return element(m, o, rec);
+    }
+    if op == lr.op_extractvalue() {
+        return extract(text, m, o, rec);
+    }
+    if op == lr.op_insertvalue() {
+        return insert(text, m, o, rec);
+    }
+    if op == lr.op_call() {
+        return call(text, m, o, rec);
+    }
+    if op == lr.op_atomicrmw() {
+        return atomic_update(m, o, rec);
+    }
+    if op == lr.op_cmpxchg() {
+        return atomic_exchange(m, o, rec);
+    }
+    if op == lr.op_unreachable() {
+        return e.plain(o, 1);
+    }
+    if op >= 45 {
+        return out.fail(o, out.why_vector());
+    }
+    return out.fail(o, out.why_operand());
+}

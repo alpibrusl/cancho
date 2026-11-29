@@ -53,12 +53,21 @@ jobs:
           echo "the parts: ${{ needs.gate-darwin-parts.result }}"
           [ "${{ needs.gate-darwin-parts.result }}" = success ]
 
-  # docs/native-backend.md section 13: stage `native` of the gate, on the one machine the native backend writes code for. The fixtures, the examples and the
+  # docs/native-backend.md section 13: stage `native` of the gate, on each machine the native backend writes code for. The fixtures, the examples and the
   # `cancho test` runs are built with `--backend native` (no clang and no LLVM between a program and its object; the system's linker links it) and held to
   # what each says it prints. The other stages run in the job above, where they have always run.
   gate-native:
-    name: gate, stage native (linux-aarch64)
-    runs-on: ubuntu-24.04-arm
+    name: gate, stage native (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+          # docs/native-x64.md section 12: x86-64's generator, every value in memory.
+          - target: linux-x86_64
+            os: ubuntu-latest
     # Unoptimised code is slow, and a run that lost its machine once left no log: past this the job is stopped, and says so.
     timeout-minutes: 90
     steps:
@@ -75,8 +84,16 @@ jobs:
   # by stage 2 the same way, and the script fails unless the two are the same file. Stage `walk` of the gate is then run with that compiler: a compiler the
   # native backend miscompiled would refuse, accept or build some fixture differently. The times and sizes it prints are the document's numbers for a real machine.
   native-self-build:
-    name: the compiler built by its own backend (linux-aarch64)
-    runs-on: ubuntu-24.04-arm
+    name: the compiler built by its own backend (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-aarch64
+            os: ubuntu-24.04-arm
+          - target: linux-x86_64
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: scripts/build-standalone.sh --backend native

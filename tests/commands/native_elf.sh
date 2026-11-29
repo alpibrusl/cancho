@@ -85,10 +85,10 @@ end
 begin another_machine_is_refused_by_the_rule
 printf 'fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world);\n    release(io);\n    release(ffi);\n    release(fs);\n    release(heap);\n    release(args);\n    return 0;\n}\n' > "$work/plain.cho"
 mkdir "$work/out"
-for host in linux darwin; do
+for host in darwin; do
     "$cancho" build "$work/plain.cho" --backend native --host $host -o "$work/out/plain" > "$work/$host.txt" 2>&1
     same "$?" 1 "the status for $host"
-    same "$(sed -n 2p "$work/$host.txt")" "    a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system (x86-64 and macOS are later)" "what is said for $host"
+    same "$(sed -n 2p "$work/$host.txt")" "    a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system, and x86-64 on Linux (macOS is later)" "what is said for $host"
 done
 same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what was written"
 end

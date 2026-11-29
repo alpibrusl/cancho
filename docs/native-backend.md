@@ -1,6 +1,6 @@
 # A backend of cancho's own
 
-> **Status: it builds programs for AArch64 on Linux, and objects for AArch64 with no system; it is not the default, and writes no image** (epic #840; N0 in #858, N1 in #860, N2 in #863. What exists: `scripts/ll-census.cho` and `tests/native/subset.txt` (what the compiler may write, by name), the reader
+> **Status: it builds programs for AArch64 on Linux and (N14, [`native-x64.md`](native-x64.md)) for x86-64 on Linux, and objects for AArch64 with no system; it is not the default, and writes no image** (epic #840; N0 in #858, N1 in #860, N2 in #863. What exists: `scripts/ll-census.cho` and `tests/native/subset.txt` (what the compiler may write, by name), the reader
 > and its printer (`compiler/native/`, section 10), `--backend roundtrip` (every program a test of the reader) and `--backend native`,
 > which reads the module with vectors refused and, for a machine it has no code for, refuses the program by `unsupported-by-backend`. The AArch64 encoder (section 11, N2) is held to clang's assembler, and the first code generator (section 12, N3) makes code that was
 > run under qemu, the compiler's own included; N4 writes ELF objects, and `--backend native` builds programs for AArch64 on Linux and objects for no system (section 13). Images, and the other machines, are N5 to N15. Every number below was produced by the command next to it
@@ -42,7 +42,7 @@ it changes what D1 costs but not D1.
 | | decision | why | what would overturn it |
 |---|---|---|---|
 | **D1** | Read the LLVM text; do not emit a second form | One front end, one text, two consumers. Every existing test becomes a test of the reader by a round trip (N1), and the two backends are compared on the same input (D4). A second emitter would be a second `emit.cho` and its eleven companions (section 3.1), to be kept in step by hand | The subset turning out too wide to read cheaply, or the text losing something a backend needs. Measured: 171 forms (section 3.2), and one thing lost, which D6 names (the constant-time mark is in the text only as a value barrier). Neither overturns it |
-| **D2** | AArch64 first; a target is a table of encodings, a calling convention and a list of system instructions. Nothing above selection names a processor | The first user is a Raspberry Pi; and the reader, the form in memory and the object writer are then shared by x86-64 (N14) | A second target that needs the form in memory changed. N14 is where that is found out |
+| **D2** | AArch64 first; a target is a table of encodings, a calling convention and a list of system instructions. Nothing above selection names a processor | The first user is a Raspberry Pi; and the reader, the form in memory and the object writer are then shared by x86-64 (N14) | A second target that needs the form in memory changed. N14 is where that is found out. *Measured at N14:* x86-64 needed no change to the form in memory; what changed is listed in `native-x64.md` section 9 |
 | **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs |
 | **D4** | Differential testing is the definition of correct: a program built by both backends prints the same bytes and exits with the same status | There is an oracle, and it is the backend every release has shipped with. `docs/differential.md` is how the compiler in cancho was held to the Rust one | A difference where LLVM is the one that is wrong; then it is recorded, with the program, in this document |
 | **D5** | Every value in memory first; no register allocation until the whole suite passes without it | The first code generator has one way to be wrong per instruction, not two | Nothing: it is an order of work |
@@ -232,18 +232,18 @@ covers both and is run by hand; it is cheap to make a nightly job of, and N1's r
 
 ```sh
 cancho build x.cho --backend llvm     # the default; the module and the program are byte for byte what they were
-cancho build x.cho --backend native   # for AArch64 on Linux or with no system: the program, with no clang and no LLVM (section 13)
-cancho build x.cho --backend native --host linux   # another machine: status 1, `unsupported-by-backend`, nothing written
-cancho check x.cho --backend native --host linux --output json   # the same refusal, as data
+cancho build x.cho --backend native   # for AArch64 on Linux or with no system, and x86-64 on Linux: the program, with no clang and no LLVM (section 13)
+cancho build x.cho --backend native --host darwin   # another machine: status 1, `unsupported-by-backend`, nothing written
+cancho check x.cho --backend native --host darwin --output json   # the same refusal, as data
 ```
 
-(Until N4 the second line was true of every machine, and this section said so.)
+(Until N4 the second line was true of every machine, and this section said so. Until N14 the third and fourth said `--host linux`.)
 
 `--backend` is taken by `build`, `check`, `run` and `test` (`compiler/cliprog.cho`, `clitest.cho`, `clibase.backend_of`); a
 command that builds nothing (`ids`, `layout`, `authority`) refuses it as a usage error, and so is a value that is neither.
 All four check the program first. (`test --backend native` refused before it read the files until N1, when there was nothing
 to read a module with.) `tests/reject/backend_native_not_built.cho` is the rule's fixture, with a new header line,
-`//~ BACKEND native --host linux`, that the fixture walker passes to `check` as it passes `//~ TARGET` (the words after the
+`//~ BACKEND native --host linux` (`--host darwin` since N14, when Linux on x86-64 became a machine the backend has), that the fixture walker passes to `check` as it passes `//~ TARGET` (the words after the
 backend's name are passed too, since N4: the fixture must be refused on a machine the backend does write code for).
 
 ---
@@ -656,7 +656,7 @@ which the kernel's module showed.
   section 13.2. The instructions themselves are still not used by the native backend's programs.
 - **Speed.** Nothing is measured against clang's code but the 5 min 31 s above, which is mostly qemu's.
 - **The stack is not probed.** A frame of megabytes is taken in one step past any guard page.
-- macOS and x86-64 (N15, N14).
+- macOS (N15). ~~x86-64 (N14)~~: `native-x64.md`.
 
 ---
 
@@ -740,7 +740,7 @@ ciphers' tests pass with no vector and no cipher instruction in the program.
 - **Debug information, and unwinding tables.** A debugger sees symbols and no lines.
 - **Vectors and the cipher instructions** in the generator (section 13.2 goes round them).
 - **The linker.** It is still the system's; N7 writes an image for no system without one.
-- macOS and x86-64 (N15, N14): `--backend native` refuses them by the rule.
+- macOS (N15): `--backend native` refuses it by the rule. ~~x86-64 (N14)~~: `native-x64.md` section 11.
 
 ---
 
@@ -2540,6 +2540,8 @@ section): stages `fmt`, `files`, `links`, `seed` and `walk` pass, and `reject` a
 
 ## 25. The second processor: x86-64 (N14)
 
-Kept in its own document, [`native-x64.md`](native-x64.md), since this one is long: the x86-64 encoder (step 1 of N14), its form table
-measured against what clang writes for the compiler on linux-x86_64, how prefixes, REX, ModRM, SIB, displacements and immediates are chosen
-(the shortest, which is LLVM's choice), the vectors from `llvm-mc`, and the list of what D2 got wrong, which the later steps of N14 add to.
+Kept in its own document, [`native-x64.md`](native-x64.md), since this one is long: the x86-64 encoder, its form table measured against what
+clang writes for the compiler on linux-x86_64, held to `llvm-mc`; the code generator with every value in memory (N3 again, for the other
+processor), System V calls, x86-64's relocations; stage `native` of the gate and the compiler's self-build on linux-x86_64; and the list of
+what D2 got wrong (its section 9): a cell of the code a unit the target says, and the functions of `a64frame.cho`, `a64fn.cho` and
+`a64gen.cho` that were any processor's, moved to `llvalue.cho`. The form in memory did not change.

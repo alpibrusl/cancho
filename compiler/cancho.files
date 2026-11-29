@@ -98,6 +98,12 @@ native/passes.cho
 native/ranges.cho
 native/reduce.cho
 native/regalloc.cho
+native/x64.cho
+native/x64call.cho
+native/x64emit.cho
+native/x64fn.cho
+native/x64frame.cho
+native/x64gen.cho
 nativert.cho
 netcode.cho
 pass1.cho

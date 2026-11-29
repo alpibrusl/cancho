@@ -50,7 +50,7 @@ fn usage_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
 fn usage_1[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
     var b = out;
     b = buffer.append(heap, b, "    --output json   `check` and `authority` as data rather than prose\n");
-    b = buffer.append(heap, b, "    --backend llvm|native  the backend that generates code: `llvm` (the default, docs/llvm-backend.md) or `native`, cancho's own, with no clang and no LLVM, for AArch64 on Linux and with no system; what it does not build it refuses by `unsupported-by-backend` (docs/native-backend.md).\n");
+    b = buffer.append(heap, b, "    --backend llvm|native  the backend that generates code: `llvm` (the default, docs/llvm-backend.md) or `native`, cancho's own, with no clang and no LLVM, for AArch64 on Linux and with no system and for x86-64 on Linux; what it does not build it refuses by `unsupported-by-backend` (docs/native-backend.md).\n");
     b = buffer.append(heap, b, "                    A program it cannot compile is refused with an ordinary located error, not a crash.\n");
     b = buffer.append(heap, b, "    --no-registers  (with `--backend native`) keep every value in memory, as before values were put in registers: to tell whether a program that runs wrongly does so because of them (docs/native-backend.md section 17)\n");
     b = buffer.append(heap, b, "    --target <triple>\n");

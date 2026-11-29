@@ -409,7 +409,7 @@ pub fn why_constant_time() -> [] int {
 
 pub fn why_text(why: int) -> [] &static [byte] {
     if why == 30 {
-        return "a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system (x86-64 and macOS are later)";
+        return "a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system, and x86-64 on Linux (macOS is later)";
     }
     if why == 21 {
         return "more code than the room the code generator was given";
