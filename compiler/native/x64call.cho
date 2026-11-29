@@ -19,25 +19,25 @@ import selfhost.x64frame as fr;
 import selfhost.x64emit as e;
 
 // How many values of a kind have been given a register, how many bytes of the stack are taken, where the scratch bytes are and the number of the block
-// being written: cells of the output's header that only the generator with registers uses on AArch64 (`h_cond_*`), which this one has none of.
+// being written: the cells of the output's header every generator's call walk has (`llout.h_call_gp` and the others).
 pub fn h_gp() -> [] int {
-    return out.h_cond_kind();
+    return out.h_call_gp();
 }
 
 pub fn h_fp() -> [] int {
-    return out.h_cond_value();
+    return out.h_call_fp();
 }
 
 pub fn h_stack() -> [] int {
-    return out.h_cond_code();
+    return out.h_call_stack();
 }
 
 pub fn h_scratch() -> [] int {
-    return out.h_cond_reg();
+    return out.h_scratch();
 }
 
 pub fn h_block() -> [] int {
-    return out.h_reach();
+    return out.h_block();
 }
 
 // Nothing given yet: no register of either kind, no byte of the stack.

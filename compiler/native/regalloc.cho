@@ -5,9 +5,9 @@ module selfhost.regalloc;
 // blocks the first reaches in reverse postorder, each instruction a position two after the one before; which values are live into and out of each block, by
 // the backward iteration to a fixed point over bit sets of the values; for each value one interval, from its definition to the last place it is live, which
 // takes in every loop it is live across because liveness does; and the intervals given registers in the order they begin (Poletto and Sarkar), the one that
-// ends last given back to its slot when there are too few. Only the registers a callee keeps: `x19` to `x28` for integers and pointers, `d8` to `d15` for
-// `float` and `double`. What it reads is the module and `mem2reg`'s part of the side table; what it writes is its own part of the same table, so that
-// `--no-registers` (an empty table) runs neither. Pure, and no trap on any module the reader read: a function whose values do not fit its part, or that
+// ends last given back to its slot when there are too few. Which registers there are is the processor's description (`regs.cho`; on AArch64 `x19` to `x28`
+// and `d8` to `d15`, which a callee keeps, and those of section 20.1 a caller keeps), which is all the allocator knows of a processor. What it reads is
+// the module and `mem2reg`'s part of the side table; what it writes is its own part of the same table, so that `--no-registers` (an empty table) runs neither. Pure, and no trap on any module the reader read: a function whose values do not fit its part, or that
 // uses a value no definition comes before, has no registers, which is always right.
 //
 // A value is a local of the function: its names, then the new phis of `mem2reg` (`names + k`). A promoted `load` that is another local has no value of its
@@ -19,6 +19,7 @@ import selfhost.llread as lr;
 import selfhost.llbody as lb;
 import selfhost.lltop as lt;
 import selfhost.mem2reg as m2;
+import selfhost.regs;
 
 // ---- the cells, counted from the start of the allocator's part of the side table ----
 
@@ -144,42 +145,59 @@ fn head_cells() -> [] int {
     return 32;
 }
 
-// The bits that say which registers there are: those a callee keeps, `x19` to `x28`, and `d8` to `d15` (bits 40 to 47); and those a caller keeps that the
-// code generator leaves alone between a call, the entry and a `ret` (section 20.1): `x0` to `x8`, `d0` to `d7` (bits 32 to 39) and `d18` to `d31` (bits 50
-// to 63), of which `d18` on are never written but by a call.
-fn general_mask() -> [] int {
-    return (1 << 29) - (1 << 19);
+// The processor the function last given was allocated for (`regs.cho`; 0 AArch64).
+fn c_machine() -> [] int {
+    return 27;
 }
 
-fn float_mask() -> [] int {
-    return (1 << 48) - (1 << 40);
+// What the processor says (`regs.cho`, `docs/native-x64.md` section 9): the registers a callee keeps; those a caller keeps that the code generator leaves
+// alone between a call, the entry and a `ret` (section 20.1); and of those the ones nothing but a call writes. On AArch64 they are `x19` to `x28` and `d8` to
+// `d15`; `x0` to `x8`, `d0` to `d7` and `d18` to `d31`; and `d18` on. The registers the code generator works in are taken out of each.
+fn target[&s](s: &s [int]) -> [] regs.Target {
+    return regs.of(top(s, c_machine()));
 }
 
-fn general_caller() -> [] int {
-    return (1 << 9) - 1;
+fn usable[&s](s: &s [int], bits: int) -> [] int {
+    return bits & (target(s).scratch ^ 0 - 1);
 }
 
-fn float_caller() -> [] int {
-    return (1 << 40) - (1 << 32) | 0 - (1 << 50);
+fn general_mask[&s](s: &s [int]) -> [] int {
+    return usable(s, target(s).callee_gp);
 }
 
-fn float_free() -> [] int {
-    return 0 - (1 << 50);
+fn float_mask[&s](s: &s [int]) -> [] int {
+    return usable(s, target(s).callee_fp);
+}
+
+fn general_caller[&s](s: &s [int]) -> [] int {
+    return usable(s, target(s).caller_gp);
+}
+
+fn float_caller[&s](s: &s [int]) -> [] int {
+    return usable(s, target(s).caller_fp);
+}
+
+fn float_free[&s](s: &s [int]) -> [] int {
+    return usable(s, target(s).free_fp);
+}
+
+fn general_free[&s](s: &s [int]) -> [] int {
+    return usable(s, target(s).free_gp);
 }
 
 // Every register a value of kind `k` may have, of those a callee keeps and of those a caller keeps.
-fn kept_by_callee(k: int) -> [] int {
+fn kept_by_callee[&s](s: &s [int], k: int) -> [] int {
     if k == 2 {
-        return float_mask();
+        return float_mask(s);
     }
-    return general_mask();
+    return general_mask(s);
 }
 
-fn kept_by_caller(k: int) -> [] int {
+fn kept_by_caller[&s](s: &s [int], k: int) -> [] int {
     if k == 2 {
-        return float_caller();
+        return float_caller(s);
     }
-    return general_caller();
+    return general_caller(s);
 }
 
 // ---- cells ----
@@ -309,7 +327,7 @@ pub fn used[&s](s: &s [int]) -> [] int {
 
 // Of the registers used, the ones a callee keeps: what the entry saves and the end restores (section 20.2).
 pub fn kept[&s](s: &s [int]) -> [] int {
-    return used(s) & (general_mask() | float_mask());
+    return used(s) & (general_mask(s) | float_mask(s));
 }
 
 // The register of local `id` (`x<r>` or `d<r>` by its type), or -1: it is in its slot.
@@ -362,6 +380,11 @@ pub fn block_start[&s](s: &s [int], b: int) -> [] int {
 // The function at `func`, after `mem2reg.promote` said 0 for it (`promoted`: the code generator uses what it made, its new phis and its actions; else every
 // instruction stays): its values given registers. Answers how many were given one (0 when none was made).
 pub fn allocate[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func: int, promoted: bool) -> [] int {
+    return allocate_for(text, m, s, func, promoted, regs.aarch64());
+}
+
+// `allocate`, for the processor `machine` (`regs.cho`).
+pub fn allocate_for[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func: int, promoted: bool, machine: int) -> [] int {
     if m2.alloc_cells(s) < head_cells() {
         return 0;
     }
@@ -370,6 +393,7 @@ pub fn allocate[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func: in
         set_top(s, c, 0);
         c = c + 1;
     }
+    set_top(s, c_machine(), machine);
     if m2.status(s) != 0 || lm.cell(m, func) != lr.r_func() {
         return 0;
     }
@@ -541,13 +565,13 @@ fn fresh[&s](s: &!s [int], v: int) -> [] int {
 
 // The register an argument or parameter of type `ty` is in when it is the next after `gp` general and `fp` floating-point ones (section 20.2): its bit, 0
 // when it is on the stack, or -1 for a type `a64call.walk` gives more than one register or none (in parts, 128 bits), after which no count is kept.
-fn passed_in[&m](m: &m [int], ty: int, gp: int, fp: int) -> [] int {
+fn passed_in[&m, &s](m: &m [int], s: &s [int], ty: int, gp: int, fp: int) -> [] int {
     let cls = class_of(m, ty);
-    if cls == 1 && gp < 8 {
-        return 1 << gp;
+    if cls == 1 && gp < target(s).args_gp {
+        return regs.argument(top(s, c_machine()), 1, gp);
     }
-    if cls == 2 && fp < 8 {
-        return 1 << 32 + fp;
+    if cls == 2 && fp < target(s).args_fp {
+        return regs.argument(top(s, c_machine()), 2, fp);
     }
     if cls == 0 {
         return 0 - 1;
@@ -562,7 +586,7 @@ fn arrivals[&m, &s](m: &m [int], s: &!s [int], func: int) -> [] int {
     var k = 0;
     while k < lm.cell(m, func + 6) {
         let p = func + lt.func_head() + 3 * k;
-        let bit = passed_in(m, lm.cell(m, p), gp, fp);
+        let bit = passed_in(m, s, lm.cell(m, p), gp, fp);
         if bit < 0 {
             return 0;
         }
@@ -609,7 +633,7 @@ fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int) -> [] int {
         let at = opnd(rec, k);
         var bit = 0;
         if k > 0 && lm.cell(m, at + 1) != lr.o_align() && counting {
-            bit = passed_in(m, lm.cell(m, at), gp, fp);
+            bit = passed_in(m, s, lm.cell(m, at), gp, fp);
             if bit < 0 {
                 counting = false;
                 bit = 0;
@@ -815,15 +839,16 @@ fn live[&m, &s](s: &!s [int], func: int, m: &m [int], n: int) -> [] bool {
     return true;
 }
 
-// Value `v` is best in `x0` or `d0` (`bit` 1 of its kind) when it was not told of another before: where a call leaves its result and a `ret` takes it.
-fn best[&s](s: &!s [int], v: int, bit: int) -> [] int {
+// Value `v` is best in the register a result is in (`x0` or `d0` on AArch64) when it was not told of another before: where a call leaves its result and a
+// `ret` takes it.
+fn best[&s](s: &!s [int], v: int) -> [] int {
     if v < 0 || v >= top(s, c_values()) || get(s, c_prefer(), v) != 0 {
         return 0;
     }
     if kind(s, v) == 2 {
-        return put(s, c_prefer(), v, bit << 32);
+        return put(s, c_prefer(), v, target(s).result_fp);
     }
-    return put(s, c_prefer(), v, bit);
+    return put(s, c_prefer(), v, target(s).result_gp);
 }
 
 // The interval of value `v` taken to `pos`.
@@ -893,10 +918,10 @@ fn intervals[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], n: int, pro
             let d = defined(m, s, rec);
             if what == 0 && calls_out(text, m, rec) {
                 call_at(m, s, rec, here);
-                best(s, d, 1);
+                best(s, d);
             }
             if what == 0 && op_of(m, rec) == lr.op_ret() && count_of(m, rec) > 0 {
-                best(s, used_value(m, s, opnd(rec, 0)), 1);
+                best(s, used_value(m, s, opnd(rec, 0)));
             }
             if what == 1 {
                 extend(s, d, begins);
@@ -954,7 +979,7 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
         }
         v = v - 1;
     }
-    var free = general_mask() | float_mask() | general_caller() | float_caller();
+    var free = general_mask(s) | float_mask(s) | general_caller(s) | float_caller(s);
     var active = 0;
     var given = 0;
     var spilt = 0;
@@ -976,7 +1001,7 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
                 }
             }
             let mask = allowed(s, w, positions);
-            let bit = choose(free & mask, get(s, c_prefer(), w), kept_by_caller(kind(s, w)));
+            let bit = choose(free & mask, get(s, c_prefer(), w), kept_by_caller(s, kind(s, w)));
             if bit >= 0 {
                 free = free & (1 << bit ^ 0 - 1);
                 used_regs = used_regs | 1 << bit;
@@ -1025,7 +1050,7 @@ fn allowed[&s](s: &s [int], w: int, positions: int) -> [] int {
         before = get(s, c_calls(), a - 1);
     }
     let met = get(s, c_calls(), e) - before;
-    var caller = kept_by_caller(k);
+    var caller = kept_by_caller(s, k);
     if met == 1 && get(s, c_callpos(), w) == e && e < positions && get(s, c_calls(), e) - get(s, c_calls(), e - 1) == 1 {
         caller = caller & get(s, c_callbit(), w);
     } else if met != 0 {
@@ -1034,11 +1059,13 @@ fn allowed[&s](s: &s [int], w: int, positions: int) -> [] int {
     if a == 0 {
         var kept = get(s, c_arrive(), w);
         if k == 2 {
-            kept = kept | float_free();
+            kept = kept | float_free(s);
+        } else {
+            kept = kept | general_free(s);
         }
         caller = caller & kept;
     }
-    return kept_by_callee(k) | caller;
+    return kept_by_callee(s, k) | caller;
 }
 
 // Of the registers in `free`, the bit of the one to take: `prefer` when it is one of them, else the highest of those in `caller`, else the lowest; -1 when there

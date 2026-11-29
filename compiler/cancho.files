@@ -74,7 +74,6 @@ native/a64call.cho
 native/a64fn.cho
 native/a64frame.cho
 native/a64gen.cho
-native/a64share.cho
 native/a64sys.cho
 native/ct.cho
 native/dead.cho
@@ -98,6 +97,8 @@ native/passes.cho
 native/ranges.cho
 native/reduce.cho
 native/regalloc.cho
+native/regs.cho
+native/share.cho
 native/x64.cho
 native/x64call.cho
 native/x64emit.cho

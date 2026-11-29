@@ -227,10 +227,44 @@ cancho-os's `kernel8.img`, each the same bytes (`md5sum`) before and after the c
    three more kinds beside them (`r_pc32`, `r_plt32`, `r_gotpcrel`), whose cell is the byte the field begins at and whose number is the
    addend the object says. Nothing processor-independent reads a kind but the object writer.
 
-Left as they are, and noted: `image.cho`, `opt.cho` and `reduce.cho` still import `a64frame.cho` (for the names it keeps), and the clean-ups
-`folding.cho`, `dead.cho`, `ranges.cho` import `a64gen.cho`: they are run by AArch64's generator only, and x86-64's runs none of them
-(section 10). The cells of `llout.cho`'s header that only the AArch64 generator with registers uses are borrowed by x86-64's call walk
-(`x64call.h_gp` is `out.h_cond_kind`): the header is a table of numbers with names, and two generators sharing it is what D2 asks.
+Then, for registers and the clean-ups on x86-64 (section 14), the passes that are no processor's were made independent of AArch64's files, each move
+checked the same way (the 150 objects, the compiler's two objects, `kernel8.img`: the same `md5sum` before and after):
+
+4. **The overflow check's name was `a64gen.cho`'s.** `overflow_name` (where the name of a `llvm.*.with.overflow.i64` begins) moves to `llvalue.cho`;
+   `folding.cho`, `dead.cho` and `ranges.cho`, which imported `a64gen.cho` for it alone, import `llvalue.cho`, and `a64fn.cho` and `a64gen.cho` call
+   `lv.overflow_name`.
+5. **Two clean-ups asked the AArch64 frame file what a type is.** `opt.cho` (`int_bits`) and `image.cho` (`constant`) call `llvalue.cho`, and neither
+   imports `a64frame.cho`. (`image.cho` still imports `a64asm.cho`: it is the writer of the image for no system, whose boot page is AArch64's assembly,
+   section 16 of `native-backend.md`; it is no pass.)
+6. **Strength reduction was arithmetic and AArch64's instructions in one file.** `reduce.cho` keeps the arithmetic (`power`, `magic`, `divides`) and imports
+   only `opt.cho`; the instructions of a signed division by a constant (`signed_division`) move to `a64gen.cho`, beside the one call of them, and x86-64
+   writes its own (section 14).
+7. **The call walk's cells.** The counts of the walk over the parts of a type (registers of each kind, bytes of the stack), the scratch bytes and the block
+   being written are `llout.cho`'s, `h_call_gp`, `h_call_fp`, `h_call_stack`, `h_scratch`, `h_block` (cells 23 to 27, the numbers `a64call.cho` had
+   written as literals), and both call files name them; `x64call.cho` no longer borrows the allocator's `h_cond_*` and `h_reach`, which x86-64's generator
+   with registers now uses for what they are.
+8. **The registers were the allocator's constants.** `regalloc.cho` wrote AArch64's sets as numbers: `x19`..`x28` and `d8`..`d15` a callee keeps, `x0`..`x8`,
+   `d0`..`d7`, `d18`..`d31` a caller keeps, eight arguments of a kind in `x0`.. and `d0`.., a result in `x0` or `d0`. They are a description of the processor
+   now, `regs.cho` (`regs.of(machine)`, a `Target` of sets of 64 bits, and `regs.argument`), which the allocator reads and which says nothing else:
+
+   | | AArch64 | x86-64 (System V) |
+   |---|---|---|
+   | a callee keeps | `x19`..`x28`, `d8`..`d15` | `rbx`, `r12`..`r15`; no `xmm` |
+   | a caller keeps, written by the generator only at a call, the entry and a `ret` | `x0`..`x8`, `d0`..`d7`, `d18`..`d31` | `rdi`, `xmm2`..`xmm15` |
+   | of those, written by nothing but a call (a parameter may have them) | `d18`..`d31` | `xmm8`..`xmm15` |
+   | arguments in registers, by kind | 8 and 8, `x0`.., `d0`.. | 6 and 8, `rdi rsi rdx rcx r8 r9`, `xmm0`.. |
+   | a result | `x0`, `d0` | `rax`, `xmm0` |
+   | the generator works in (never given) | `x9`..`x17`, `d16`, `d17` | `rax rcx rdx rsi r8`..`r11`, `xmm0`, `xmm1` |
+
+   The last row is what the issue asked of the fixed registers: every register an instruction of x86-64 is fixed to (`rax` and `rdx` of a division and
+   of `mul` of 128 bits, `cl` of a variable shift, `rax` of `cmpxchg`) is one the generator works in, and the allocator takes the row out of every set it
+   gives from (`regalloc.usable`), so a fixed register is no case of the allocator's: no value is ever in one. `allocate` is `allocate_for` with AArch64;
+   the processor is a cell of the allocator's part of the side table. A unit test of `native_regalloc` holds the rows apart for both processors, the
+   argument registers of x86-64, and an allocation of two functions for x86-64 to the rows (broken to allocate for AArch64 whatever it is asked, or with
+   x86-64's arguments counted AArch64's way, it fails).
+
+9. **Aggregates that share a place were an AArch64 file.** `a64share.cho` (section 18.2 of `native-backend.md`) asked `a64frame.cho` only what a type is;
+   it asks `llvalue.cho`, and is `share.cho` (module `selfhost.share`), which both generators run.
 
 ---
 

@@ -21,7 +21,7 @@ import selfhost.a64call as cc;
 import selfhost.a64gen as gen;
 import selfhost.mem2reg as m2;
 import selfhost.regalloc as ra;
-import selfhost.a64share as sh;
+import selfhost.share as sh;
 import selfhost.ranges as rg;
 import selfhost.passes;
 import selfhost.ct;
@@ -45,20 +45,6 @@ fn instruction_at[&m](m: &m [int], rec: int) -> [] int {
 }
 
 // ---- the frame ----
-
-// Is local `id` one that has no slot of its own once the variables are values (`promoted`): a promoted `alloca`, or a promoted `load` that is another local,
-// whose slot it shares (section 17.2)?
-fn shared[&s](s: &s [int], id: int, promoted: bool) -> [] bool {
-    if !promoted {
-        return false;
-    }
-    let i = m2.instruction_of(s, id);
-    if i < 0 {
-        return false;
-    }
-    let what = m2.action(s, i);
-    return what == m2.a_removed() || what == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local();
-}
 
 // The frame of the function at `func`: a slot for every value, the bytes of every `alloca`, the stack its calls need, and the scratch bytes, which are as
 // large as the largest value any instruction works on. With the variables made values (`promoted`, the side table `s`), a promoted `alloca` has neither, a
@@ -106,7 +92,7 @@ fn frame[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], func: int, promoted
         let info = names + 3 + 4 * id;
         let ty = lm.cell(m, info + 2);
         let def = lm.cell(m, info + 1);
-        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !shared(s, id, promoted) && out.shares(o, id) < 0 {
+        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !lv.shared(s, id, promoted) && out.shares(o, id) < 0 {
             if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
                 o[out.h_line()] = lm.cell(m, def + 8);
                 return out.fail(o, out.why_vector());
@@ -280,15 +266,6 @@ fn finish[&o](o: &!o [int]) -> [] int {
 
 // ---- blocks ----
 
-// A number the clean-ups found (`mem2reg.v_int`, kept sign-extended from its width) as a register of type `ty` holds it: zero-extended (section 17.3).
-fn held_number[&m](m: &m [int], ty: int, n: int) -> [] int {
-    let bits = fr.int_bits(m, ty);
-    if bits > 0 && bits < 64 {
-        return n & wrapping_sub(1 << bits, 1);
-    }
-    return n;
-}
-
 // A value of the side table (`mem2reg.cho`) of type `ty`, a scalar, written at `x14`: a local's from its slot, an operand of the module, or zero.
 fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], value: int, ty: int) -> [] int {
     var size = fr.word_size(m, ty);
@@ -314,7 +291,7 @@ fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [
     }
     if m2.kind(value) == m2.v_int() && size <= 3 {
         // A number the clean-ups found (section 22.2).
-        fr.mov_imm(o, 9, held_number(m, ty, m2.int_value(s, value)));
+        fr.mov_imm(o, 9, lv.held_number(m, ty, m2.int_value(s, value)));
         return fr.access(o, size, 0, 0, 9, 14, 0);
     }
     if m2.kind(value) == m2.v_int() {
@@ -371,7 +348,7 @@ fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int],
             }
             let phi = m2.names(s) + k;
             if out.reg(o, phi) >= 0 && m2.kind(value) == m2.v_int() {
-                moves = add_move(m, o, moves, phi, m2.phi_type(s, k), 2, held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
+                moves = add_move(m, o, moves, phi, m2.phi_type(s, k), 2, lv.held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
             } else if out.reg(o, phi) >= 0 {
                 var r = 0 - 1;
                 if m2.kind(value) == m2.v_local() {
@@ -504,7 +481,7 @@ fn feeds_branch[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] bool {
 // uses it: the record of the second; else 0.
 fn overflow_parts[&t, &m, &o](text: &t [byte], m: &m [int], o: &o [int], rec: int) -> [] int {
     let id = lm.cell(m, rec + 4);
-    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || sh.uses(o, id) != 2 || gen.overflow_name(text, m, rec) < 0 {
+    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || sh.uses(o, id) != 2 || lv.overflow_name(text, m, rec) < 0 {
         return 0;
     }
     let first = instruction_at(m, next(m, rec));
@@ -730,7 +707,7 @@ fn replaced[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [i
         // Its register is given the constant.
         let ty = lm.cell(m, rec + 6);
         if m2.kind(value) == m2.v_int() && r < 32 && fr.float_kind(m, ty) < 0 {
-            return fr.mov_imm(o, r, held_number(m, ty, m2.int_value(s, value)));
+            return fr.mov_imm(o, r, lv.held_number(m, ty, m2.int_value(s, value)));
         }
         if m2.kind(value) == m2.v_int() {
             return out.fail(o, out.why_operand());

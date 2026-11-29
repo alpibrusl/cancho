@@ -9,7 +9,7 @@ module selfhost.opt;
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.llbody as lb;
-import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 
 // ---- which passes ----
@@ -46,7 +46,7 @@ pub fn opnd(rec: int, k: int) -> [] int {
 
 // The width of an integer type of at most 64 bits, or 0 for any other type.
 pub fn width_of[&m](m: &m [int], ty: int) -> [] int {
-    let b = fr.int_bits(m, ty);
+    let b = lv.int_bits(m, ty);
     if b < 1 || b > 64 {
         return 0;
     }

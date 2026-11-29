@@ -1,7 +1,7 @@
 edition 7;
-module selfhost.a64share;
+module selfhost.share;
 
-// a64share.cho -- aggregates that share a place (`docs/native-backend.md` section 18.2). A value in parts lives in memory, and the code generator copies it
+// share.cho -- aggregates that share a place (`docs/native-backend.md` section 18.2). A value in parts lives in memory, and the code generator copies it
 // word by word from one place of the frame to another: a `load` of an `alloca` into the load's slot, a value into the `alloca` a `store` names, an aggregate
 // into the slot of the `insertvalue` that changes one part of it. Here, per function and before its frame is laid out, a value is given another's place where
 // the two can be one: the copy is then of bytes onto themselves, which the generator does not write. Three rules, each with the reason it is sound in the text:
@@ -22,7 +22,7 @@ import selfhost.llread as lr;
 import selfhost.llbody as lb;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
-import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 
 // The cells of a local in the output's room for this pass.
@@ -126,7 +126,7 @@ fn alloca_size[&m](m: &m [int], def: int) -> [] int {
         return 0 - 1;
     }
     let of = lm.cell(m, opnd(m, def, 0));
-    if !fr.is_aggregate(m, of) {
+    if !lv.is_aggregate(m, of) {
         return 0 - 1;
     }
     if lm.cell(m, def + 3) & lr.f_counted() != 0 {
@@ -154,7 +154,7 @@ fn whole_access[&m, &o](m: &m [int], o: &o [int], names: int, n: int, rec: int, 
         return 0 - 1;
     }
     let a = local_at(m, rec, k, n);
-    if a < 0 || get(o, a, c_kind()) < 0 || !fr.is_aggregate(m, ty) || ly.size_of(m, ty) != alloca_size(m, def_of(m, names, a)) {
+    if a < 0 || get(o, a, c_kind()) < 0 || !lv.is_aggregate(m, ty) || ly.size_of(m, ty) != alloca_size(m, def_of(m, names, a)) {
         return 0 - 1;
     }
     return a;
@@ -273,7 +273,7 @@ fn chains[&m, &o](m: &m [int], o: &!o [int], func: int, n: int) -> [] int {
         if lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() {
             let b = lm.cell(m, at + 4);
             let a = local_at(m, at, 0, n);
-            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 && fr.is_aggregate(m, lm.cell(m, at + 6)) {
+            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 && lv.is_aggregate(m, lm.cell(m, at + 6)) {
                 put(o, b, c_prev(), a);
                 put(o, a, c_kind(), 2);
             }
@@ -444,7 +444,7 @@ pub fn has_bit[&m](m: &m [int], ty: int, depth: int) -> [] bool {
     if kind == lm.k_array() {
         return has_bit(m, lm.type_part(m, t, 0), depth + 1);
     }
-    return fr.int_bits(m, t) == 1;
+    return lv.int_bits(m, t) == 1;
 }
 
 // How many uses the local `id` has in the function being written, as the pass counted them (the code generator asks it of a condition and of an overflow

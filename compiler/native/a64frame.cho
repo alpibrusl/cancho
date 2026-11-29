@@ -304,10 +304,7 @@ pub fn held[&o](o: &!o [int], size: int, rd: int, r: int, clean: bool) -> [] int
 
 // The register of the operand at `at` when it is a local that has one, else -1.
 pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
-    if lm.cell(m, at + 1) != lr.o_local() {
-        return 0 - 1;
-    }
-    return out.reg(o, lm.cell(m, at + 2));
+    return lv.register_of(m, o, at);
 }
 
 // The local `id`, of type `ty`, from its slot (or its register) into the general register `rd`: zero-extended, or sign-extended to 64 bits (`signed`).

@@ -1285,7 +1285,7 @@ one place of the frame to another, word by word. Of the aggregate `phi`s, select
 An aggregate value has a place in the frame (its slot, section 12.1). A copy between two places is unnecessary when the two can
 be one place: the value is then *given* the other's place, and the copy becomes a copy of bytes onto themselves, which the
 generator does not write. This is decided per function, before the frame is laid out, by a pass of its own
-(`compiler/native/a64share.cho`), only with registers (the side table not empty): with `--no-registers` every value has its slot and
+(`compiler/native/share.cho`, `a64share.cho` until N14 made it any generator's), only with registers (the side table not empty): with `--no-registers` every value has its slot and
 the code is the same words as before.
 
 Words used: an aggregate `alloca` `A` (no count, or a count of 1) is **private** when every use of its address is the address of

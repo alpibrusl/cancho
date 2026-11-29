@@ -63,7 +63,7 @@ pub fn h_fn_end() -> [] int {
 
 // What is known of each local of the function being written, by its number, five cells: where its slot is in the frame (-1: it has none), where the slot a
 // `phi` is given its next value in is (-1: it is no `phi`), for a label the word its block begins at (-1 until it is written), the register it lives in
-// (-1: its slot; `x<r>` or `d<r>` by its type), and the local whose place an aggregate shares (`a64share.cho`, section 18.2; -1: its own).
+// (-1: its slot; `x<r>` or `d<r>` by its type), and the local whose place an aggregate shares (`share.cho`, section 18.2; -1: its own).
 pub fn h_loc() -> [] int {
     return 12;
 }
@@ -112,6 +112,29 @@ pub fn h_func() -> [] int {
     return 22;
 }
 
+// What a call's walk over the parts of a type counts (`a64call.walk`, `x64call.walk`): how many values of a kind have been given a register, how many bytes
+// of the stack are taken; and where the scratch bytes of the function being written are, from the stack pointer, and the number of the block being written.
+// Every code generator's (`docs/native-x64.md` section 9: x86-64's had borrowed cells of AArch64's allocator for them).
+pub fn h_call_gp() -> [] int {
+    return 23;
+}
+
+pub fn h_call_fp() -> [] int {
+    return 24;
+}
+
+pub fn h_call_stack() -> [] int {
+    return 25;
+}
+
+pub fn h_scratch() -> [] int {
+    return 26;
+}
+
+pub fn h_block() -> [] int {
+    return 27;
+}
+
 // With the variables made values (`mem2reg.cho`): how many allocas were promoted, and how many functions with one to promote were left as they were.
 pub fn h_promoted() -> [] int {
     return 28;
@@ -153,7 +176,7 @@ pub fn moves_room() -> [] int {
     return 128;
 }
 
-// What `a64share.cho` works with (section 18.2): eight cells for each local, from here.
+// What `share.cho` works with (section 18.2): eight cells for each local, from here.
 pub fn h_share() -> [] int {
     return 36;
 }
@@ -168,7 +191,7 @@ pub fn h_registers() -> [] int {
     return 37;
 }
 
-// How many aggregates were given another's place (`a64share.cho`).
+// How many aggregates were given another's place (`share.cho`).
 pub fn h_shared() -> [] int {
     return 38;
 }
@@ -654,7 +677,7 @@ pub fn set_shares[&o](o: &!o [int], id: int, other: int) -> [] int {
     return set_loc(o, id, 4, other);
 }
 
-// Cell `c` of local `id` of `a64share.cho`'s room, 0 for one outside it.
+// Cell `c` of local `id` of `share.cho`'s room, 0 for one outside it.
 pub fn share_cell[&o](o: &o [int], id: int, c: int) -> [] int {
     if id < 0 || id >= o[h_loc_cap()] || c < 0 || c >= share_cells() {
         return 0;
