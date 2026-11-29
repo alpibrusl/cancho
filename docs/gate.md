@@ -179,9 +179,10 @@ Stage `tests` is 171 tests: 19 lines of `tests/cancho-tests.txt` (66 s in all), 
 `tests/gate-times.txt`. So the gate is one long stage, and that stage is one long program: splitting it by `tests/commands/*.cho` alone would leave a
 part of 73 minutes. It has to be split by script.
 
-The serial gate stopped in stage `tests` on five scripts: the three that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`,
-`conn_peer_sock`), and `api` and `http_server`, which passed when the same scripts ran with the machine less loaded (6.3). Those two are why
-some tests must not share a machine's time with others.
+The serial gate stopped in stage `tests` on six scripts: the three that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`,
+`conn_peer_sock`); `api` and `http_server`, whose failing case gives a read 500 ms and which passed when the same scripts ran with the machine less
+loaded (6.3); and `cli_vcs_publish`, whose report is cut short in the log, so why is not known (it ran in a `git clone --shared` of `main`, the later
+runs in the worktree, and it passed in every later run). `api` and `http_server` are why some tests must not share a machine's time with others.
 
 `history.py --explain` on a full clone (833 commits): 1,165 revisions replayed (109 generated ones not), **78 min 43 s** (73 min of CPU),
 "plateau holds". About 2 to 4 s a revision, nearly all of it `cancho check` and the `git grep` of `with_imports`.
@@ -227,4 +228,63 @@ some tests must not share a machine's time with others.
 
 ### 6.3 Measured after
 
-Below, in the commit that measured it.
+**`history.py`, the same clone and compiler, every output compared with the full serial run's (`diff`):**
+
+| run | time | output |
+|---|---:|---|
+| the script before, serial | 78 min 43 s | the reference |
+| `--jobs 4 --cache F`, F not there (a full run) | 39 min 41 s | the same, byte for byte; F written, 1,165 entries |
+| the same again, F from the run before | 4 s | the same; "1,165 revisions from it, 0 replayed" |
+| F with 20 entries removed, and the compiler built at another commit (`--rev 0123...`) | 59 s | the same; "1,145 from it, 20 replayed" |
+| F with one entry changed to a rule no compiler gave | 4 s | exit 1, `UNEXPLAINED ... made-up-rule`: the verdict is made from the entries |
+
+A file that is not JSON, or not this format, reads as empty (`read_cache`), so the run is a full one. The cache helps only while the compiler's
+identity holds: the compiler changed in 33 of the last 60 commits of `main`, and each such change is a full run, `--jobs 4` at a time.
+
+**Stage `tests`:**
+
+| run (the same machine, shared, as in 6.1) | wall | failed |
+|---|---:|---|
+| the serial gate's stage `tests` (6.1) | stopped after 3,898 s | `cli_origin`, `cli_vcs_lock`, `conn_peer_sock` (also on `main` here), `api`, `http_server` and `cli_vcs_publish` |
+| `--only tests --jobs 1 --shard 1/1 --keep-going`: every unit, one at a time | 5,176 s | `cli_origin`, `cli_vcs_lock`, `conn_peer_sock` |
+| `--only tests --jobs 4 --keep-going` | 2,924 s (133 units 4 at a time in 2,148 s, then the 38 of `gate-serial.txt` alone in 776 s) | the same three, and `http_server` |
+| `--only tests --shard I/4 --jobs 2 --keep-going --times F`, I = 1..4, one after another (what each CI part runs) | 664, 703, 634 and 610 s | the same three, each in its part; the four `F` name 171 tests, none twice |
+
+With 4 at a time each unit took about twice as long as alone (the 133 summed to 8,376 s against 4,444 s): four jobs and the other agents' builds on
+four cores. `http_server` failed in the part run alone, at the end, when nothing else of this gate was running; its failing case
+(`a_held_connection_with_a_full_buffer_waits_without_reading_and_loses_nothing`, which gives a read 500 ms) is the one that failed in the serial
+gate of 6.1, where nothing ran beside it either. It fails when the machine is loaded, whoever loads it; that is what `gate-serial.txt` is for, and
+it cannot protect a test from another program on the same machine. The 38 run alone three more times, one after another (`gate-unit.sh` each): `http_server` and `api` passed all three; only `conn_peer_sock` failed, each time, with the reason it fails on `main` here (`no port could be used in 8 tries`).
+
+The deal of `--shard`, computed from `tests/gate-times.txt` (seconds of the serial run above) for 4 parts: 1,293, 1,292, 1,292 and 1,292 s of
+serial time each (the 171 dealt once each, checked); with `--jobs 2`, about 711, 758, 742 and 735 s (half the parallel units' time plus the
+serial ones'). Dealt by name instead (every fourth), the largest part was 2,188 s: `bootstrap`, `compile_programs` and `front_end_checks` together.
+
+**The rest of the gate, on the final tree** (`gate.sh --cancho C --skip tests`): passed in 236 s (fmt 5, files 2, links 1, seed 43, walk 182, reject 3); the native stage says it is not run on x86-64, as before.
+
+### 6.4 What to expect in CI, and why
+
+These are estimates from the shares measured above and the run of #875, not CI measurements (nothing here was pushed):
+
+* **`gate (linux-x86_64)`**, 49 min before: the compiler job (about 4 min on a miss: the seed plus three builds; seconds on a hit), then the longest of
+  five parts. Stage `tests` was about 85 % of the gate; split in four and run two at a time on a 4-core runner, each part should be 6 to 9 minutes
+  (on a loaded 4-core machine here a part's share was about 12), plus a minute of checkout, artifact and `apt-get` for qemu. `--skip tests` is about
+  4 minutes. So about **11 to 14 minutes**, about 10 on a cache hit.
+* **`gate (darwin-aarch64)`**, 63 min before: the same cut, on runners about a third slower (63 against 49): about **12 to 18 minutes**. A macOS runner has 3 cores,
+  so `--jobs 2` there too.
+* **`stability-plateau`**, 68 min before: a full run with `--jobs 4` (4 cores) was twice as fast here, so about **35 minutes** on a run whose compiler
+  is new (most of `main`'s commits: 33 of the last 60 changed `compiler/`), and **about a minute plus the compiler** when the compiler is one an
+  earlier run kept (a pull request that does not touch `compiler/`, `std/` or `seed/`, or a second push that does not).
+* The jobs that only built the compiler and then ran something short (`tls-perf`, `satisfy-contract`, `semantic-index`, the mutants) lose the build
+  (about 4 of their minutes) on a hit.
+* **Runner time goes up for the gate** (five parts and a compiler job instead of one job, each with its own checkout) and down everywhere a cache hits.
+  The free plan runs 5 macOS jobs at once: the darwin gate is exactly 5 parts after its compiler job.
+
+**Not verified here, because only CI can:** that `actions/cache` saves and restores the compiler under the key (and that `restore-keys` brings back
+the newest history file), that `upload-artifact`/`download-artifact` hand the compiler to the parts (the executable bit is restored with `chmod`),
+that a reusable workflow's jobs and the `if: always()` aggregators appear under the names branch protection requires, and every time in 6.4. The
+workflow files parse (`yaml.safe_load`) and `actionlint` 1.7.7 finds nothing in them. The macOS parts run BSD `awk`, `sort`, `xargs -P`: the
+pipeline uses only POSIX forms and `FILENAME`/`ARGV` (no `NR == FNR` with a file that may be empty), but it ran here on Linux only.
+
+**A decision left to the owner:** branch protection names `gate (linux-x86_64)` and `gate (darwin-aarch64)`; they keep existing, as the jobs that
+pass only when every part did. The parts' own names (`gate-linux-parts / linux-x86_64, tests 1/4`, ...) are new and need not be required.
