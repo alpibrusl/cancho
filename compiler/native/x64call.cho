@@ -148,6 +148,19 @@ fn limit(way: int, floating: bool) -> [] int {
     return 6;
 }
 
+// The register a parameter or an argument of type `ty` is in when it is the next to be walked: a general one, or `32 + x` for `xmm<x>`; -1 for a type
+// that is not one scalar (in parts, 128 bits) or for one that goes through the stack. Nothing is counted.
+pub fn arrival[&m, &o](m: &m [int], o: &o [int], ty: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    if lv.float_kind(m, t) >= 0 && o[h_fp()] < 8 {
+        return 32 + o[h_fp()];
+    }
+    if fr.width(m, t) > 0 && o[h_gp()] < 6 {
+        return argument_register(o[h_gp()]);
+    }
+    return 0 - 1;
+}
+
 // One scalar of `w` bytes at `r11 + offset`, in the way `way`: `floating` for one in an `xmm` register (`double` says which), `bit` for an `i1`, kept as 0
 // or 1 in memory whatever the other bits of the register were.
 fn scalar[&o](o: &!o [int], w: int, floating: bool, double: int, bit: bool, offset: int, way: int) -> [] int {

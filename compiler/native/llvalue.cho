@@ -281,3 +281,57 @@ pub fn held_number[&m](m: &m [int], ty: int, n: int) -> [] int {
     }
     return n;
 }
+
+// ---- the moves of a jump into the `phi`s that have registers ----
+//
+// Five cells a move, in the output's room for them (`llout.h_moves`): the register it writes (floating-point ones 32 on, so that the two kinds are one set
+// of numbers), the register it reads (the same way; -1: what it reads is in memory or a constant), the type, and what it reads: 0 and an operand of the
+// module, 1 and a value of the side table (`mem2reg.cho`), or 2 and a number. Every generator with registers makes them as one parallel copy
+// (`a64fn.parallel_copy`, `x64fn.parallel_copy`).
+
+pub fn move_cell[&o](o: &o [int], k: int, c: int) -> [] int {
+    return lm.cell(o, o[out.h_moves()] + 5 * k + c);
+}
+
+pub fn set_move[&o](o: &!o [int], k: int, c: int, value: int) -> [] int {
+    if k < 0 || 5 * k + c >= out.moves_room() {
+        return out.fail(o, out.why_room());
+    }
+    o[o[out.h_moves()] + 5 * k + c] = value;
+    return 0;
+}
+
+// The register `r` of a value of type `ty` as a number of the moves.
+pub fn numbered[&m](m: &m [int], ty: int, r: int) -> [] int {
+    if r >= 0 && float_kind(m, ty) >= 0 {
+        return r + 32;
+    }
+    return r;
+}
+
+// A move into the register of `phi`, of type `ty`, from what `kind` and `what` say, which is in the register `r` (-1: not one): how many moves there are now.
+pub fn add_move[&m, &o](m: &m [int], o: &!o [int], moves: int, phi: int, ty: int, kind: int, what: int, r: int) -> [] int {
+    let d = numbered(m, ty, out.reg(o, phi));
+    let from = numbered(m, ty, r);
+    if d == from {
+        return moves;
+    }
+    set_move(o, moves, 0, d);
+    set_move(o, moves, 1, from);
+    set_move(o, moves, 2, ty);
+    set_move(o, moves, 3, kind);
+    set_move(o, moves, 4, what);
+    return moves + 1;
+}
+
+// Is a register any of the first `moves` moves still has to read?
+pub fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
+    var k = 0;
+    while k < moves {
+        if move_cell(o, k, 1) == r && move_cell(o, k, 0) >= 0 {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}

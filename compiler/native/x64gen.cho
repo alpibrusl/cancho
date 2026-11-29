@@ -15,6 +15,7 @@ import selfhost.x64;
 import selfhost.x64emit as e;
 import selfhost.x64frame as fr;
 import selfhost.x64call as cc;
+import selfhost.reduce;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -83,6 +84,18 @@ fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     if lv.word_size(m, ty) < 0 {
         return out.fail(o, out.why_operand());
     }
+    if o[out.h_passes()] & 2 != 0 && reduced(m, o, rec, op, ty) {
+        return 0;
+    }
+    if alu_of(op) >= 0 && second(m, o, opnd(m, rec, 1)) {
+        let d = work(m, o, rec, op);
+        fr.operand(m, o, opnd(m, rec, 0), d, false);
+        direct(m, o, rec, op, d);
+        if d != fr.ra() {
+            return 0;
+        }
+        return put(m, o, rec, ty);
+    }
     let signed = op == 4 || op == 5 || op == 11;
     fr.operand(m, o, opnd(m, rec, 0), fr.ra(), signed);
     fr.operand(m, o, opnd(m, rec, 1), fr.rc(), signed);
@@ -116,6 +129,162 @@ fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         e.shift_rc(o, 5, 8, fr.ra());
     }
     return put(m, o, rec, ty);
+}
+
+// The instruction of the encoder's `alu` group of `add`, `sub`, `and`, `or`, `xor` (operations 1, 2, 7, 8, 9), 8 for `mul` (`imul`), else -1.
+fn alu_of(op: int) -> [] int {
+    if op == 1 {
+        return 0;
+    }
+    if op == 2 {
+        return 5;
+    }
+    if op == 3 {
+        return 8;
+    }
+    if op == 7 {
+        return 4;
+    }
+    if op == 8 {
+        return 1;
+    }
+    if op == 9 {
+        return 6;
+    }
+    return 0 - 1;
+}
+
+// With registers (`docs/native-x64.md` section 14): is the operand at `at` one an instruction may take where it is, a number of 32 bits (with its sign at
+// its width) or a register that holds it?
+fn second[&m, &o](m: &m [int], o: &o [int], at: int) -> [] bool {
+    let c = lv.number(m, o, at, by_sign(m, at));
+    return c.good && c.offset >= 0 - 2147483648 && c.offset <= 2147483647 || fr.register_of(m, o, at) >= 0;
+}
+
+// Is the number at `at` taken with its sign: when its type is 8, 16, 32 or 64 bits, whose result the register's width cuts back to what it is. One of
+// another width (`i1`) is taken as it is, since a store of a byte keeps the bits a sign would set above it.
+fn by_sign[&m](m: &m [int], at: int) -> [] bool {
+    let bits = lv.int_bits(m, lm.cell(m, at));
+    return bits == 8 || bits == 16 || bits == 32 || bits == 64;
+}
+
+// The register the operation `op` of the instruction at `rec` is worked out in: the result's own when it has one that the second operand is not in and what
+// the operation leaves is already as the register holds it (64 bits, or `and`, `or`, `xor` of two registers, which keep the bits above zero), else `rax`.
+fn work[&m, &o](m: &m [int], o: &o [int], rec: int, op: int) -> [] int {
+    let id = result_of(m, rec);
+    let b = opnd(m, rec, 1);
+    let r = fr.register_of(m, o, b);
+    if id < 0 || out.reg(o, id) < 0 || out.reg(o, id) == r {
+        return fr.ra();
+    }
+    if fr.width(m, type_of(m, rec)) == 8 || op >= 7 && op <= 9 && r >= 0 {
+        return out.reg(o, id);
+    }
+    return fr.ra();
+}
+
+// The operation `op` of `d` and the second operand where it is (`second`): `d` is the first operand, and the result.
+fn direct[&m, &o](m: &m [int], o: &!o [int], rec: int, op: int, d: int) -> [] int {
+    let b = opnd(m, rec, 1);
+    let c = lv.number(m, o, b, by_sign(m, b));
+    if c.good && c.offset >= 0 - 2147483648 && c.offset <= 2147483647 {
+        if op == 3 {
+            return e.imul_rri(o, 8, d, d, c.offset);
+        }
+        return e.alu_ri(o, alu_of(op), 8, d, c.offset);
+    }
+    let r = fr.register_of(m, o, b);
+    if op == 3 {
+        return e.imul_rr(o, 8, d, r);
+    }
+    return e.alu_rr(o, alu_of(op), 8, d, r);
+}
+
+// A multiplication or a division by a constant written another way (`reduce.cho`, `docs/native-backend.md` section 22.6), with the clean-ups: a
+// multiplication by 2^k and a division without a sign by it a shift, a signed division or remainder by any constant `reduce.divides` allows the shifts of
+// a power of two or the multiplication by a magic number. Whether it was.
+fn reduced[&m, &o](m: &m [int], o: &!o [int], rec: int, op: int, ty: int) -> [] bool {
+    let bits = lv.int_bits(m, ty);
+    if op == 3 || op == 6 {
+        let c = lv.number(m, o, opnd(m, rec, 1), false);
+        let k = reduce.power(c.offset);
+        if !c.good || k < 1 || k >= bits {
+            return false;
+        }
+        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
+        if op == 3 {
+            e.shift_ri(o, 4, 8, fr.ra(), k);
+        } else {
+            e.shift_ri(o, 5, 8, fr.ra(), k);
+        }
+        put(m, o, rec, ty);
+        o[out.h_reduced()] = o[out.h_reduced()] + 1;
+        return true;
+    }
+    if op == 4 || op == 5 {
+        let c = lv.number(m, o, opnd(m, rec, 1), true);
+        if !c.good || !reduce.divides(c.offset) || bits < 1 {
+            return false;
+        }
+        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), true);
+        signed_division(o, c.offset, op == 5);
+        put(m, o, rec, ty);
+        o[out.h_reduced()] = o[out.h_reduced()] + 1;
+        return true;
+    }
+    return false;
+}
+
+// `sdiv` (`rem` false) or `srem` of `rax` (sign-extended to 64 bits) by the constant `c`, into `rax`, through `rcx` and `rdx`: rounded toward zero, the
+// remainder with the sign of the dividend, as `idiv` gives them.
+fn signed_division[&o](o: &!o [int], c: int, rem: bool) -> [] int {
+    var ac = c;
+    if c < 0 {
+        ac = 0 - c;
+    }
+    let k = reduce.power(ac);
+    if k > 0 {
+        // a + (2^k - 1 when a < 0): the quotient rounded toward zero once shifted.
+        fr.mov(o, fr.rd(), fr.ra());
+        e.shift_ri(o, 7, 8, fr.rd(), 63);
+        e.shift_ri(o, 5, 8, fr.rd(), 64 - k);
+        e.alu_rr(o, 0, 8, fr.rd(), fr.ra());
+        if rem {
+            // The quotient times 2^k is that sum with its low bits cleared; the remainder what is left of `a`.
+            fr.mov_imm(o, fr.rc(), 0 - (1 << k));
+            e.alu_rr(o, 4, 8, fr.rd(), fr.rc());
+            return e.alu_rr(o, 5, 8, fr.ra(), fr.rd());
+        }
+        e.shift_ri(o, 7, 8, fr.rd(), k);
+        if c < 0 {
+            e.unary_r(o, 3, 8, fr.rd());
+        }
+        return fr.mov(o, fr.ra(), fr.rd());
+    }
+    let (mult, shift) = reduce.magic(c);
+    // The high half of a times the magic number (`imul` of one operand: `rdx:rax`), corrected by a when the number's sign is not the divisor's.
+    fr.mov(o, fr.rc(), fr.ra());
+    fr.mov_imm(o, fr.ra(), mult);
+    e.unary_r(o, 5, 8, fr.rc());
+    if c > 0 && mult < 0 {
+        e.alu_rr(o, 0, 8, fr.rd(), fr.rc());
+    } else if c < 0 && mult > 0 {
+        e.alu_rr(o, 5, 8, fr.rd(), fr.rc());
+    }
+    if shift > 0 {
+        e.shift_ri(o, 7, 8, fr.rd(), shift);
+    }
+    // One more when that is below zero: rounded toward zero.
+    fr.mov(o, fr.ra(), fr.rd());
+    e.shift_ri(o, 5, 8, fr.ra(), 63);
+    e.alu_rr(o, 0, 8, fr.ra(), fr.rd());
+    if !rem {
+        return 0;
+    }
+    fr.mov_imm(o, fr.rd(), c);
+    e.imul_rr(o, 8, fr.ra(), fr.rd());
+    e.alu_rr(o, 5, 8, fr.rc(), fr.ra());
+    return fr.mov(o, fr.ra(), fr.rc());
 }
 
 // An integer of 128 bits is two words in memory, the low one first. What the compiler writes of them is the multiply of two that were 64 bits, and the shift
@@ -227,12 +396,48 @@ fn compare[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         return out.fail(o, out.why_operand());
     }
     let predicate = aux_of(m, rec);
-    let signed = predicate >= 7;
-    fr.operand(m, o, opnd(m, rec, 0), fr.ra(), signed);
-    fr.operand(m, o, opnd(m, rec, 1), fr.rc(), signed);
-    e.alu_rr(o, 7, 8, fr.ra(), fr.rc());
+    compared(m, o, rec);
     set_bit(o, fr.ra(), int_condition(predicate));
     return put(m, o, rec, lm.ty_i1());
+}
+
+// The flags of `icmp`'s two operands compared at 64 bits, both extended (by sign for the four signed predicates): with registers, against the second
+// where it is (a register that holds it as it is wanted, or a number of 32 bits).
+fn compared[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let signed = aux_of(m, rec) >= 7;
+    let a = opnd(m, rec, 0);
+    let b = opnd(m, rec, 1);
+    let whole = !signed || fr.width(m, lm.cell(m, a)) == 8;
+    // The first where it is, when a register holds it as it is wanted.
+    var first = fr.register_of(m, o, a);
+    if first < 0 || !whole {
+        first = fr.ra();
+        fr.operand(m, o, a, fr.ra(), signed);
+    }
+    let c = lv.number(m, o, b, signed);
+    if c.good && c.offset >= 0 - 2147483648 && c.offset <= 2147483647 {
+        return e.alu_ri(o, 7, 8, first, c.offset);
+    }
+    let r = fr.register_of(m, o, b);
+    if r >= 0 && whole {
+        return e.alu_rr(o, 7, 8, first, r);
+    }
+    fr.operand(m, o, b, fr.rc(), signed);
+    return e.alu_rr(o, 7, 8, first, fr.rc());
+}
+
+// `icmp` whose only use is the `br` written right after it (`x64fn.cho`): the compare alone, and the condition the `br` jumps on left in the output's
+// header (`llout.h_cond_kind` and the others, `native-backend.md` section 18.4).
+pub fn condition[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let of = lm.cell(m, opnd(m, rec, 0));
+    if lv.word_size(m, of) < 0 {
+        return compare(m, o, rec);
+    }
+    compared(m, o, rec);
+    o[out.h_cond_kind()] = 1;
+    o[out.h_cond_value()] = result_of(m, rec);
+    o[out.h_cond_code()] = int_condition(aux_of(m, rec));
+    return 0;
 }
 
 // `fcmp` (predicates oeq ogt oge olt ole one ord ueq ugt uge ult ule une uno, 1 to 14; 0 false, 15 true). `ucomisd` of two values says less (CF), equal
@@ -330,7 +535,8 @@ fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
             return out.fail(o, out.why_operand());
         }
         fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
-        return fr.store_value(text, m, o, opnd(m, rec, 0), from, 0, 0);
+        fr.store_value(text, m, o, opnd(m, rec, 0), from, 0, 0);
+        return fr.settle(m, o, result_of(m, rec), to);
     }
     if lv.is_wide(m, to) {
         // zext to 128 bits: the value and a zero above it.
@@ -363,8 +569,9 @@ fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
     return put(m, o, rec, to);
 }
 
-// `select`: the condition's low bit chooses. Of a scalar, `cmovz`; of a floating-point value, a short jump over the move of the second; of a value in parts,
-// one of two copies, which a function marked as constant-time may not have (`docs/native-backend.md` section 23.3).
+// `select`: the condition's low bit chooses. Of a scalar, `cmovz`; of a floating-point value, a short jump over the move of the second, or in a function
+// marked as constant-time `cmovz` of their bits; of a value in parts, one of two copies, which a function marked as constant-time may not have
+// (`docs/native-backend.md` section 23.3).
 fn select[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let ty = type_of(m, rec);
     fr.operand(m, o, opnd(m, rec, 0), fr.rd(), false);
@@ -378,6 +585,16 @@ fn select[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [
     if lv.float_kind(m, ty) >= 0 {
         fr.operand_fp(m, o, opnd(m, rec, 1), 0);
         fr.operand_fp(m, o, opnd(m, rec, 2), 1);
+        if out.constant_time(o) {
+            // In a function marked as constant-time (`docs/native-backend.md` section 23.3), no branch on the condition: the two values' bits chosen
+            // by `cmovz` in `rax` and `rcx`.
+            e.movq_xr(o, 0, 8, 0, fr.ra());
+            e.movq_xr(o, 0, 8, 1, fr.rc());
+            e.tst_ri(o, 1, fr.rd(), 1);
+            e.cmov_rr(o, 4, 8, fr.ra(), fr.rc());
+            e.movq_xr(o, 1, 8, 0, fr.ra());
+            return put_fp(m, o, rec, ty);
+        }
         e.tst_ri(o, 1, fr.rd(), 1);
         // `jne` over the four bytes of `movsd xmm0, xmm1`.
         e.jcc(o, 5, 6, 0);
@@ -539,7 +756,8 @@ fn extract[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
     }
     fr.add_offset(o, fr.src(), fr.sp(), source + offset);
     fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
-    return fr.copy(o, ly.size_of(m, ty), 8, 0);
+    fr.copy(o, ly.size_of(m, ty), 8, 0);
+    return fr.settle(m, o, result_of(m, rec), ty);
 }
 
 // `insertvalue`: the whole value, and then the part written over it.
@@ -740,7 +958,7 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
 
 // The bytes of the scratch area each argument of a call that is not a local is written to before any is put where the callee wants it: eight-aligned, one
 // after another (`x64fn.frame` makes the scratch area as large as the largest sum).
-pub fn staging[&m](m: &m [int], rec: int) -> [] int {
+pub fn staging[&m](m: &m [int], rec: int, registers: bool) -> [] int {
     if op_of(m, rec) != lr.op_call() {
         return 0;
     }
@@ -748,12 +966,90 @@ pub fn staging[&m](m: &m [int], rec: int) -> [] int {
     var k = 1;
     while k < count_of(m, rec) {
         let a = opnd(m, rec, k);
-        if lm.cell(m, a + 1) != lr.o_align() && lm.cell(m, a + 1) != lr.o_local() {
+        if lm.cell(m, a + 1) != lr.o_align() && (lm.cell(m, a + 1) != lr.o_local() || registers) {
             bytes = bytes + (ly.size_of(m, lm.cell(m, a)) + 7) / 8 * 8;
         }
         k = k + 1;
     }
     return bytes;
+}
+
+// With registers (`docs/native-x64.md` section 14): may the arguments of the call at `rec` be put in their registers one after another, with no copy in
+// memory first? When each is a scalar that goes in a register, and a local or a small constant: then putting one in its register writes no register another is
+// in, since the only one of them a value may be in is `rdi` or an `xmm` register, and only when it is the very argument that goes there (`regalloc.cho`,
+// rule 2), and loading a local or a constant touches no other register.
+fn direct_arguments[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
+    cc.reset(o);
+    var k = 1;
+    var fits = true;
+    while k < count_of(m, rec) && fits {
+        let a = opnd(m, rec, k);
+        let kind = lm.cell(m, a + 1);
+        if kind != lr.o_align() {
+            fits = cc.arrival(m, o, lm.cell(m, a)) >= 0 && (kind == lr.o_local() || kind == lr.o_word() || kind == lr.o_float() || small_constant(m, a));
+            cc.walk(m, o, lm.cell(m, a), 0, cc.w_count(), 0);
+        }
+        k = k + 1;
+    }
+    cc.reset(o);
+    return fits;
+}
+
+// A constant operand whose loading needs no register but its own: a number, or the address of a name with an addend of less than 2^30 (`x64frame.address_of`
+// adds a larger one through `r9`, which is an argument's).
+fn small_constant[&m](m: &m [int], at: int) -> [] bool {
+    let c = lv.constant(m, at, 0);
+    return c.good && (c.slot < 0 || c.offset > 0 - (1 << 30) && c.offset < 1 << 30);
+}
+
+// The call at `rec`, its arguments put straight in their registers (`direct_arguments`), and a scalar result straight into the register its local has.
+fn direct_call[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    let kind = lm.cell(m, callee + 1);
+    let ty = type_of(m, rec);
+    cc.reset(o);
+    var k = 1;
+    while k < count_of(m, rec) && !out.failed(o) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() {
+            let r = cc.arrival(m, o, lm.cell(m, a));
+            cc.walk(m, o, lm.cell(m, a), 0, cc.w_count(), 0);
+            if r >= 32 {
+                fr.operand_fp(m, o, a, r - 32);
+            } else {
+                fr.operand(m, o, a, r, false);
+            }
+        }
+        k = k + 1;
+    }
+    if kind == lr.o_local() {
+        fr.load_local(m, o, lm.ty_ptr(), fr.src(), lm.cell(m, callee + 2), false);
+    } else if kind != lr.o_global() {
+        return out.fail(o, out.why_operand());
+    }
+    fr.mov_imm(o, fr.ra(), o[cc.h_fp()]);
+    if kind == lr.o_global() {
+        e.call(o, 0);
+        out.relocate(o, out.r_plt32(), out.here(o) - 4, lm.cell(m, callee + 2), 0 - 4);
+    } else {
+        e.branch_r(o, 1, fr.src());
+    }
+    let id = result_of(m, rec);
+    if id < 0 || ly.size_of(m, ty) == 0 {
+        return 0;
+    }
+    if out.reg(o, id) >= 0 && lv.float_kind(m, ty) >= 0 {
+        return fr.move_fp(o, out.reg(o, id), 0);
+    }
+    if out.reg(o, id) >= 0 && fr.width(m, ty) > 0 {
+        if lv.int_bits(m, ty) == 1 {
+            e.alu_ri(o, 4, 4, fr.ra(), 1);
+        }
+        return fr.hold(o, fr.width(m, ty), out.reg(o, id), fr.ra());
+    }
+    cc.reset(o);
+    fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    return cc.walk(m, o, ty, 0, cc.w_result_in(), 0);
 }
 
 // `call`: every argument in memory first (a local is in its slot; anything else is written to the scratch bytes), then each from there to where the callee
@@ -772,6 +1068,9 @@ fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
             return intrinsic(text, m, o, rec, name + 6, lm.name_end(text, name));
         }
     }
+    if o[out.h_registers()] == 1 && !cc.in_memory(m, ty) && direct_arguments(m, o, rec) {
+        return direct_call(m, o, rec);
+    }
     // The places: written into the cells of the scratch area's own, in the output's moves room (`h_moves`), one an argument.
     var scratch = o[cc.h_scratch()];
     var k = 1;
@@ -780,7 +1079,7 @@ fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
         if lm.cell(m, a + 1) != lr.o_align() {
             let of = lm.cell(m, a);
             let place = fr.in_frame(text, m, o, a, of, scratch);
-            if lm.cell(m, a + 1) != lr.o_local() {
+            if lm.cell(m, a + 1) != lr.o_local() || place == scratch && fr.register_of(m, o, a) >= 0 {
                 scratch = scratch + (ly.size_of(m, of) + 7) / 8 * 8;
             }
             if k >= out.moves_room() {
@@ -824,7 +1123,8 @@ fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
     }
     cc.reset(o);
     fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
-    return cc.walk(m, o, ty, 0, cc.w_result_in(), 0);
+    cc.walk(m, o, ty, 0, cc.w_result_in(), 0);
+    return fr.settle(m, o, result_of(m, rec), ty);
 }
 
 // The stack a call's arguments take, in bytes (for the frame), and nothing written.

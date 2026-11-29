@@ -164,26 +164,15 @@ fn whole_access[&m, &o](m: &m [int], o: &o [int], names: int, n: int, rec: int, 
 pub fn share[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
     let names = lm.cell(m, func + 9);
     let n = lm.cell(m, names + 2);
-    if lm.cell(m, names) != lr.r_locals() || n < 0 || n > o[out.h_loc_cap()] {
+    if !count(m, o, func) {
         return 0;
     }
-    var id = 0;
-    while id < n {
-        put(o, id, c_uses(), 0);
-        var c = 1;
-        while c < out.share_cells() {
-            put(o, id, c, 0 - 1);
-            c = c + 1;
-        }
-        id = id + 1;
-    }
-    count_uses(m, o, func, n);
     escapes(m, o, func, names, n);
     chains(m, o, func, n);
     stored(m, o, func, names, n);
     loaded(m, o, func, names, n);
     // The members of a chain whose first member keeps its own place have that place.
-    id = 0;
+    var id = 0;
     while id < n {
         if get(o, id, c_prev()) >= 0 && out.shares(o, id) < 0 {
             var root = id;
@@ -202,6 +191,28 @@ pub fn share[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
         id = id + 1;
     }
     return 0;
+}
+
+// Walk 1 alone, for a code generator that shares no place (x86-64's, `docs/native-x64.md` section 14) but asks how many uses a local has (`uses`):
+// false, and nothing counted, for a function it cannot read.
+pub fn count[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] bool {
+    let names = lm.cell(m, func + 9);
+    let n = lm.cell(m, names + 2);
+    if lm.cell(m, names) != lr.r_locals() || n < 0 || n > o[out.h_loc_cap()] {
+        return false;
+    }
+    var id = 0;
+    while id < n {
+        put(o, id, c_uses(), 0);
+        var c = 1;
+        while c < out.share_cells() {
+            put(o, id, c, 0 - 1);
+            c = c + 1;
+        }
+        id = id + 1;
+    }
+    count_uses(m, o, func, n);
+    return true;
 }
 
 // Walk 1: the position and block of each definition, and how many uses each local has, where they are and the last of them. An `alloca` of an aggregate is

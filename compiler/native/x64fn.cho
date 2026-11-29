@@ -2,12 +2,15 @@ edition 7;
 module selfhost.x64fn;
 
 // x64fn.cho -- a function of the module into x86-64 instructions (`docs/native-x64.md` section 10): its frame, its entry, its blocks and the jumps between
-// them, and its end; and `generate`, which does it for every function of a module. What one instruction is, is `x64gen.cho`'s. Every value is in memory
-// (decision D5, as N3 was on AArch64): there is no register allocation and no clean-up here yet.
+// them, and its end; and `generate`, which does it for every function of a module. What one instruction is, is `x64gen.cho`'s. With a side table
+// (`mem2reg.cho`) the function's variables are made values, the clean-ups are run (`passes.cho`, `ranges.cho`), and its values are given registers by the
+// allocator with x86-64's description (`regalloc.cho`, `regs.cho`; `docs/native-x64.md` section 14); without one (`--no-registers`) every value is in
+// memory, decision D5, and the code is what it was before any of that, byte for byte.
 //
 // The frame, from the stack pointer up: the arguments of the calls the function makes that go on the stack; the scratch bytes; a slot for each value; the
 // bytes of each `alloca`; then, at the frame pointer, the caller's `rbp`, and above it the return address. The stack pointer does not move between the entry
-// and the end, so a slot is at one offset from it throughout, and it is a multiple of sixteen at every call, as the System V convention asks.
+// and the end, so a slot is at one offset from it throughout, and it is a multiple of sixteen at every call, as the System V convention asks. With
+// registers, the registers a callee keeps that the allocation used are kept just above the arguments.
 
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
@@ -16,10 +19,18 @@ import selfhost.lltop as lt;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.llvalue as lv;
+import selfhost.x64;
 import selfhost.x64emit as e;
 import selfhost.x64frame as fr;
 import selfhost.x64call as cc;
 import selfhost.x64gen as gen;
+import selfhost.mem2reg as m2;
+import selfhost.regs;
+import selfhost.regalloc as ra;
+import selfhost.ranges as rg;
+import selfhost.passes;
+import selfhost.ct;
+import selfhost.share as sh;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -48,9 +59,11 @@ fn first_instruction[&m](m: &m [int], rec: int) -> [] int {
 
 // ---- the frame ----
 
-// The frame of the function at `func`: a slot for every value (two for a `phi`), the bytes of every `alloca`, the stack its calls need, and the scratch
-// bytes, as large as the largest value any instruction works on and the arguments of any call that are not locals.
-fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
+// The frame of the function at `func`: a slot for every value (two for a `phi`), the bytes of every `alloca`, the stack its calls need, the scratch bytes, as
+// large as the largest value any instruction works on and the arguments of any call written to them, and with registers the place of the registers kept for
+// the caller. With the variables made values (`promoted`), a promoted `alloca` has neither slot nor bytes, a promoted `load` that is another local has that
+// local's slot, and each new `phi` has two slots as the module's own do.
+fn frame[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], func: int, promoted: bool) -> [] int {
     let names = lm.cell(m, func + 9);
     let n = lm.cell(m, names + 2);
     var stack = 0;
@@ -67,7 +80,7 @@ fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
             if result > largest {
                 largest = result;
             }
-            let staged = gen.staging(m, at);
+            let staged = gen.staging(m, at, o[out.h_registers()] == 1);
             if staged > largest {
                 largest = staged;
             }
@@ -84,6 +97,9 @@ fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
     }
     o[out.h_out_area()] = (stack + 15) / 16 * 16;
     o[out.h_frame()] = o[out.h_out_area()];
+    if o[out.h_saved()] != 0 {
+        o[out.h_save_at()] = out.reserve(o, 8 * saved_count(o[out.h_saved()]), 8);
+    }
     o[cc.h_scratch()] = out.reserve(o, largest, 16);
     if cc.in_memory(m, lm.cell(m, func + 5)) {
         o[out.h_sret()] = out.reserve(o, 8, 8);
@@ -93,7 +109,7 @@ fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
         let info = names + 3 + 4 * id;
         let ty = lm.cell(m, info + 2);
         let def = lm.cell(m, info + 1);
-        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() {
+        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !lv.shared(s, id, promoted) {
             if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
                 o[out.h_line()] = lm.cell(m, def + 8);
                 return out.fail(o, out.why_vector());
@@ -127,6 +143,23 @@ fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
         }
         id = id + 1;
     }
+    if promoted {
+        var k = 0;
+        while k < m2.phis(s) && !out.failed(o) {
+            let ty = m2.phi_type(s, k);
+            out.set_slot(o, n + k, out.reserve(o, ly.size_of(m, ty), ly.align_of(m, ty)));
+            out.set_phi_slot(o, n + k, out.reserve(o, ly.size_of(m, ty), ly.align_of(m, ty)));
+            k = k + 1;
+        }
+        id = 0;
+        while id < n && !out.failed(o) {
+            let i = m2.instruction_of(s, id);
+            if i >= 0 && m2.action(s, i) == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local() {
+                out.set_slot(o, id, out.slot(o, m2.value_of(m2.replacement(s, i))));
+            }
+            id = id + 1;
+        }
+    }
     o[out.h_frame()] = (o[out.h_frame()] + 15) / 16 * 16;
     if o[out.h_frame()] > 2147483647 - 4096 {
         return out.fail(o, out.why_frame());
@@ -134,14 +167,46 @@ fn frame[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
     return 0;
 }
 
-// The entry: `rbp` pushed and set, the frame made, the hidden pointer of a result in memory kept, and each parameter moved from where the caller put it
-// into its slot.
+// How many registers the mask `saved` has.
+fn saved_count(saved: int) -> [] int {
+    var n = 0;
+    var bit = 0;
+    while bit < 64 {
+        n = n + (saved >> bit & 1);
+        bit = bit + 1;
+    }
+    return n;
+}
+
+// The registers a callee keeps that the allocation used, written to their place in the frame (`load` false) or read back from it. There are only general
+// ones: System V has no `xmm` register a callee keeps.
+fn saved[&o](o: &!o [int], load: bool) -> [] int {
+    let mask = o[out.h_saved()];
+    var at = o[out.h_save_at()];
+    var bit = 0;
+    while bit < 16 {
+        if mask >> bit & 1 == 1 {
+            if load {
+                fr.access(o, 8, 1, bit, fr.sp(), at);
+            } else {
+                fr.access(o, 8, 0, bit, fr.sp(), at);
+            }
+            at = at + 8;
+        }
+        bit = bit + 1;
+    }
+    return 0;
+}
+
+// The entry: `rbp` pushed and set, the frame made, the registers kept for the caller saved, the hidden pointer of a result in memory kept, and each
+// parameter moved from where the caller put it into its slot, or into its register.
 fn entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
     e.stack(o, 0, fr.fp());
     e.mov_rr(o, 8, fr.fp(), fr.sp());
     if o[out.h_frame()] > 0 {
         e.alu_ri(o, 5, 8, fr.sp(), o[out.h_frame()]);
     }
+    saved(o, false);
     cc.reset(o);
     if o[out.h_sret()] >= 0 {
         fr.access(o, 8, 0, 7, fr.sp(), o[out.h_sret()]);
@@ -152,9 +217,23 @@ fn entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
         let p = func + lt.func_head() + 3 * k;
         let ty = lm.cell(m, p);
         let id = lm.cell(m, p + 1);
-        if id >= 0 && out.slot(o, id) >= 0 {
+        let arrives = cc.arrival(m, o, ty);
+        if id >= 0 && out.slot(o, id) >= 0 && out.reg(o, id) >= 0 && arrives >= 0 {
+            // With registers, a scalar that arrives in a register is moved to its own (`regalloc.cho`'s rule 4: no move writes a register another
+            // parameter is still in), cut to its width as the store to its slot would cut it.
+            cc.walk(m, o, ty, 0, cc.w_count(), 0);
+            if arrives >= 32 {
+                fr.move_fp(o, out.reg(o, id), arrives - 32);
+            } else {
+                if lv.int_bits(m, ty) == 1 {
+                    e.alu_ri(o, 4, 4, arrives, 1);
+                }
+                fr.hold(o, fr.width(m, ty), out.reg(o, id), arrives);
+            }
+        } else if id >= 0 && out.slot(o, id) >= 0 {
             fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, id));
             cc.walk(m, o, ty, 0, cc.w_parameter(), 0);
+            fr.settle(m, o, id, ty);
         } else {
             // A parameter with no name still took its registers.
             cc.walk(m, o, ty, 0, cc.w_count(), 0);
@@ -164,65 +243,374 @@ fn entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
     return 0;
 }
 
-// The end: the frame given back and `rbp` restored (`leave`), and the return.
+// The end: the registers kept for the caller restored, the frame given back and `rbp` restored (`leave`), and the return.
 fn leave[&o](o: &!o [int]) -> [] int {
+    saved(o, true);
     e.plain(o, 5);
     return e.plain(o, 0);
 }
 
+// A `ret` once its value is where the caller takes it: the end; with registers, the end the first `ret` wrote, jumped to (`native-backend.md` section 20.3).
+fn finish[&o](o: &!o [int]) -> [] int {
+    if o[out.h_registers()] == 1 && o[out.h_end_at()] >= 0 {
+        let after = gen.jump_placeholder(o, 0 - 1);
+        return gen.set_distance(o, after, o[out.h_end_at()] - after);
+    }
+    if o[out.h_registers()] == 1 {
+        o[out.h_end_at()] = out.here(o);
+    }
+    return leave(o);
+}
+
 // ---- blocks ----
 
-// A jump from the block being written to the block of label `id`: each `phi` of that block is given the value it has when it is come to from here, into its
-// second slot (the block moves them all into the first when it begins, so that one `phi` may read another's old value), and then the jump, of 32 bits,
-// given its distance when the function is whole.
-fn jump[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, id: int) -> [] int {
+// A value of the side table (`mem2reg.cho`) of type `ty`, a scalar, written at `[r11]`: a local's from its register or slot, an operand of the module, a
+// number the clean-ups found, or zero.
+fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], value: int, ty: int) -> [] int {
+    let w = fr.width(m, ty);
+    let double = lv.float_kind(m, ty);
+    if w < 0 && double < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    if m2.kind(value) == m2.v_local() {
+        let id = m2.value_of(value);
+        let slot = out.slot(o, id);
+        if slot < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        if fr.spill(m, o, id, ty, fr.dst(), 0) {
+            return 0;
+        }
+        if w > 0 {
+            fr.access(o, w, 1, fr.ra(), fr.sp(), slot);
+            return fr.access(o, w, 0, fr.ra(), fr.dst(), 0);
+        }
+        fr.access_fp(o, double, 1, 0, fr.sp(), slot);
+        return fr.access_fp(o, double, 0, 0, fr.dst(), 0);
+    }
+    if m2.kind(value) == m2.v_operand() {
+        return fr.store_value(text, m, o, m2.value_of(value), ty, 0, 0);
+    }
+    if m2.kind(value) == m2.v_int() && w > 0 {
+        fr.mov_imm(o, fr.ra(), lv.held_number(m, ty, m2.int_value(s, value)));
+        return fr.access(o, w, 0, fr.ra(), fr.dst(), 0);
+    }
+    if m2.kind(value) == m2.v_int() {
+        return out.fail(o, out.why_operand());
+    }
+    if w > 0 {
+        return e.mov_mi(o, w, x64.based(fr.dst(), 0), 0);
+    }
+    return e.mov_mi(o, 4 + 4 * double, x64.based(fr.dst(), 0), 0);
+}
+
+// A jump from the block being written (number `from`) to the block of label `id`: each `phi` of that block (but one the clean-ups replaced or removed) is
+// given the value it has when it is come to from here, and each new `phi` of the side table too, into its second slot (the block moves them all into
+// place when it begins, so that one `phi` may read another's old value), and then the jump, of 32 bits, given its distance when the function is whole. With
+// registers, a `phi` that has a register is given its value by a move, and the moves of all of them are one parallel copy (each reads what was there before
+// any is written), after the `phi`s in memory have been given theirs; and the last jump of a block to the block written next is no instruction (`last`).
+fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], func: int, id: int, promoted: bool, from: int, last: bool) -> [] int {
     let block = lv.block_of(m, func, id);
     if block == 0 || lm.cell(m, block) != lr.r_block() {
         return out.fail(o, out.why_operand());
     }
+    var moves = 0;
     var at = first_instruction(m, lm.next_record(m, block));
     while at != 0 && op_of(m, at) == lr.op_phi() && !out.failed(o) {
         let phi = lm.cell(m, at + 4);
-        var found = false;
+        let skipped = promoted && m2.action(s, m2.instruction_of(s, phi)) != m2.a_keep();
+        var found = skipped;
         var k = 0;
         while k + 1 < lm.cell(m, at + 9) && !found {
             if lm.cell(m, opnd(m, at, k + 1) + 2) == o[cc.h_block()] {
                 found = true;
-                fr.add_offset(o, fr.dst(), fr.sp(), out.phi_slot(o, phi));
-                fr.store_value(text, m, o, opnd(m, at, k), lm.cell(m, at + 6), 0, 0);
+                if out.reg(o, phi) >= 0 {
+                    moves = lv.add_move(m, o, moves, phi, lm.cell(m, at + 6), 0, opnd(m, at, k), fr.register_of(m, o, opnd(m, at, k)));
+                } else {
+                    fr.add_offset(o, fr.dst(), fr.sp(), out.phi_slot(o, phi));
+                    fr.store_value(text, m, o, opnd(m, at, k), lm.cell(m, at + 6), 0, 0);
+                }
             }
             k = k + 2;
         }
-        if !found || out.phi_slot(o, phi) < 0 {
+        if !found || out.phi_slot(o, phi) < 0 && !skipped {
             // A `phi` with no value for a block that jumps to it.
             return out.fail(o, out.why_operand());
         }
         at = first_instruction(m, lm.next_record(m, at));
     }
+    if promoted {
+        let to = m2.block_of(s, id);
+        var j = 0;
+        while j < m2.block_phis(s, to) && !out.failed(o) {
+            let k = m2.block_phi(s, to, j);
+            let value = m2.phi_value_from(s, k, from);
+            if value < 0 {
+                return out.fail(o, out.why_operand());
+            }
+            let phi = m2.names(s) + k;
+            if out.reg(o, phi) >= 0 && m2.kind(value) == m2.v_int() {
+                moves = lv.add_move(m, o, moves, phi, m2.phi_type(s, k), 2, lv.held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
+            } else if out.reg(o, phi) >= 0 {
+                var r = 0 - 1;
+                if m2.kind(value) == m2.v_local() {
+                    r = out.reg(o, m2.value_of(value));
+                }
+                moves = lv.add_move(m, o, moves, phi, m2.phi_type(s, k), 1, value, r);
+            } else {
+                fr.add_offset(o, fr.dst(), fr.sp(), out.phi_slot(o, phi));
+                put_value(text, m, s, o, value, m2.phi_type(s, k));
+            }
+            j = j + 1;
+        }
+    }
+    parallel_copy(text, m, s, o, moves);
+    if last && o[out.h_registers()] == 1 && id == o[out.h_next_label()] {
+        return 0;
+    }
     let after = gen.jump_placeholder(o, 0 - 1);
     return out.fixup(o, after, id);
 }
 
-// A block begins: its label is here, and each of its `phi`s takes the value the jump left for it.
-fn begin_block[&m, &o](m: &m [int], o: &!o [int], block: int) -> [] int {
+// Move `k` (`llvalue.add_move`) made: what it reads into its register.
+fn make_move[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], k: int) -> [] int {
+    let d = lv.move_cell(o, k, 0);
+    let from = lv.move_cell(o, k, 1);
+    let ty = lv.move_cell(o, k, 2);
+    let kind = lv.move_cell(o, k, 3);
+    let what = lv.move_cell(o, k, 4);
+    if from >= 32 {
+        return fr.move_fp(o, d - 32, from - 32);
+    }
+    if from >= 0 {
+        return fr.mov(o, d, from);
+    }
+    if kind == 2 && d < 32 {
+        return fr.mov_imm(o, d, what);
+    }
+    if kind == 2 {
+        return out.fail(o, out.why_operand());
+    }
+    var at = what;
+    if kind == 1 && m2.kind(what) == m2.v_operand() {
+        at = m2.value_of(what);
+    } else if kind == 1 && m2.kind(what) == m2.v_local() {
+        // A local in its slot.
+        let id = m2.value_of(what);
+        if out.slot(o, id) < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        if d >= 32 {
+            return fr.access_fp(o, lv.float_kind(m, ty), 1, d - 32, fr.sp(), out.slot(o, id));
+        }
+        return fr.load_local(m, o, ty, d, id, false);
+    } else if kind == 1 {
+        // Zero.
+        if d >= 32 {
+            fr.mov_imm(o, fr.ra(), 0);
+            return e.movq_xr(o, 1, 8, d - 32, fr.ra());
+        }
+        return fr.mov_imm(o, d, 0);
+    }
+    if d >= 32 {
+        return fr.operand_fp(m, o, at, d - 32);
+    }
+    return fr.operand(m, o, at, d, false);
+}
+
+// The moves made as one parallel copy: each whose register no other still reads, until none is left; when every one left is read by another, they are
+// cycles of registers, and one register of one is kept in `r10` (or `xmm1`), which no value has and no move writes, while the cycle is undone
+// (`native-backend.md` section 18 has the proof that this is all it takes).
+fn parallel_copy[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], moves: int) -> [] int {
+    var left = moves;
+    var rounds = 0;
+    while left > 0 && !out.failed(o) && rounds <= 4 * moves + 4 {
+        rounds = rounds + 1;
+        var made = false;
+        var k = 0;
+        while k < moves {
+            let d = lv.move_cell(o, k, 0);
+            if d >= 0 && !lv.read_by(o, moves, d) {
+                make_move(text, m, s, o, k);
+                lv.set_move(o, k, 0, 0 - 1);
+                left = left - 1;
+                made = true;
+            }
+            k = k + 1;
+        }
+        if !made && left > 0 {
+            k = 0;
+            while k < moves && lv.move_cell(o, k, 0) < 0 {
+                k = k + 1;
+            }
+            let d = lv.move_cell(o, k, 0);
+            var temp = fr.src();
+            if d >= 32 {
+                temp = 33;
+                fr.move_fp(o, 1, d - 32);
+            } else {
+                fr.mov(o, temp, d);
+            }
+            var j = 0;
+            while j < moves {
+                if lv.move_cell(o, j, 0) >= 0 && lv.move_cell(o, j, 1) == d {
+                    lv.set_move(o, j, 1, temp);
+                }
+                j = j + 1;
+            }
+        }
+    }
+    if left > 0 {
+        return out.fail(o, out.why_room());
+    }
+    return 0;
+}
+
+// Does a jump to the block of label `id` give a `phi` a value (the module's or a new one)?
+fn has_moves[&m, &s](m: &m [int], s: &s [int], func: int, id: int, promoted: bool) -> [] bool {
+    let block = lv.block_of(m, func, id);
+    if block == 0 || lm.cell(m, block) != lr.r_block() {
+        return true;
+    }
+    let at = first_instruction(m, lm.next_record(m, block));
+    if at != 0 && op_of(m, at) == lr.op_phi() {
+        return true;
+    }
+    return promoted && m2.block_phis(s, m2.block_of(s, id)) > 0;
+}
+
+// A jump of 32 bits to the block of label `id` when the condition `cond` holds.
+fn jump_if[&o](o: &!o [int], cond: int, id: int) -> [] int {
+    let after = gen.jump_placeholder(o, cond);
+    return out.fixup(o, after, id);
+}
+
+// A block begins (number `b`): its label is here, and each of its `phi`s, and of its new `phi`s, that is in memory takes the value the jumps left for it in
+// its second slot; one that has a register was given it by the jump.
+fn begin_block[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], block: int, promoted: bool, b: int) -> [] int {
     let id = lm.cell(m, block + 2);
     o[cc.h_block()] = id;
+    o[out.h_next_label()] = 0 - 1;
+    o[out.h_cond_kind()] = 0;
+    var after = lm.next_record(m, block);
+    while after < lm.cell(m, lm.h_top()) && lm.cell(m, after) != lr.r_end() && lm.cell(m, after) != lr.r_block() {
+        after = lm.next_record(m, after);
+    }
+    if after < lm.cell(m, lm.h_top()) && lm.cell(m, after) == lr.r_block() {
+        o[out.h_next_label()] = lm.cell(m, after + 2);
+    }
     if id >= 0 {
         out.set_label(o, id, out.here(o));
     }
     var at = first_instruction(m, lm.next_record(m, block));
     while at != 0 && op_of(m, at) == lr.op_phi() && !out.failed(o) {
         let phi = lm.cell(m, at + 4);
-        fr.add_offset(o, fr.src(), fr.sp(), out.phi_slot(o, phi));
-        fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, phi));
-        fr.copy(o, ly.size_of(m, lm.cell(m, at + 6)), 8, 0);
+        if out.reg(o, phi) < 0 && (!promoted || m2.action(s, m2.instruction_of(s, phi)) == m2.a_keep()) {
+            fr.add_offset(o, fr.src(), fr.sp(), out.phi_slot(o, phi));
+            fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, phi));
+            fr.copy(o, ly.size_of(m, lm.cell(m, at + 6)), 8, 0);
+        }
         at = first_instruction(m, lm.next_record(m, at));
+    }
+    if promoted {
+        var j = 0;
+        while j < m2.block_phis(s, b) && !out.failed(o) {
+            let k = m2.block_phi(s, b, j);
+            let phi = m2.names(s) + k;
+            if out.reg(o, phi) < 0 {
+                fr.add_offset(o, fr.src(), fr.sp(), out.phi_slot(o, phi));
+                fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, phi));
+                fr.copy(o, ly.size_of(m, m2.phi_type(s, k)), 8, 0);
+            }
+            j = j + 1;
+        }
     }
     return 0;
 }
 
+// A promoted `load` (instruction `i`) is its value: nothing to do when that is another local, whose slot and register it has; a constant or zero is put in
+// its register or its slot.
+fn replaced[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], rec: int, i: int) -> [] int {
+    let value = m2.replacement(s, i);
+    let id = lm.cell(m, rec + 4);
+    if m2.kind(value) == m2.v_local() || id < 0 {
+        return 0;
+    }
+    if out.slot(o, id) < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    let ty = lm.cell(m, rec + 6);
+    let r = out.reg(o, id);
+    if r >= 0 && lv.float_kind(m, ty) >= 0 {
+        if m2.kind(value) == m2.v_operand() {
+            return fr.operand_fp(m, o, m2.value_of(value), r);
+        }
+        if m2.kind(value) == m2.v_int() {
+            return out.fail(o, out.why_operand());
+        }
+        fr.mov_imm(o, fr.ra(), 0);
+        return e.movq_xr(o, 1, 8, r, fr.ra());
+    }
+    if r >= 0 {
+        if m2.kind(value) == m2.v_int() {
+            return fr.mov_imm(o, r, lv.held_number(m, ty, m2.int_value(s, value)));
+        }
+        if m2.kind(value) == m2.v_operand() {
+            return fr.operand(m, o, m2.value_of(value), r, false);
+        }
+        return fr.mov_imm(o, r, 0);
+    }
+    fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, id));
+    return put_value(text, m, s, o, value, ty);
+}
+
+// `br i1 %c, label %t, label %f`: on the flags the `icmp` right before it left (`x64gen.condition`), or on the condition's low bit; with registers, an edge
+// that gives no `phi` a value is a conditional jump to its block, and the edge to the block written next falls through; else over the jump to the first
+// block and its `phi` values (the condition not holding), to the jump to the second. The flags are read before any move of a `phi`.
+fn branch[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], func: int, rec: int, promoted: bool, b: int) -> [] int {
+    let t = lm.cell(m, opnd(m, rec, 1) + 2);
+    let f = lm.cell(m, opnd(m, rec, 2) + 2);
+    let c = opnd(m, rec, 0);
+    var cond = 5;
+    if o[out.h_cond_kind()] == 1 && lm.cell(m, c + 1) == lr.o_local() && lm.cell(m, c + 2) == o[out.h_cond_value()] {
+        cond = o[out.h_cond_code()];
+    } else {
+        fr.operand(m, o, c, fr.ra(), false);
+        e.tst_ri(o, 1, fr.ra(), 1);
+    }
+    o[out.h_cond_kind()] = 0;
+    let moves_t = has_moves(m, s, func, t, promoted);
+    let moves_f = has_moves(m, s, func, f, promoted);
+    if o[out.h_registers()] == 1 && !moves_t && !moves_f && t == o[out.h_next_label()] {
+        // The first edge falls through.
+        return jump_if(o, cond ^ 1, f);
+    }
+    if o[out.h_registers()] == 1 && !moves_t {
+        jump_if(o, cond, t);
+        return jump(text, m, s, o, func, f, promoted, b, true);
+    }
+    if o[out.h_registers()] == 1 && !moves_f {
+        jump_if(o, cond ^ 1, f);
+        return jump(text, m, s, o, func, t, promoted, b, true);
+    }
+    let over = gen.jump_placeholder(o, cond ^ 1);
+    jump(text, m, s, o, func, t, promoted, b, false);
+    gen.land(o, over);
+    return jump(text, m, s, o, func, f, promoted, b, true);
+}
+
+// Is the `icmp` at `rec` the condition of the `br` written right after it, and of nothing else (with registers)?
+fn feeds_branch[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] bool {
+    let id = lm.cell(m, rec + 4);
+    if o[out.h_registers()] != 1 || id < 0 || sh.uses(o, id) != 1 {
+        return false;
+    }
+    let after = first_instruction(m, lm.next_record(m, rec));
+    return after != 0 && op_of(m, after) == lr.op_br() && lm.cell(m, after + 9) == 3 && lm.cell(m, opnd(m, after, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, after, 0) + 2) == id;
+}
+
 // The instruction that ends a block, or one whose meaning is the frame's.
-fn control[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, rec: int) -> [] int {
+fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], func: int, rec: int, promoted: bool, b: int) -> [] int {
     let op = op_of(m, rec);
     let n = lm.cell(m, rec + 9);
     if op == lr.op_phi() {
@@ -237,6 +625,16 @@ fn control[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, re
         return fr.access(o, 8, 0, fr.ra(), fr.sp(), out.slot(o, id));
     }
     if op == lr.op_ret() {
+        let one = n > 0 && o[out.h_registers()] == 1 && o[out.h_sret()] < 0;
+        if one && fr.width(m, lm.cell(m, opnd(m, rec, 0))) > 0 {
+            // With registers, a scalar straight into `rax` or `xmm0`, as a load of its slot would put it there.
+            fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
+            return finish(o);
+        }
+        if one && lv.float_kind(m, lm.cell(m, opnd(m, rec, 0))) >= 0 {
+            fr.operand_fp(m, o, opnd(m, rec, 0), 0);
+            return finish(o);
+        }
         if n > 0 {
             let ty = lm.cell(m, opnd(m, rec, 0));
             let place = fr.in_frame(text, m, o, opnd(m, rec, 0), ty, o[cc.h_scratch()]);
@@ -252,22 +650,16 @@ fn control[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, re
                 cc.walk(m, o, ty, 0, cc.w_result_out(), 0);
             }
         }
-        return leave(o);
+        return finish(o);
     }
     if op == lr.op_br() {
         if n == 1 {
-            return jump(text, m, o, func, lm.cell(m, opnd(m, rec, 0) + 2));
+            return jump(text, m, s, o, func, lm.cell(m, opnd(m, rec, 0) + 2), promoted, b, true);
         }
-        // The condition's low bit clear: over the jump to the first block and its `phi` values, to the jump to the second.
-        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
-        e.tst_ri(o, 1, fr.ra(), 1);
-        let over = gen.jump_placeholder(o, 4);
-        jump(text, m, o, func, lm.cell(m, opnd(m, rec, 1) + 2));
-        gen.land(o, over);
-        return jump(text, m, o, func, lm.cell(m, opnd(m, rec, 2) + 2));
+        return branch(text, m, s, o, func, rec, promoted, b);
     }
     if op == lr.op_switch() {
-        // A compare a case, in the order written; then the default.
+        // A compare a case, in the order written; then the default. A case whose block has no `phi`, with registers, is a jump to it when equal.
         let ty = lm.cell(m, opnd(m, rec, 0));
         if lv.word_size(m, ty) < 0 {
             return out.fail(o, out.why_operand());
@@ -277,35 +669,112 @@ fn control[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int, re
             fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
             fr.operand(m, o, opnd(m, rec, k), fr.rc(), false);
             e.alu_rr(o, 7, 8, fr.ra(), fr.rc());
-            let skip = gen.jump_placeholder(o, 5);
-            jump(text, m, o, func, lm.cell(m, opnd(m, rec, k + 1) + 2));
-            gen.land(o, skip);
+            let to = lm.cell(m, opnd(m, rec, k + 1) + 2);
+            if o[out.h_registers()] == 1 && !has_moves(m, s, func, to, promoted) {
+                jump_if(o, 4, to);
+            } else {
+                let skip = gen.jump_placeholder(o, 5);
+                jump(text, m, s, o, func, to, promoted, b, false);
+                gen.land(o, skip);
+            }
             k = k + 2;
         }
-        return jump(text, m, o, func, lm.cell(m, opnd(m, rec, 1) + 2));
+        return jump(text, m, s, o, func, lm.cell(m, opnd(m, rec, 1) + 2), promoted, b, true);
+    }
+    if op == lr.op_icmp() && feeds_branch(m, o, rec) {
+        return gen.condition(m, o, rec);
     }
     return gen.lower(text, m, o, rec);
 }
 
-// The function whose record is at `func`.
-fn function[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int) -> [] int {
+// The function whose record is at `func`; with a side table `s` that is not empty, its variables made values first (`mem2reg.cho`), unless the pass left it
+// as it is or the new `phi`s do not fit the output's table, then the clean-ups and the allocation.
+fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], func: int) -> [] int {
+    rg.count(text, m, o, func);
+    o[out.h_ct()] = 0;
+    if ct.marked(text, m, func) {
+        o[out.h_ct()] = 1;
+        o[out.h_marked()] = o[out.h_marked()] + 1;
+    }
     let names = lm.cell(m, func + 9);
     let n = lm.cell(m, names + 2);
     o[out.h_line()] = lm.cell(m, func + 13);
-    out.begin_function(o, func, n);
-    frame(m, o, func);
+    var promoted = false;
+    if len(s) > 0 {
+        let status = m2.promote(m, s, func);
+        if status == 1 {
+            return out.fail(o, out.why_room());
+        }
+        if status == 0 && (m2.promoted(s) > 0 || o[out.h_passes()] != 0) && n + m2.phis(s) <= o[out.h_loc_cap()] {
+            promoted = true;
+            o[out.h_promoted()] = o[out.h_promoted()] + m2.promoted(s);
+        } else if status != 0 || m2.promoted(s) > 0 {
+            o[out.h_left()] = o[out.h_left()] + 1;
+        }
+    }
+    var locals = n;
+    if promoted {
+        locals = n + m2.phis(s);
+    }
+    out.begin_function(o, func, locals);
+    var cleaned = false;
+    if promoted {
+        cleaned = passes.before(text, m, s, o);
+    }
+    if promoted && o[out.h_ranges()] == 1 {
+        rg.decide(text, m, s, o, func);
+    }
+    if cleaned {
+        passes.after(text, m, s, o);
+    }
+    if len(s) > 0 && m2.status(s) == 0 {
+        ra.allocate_for(text, m, s, func, promoted, regs.x86_64());
+        if ra.status(s) == 1 {
+            var id = 0;
+            while id < locals {
+                out.set_reg(o, id, ra.register(s, id));
+                id = id + 1;
+            }
+            o[out.h_saved()] = ra.kept(s);
+            o[out.h_allocated()] = o[out.h_allocated()] + ra.allocated(s);
+            o[out.h_spilled()] = o[out.h_spilled()] + ra.spilled(s);
+        } else {
+            o[out.h_unallocated()] = o[out.h_unallocated()] + 1;
+        }
+        sh.count(m, o, func);
+    }
+    frame(m, s, o, func, promoted);
     if out.failed(o) {
         return 0;
     }
+    o[out.h_end_at()] = 0 - 1;
     entry(m, o, func);
     var at = lm.next_record(m, func);
+    var b = 0 - 1;
+    var i = 0;
     while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() && !out.failed(o) {
         let kind = lm.cell(m, at);
         if kind == lr.r_block() {
-            begin_block(m, o, at);
+            b = b + 1;
+            begin_block(m, s, o, at, promoted, b);
         } else if kind == lr.r_instr() {
             o[out.h_line()] = lm.cell(m, at + 8);
-            control(text, m, o, func, at);
+            if op_of(m, at) != lr.op_br() {
+                // A condition left for a `br` is for the one right after.
+                o[out.h_cond_kind()] = 0;
+            }
+            if !promoted || m2.action(s, i) == m2.a_keep() {
+                control(text, m, s, o, func, at, promoted, b);
+            } else if m2.action(s, i) == m2.a_jump() {
+                // A check that cannot fail: a jump to where it goes when it holds (`native-backend.md` section 21.4).
+                jump(text, m, s, o, func, lm.cell(m, opnd(m, at, 2) + 2), promoted, b, true);
+            } else if m2.action(s, i) == m2.a_take() {
+                // A branch whose condition was found to hold (section 22.3).
+                jump(text, m, s, o, func, lm.cell(m, opnd(m, at, 1) + 2), promoted, b, true);
+            } else if m2.action(s, i) == m2.a_replaced() {
+                replaced(text, m, s, o, at, i);
+            }
+            i = i + 1;
         }
         at = lm.next_record(m, at);
     }
@@ -332,8 +801,15 @@ pub fn room[&m](m: &m [int]) -> [] int {
 }
 
 // The code of every function of the module in `m` (read from `text` with no refusal), into `o`, which has `room(m)` cells: 0, or 1 for a refusal, its line
-// and its reason in the header of `o`.
-pub fn generate[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int]) -> [] int {
+// and its reason in the header of `o`. `s` is the side table of `mem2reg.cho`, with `mem2reg.room(m)` cells; empty, every value is in memory
+// (`--no-registers`).
+pub fn generate[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] int {
+    return generate_cleaned(text, m, s, o, false, 0);
+}
+
+// `generate`, with the checks proven never to fail removed when `ranges`, and the clean-ups `passes` run (`opt.p_fold` and the others), when the side
+// table is not empty (`docs/native-backend.md` sections 21.4 and 22).
+pub fn generate_cleaned[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool, passes: int) -> [] int {
     out.layout(m, o);
     if len(o) < out.header() {
         return 1;
@@ -343,10 +819,21 @@ pub fn generate[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int]) -> [] in
         out.fail(o, out.why_room());
         return 1;
     }
+    if len(s) > 0 && m2.layout(m, s) != 0 {
+        out.fail(o, out.why_room());
+        return 1;
+    }
+    if len(s) > 0 {
+        o[out.h_registers()] = 1;
+        o[out.h_passes()] = passes;
+    }
+    if ranges && len(s) > 0 {
+        o[out.h_ranges()] = 1;
+    }
     var at = lm.cell(m, lm.h_rec());
     while at < lm.cell(m, lm.h_top()) && !out.failed(o) {
         if lm.cell(m, at) == lr.r_func() {
-            function(text, m, o, at);
+            function(text, m, s, o, at);
         }
         at = lm.next_record(m, at);
     }

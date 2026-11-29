@@ -1,0 +1,461 @@
+// x64reg_test.cho -- x86-64's code generator with registers (`docs/native-x64.md` section 14): a value live across a call is in a register a callee keeps,
+// saved at the entry and restored at the end; a parameter passed on in its own register is not moved; a compare and its branch are one jump; two `phi`s
+// that swap in registers go through `r10`; two `ret`s are one end; a block written next is fallen into; without the side table no value has a register; a
+// `select` of doubles is no branch in a function marked as constant-time; and no damaged byte and no truncation of a module, once read, reaches a trap in
+// the generator with registers.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64gen.cho compiler/native/x64fn.cho tests/native/x64reg_test.cho
+
+import std.test;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.mem2reg as m2;
+import selfhost.x64;
+import selfhost.x64fn;
+
+fn a_call() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %b = add i64 %a, 1\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %b, %c\n  ret i64 %d\n}\n";
+}
+
+fn a_loop() -> [] &static [byte] {
+    return "define i64 @f(i64 %n) {\nentry:\n  br label %head\nhead:\n  %i = phi i64 [ 0, %entry ], [ %i2, %body ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %body, label %done\nbody:\n  %i2 = add i64 %i, 1\n  br label %head\ndone:\n  ret i64 %i\n}\n";
+}
+
+fn swap() -> [] &static [byte] {
+    return "define i64 @f(i64 %n) {\nentry:\n  br label %head\nhead:\n  %a = phi i64 [ 1, %entry ], [ %b, %body ]\n  %b = phi i64 [ 2, %entry ], [ %a, %body ]\n  %i = phi i64 [ 0, %entry ], [ %i2, %body ]\n  %c = icmp slt i64 %i, %n\n  br i1 %c, label %body, label %done\nbody:\n  %i2 = add i64 %i, 1\n  br label %head\ndone:\n  %r = mul i64 %a, 10\n  %t = add i64 %r, %b\n  ret i64 %t\n}\n";
+}
+
+fn two_ends() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %x = call i64 @g(i64 %a)\n  %c = icmp eq i64 %x, 0\n  br i1 %c, label %zero, label %more\nzero:\n  ret i64 %a\nmore:\n  %y = add i64 %x, %a\n  ret i64 %y\n}\n";
+}
+
+// The front end's way: every local an `alloca`, so that the values are `mem2reg`'s first.
+fn variables() -> [] &static [byte] {
+    return "define i64 @f(i64 %n) {\nentry:\n  %i = alloca i64\n  %s = alloca i64\n  %t = alloca i64\n  store i64 0, ptr %i\n  store i64 1, ptr %s\n  store i64 2, ptr %t\n  br label %head\nhead:\n  %iv = load i64, ptr %i\n  %c = icmp slt i64 %iv, %n\n  br i1 %c, label %body, label %done\nbody:\n  %sv = load i64, ptr %s\n  %tv = load i64, ptr %t\n  store i64 %tv, ptr %s\n  store i64 %sv, ptr %t\n  %i2 = add i64 %iv, 1\n  store i64 %i2, ptr %i\n  br label %head\ndone:\n  %r = load i64, ptr %s\n  ret i64 %r\n}\n";
+}
+
+// The registers the code of the module `text` gives its locals, and its code's bytes, written with the side table (`registers`) or without: into `regs`
+// (by local) and `code` (byte by byte), which must be large enough; answers how many bytes there are, or -1 when the generator refused.
+fn written[&h, &t, &r, &c](heap: &!h Heap, text: &t [byte], registers: bool, regs: &!r [int], code: &!c [int]) -> [heap] int {
+    var n = 0 - 1;
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        var size = 0;
+        if registers {
+            size = m2.room(m);
+        }
+        let side = box_slice(heap, size, 0);
+        let room = box_slice(heap, x64fn.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut room as &!ow in {
+                let o = contents(ow);
+                if x64fn.generate(text, m, contents(sw), o) == 0 {
+                    let fns = out.functions(o);
+                    let from = out.function(o, fns - 1, 1);
+                    let to = out.function(o, fns - 1, 2);
+                    n = 0;
+                    while from + n < to && n < len(code) {
+                        code[n] = out.word(o, from + n);
+                        n = n + 1;
+                    }
+                    var id = 0;
+                    while id < len(regs) {
+                        regs[id] = out.reg(o, id);
+                        id = id + 1;
+                    }
+                    if o[out.h_saved()] != 0 && len(regs) > 0 {
+                        regs[len(regs) - 1] = o[out.h_saved()];
+                    }
+                }
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, room);
+    }
+    unbox_slice(heap, table);
+    return n;
+}
+
+// The local number of the name `name` in the last function of `text`, or -1.
+fn id_of[&h, &t, &n](heap: &!h Heap, text: &t [byte], name: &n [byte]) -> [heap] int {
+    var found = 0 - 1;
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        var func = 0;
+        var at = lm.cell(m, lm.h_rec());
+        while at < lm.cell(m, lm.h_top()) && at > 0 && lm.cell(m, at + 1) >= 2 {
+            if lm.cell(m, at) == lr.r_func() {
+                func = at;
+            }
+            at = at + lm.cell(m, at + 1);
+        }
+        let names = lm.cell(m, func + 9);
+        var k = 0;
+        while k < lm.cell(m, names + 2) {
+            let place = lm.cell(m, names + 3 + 4 * k);
+            let end = lm.name_end(text, place);
+            if end - place == len(name) && lm.spells(text, place, end, name) {
+                found = k;
+            }
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, table);
+    return found;
+}
+
+// Where the bytes the encoder writes for an instruction (`bytes`, `count` of them) are in the first `n` of `code`, or -1.
+fn find[&c, &b](code: &c [int], n: int, bytes: &b [byte], count: int) -> [] int {
+    var at = 0;
+    while at + count <= n {
+        var k = 0;
+        while k < count && code[at + k] == int_of(bytes[k]) {
+            k = k + 1;
+        }
+        if k == count && count > 0 {
+            return at;
+        }
+        at = at + 1;
+    }
+    return 0 - 1;
+}
+
+// `mov d, s` of 64 bits, `mov [rsp + disp], r` and `mov r, [rsp + disp]`: where they are in `code`, or -1.
+fn find_mov[&c](code: &c [int], n: int, d: int, s: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        let count = x64.mov_rr(b, 0, 8, d, s);
+        return find(code, n, b, count);
+    }
+}
+
+fn find_store[&c](code: &c [int], n: int, r: int, disp: int) -> [] int {
+    region q {
+        let b = alloc_slice[q](16, byte_of(0));
+        let count = x64.mov_mr(b, 0, 8, x64.based(x64.rsp(), disp), r);
+        return find(code, n, b, count);
+    }
+}
+
+fn find_load[&c](code: &c [int], n: int, r: int, disp: int) -> [] int {
+    region q {
+        let b = alloc_slice[q](16, byte_of(0));
+        let count = x64.mov_rm(b, 0, 8, r, x64.based(x64.rsp(), disp));
+        return find(code, n, b, count);
+    }
+}
+
+// How many times `leave; ret` is in the code.
+fn ends[&c](code: &c [int], n: int) -> [] int {
+    var count = 0;
+    var k = 0;
+    while k + 1 < n {
+        if code[k] == 0xc9 && code[k + 1] == 0xc3 {
+            count = count + 1;
+        }
+        k = k + 1;
+    }
+    return count;
+}
+
+fn callee_keeps(r: int) -> [] bool {
+    return r == 3 || r >= 12 && r <= 15;
+}
+
+fn test_a_value_live_across_a_call_is_in_a_register_a_callee_keeps_saved_and_restored[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, a_call(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            let b = contents(rw)[id_of(heap, a_call(), "b")];
+            test.assert(callee_keeps(b));
+            test.assert_eq(contents(rw)[7], 1 << b);
+            // Kept at the bottom of the frame, above no argument: written right after the entry, read back right before `leave`.
+            let stored = find_store(contents(cw), n, b, 0);
+            let loaded = find_load(contents(cw), n, b, 0);
+            test.assert(stored > 0 && stored < 12);
+            test.assert(loaded > stored && loaded + 6 >= n);
+            // `a` arrives in `rdi` and is passed on in it: it stays there, and no `mov rdi, ...` is written before the call (`e8`).
+            test.assert_eq(contents(rw)[id_of(heap, a_call(), "a")], 7);
+            var call = 0;
+            while call < n && contents(cw)[call] != 0xe8 {
+                call = call + 1;
+            }
+            test.assert(call < n);
+            var r = 0;
+            while r < 16 {
+                let at = find_mov(contents(cw), n, 7, r);
+                test.assert(r == 7 || at < 0 || at > call);
+                r = r + 1;
+            }
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+fn test_a_compare_and_its_branch_are_one_jump_and_the_next_block_is_fallen_into[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    let plain = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            borrow mut plain as &!pw in {
+                let n = written(heap, a_loop(), true, contents(rw), contents(cw));
+                let p = written(heap, a_loop(), false, contents(rw), contents(pw));
+                test.assert(n > 0 && p > n);
+                // `cmp` and `jge` to the end, no `setl`; the loop's body follows the test and is fallen into.
+                var setcc = 0;
+                var jge = 0;
+                var k = 0;
+                while k + 1 < n {
+                    if contents(cw)[k] == 0x0f && contents(cw)[k + 1] >= 0x90 && contents(cw)[k + 1] <= 0x9f {
+                        setcc = setcc + 1;
+                    }
+                    if contents(cw)[k] == 0x0f && contents(cw)[k + 1] == 0x8d {
+                        jge = jge + 1;
+                    }
+                    k = k + 1;
+                }
+                test.assert_eq(setcc, 0);
+                test.assert_eq(jge, 1);
+                // Without the side table, every value in memory: the `setl` of slice 2.
+                var plain_setcc = 0;
+                k = 0;
+                while k + 1 < p {
+                    if contents(pw)[k] == 0x0f && contents(pw)[k + 1] == 0x9c {
+                        plain_setcc = plain_setcc + 1;
+                    }
+                    k = k + 1;
+                }
+                test.assert_eq(plain_setcc, 1);
+                var id = 0;
+                while id < 8 {
+                    test.assert_eq(contents(rw)[id], 0 - 1);
+                    id = id + 1;
+                }
+            }
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    unbox_slice(heap, plain);
+    return 0;
+}
+
+fn test_two_phis_that_swap_in_registers_go_through_r10[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 16, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, swap(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            let a = contents(rw)[id_of(heap, swap(), "a")];
+            let b = contents(rw)[id_of(heap, swap(), "b")];
+            test.assert(a >= 0 && b >= 0 && a != b);
+            let c = contents(cw);
+            let keep_a = find_mov(c, n, 10, a) >= 0 && find_mov(c, n, a, b) >= 0 && find_mov(c, n, b, 10) >= 0;
+            let keep_b = find_mov(c, n, 10, b) >= 0 && find_mov(c, n, b, a) >= 0 && find_mov(c, n, a, 10) >= 0;
+            test.assert(keep_a || keep_b);
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+fn test_two_rets_are_one_end[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    let plain = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            borrow mut plain as &!pw in {
+                let n = written(heap, two_ends(), true, contents(rw), contents(cw));
+                let p = written(heap, two_ends(), false, contents(rw), contents(pw));
+                test.assert_eq(ends(contents(cw), n), 1);
+                test.assert_eq(ends(contents(pw), p), 2);
+            }
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    unbox_slice(heap, plain);
+    return 0;
+}
+
+fn test_the_variables_made_values_have_registers_and_no_slot_is_read_in_the_loop[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 32, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, variables(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            // No access through `rsp` is left but the saved registers' (the three variables are values in registers): every `[rsp + disp]` of the code is
+            // a store or a load of one of them, at the bottom of the frame (at most five, 0 to 32).
+            var k = 0;
+            var other = 0;
+            while k + 3 < n {
+                let c = contents(cw);
+                if (c[k] == 0x48 || c[k] == 0x4c) && (c[k + 1] == 0x89 || c[k + 1] == 0x8b) && c[k + 2] & 7 == 4 && c[k + 3] == 0x24 && c[k + 2] >> 6 != 3 {
+                    if c[k + 2] >> 6 != 1 && c[k + 2] >> 6 != 0 || c[k + 2] >> 6 == 1 && c[k + 4] > 32 {
+                        other = other + 1;
+                    }
+                }
+                k = k + 1;
+            }
+            test.assert_eq(other, 0);
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+// The module through x86-64's generator with registers: 0 when it was read and given registers, 1 not read, 2 read and given none.
+fn through[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let table = box_slice(heap, lm.room(text), 0);
+    var status = 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            status = 2;
+            let side = box_slice(heap, m2.room(m), 0);
+            let room = box_slice(heap, x64fn.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut room as &!ow in {
+                    let o = contents(ow);
+                    x64fn.generate_cleaned(text, m, contents(sw), o, true, 7);
+                    if o[out.h_allocated()] > 0 {
+                        status = 0;
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, room);
+        }
+    }
+    unbox_slice(heap, table);
+    return status;
+}
+
+// Each byte of a module made each byte of `with`, and each beginning of it, through `through`: how many were given registers. That it returns is the test.
+fn damaged[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap] int {
+    var had = 0;
+    let copy = box_slice(heap, len(text), byte_of(0));
+    borrow mut copy as &!cw in {
+        let c = contents(cw);
+        var k = 0;
+        while k < len(text) {
+            c[k] = text[k];
+            k = k + 1;
+        }
+        k = 0;
+        while k < len(text) {
+            var j = 0;
+            while j < len(with) {
+                c[k] = with[j];
+                if through(heap, c) == 0 {
+                    had = had + 1;
+                }
+                j = j + 1;
+            }
+            c[k] = text[k];
+            if through(heap, text[0..k]) == 0 {
+                had = had + 1;
+            }
+            k = k + 1;
+        }
+    }
+    unbox_slice(heap, copy);
+    return had;
+}
+
+fn test_no_damage_to_a_module_reaches_a_trap_in_the_generator_with_registers[&h](heap: &!h Heap) -> [heap] int {
+    test.assert(damaged(heap, swap(), " %0{,a\n@-1[i") > 100);
+    test.assert(damaged(heap, variables(), " %s\n:1d") > 100);
+    test.assert(damaged(heap, two_ends(), " %x\n0") > 50);
+    return 0;
+}
+
+// A `select` of two doubles, in a function that calls `value_barrier` (marked as constant-time, `native-backend.md` section 23.2) and in one that does not.
+fn select_fp(marked: bool) -> [] &static [byte] {
+    if marked {
+        return "define double @f(i1 %c, i64 %x, double %a, double %b) {\nentry:\n  %m = call i64 asm \"\", \"=r,0\"(i64 %x)\n  %s = select i1 %c, double %a, double %b\n  ret double %s\n}\n";
+    }
+    return "define double @f(i1 %c, i64 %x, double %a, double %b) {\nentry:\n  %s = select i1 %c, double %a, double %b\n  ret double %s\n}\n";
+}
+
+// How many short conditional jumps (`7x` and a byte) the first `n` bytes of `code` have.
+fn short_jumps[&c](code: &c [int], n: int) -> [] int {
+    var count = 0;
+    var k = 0;
+    while k + 1 < n {
+        if code[k] >= 0x70 && code[k] <= 0x7f && (k == 0 || code[k - 1] != 0x0f) {
+            count = count + 1;
+        }
+        k = k + 1;
+    }
+    return count;
+}
+
+fn test_a_select_of_floating_point_values_is_no_branch_in_a_marked_function[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            var registers = 0;
+            while registers < 2 {
+                let n = written(heap, select_fp(true), registers == 1, contents(rw), contents(cw));
+                test.assert(n > 0);
+                test.assert_eq(short_jumps(contents(cw), n), 0);
+                let p = written(heap, select_fp(false), registers == 1, contents(rw), contents(cw));
+                test.assert(p > 0);
+                test.assert_eq(short_jumps(contents(cw), p), 1);
+                registers = registers + 1;
+            }
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+// A parameter of 32 bits, which a caller compiled by another compiler may pass with any bits above them.
+fn narrow_parameter() -> [] &static [byte] {
+    return "define i64 @f(i32 %x, i64 %y) {\nentry:\n  %z = zext i32 %x to i64\n  %w = add i64 %z, %y\n  ret i64 %w\n}\n";
+}
+
+fn find_mov32[&c](code: &c [int], n: int, d: int, s: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        let count = x64.mov_rr(b, 0, 4, d, s);
+        return find(code, n, b, count);
+    }
+}
+
+fn test_a_parameter_that_arrives_in_a_register_is_cut_to_its_width[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, narrow_parameter(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            // `%x` stays in `rdi`, where it arrives, and the move that cuts it is `mov edi, edi`, which clears the high half.
+            test.assert_eq(contents(rw)[id_of(heap, narrow_parameter(), "x")], 7);
+            test.assert(find_mov32(contents(cw), n, 7, 7) >= 0);
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}

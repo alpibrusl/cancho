@@ -358,10 +358,67 @@ Stage `native` of the gate now runs on Linux on x86-64 as well (`scripts/gate.sh
 
 ---
 
-## 13. Not done
+## 13. Not done (at step 5)
 
-- **Registers, and the clean-ups.** x86-64's generator is N3's: every value in memory, no inlining, no folding, no removal of the checks that
-  cannot fail (`native-backend.md` sections 17 to 22 are AArch64's). The passes are processor-independent but call `a64gen.cho`; making them
-  any generator's is the next entry of section 9's list.
-- **The constant-time mark** is kept trivially (nothing is optimised), but the informational trace of section 23 runs only AArch64's code.
-- **macOS** (N15), and x86-64 with no system (not in this task).
+*Superseded by section 14 for the first two.* At step 5: registers and the clean-ups were AArch64's alone (x86-64's generator was N3's, every
+value in memory, no inlining, no folding, no removal of the checks that cannot fail); the passes were processor-independent but called
+`a64gen.cho`; the constant-time mark was kept trivially. **macOS** (N15), and x86-64 with no system, are not in this task.
+
+---
+
+## 14. Registers and the clean-ups on x86-64
+
+Section 9's entries 4 to 9 made the passes any generator's; this section is what x86-64's generator does with them. It is N9 to N11 again for the other
+processor, with the same side table and the same passes in the same order, run by `x64fn.function` as `a64fn.attempt` runs them: `mem2reg.promote`, the
+clean-ups before the checks (`passes.before`: folding and the rewriting of uses), the checks that cannot fail (`ranges.decide`), dead code
+(`passes.after`), then the allocation (`regalloc.allocate_for` with `regs.x86_64()`), and the small functions copied into their callers before any of it
+(`inline.cho`, now for target 0 too in `llback.through`). `--no-registers` (an empty side table) runs none of it, and is slice 2's code byte for byte.
+
+### 14.1 What a register holds, and where it is read
+
+The generator of section 10 is kept: an instruction of the module is still worked out in `rax` and `rcx` (and `rdx`, `cl`, `xmm0`, `xmm1` as the
+instruction needs), so every fixed register of an instruction is one the generator works in and none the allocator gives (section 9, entry 8). What
+changes is where a value lives between two instructions: in the register the allocation gave it, or in its slot when it has none. A general register
+holds a value as a load of its slot would give it, the bits above its width zero (`x64frame.hold` cuts a result to its width: `mov r32`, `movzx`); an
+`xmm` register holds it in its low bits. The places that read or write a local are the frame file's (`load_local`, `operand_fp`, `set_result`,
+`set_result_fp`, `in_frame`), and each asks `llout.reg` first; what writes a value to its slot as bytes (a call's result through the walk, a part taken out
+of an aggregate, a `bitcast`) then `settle`s it into its register, and what wants a value's bytes in memory (`in_frame`: a `ret` of parts, a call that
+stages its arguments) has it `spill`ed to the scratch bytes, each argument in its own eight-aligned place (`x64gen.staging` counts the locals too with
+registers).
+
+| what | with registers |
+|---|---|
+| an operand that is a register | `mov rax, r` (`movsx`/`movsxd` when it is wanted with its sign); the second operand of `add sub mul and or xor` and of `icmp` taken where it is (`alu rax, r`, `cmp r1, r2`), and a number of 32 bits as the immediate |
+| a result | worked out in its own register when the operation leaves what the register holds (64 bits, or `and or xor` of two registers), else in `rax` and moved, cut to its width |
+| `icmp` whose only use is the `br` after it | `cmp` and one `jcc` (`x64gen.condition`, the header's `h_cond_*`, as section 18.4 of `native-backend.md`) |
+| `br` | an edge that gives no `phi` a value is a `jcc` to its block, the edge to the block written next falls through |
+| a `phi` with a register | given its value by a move on the edge; the moves of an edge are one parallel copy (`x64fn.parallel_copy`, a cycle broken through `r10` or `xmm1`), after the `phi`s in memory have been given theirs; the moves' five cells are `llvalue.cho`'s, shared with AArch64 |
+| a parameter that arrives in a register | moved straight to its own (cut to its width, an `i1` masked), with no store: rule 4 of `native-backend.md` section 20.2 is why no move writes a register another parameter is still in |
+| a call whose arguments are scalars in registers, locals or small constants | each put straight in its register (`x64gen.direct_arguments`): the only registers a value may be in that are argument registers are `rdi` and `xmm2` to `xmm7`, and only when it is the very argument that goes there (rule 2); a scalar result straight into its register. Any other call stages its arguments in memory as before. A call with a result in memory is never direct: `rdi` is the hidden pointer then, which rule 2 does not count |
+| `ret` of a scalar | straight into `rax` or `xmm0`; the registers a callee keeps restored, `leave`, `ret`; each later `ret` is a `jmp` to the first one's end (`native-backend.md` 20.3) |
+| the entry | `push rbp; mov rbp, rsp; sub rsp, N`, then each register a callee keeps that the allocation used stored at the bottom of the frame (just above the stack arguments); restored before `leave` |
+| strength reduction | `mul` by 2^k a `shl`, `udiv` by it a `shr`, `sdiv` and `srem` by a constant the shifts of a power of two or the multiplication by `reduce.magic`'s number (`imul` of one operand, `rdx:rax`), `x64gen.signed_division` |
+| a `select` of doubles in a function marked as constant-time | the two values' bits chosen by `cmovz` in `rax` and `rcx`, not the short jump over `movsd` of section 10, which is a branch on the condition (`native-backend.md` 23.3); unmarked, and with `--no-registers` unmarked, as before |
+
+Not done for x86-64 of AArch64's slices: aggregates sharing a place (`share.cho` is run only to count each local's uses), the fusion of an overflow
+check with its two parts, and constants as immediates of other instructions than the six above.
+
+### 14.2 The sets
+
+Section 9 entry 8 has them: `rbx`, `r12` to `r15` a callee keeps; `rdi`, `xmm2` to `xmm15` a caller keeps, `xmm8` to `xmm15` written by nothing but a
+call. `rbp` stays the frame pointer (a sixth register a callee keeps would save one more slot in a function with five values live across calls, and cost
+the frame's addressing from `rbp` that `returnaddress` and the stack parameters use). The generator was read for every place it names a register, as
+section 20.1 of `native-backend.md` did for AArch64: `rdi` is written only by a call (an argument, the hidden pointer of a result in memory) and read at the
+entry; `xmm2` to `xmm7` only by a call's arguments; `xmm8` up by nothing; `r10` is a copy's source and the cycle's register, and never a value's.
+
+### 14.3 What says it is right
+
+| what | result |
+|---|---|
+| `tests/native/gen/tricky.ll`, `vars.ll`, `narrow.ll` with registers (`x64_object MODULE registers`), linked and run on linux-x86_64 | each prints what clang's build prints; tricky's object is kept (`tests/native/gen/tricky-x64-registers.o.hex`, 5,607 bytes of code against 7,623 in memory) and written again by `tests/commands/native_x64gen.sh` |
+| `native_x64reg` (7 unit tests, `tests/native/x64reg_test.cho`) | a value across a call in `rbx`..`r15` saved and restored, a parameter passed on in `rdi` not moved, `cmp`/`jge` and no `setcc`, two `phi`s that swap through `r10`, one end for two `ret`s, the variables of `mem2reg` with no slot read in the loop, a `select` of doubles with no branch when marked; and no damaged byte reaches a trap |
+| `native_regalloc` | the descriptions of section 9 entry 8 |
+| The random differentials, natively (`tests/native/x64_random.sh`, x86-64's `regalloc_random.sh`): 100 modules of `regalloc_random.py` of 50 functions, with their inlined copies (`INLINE=`), and 100 of `share_random.py` of 20, each built by clang `-O0` and by the generator with and without registers, linked and run | **all the same**. The first run of 40 found one mistake, in 7 of them: a number of an `i1` taken with its sign as an immediate (`xor i1 %x, true` became `xor rax, -1`, a byte of 255 where the slot keeps 0 or 1); numbers of widths other than 8, 16, 32, 64 bits are taken without it now (`x64gen.by_sign`) |
+| stage `native` of the gate with the compiler of this commit (`scripts/gate.sh --only native`: the 149 programs of `tests/accept` and the examples, the 27 `cancho test` runs, the 30 command tests, every program built by the native backend with registers) | **passes** |
+| AArch64's code, and x86-64's with `--no-registers` | the same bytes as before (section 9's check, and the 150 objects and the compiler's object for x86-64) |
+
