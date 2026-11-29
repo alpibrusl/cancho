@@ -2536,6 +2536,16 @@ section): stages `fmt`, `files`, `links`, `seed` and `walk` pass, and `reject` a
   (the interpreter is of AArch64). Stage `native` of the gate, an AArch64 machine and a real board: not run.
 
 
+## 24. The measured gap, and the proposal for each default (N13)
+
+The table, the proposal for each target and the candidate tasks are in [`native-gap.md`](native-gap.md), kept apart so that this document
+does not grow past its size; [`scripts/measure-gap.sh`](../scripts/measure-gap.sh) reproduces every number of it, with the machine, the date
+and the command. In one line, measured in QEMU on 2026-11-29: where the program's own code is the time, native is 3 to 10 times slower
+than clang -O2 (the self-build 5, the cryptography in software 8 to 10) and up to 59 times where LLVM uses the processor's AES or SHA-256
+instructions; where something else is the time (cancho-os's console, card and bus; the gate's walk; building) it is at most about a third,
+which three rounds do not resolve, or native is the faster. The proposal (O4, for the owner): `aarch64-none-elf` native by default once the native image has booted the real Pi 4, LLVM until
+then; `linux-aarch64` LLVM by default with native available; macOS and x86-64 not offered, since nothing writes their code. *Corrected in place:* since N14's steps 2 to 5 (section 25) the native backend writes x86-64's code, every value in memory; the gap there is not measured yet, so the proposal for x86-64 stays until it is.
+
 ---
 
 ## 25. The second processor: x86-64 (N14)
