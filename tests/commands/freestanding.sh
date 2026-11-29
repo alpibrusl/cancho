@@ -195,6 +195,11 @@ same "$(never "$work/discharge-auth.txt")" "the console, the filesystem, the net
 same "$(performs "$work/discharge-auth-host.txt")" "args io_write " "the report for this machine"
 "$cancho" authority "$work/write_left.cho" "$work/noflush.cho" --target aarch64-none-elf > "$work/noflush-auth.txt" 2>&1
 same "$(performs "$work/noflush-auth.txt")" "io_write " "the report with no flush in the module"
+# a file opened to change in place (11i): `fs_write` is discharged as `fs_read` is, so the function performs nothing for no system
+same "$(rule_for tests/probes/bare_system_rw.cho tests/probes/bare_system_fs.cho)" "" "a file opened to change, with an empty row, for no system"
+"$cancho" authority tests/probes/bare_system_rw.cho tests/probes/bare_system_fs.cho --target aarch64-none-elf > "$work/rw-auth.txt" 2>&1
+same "$(grep -c 'fs_write' "$work/rw-auth.txt")" 0 "and its report has no fs_write"
+same "$(rule_here tests/probes/bare_system_rw.cho tests/probes/bare_system_fs.cho)" "effect-not-declared" "for this machine the same row says less than the body does"
 end
 
 # What the block does not discharge stays in the row, exactly: the addresses the module's own functions write to, the addresses the body writes to itself inside the block,

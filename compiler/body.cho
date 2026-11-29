@@ -867,6 +867,10 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
             // `fs_read`, whatever its argument: a path
             args = args + 2;
         }
+        if open >= 0 && folder >= 0 && write >= 0 && write_at >= 0 && cut >= 0 {
+            // `fs_write`, whatever its argument: a path opened to change in place (11i), held to its bound as one opened to read
+            args = args + 4;
+        }
         if dial >= 0 && close >= 0 {
             // `net_out`, whatever its argument: a host and a port
             args = args + 8;

@@ -750,9 +750,11 @@ runtime gives each (3 and 4); `dir_open_new` and `dir_open_append` were already 
 file and a length: 0, or minus why), which answers `file_truncate`. A module without them has a function in their place
 that traps, as for every other operation. `file_pread`, `file_sync`, `file_size` and `file_lock` were lent already.
 
-**Nothing is discharged that was not before:** both are `file_write`, which a block whose module writes already discharges.
-Whether a file may be changed in place at all is the system's to say: the language holds the path to the `Fs` prefix, as
-it does for every open.
+**Discharged.** Both are `file_write`, which a block whose module writes already discharges. `open_new` and `open_rw` are
+`fs_write`: a block whose module has `open`, `folder`, `write`, `write_at` and `cut` discharges it, whatever its argument, as
+it discharges `fs_read` (the path was held to the `Fs` prefix before the module is asked). Whether a file may be changed in
+place at all is the system's to say. (Found by cancho-os's `authority.sh`: before this, a kernel whose program opened a file to
+change it gained `fs_write("")` in its own authority.)
 
 **Shown**: `tests/probes/bare_system_write.cho` changes two bytes where they are and cuts its file shorter, and
 `tests/commands/freestanding.sh` finds both calls answered by the module, and a trap where the module has no function for
