@@ -1,0 +1,535 @@
+edition 7;
+module selfhost.opt;
+
+// opt.cho -- what the clean-ups of `docs/native-backend.md` section 22 share: their cells in `mem2reg`'s side table, what a value of the function is once
+// `mem2reg` and the passes before have replaced what they replaced, the arithmetic of LLVM's integers at their widths, and the rewriting of the
+// function's operands in the reader's table (section 22.2). Each pass is a file of its own (`folding.cho`, `dead.cho`) and `passes.cho` runs them; strength
+// reduction (`reduce.cho`) is the code generator's. Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.a64frame as fr;
+import selfhost.mem2reg as m2;
+
+// ---- which passes ----
+
+pub fn p_fold() -> [] int {
+    return 1;
+}
+
+pub fn p_strength() -> [] int {
+    return 2;
+}
+
+pub fn p_dead() -> [] int {
+    return 4;
+}
+
+pub fn p_all() -> [] int {
+    return 7;
+}
+
+// ---- the module ----
+
+pub fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+pub fn count_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 9);
+}
+
+pub fn opnd(rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+// The width of an integer type of at most 64 bits, or 0 for any other type.
+pub fn width_of[&m](m: &m [int], ty: int) -> [] int {
+    let b = fr.int_bits(m, ty);
+    if b < 1 || b > 64 {
+        return 0;
+    }
+    return b;
+}
+
+// A type a value of which is in one general register: an integer of at most 64 bits, or a pointer.
+pub fn scalar[&m](m: &m [int], ty: int) -> [] bool {
+    return width_of(m, ty) > 0 || lm.type_kind(m, lm.resolved(m, ty)) == lm.k_ptr();
+}
+
+// ---- the cells ----
+//
+// In `mem2reg`'s region for the clean-ups (`mem2reg.opt_room`), laid out for each function: for each value (its names, then `mem2reg`'s new phis) the
+// number it is when it is one (these first, as `mem2reg.int_value` reads them), what it is (0 itself, 1 another local, 2 a number), that other local, and
+// how many uses it has; for each instruction its block; for each block whether it is reached, and a list.
+
+pub struct Room {
+    base: int,
+    nv: int,
+    ni: int,
+    nb: int,
+}
+
+pub fn r_num() -> [] int {
+    return 0;
+}
+
+pub fn r_st() -> [] int {
+    return 1;
+}
+
+pub fn r_x() -> [] int {
+    return 2;
+}
+
+pub fn r_uses() -> [] int {
+    return 3;
+}
+
+pub fn r_blk() -> [] int {
+    return 4;
+}
+
+pub fn r_live() -> [] int {
+    return 5;
+}
+
+pub fn r_work() -> [] int {
+    return 6;
+}
+
+fn start(r: int, nv: int, ni: int, nb: int) -> [] int {
+    if r <= r_uses() {
+        return r * nv;
+    }
+    if r == r_blk() {
+        return 4 * nv;
+    }
+    return 4 * nv + ni + (r - r_live()) * nb;
+}
+
+// How many cells a function of `nv` values, `ni` instructions and `nb` blocks needs: `mem2reg.opt_room` must give at least this.
+pub fn need(nv: int, ni: int, nb: int) -> [] int {
+    return start(r_work(), nv, ni, nb) + nb;
+}
+
+// The room of the function `mem2reg` was last given.
+pub fn room[&s](s: &s [int]) -> [] Room {
+    return Room { base: m2.opt_base(s), nv: m2.names(s) + m2.phis(s), ni: m2.instructions(s), nb: m2.blocks(s) };
+}
+
+pub fn fits[&s](s: &s [int], w: Room) -> [] bool {
+    return m2.status(s) == 0 && w.nb >= 1 && need(w.nv, w.ni, w.nb) <= m2.opt_cells(s);
+}
+
+pub fn rd[&s](s: &s [int], w: Room, r: int, k: int) -> [] int {
+    if k < 0 {
+        return 0 - 1;
+    }
+    return lm.cell(s, w.base + start(r, w.nv, w.ni, w.nb) + k);
+}
+
+pub fn wr[&s](s: &!s [int], w: Room, r: int, k: int, value: int) -> [] int {
+    let i = w.base + start(r, w.nv, w.ni, w.nb) + k;
+    if k >= 0 && i >= w.base && i < len(s) {
+        s[i] = value;
+    }
+    return 0;
+}
+
+// Every value itself, no use counted, each instruction's block known, and the blocks `mem2reg` reached reached.
+pub fn clear[&s](s: &!s [int], w: Room) -> [] int {
+    var v = 0;
+    while v < w.nv {
+        wr(s, w, r_num(), v, 0);
+        wr(s, w, r_st(), v, 0);
+        wr(s, w, r_x(), v, 0 - 1);
+        wr(s, w, r_uses(), v, 0);
+        v = v + 1;
+    }
+    var b = 0;
+    while b < w.nb {
+        var reached = 0;
+        if m2.is_reached(s, b) {
+            reached = 1;
+        }
+        wr(s, w, r_live(), b, reached);
+        var i = m2.block_first(s, b);
+        while i >= 0 && i < m2.block_after(s, b) {
+            wr(s, w, r_blk(), i, b);
+            i = i + 1;
+        }
+        b = b + 1;
+    }
+    return 0;
+}
+
+// ---- values ----
+
+// What a value is: `kind` 0 something these passes do not read (a global, a float, memory), 1 the local `x`, 2 the number `x` (an integer, sign-extended
+// from its width).
+pub struct Val {
+    kind: int,
+    x: int,
+}
+
+pub fn unknown() -> [] Val {
+    return Val { kind: 0, x: 0 };
+}
+
+pub fn number(x: int) -> [] Val {
+    return Val { kind: 2, x: x };
+}
+
+pub fn same(a: Val, b: Val) -> [] bool {
+    return a.kind != 0 && a.kind == b.kind && a.x == b.x;
+}
+
+// `x` read as a number of `bits` bits: its low bits, sign-extended.
+pub fn canon(x: int, bits: int) -> [] int {
+    if bits <= 0 || bits >= 64 {
+        return x;
+    }
+    let low = x & wrapping_sub(1 << bits, 1);
+    if low >> bits - 1 & 1 == 1 {
+        return low | wrapping_sub(0, 1 << bits);
+    }
+    return low;
+}
+
+// `x`'s low `bits` bits, as a number at least 0 (all 64 for 64).
+pub fn unsigned(x: int, bits: int) -> [] int {
+    if bits <= 0 || bits >= 64 {
+        return x;
+    }
+    return x & wrapping_sub(1 << bits, 1);
+}
+
+// The constant operand at `at`, of `bits` bits: an integer, `true` or `false`.
+fn constant_at[&m](m: &m [int], at: int, bits: int) -> [] Val {
+    let kind = lm.cell(m, at + 1);
+    if bits == 0 {
+        return unknown();
+    }
+    if kind == lr.o_int() {
+        return number(canon(lm.cell(m, at + 2), bits));
+    }
+    if kind == lr.o_word() && lm.cell(m, at + 2) == 5 {
+        return number(canon(1, bits));
+    }
+    if kind == lr.o_word() && lm.cell(m, at + 2) == 6 {
+        return number(0);
+    }
+    return unknown();
+}
+
+// What local `id` is (of type `ty`), after `mem2reg`'s replacements and what the passes found: a number, another local, or itself.
+pub fn resolve[&m, &s](m: &m [int], s: &s [int], w: Room, id: int, bits: int) -> [] Val {
+    var v = id;
+    var steps = 0;
+    while steps <= 8 {
+        if v < 0 || v >= w.nv {
+            return unknown();
+        }
+        let st = rd(s, w, r_st(), v);
+        if st == 2 {
+            return number(canon(rd(s, w, r_num(), v), bits));
+        }
+        if st == 1 {
+            v = rd(s, w, r_x(), v);
+        } else {
+            let i = m2.instruction_of(s, v);
+            if i < 0 || m2.action(s, i) != m2.a_replaced() {
+                return Val { kind: 1, x: v };
+            }
+            let r = m2.replacement(s, i);
+            if m2.kind(r) == m2.v_zero() {
+                if bits == 0 {
+                    return Val { kind: 1, x: v };
+                }
+                return number(0);
+            }
+            if m2.kind(r) == m2.v_int() {
+                return number(canon(m2.int_value(s, r), bits));
+            }
+            if m2.kind(r) == m2.v_operand() {
+                let c = constant_at(m, m2.value_of(r), bits);
+                if c.kind == 0 {
+                    return Val { kind: 1, x: v };
+                }
+                return c;
+            }
+            v = m2.value_of(r);
+        }
+        steps = steps + 1;
+    }
+    return Val { kind: 1, x: v };
+}
+
+// The value the operand at `at` is.
+pub fn value_at[&m, &s](m: &m [int], s: &s [int], w: Room, at: int) -> [] Val {
+    let bits = width_of(m, lm.cell(m, at));
+    if lm.cell(m, at + 1) == lr.o_local() {
+        return resolve(m, s, w, lm.cell(m, at + 2), bits);
+    }
+    return constant_at(m, at, bits);
+}
+
+// A value of a new phi of `mem2reg` (`kind` and place as that pass says), of `bits` bits.
+pub fn of_side[&m, &s](m: &m [int], s: &s [int], w: Room, value: int, bits: int) -> [] Val {
+    if m2.kind(value) == m2.v_zero() {
+        if bits == 0 {
+            return unknown();
+        }
+        return number(0);
+    }
+    if m2.kind(value) == m2.v_local() {
+        return resolve(m, s, w, m2.value_of(value), bits);
+    }
+    if m2.kind(value) == m2.v_int() {
+        return number(canon(m2.int_value(s, value), bits));
+    }
+    return constant_at(m, m2.value_of(value), bits);
+}
+
+// Instruction `i`, which defines local `id`, found to be `v`: a number, written into its register where it was and read as a constant wherever it is used,
+// or another local, whose register and slot it then has (section 22.2).
+pub fn found[&s](s: &!s [int], w: Room, i: int, id: int, v: Val) -> [] bool {
+    if v.kind == 0 || id < 0 || id >= w.nv || v.kind == 1 && v.x == id {
+        return false;
+    }
+    if v.kind == 2 {
+        wr(s, w, r_st(), id, 2);
+        wr(s, w, r_num(), id, v.x);
+        if i >= 0 {
+            m2.set_replaced(s, i, m2.number_of(id));
+        }
+        return true;
+    }
+    wr(s, w, r_st(), id, 1);
+    wr(s, w, r_x(), id, v.x);
+    if i >= 0 {
+        m2.set_replaced(s, i, m2.local_of(v.x));
+    }
+    return true;
+}
+
+// ---- LLVM's integers ----
+
+// `a >> k` with zeros shifted in, for `k` from 0 to 63.
+pub fn shift_right(a: int, k: int) -> [] int {
+    if k <= 0 {
+        return a;
+    }
+    return a >> k & wrapping_sub(1 << 64 - k, 1);
+}
+
+// `a <u b` of two 64-bit numbers.
+pub fn below(a: int, b: int) -> [] bool {
+    let flip = 1 << 63;
+    return a ^ flip < b ^ flip;
+}
+
+// The integer operation `op` (1 to 12 of `llread.ops`) of `a` and `b`, numbers of `bits` bits sign-extended: the result, sign-extended, or `good` false
+// where LLVM's result is not a number (a shift by the width or more, a division by zero, the least number divided by -1).
+pub fn binary(op: int, a: int, b: int, bits: int) -> [] Val {
+    let ua = unsigned(a, bits);
+    let ub = unsigned(b, bits);
+    var r = 0;
+    if op == 1 {
+        r = wrapping_add(a, b);
+    } else if op == 2 {
+        r = wrapping_sub(a, b);
+    } else if op == 3 {
+        r = wrapping_mul(a, b);
+    } else if op == 4 || op == 5 {
+        if b == 0 || b == 0 - 1 && a == canon(1 << bits - 1, bits) {
+            return unknown();
+        }
+        if b == 0 - 1 {
+            if op == 4 {
+                r = wrapping_sub(0, a);
+            } else {
+                r = 0;
+            }
+        } else if op == 4 {
+            r = a / b;
+        } else {
+            r = a % b;
+        }
+    } else if op == 6 {
+        if ub == 0 {
+            return unknown();
+        }
+        if bits < 64 {
+            r = ua / ub;
+        } else {
+            r = udiv64(ua, ub);
+        }
+    } else if op == 7 {
+        r = a & b;
+    } else if op == 8 {
+        r = a | b;
+    } else if op == 9 {
+        r = a ^ b;
+    } else if op >= 10 && op <= 12 {
+        if ub < 0 || ub >= bits {
+            return unknown();
+        }
+        if op == 10 {
+            r = ua << ub;
+        } else if op == 11 {
+            r = a >> ub;
+        } else {
+            r = shift_right(ua, ub);
+        }
+    } else {
+        return unknown();
+    }
+    return number(canon(r, bits));
+}
+
+// `a / b` of two 64-bit numbers read without their signs, `b` not 0.
+pub fn udiv64(a: int, b: int) -> [] int {
+    if b < 0 {
+        // A divisor of 2^63 or more: the quotient is 0 or 1.
+        if below(a, b) {
+            return 0;
+        }
+        return 1;
+    }
+    if a >= 0 {
+        return a / b;
+    }
+    // Long division by halves: the quotient of `a / 2` doubled, then one more where the remainder allows.
+    let half = shift_right(a, 1);
+    var q = half / b << 1;
+    let rest = wrapping_sub(a, wrapping_mul(q, b));
+    if !below(rest, b) {
+        q = q + 1;
+    }
+    return q;
+}
+
+// `icmp` with predicate `p` (`llread.icmp_words`: eq ne ugt uge ult ule sgt sge slt sle) of two numbers of `bits` bits.
+pub fn compare(p: int, a: int, b: int, bits: int) -> [] Val {
+    let ua = unsigned(a, bits);
+    let ub = unsigned(b, bits);
+    var holds = false;
+    if p == 1 {
+        holds = a == b;
+    } else if p == 2 {
+        holds = a != b;
+    } else if p == 3 {
+        holds = below(ub, ua);
+    } else if p == 4 {
+        holds = !below(ua, ub);
+    } else if p == 5 {
+        holds = below(ua, ub);
+    } else if p == 6 {
+        holds = !below(ub, ua);
+    } else if p == 7 {
+        holds = a > b;
+    } else if p == 8 {
+        holds = a >= b;
+    } else if p == 9 {
+        holds = a < b;
+    } else if p == 10 {
+        holds = a <= b;
+    } else {
+        return unknown();
+    }
+    if holds {
+        return number(0 - 1);
+    }
+    return number(0);
+}
+
+// ---- the function's operands rewritten (section 22.2) ----
+
+// May operand `k` of the instruction at `rec` be written as a constant? Not the callee of a call, nor an operand of inline assembly, nor a value that is not
+// an integer of at most 64 bits.
+fn may_be_number[&m](m: &m [int], rec: int, k: int) -> [] bool {
+    let op = op_of(m, rec);
+    if op == lr.op_call() && (k == 0 || lm.cell(m, opnd(rec, 0) + 1) == lr.o_asm()) {
+        return false;
+    }
+    return width_of(m, lm.cell(m, opnd(rec, k))) > 0;
+}
+
+// Every operand of the function's instructions that stay (and of those replaced, which no one writes) that is a local the passes found to be a number or
+// another local, written as that number or that local; and the values of `mem2reg`'s new phis the same way. How many were.
+pub fn rewrite[&m, &s](m: &!m [int], s: &!s [int], w: Room) -> [] int {
+    var changed = 0;
+    var i = 0;
+    while i < w.ni {
+        // An instruction replaced by a local that is now something else (a `load` of a variable whose phi was found to be a number) is that.
+        let rec = m2.record_of(s, i);
+        let id = lm.cell(m, rec + 4);
+        if rec > 0 && m2.action(s, i) == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local() && id >= 0 {
+            let v = resolve(m, s, w, id, width_of(m, lm.cell(m, rec + 6)));
+            if !(v.kind == 1 && v.x == m2.value_of(m2.replacement(s, i))) && v.kind != 0 {
+                wr(s, w, r_st(), id, 0);
+                found(s, w, i, id, v);
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        let act = m2.action(s, i);
+        if rec > 0 && act != m2.a_removed() {
+            var k = 0;
+            while k < count_of(m, rec) {
+                let at = opnd(rec, k);
+                if lm.cell(m, at + 1) == lr.o_local() {
+                    let id = lm.cell(m, at + 2);
+                    let v = resolve(m, s, w, id, width_of(m, lm.cell(m, at)));
+                    if v.kind == 2 && may_be_number(m, rec, k) && at + 2 < len(m) {
+                        m[at + 1] = lr.o_int();
+                        m[at + 2] = v.x;
+                        changed = changed + 1;
+                    } else if v.kind == 1 && v.x != id && v.x < m2.names(s) && at + 2 < len(m) {
+                        m[at + 2] = v.x;
+                        changed = changed + 1;
+                    }
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    var q = 0;
+    while q < m2.phis(s) {
+        let bits = width_of(m, m2.phi_type(s, q));
+        var j = 0;
+        while j < m2.phi_values(s, q) {
+            let value = m2.phi_value(s, q, j);
+            if m2.kind(value) == m2.v_local() {
+                let v = resolve(m, s, w, m2.value_of(value), bits);
+                if v.kind == 2 {
+                    // The number of the value it was, which `found` kept.
+                    let id = m2.value_of(value);
+                    var last = id;
+                    var steps = 0;
+                    while rd(s, w, r_st(), last) == 1 && steps <= 8 {
+                        last = rd(s, w, r_x(), last);
+                        steps = steps + 1;
+                    }
+                    if rd(s, w, r_st(), last) == 2 {
+                        m2.set_phi_value(s, q, j, m2.number_of(last));
+                        changed = changed + 1;
+                    }
+                } else if v.kind == 1 && v.x != m2.value_of(value) {
+                    m2.set_phi_value(s, q, j, m2.local_of(v.x));
+                    changed = changed + 1;
+                }
+            }
+            j = j + 1;
+        }
+        q = q + 1;
+    }
+    return changed;
+}

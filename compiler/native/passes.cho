@@ -1,0 +1,46 @@
+edition 7;
+module selfhost.passes;
+
+// passes.cho -- the clean-ups of `docs/native-backend.md` section 22, run in their order on the function `mem2reg` was last given: folding (`folding.cho`)
+// and the uses written (`opt.rewrite`) before `ranges.cho`, and dead code (`dead.cho`) after it; strength reduction (`reduce.cho`) is the code
+// generator's, as it writes each instruction. Which are run is `o`'s `h_passes` (`opt.p_fold` and the others); each counts what it did into `o`'s header.
+
+import selfhost.llout as out;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+import selfhost.folding;
+import selfhost.dead;
+
+fn on[&o](o: &o [int], pass: int) -> [] bool {
+    return o[out.h_passes()] & pass != 0;
+}
+
+// The passes before `ranges.cho`: whether any was run.
+pub fn before[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] bool {
+    let w = opt.room(s);
+    if len(o) < out.header() || o[out.h_passes()] == 0 || !opt.fits(s, w) {
+        return false;
+    }
+    opt.clear(s, w);
+    if on(o, opt.p_fold()) {
+        let (values, branches) = folding.run(text, m, s, w);
+        o[out.h_folded()] = o[out.h_folded()] + values;
+        o[out.h_decided()] = o[out.h_decided()] + branches;
+        opt.rewrite(m, s, w);
+    }
+    return true;
+}
+
+// The passes after it, when `before` ran.
+pub fn after[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] int {
+    let w = opt.room(s);
+    if len(o) < out.header() || o[out.h_passes()] == 0 || !opt.fits(s, w) {
+        return 0;
+    }
+    if on(o, opt.p_dead()) {
+        let (removed, gone) = dead.run(text, m, s, w);
+        o[out.h_dead()] = o[out.h_dead()] + removed;
+        o[out.h_unreached()] = o[out.h_unreached()] + gone;
+    }
+    return 0;
+}

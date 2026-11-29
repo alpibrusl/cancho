@@ -222,6 +222,33 @@ pub fn inline_limit[&a](args: &a Args) -> [args] int {
     return limit;
 }
 
+// The clean-up of the native backend `word` names (`docs/native-backend.md` section 22.7): its bit of `passes`, or 0 for none.
+pub fn pass_named[&w](word: &w [byte]) -> [] int {
+    if bytes.equal(word, "fold") {
+        return 1;
+    }
+    if bytes.equal(word, "strength") {
+        return 2;
+    }
+    if bytes.equal(word, "dead") {
+        return 4;
+    }
+    return 0;
+}
+
+// The clean-ups the native backend runs: all of them (7), but each the command line names with `--without NAME`.
+pub fn passes[&a](args: &a Args) -> [args] int {
+    var set = 7;
+    var n = 2;
+    while n + 1 < arg_count(args) {
+        if bytes.equal(arg(args, n), "--without") {
+            set = set & (7 ^ pass_named(arg(args, n + 1)));
+        }
+        n = n + 1;
+    }
+    return set;
+}
+
 // `word` as a number of at most 4,096 in decimal, or -1.
 pub fn small_number[&w](word: &w [byte]) -> [] int {
     if len(word) == 0 || len(word) > 4 {
@@ -334,7 +361,7 @@ pub fn usage_error[&h, &i, &w](heap: &!h Heap, io: &!i Io, why: &w [byte]) -> [h
 
 // Does `word` take the argument after it? (the flags of `check`)
 pub fn takes_value[&w](word: &w [byte], build: bool) -> [] bool {
-    if bytes.equal(word, "--output") || bytes.equal(word, "--host") || bytes.equal(word, "--backend") || bytes.equal(word, "--std-dir") || bytes.equal(word, "--target") || bytes.equal(word, "--inline") {
+    if bytes.equal(word, "--output") || bytes.equal(word, "--host") || bytes.equal(word, "--backend") || bytes.equal(word, "--std-dir") || bytes.equal(word, "--target") || bytes.equal(word, "--inline") || bytes.equal(word, "--without") {
         return true;
     }
     return build && (bytes.equal(word, "-o") || bytes.equal(word, "--emit") || bytes.equal(word, "-l") || bytes.equal(word, "-L") || bytes.equal(word, "--clang") || bytes.equal(word, "--layout"));

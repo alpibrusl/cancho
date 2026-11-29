@@ -524,6 +524,9 @@ fn of_value[&m, &s](m: &m [int], s: &s [int], v: int) -> [] Val {
     if m2.kind(v) == m2.v_local() {
         return Val { kind: 1, x: m2.value_of(v) };
     }
+    if m2.kind(v) == m2.v_int() {
+        return Val { kind: 2, x: m2.int_value(s, v) };
+    }
     return constant_at(m, m2.value_of(v));
 }
 

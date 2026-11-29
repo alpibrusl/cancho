@@ -254,8 +254,56 @@ pub fn checks[&o](o: &o [int]) -> [] (int, int, int, int, int) {
     return (o[h_index()], o[h_index()] - o[h_index_gone()], o[h_overflow()], o[h_overflow()] - o[h_overflow_gone()], o[h_other()]);
 }
 
-pub fn header() -> [] int {
+// The clean-ups of `docs/native-backend.md` section 22: which are run (`opt.p_fold` and the others, 0 for none), and over the module how many values
+// were folded, branches decided, multiplications and divisions written another way, instructions removed, and blocks no longer reached.
+pub fn h_passes() -> [] int {
     return 55;
+}
+
+pub fn h_folded() -> [] int {
+    return 56;
+}
+
+pub fn h_decided() -> [] int {
+    return 57;
+}
+
+pub fn h_reduced() -> [] int {
+    return 58;
+}
+
+pub fn h_dead() -> [] int {
+    return 59;
+}
+
+pub fn h_unreached() -> [] int {
+    return 60;
+}
+
+// What the clean-ups did, in that order: folded, decided, reduced, removed, unreached.
+pub fn cleaned[&o](o: &o [int]) -> [] (int, int, int, int, int) {
+    if len(o) < header() {
+        return (0, 0, 0, 0, 0);
+    }
+    return (o[h_folded()], o[h_decided()], o[h_reduced()], o[h_dead()], o[h_unreached()]);
+}
+
+// The counts of `cleaned` put back (when a function is written again).
+pub fn set_cleaned[&o](o: &!o [int], c: (int, int, int, int, int)) -> [] int {
+    if len(o) < header() {
+        return 0;
+    }
+    let (f, d, r, x, u) = c;
+    o[h_folded()] = f;
+    o[h_decided()] = d;
+    o[h_reduced()] = r;
+    o[h_dead()] = x;
+    o[h_unreached()] = u;
+    return 0;
+}
+
+pub fn header() -> [] int {
+    return 61;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----

@@ -1,0 +1,306 @@
+edition 7;
+module selfhost.folding;
+
+// folding.cho -- constant folding and propagation (`docs/native-backend.md` section 22.3): over the blocks in reverse postorder, each instruction whose
+// operands are numbers worked out as LLVM defines it at its width, the identities (`x * 1`, `x & 0`, ...), a `phi` whose values are all one, and a
+// conditional `br` whose condition is a number made a jump. What it finds is written as `opt.found` says; `opt.rewrite` then writes the uses. One pass in
+// that order, with no optimism: a value from a loop's back edge is not known when its `phi` is met. Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.a64gen as gen;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+
+fn is_number(v: opt.Val, x: int) -> [] bool {
+    return v.kind == 2 && v.x == x;
+}
+
+// The value of the integer operation `op` (1 to 12) of `a` and `b`, of `bits` bits: worked out when both are numbers, else what an identity says, else
+// nothing (`kind` 0).
+fn arithmetic(op: int, a: opt.Val, b: opt.Val, bits: int) -> [] opt.Val {
+    if a.kind == 2 && b.kind == 2 {
+        return opt.binary(op, a.x, b.x, bits);
+    }
+    let ones = opt.canon(0 - 1, bits);
+    if op == 1 {
+        if is_number(b, 0) {
+            return a;
+        }
+        if is_number(a, 0) {
+            return b;
+        }
+    } else if op == 2 {
+        if is_number(b, 0) {
+            return a;
+        }
+        if opt.same(a, b) {
+            return opt.number(0);
+        }
+    } else if op == 3 {
+        if is_number(b, 1) {
+            return a;
+        }
+        if is_number(a, 1) {
+            return b;
+        }
+        if is_number(a, 0) || is_number(b, 0) {
+            return opt.number(0);
+        }
+    } else if op == 4 || op == 6 {
+        if is_number(b, 1) {
+            return a;
+        }
+    } else if op == 5 {
+        if is_number(b, 1) || is_number(b, 0 - 1) {
+            return opt.number(0);
+        }
+    } else if op == 7 {
+        if is_number(b, ones) || opt.same(a, b) {
+            return a;
+        }
+        if is_number(a, ones) {
+            return b;
+        }
+        if is_number(a, 0) || is_number(b, 0) {
+            return opt.number(0);
+        }
+    } else if op == 8 {
+        if is_number(b, 0) || opt.same(a, b) {
+            return a;
+        }
+        if is_number(a, 0) {
+            return b;
+        }
+        if is_number(a, ones) || is_number(b, ones) {
+            return opt.number(ones);
+        }
+    } else if op == 9 {
+        if is_number(b, 0) {
+            return a;
+        }
+        if is_number(a, 0) {
+            return b;
+        }
+        if opt.same(a, b) {
+            return opt.number(0);
+        }
+    } else if op >= 10 && op <= 12 {
+        if is_number(b, 0) {
+            return a;
+        }
+        if is_number(a, 0) {
+            return opt.number(0);
+        }
+    }
+    return opt.unknown();
+}
+
+// `icmp` with predicate `p` of `a` and `b`, of `bits` bits.
+fn comparison(p: int, a: opt.Val, b: opt.Val, bits: int) -> [] opt.Val {
+    if a.kind == 2 && b.kind == 2 {
+        return opt.compare(p, a.x, b.x, bits);
+    }
+    if opt.same(a, b) {
+        // eq uge ule sge sle hold of a value and itself; ne ugt ult sgt slt do not.
+        if p == 1 || p == 4 || p == 6 || p == 8 || p == 10 {
+            return opt.number(0 - 1);
+        }
+        if p >= 1 && p <= 10 {
+            return opt.number(0);
+        }
+    }
+    return opt.unknown();
+}
+
+// `extractvalue` part `k` of the overflow check at `call` (`llvm.{s,u}{add,sub,mul}.with.overflow.i64`) of two numbers.
+fn overflow_part[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: opt.Room, call: int, k: int) -> [] opt.Val {
+    let from = gen.overflow_name(text, m, call);
+    if from < 0 || k < 0 || k > 1 {
+        return opt.unknown();
+    }
+    let a = opt.value_at(m, s, w, opt.opnd(call, 1));
+    let b = opt.value_at(m, s, w, opt.opnd(call, 2));
+    if a.kind != 2 || b.kind != 2 {
+        return opt.unknown();
+    }
+    let signed = lm.at(text, from) == 's';
+    let what = lm.at(text, from + 1);
+    var r = 0;
+    var over = false;
+    if what == 'a' {
+        r = wrapping_add(a.x, b.x);
+        if signed {
+            over = a.x < 0 == b.x < 0 && r < 0 != a.x < 0;
+        } else {
+            over = opt.below(r, a.x);
+        }
+    } else if what == 's' {
+        r = wrapping_sub(a.x, b.x);
+        if signed {
+            over = a.x < 0 != b.x < 0 && r < 0 != a.x < 0;
+        } else {
+            over = opt.below(a.x, b.x);
+        }
+    } else if what == 'm' {
+        r = wrapping_mul(a.x, b.x);
+        if signed {
+            let least = 0 - 9223372036854775807 - 1;
+            if a.x == 0 - 1 {
+                over = b.x == least;
+            } else if a.x != 0 {
+                over = r / a.x != b.x;
+            }
+        } else if a.x != 0 {
+            over = opt.udiv64(r, a.x) != b.x;
+        }
+    } else {
+        return opt.unknown();
+    }
+    if k == 0 {
+        return opt.number(r);
+    }
+    if over {
+        return opt.number(0 - 1);
+    }
+    return opt.number(0);
+}
+
+// What the instruction at `rec` (number `i`) is, when this pass can say: a number, or another value.
+fn value_of[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: opt.Room, rec: int) -> [] opt.Val {
+    let op = opt.op_of(m, rec);
+    let ty = lm.cell(m, rec + 6);
+    let bits = opt.width_of(m, ty);
+    let n = opt.count_of(m, rec);
+    if op >= 1 && op <= 12 && n == 2 && bits > 0 {
+        return arithmetic(op, opt.value_at(m, s, w, opt.opnd(rec, 0)), opt.value_at(m, s, w, opt.opnd(rec, 1)), bits);
+    }
+    if op == lr.op_icmp() && n == 2 && bits == 1 {
+        let width = opt.width_of(m, lm.cell(m, opt.opnd(rec, 0)));
+        if width == 0 {
+            return opt.unknown();
+        }
+        return comparison(lm.cell(m, rec + 7), opt.value_at(m, s, w, opt.opnd(rec, 0)), opt.value_at(m, s, w, opt.opnd(rec, 1)), width);
+    }
+    if op == lr.op_select() && n == 3 && opt.scalar(m, ty) {
+        let c = opt.value_at(m, s, w, opt.opnd(rec, 0));
+        let a = opt.value_at(m, s, w, opt.opnd(rec, 1));
+        let b = opt.value_at(m, s, w, opt.opnd(rec, 2));
+        if c.kind == 2 && c.x & 1 == 1 {
+            return a;
+        }
+        if c.kind == 2 {
+            return b;
+        }
+        if opt.same(a, b) {
+            return a;
+        }
+        return opt.unknown();
+    }
+    if op >= 22 && op <= 24 && n >= 1 && bits > 0 {
+        let from = opt.width_of(m, lm.cell(m, opt.opnd(rec, 0)));
+        let a = opt.value_at(m, s, w, opt.opnd(rec, 0));
+        if from == 0 || a.kind != 2 {
+            return opt.unknown();
+        }
+        if op == 23 {
+            return opt.number(opt.canon(opt.unsigned(a.x, from), bits));
+        }
+        return opt.number(opt.canon(a.x, bits));
+    }
+    if op == lr.op_phi() && opt.scalar(m, ty) {
+        let id = lm.cell(m, rec + 4);
+        var v = opt.unknown();
+        var k = 0;
+        while k + 1 < n {
+            let x = opt.value_at(m, s, w, opt.opnd(rec, k));
+            if !(x.kind == 1 && x.x == id) {
+                if x.kind == 0 || v.kind != 0 && !opt.same(v, x) {
+                    return opt.unknown();
+                }
+                v = x;
+            }
+            k = k + 2;
+        }
+        return v;
+    }
+    if op == lr.op_extractvalue() && n == 2 && bits > 0 && lm.cell(m, opt.opnd(rec, 0) + 1) == lr.o_local() && lm.cell(m, opt.opnd(rec, 1) + 1) == lr.o_index() {
+        let i = m2.instruction_of(s, lm.cell(m, opt.opnd(rec, 0) + 2));
+        if i < 0 || m2.action(s, i) != m2.a_keep() {
+            return opt.unknown();
+        }
+        return overflow_part(text, m, s, w, m2.record_of(s, i), lm.cell(m, opt.opnd(rec, 1) + 2));
+    }
+    return opt.unknown();
+}
+
+// The new phi `k` of `mem2reg` (local `id`): the one value all its values are, besides itself.
+fn phi_value[&m, &s](m: &m [int], s: &s [int], w: opt.Room, k: int, id: int) -> [] opt.Val {
+    let ty = m2.phi_type(s, k);
+    if !opt.scalar(m, ty) {
+        return opt.unknown();
+    }
+    let bits = opt.width_of(m, ty);
+    var v = opt.unknown();
+    var j = 0;
+    while j < m2.phi_values(s, k) {
+        let x = opt.of_side(m, s, w, m2.phi_value(s, k, j), bits);
+        if !(x.kind == 1 && x.x == id) {
+            if x.kind == 0 || v.kind != 0 && !opt.same(v, x) {
+                return opt.unknown();
+            }
+            v = x;
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+// The pass over the function `mem2reg` was last given, its cells laid out by `opt.clear`: what it found (values and branches).
+pub fn run[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], w: opt.Room) -> [] (int, int) {
+    var values = 0;
+    var branches = 0;
+    let n = m2.names(s);
+    var j = 0;
+    while j < m2.reached_blocks(s) {
+        let b = m2.in_order(s, j);
+        var p = 0;
+        while p < m2.block_phis(s, b) {
+            let k = m2.block_phi(s, b, p);
+            let v = phi_value(m, s, w, k, n + k);
+            if v.kind != 0 && opt.found(s, w, 0 - 1, n + k, v) {
+                values = values + 1;
+                m2.drop_phi(s, b, p);
+            } else {
+                p = p + 1;
+            }
+        }
+        var i = m2.block_first(s, b);
+        while i >= 0 && i < m2.block_after(s, b) {
+            let rec = m2.record_of(s, i);
+            if m2.action(s, i) == m2.a_keep() && rec > 0 {
+                let id = lm.cell(m, rec + 4);
+                if opt.op_of(m, rec) == lr.op_br() && opt.count_of(m, rec) == 3 {
+                    let c = opt.value_at(m, s, w, opt.opnd(rec, 0));
+                    if c.kind == 2 && c.x & 1 == 1 {
+                        m2.set_action(s, i, m2.a_take());
+                        branches = branches + 1;
+                    } else if c.kind == 2 {
+                        m2.set_action(s, i, m2.a_jump());
+                        branches = branches + 1;
+                    }
+                } else if id >= 0 && id < n {
+                    let v = value_of(text, m, s, w, rec);
+                    if v.kind == 2 || v.kind == 1 && opt.scalar(m, lm.cell(m, rec + 6)) {
+                        if opt.found(s, w, i, id, v) {
+                            values = values + 1;
+                        }
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return (values, branches);
+}

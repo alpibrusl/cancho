@@ -295,13 +295,19 @@ fn r_range() -> [] int {
     return 41;
 }
 
-// The rest: frontiers, phis, their values, their index, the log.
-fn r_pool() -> [] int {
+// What the clean-ups of `docs/native-backend.md` section 22 work with (`opt.cho`), which this pass does not read or write either; its first cells, one for
+// each value, are the numbers `v_int` names.
+fn r_opt() -> [] int {
     return 42;
 }
 
-fn regions() -> [] int {
+// The rest: frontiers, phis, their values, their index, the log.
+fn r_pool() -> [] int {
     return 43;
+}
+
+fn regions() -> [] int {
+    return 44;
 }
 
 pub fn header() -> [] int {
@@ -334,6 +340,9 @@ fn region_len(r: int, n: int, i: int, b: int, e: int) -> [] int {
     if r == r_range() {
         return range_room(n, i, b);
     }
+    if r == r_opt() {
+        return opt_room(n, i, b);
+    }
     // The pool: measured on the compiler's own module, where no function used more than (section 17.8).
     return 6 * i + 4 * e + 4 * b + 256;
 }
@@ -352,6 +361,12 @@ pub fn alloc_room(n: int, i: int, b: int) -> [] int {
 // values each); `ranges.need` must not ask for more.
 pub fn range_room(n: int, i: int, b: int) -> [] int {
     return 6 * (2 * n + 8) + i + 20 * b + 32;
+}
+
+// The cells the clean-ups (`opt.cho`) ask for a function of at most `n` names, `i` instructions and `b` blocks: four for each value (the names and as
+// many new phis again), one for each instruction (its block) and two for each block; `opt.need` must not ask for more.
+pub fn opt_room(n: int, i: int, b: int) -> [] int {
+    return 4 * (2 * n + 8) + i + 2 * b + 32;
 }
 
 // ---- cells ----
@@ -614,7 +629,8 @@ pub fn replacement[&s](s: &s [int], i: int) -> [] int {
     return get(s, r_ref(), i);
 }
 
-// A value: its kind (0 zero, 1 a local, 2 an operand of the module) and the local's number or the operand's place.
+// A value: its kind (0 zero, 1 a local, 2 an operand of the module, 3 a number the clean-ups found, `v_int`) and the local's number, the operand's place,
+// or the local whose number it is.
 pub fn kind(value: int) -> [] int {
     return value & 3;
 }
@@ -633,6 +649,25 @@ pub fn v_local() -> [] int {
 
 pub fn v_operand() -> [] int {
     return 2;
+}
+
+// A number the clean-ups found (`docs/native-backend.md` section 22.2): the number local `id` is, kept in the first cells of their region; `int_value`
+// reads it.
+pub fn v_int() -> [] int {
+    return 3;
+}
+
+pub fn number_of(id: int) -> [] int {
+    return id * 4 + 3;
+}
+
+// Local `id` as a value.
+pub fn local_of(id: int) -> [] int {
+    return local(id);
+}
+
+pub fn int_value[&s](s: &s [int], value: int) -> [] int {
+    return get(s, r_opt(), value_of(value));
 }
 
 fn local(id: int) -> [] int {
@@ -737,6 +772,18 @@ pub fn alloc_cells[&s](s: &s [int]) -> [] int {
     return length(s, r_alloc());
 }
 
+// Where the cells of the clean-ups are (`opt.cho`), and how many.
+pub fn opt_base[&s](s: &s [int]) -> [] int {
+    return base(s, r_opt());
+}
+
+pub fn opt_cells[&s](s: &s [int]) -> [] int {
+    if len(s) < header() {
+        return 0;
+    }
+    return length(s, r_opt());
+}
+
 // Where the cells of `ranges.cho` are, and how many.
 pub fn range_base[&s](s: &s [int]) -> [] int {
     return base(s, r_range());
@@ -755,10 +802,44 @@ pub fn a_jump() -> [] int {
     return 3;
 }
 
+// A conditional `br` the clean-ups found always goes to its first block (section 22.3), read as `a_jump` is but to the other side.
+pub fn a_take() -> [] int {
+    return 4;
+}
+
 // Instruction `i` given the action `what` (`ranges.cho`, after the pass): nothing happens outside the function's instructions.
 pub fn set_action[&s](s: &!s [int], i: int, what: int) -> [] int {
     if i >= 0 && i < instructions(s) {
         put(s, r_act(), i, what);
+    }
+    return 0;
+}
+
+// Instruction `i` replaced by `value` (the clean-ups, after the pass).
+pub fn set_replaced[&s](s: &!s [int], i: int, value: int) -> [] int {
+    if i >= 0 && i < instructions(s) {
+        put(s, r_act(), i, a_replaced());
+        put(s, r_ref(), i, value);
+    }
+    return 0;
+}
+
+// The `j`th new phi of block `b` taken out of it (the clean-ups, after the pass: no value is that phi any more): the last of the block's takes its place.
+pub fn drop_phi[&s](s: &!s [int], b: int, j: int) -> [] int {
+    let n = block_phis(s, b);
+    if j < 0 || j >= n {
+        return 0;
+    }
+    let at = lm.cell(s, h_index()) + get(s, r_b_phi(), b);
+    put(s, r_pool(), at + j, get(s, r_pool(), at + n - 1));
+    put(s, r_b_nphi(), b, n - 1);
+    return 0;
+}
+
+// The `j`th value of new phi `k` made `value` (the clean-ups, after the pass).
+pub fn set_phi_value[&s](s: &!s [int], k: int, j: int, value: int) -> [] int {
+    if j >= 0 && j < phi_values(s, k) {
+        put(s, r_pool(), phi_cell(s, k, 3) + 2 * j + 1, value);
     }
     return 0;
 }
@@ -999,6 +1080,8 @@ fn run[&m, &s](m: &m [int], s: &!s [int], func: int) -> [] int {
         return 2;
     }
     frontiers(s, nb);
+    // The dominator tree, which the passes after this one read even of a function with nothing to promote (`docs/native-backend.md` section 22.2).
+    tree(s, nb);
     if candidates(m, s, i) == 0 {
         return 0;
     }
@@ -1637,15 +1720,8 @@ fn rename_block[&m, &s](m: &m [int], s: &!s [int], b: int, nb: int) -> [] int {
     return 0;
 }
 
-// The renaming: the dominator tree walked from the first block with a stack (the block, the next child to go to, where the log was), and what each block
-// changed given back when it is left. The blocks not reached are not walked: their loads read zero, and their stores and allocas go.
-fn rename[&m, &s](m: &m [int], s: &!s [int], nb: int, stores: int) -> [] int {
-    let log = take(s, 2 * (stores + s[h_phis()]) + 2);
-    if log < 0 {
-        return 1;
-    }
-    s[h_log()] = log;
-    s[h_log_top()] = 0;
+// Each block's first child and next sibling in the dominator tree.
+fn tree[&s](s: &!s [int], nb: int) -> [] int {
     fill(s, r_b_child(), nb, 0 - 1);
     fill(s, r_b_sib(), nb, 0 - 1);
     var b = nb - 1;
@@ -1659,6 +1735,18 @@ fn rename[&m, &s](m: &m [int], s: &!s [int], nb: int, stores: int) -> [] int {
         }
         b = b - 1;
     }
+    return 0;
+}
+
+// The renaming: the dominator tree walked from the first block with a stack (the block, the next child to go to, where the log was), and what each block
+// changed given back when it is left. The blocks not reached are not walked: their loads read zero, and their stores and allocas go.
+fn rename[&m, &s](m: &m [int], s: &!s [int], nb: int, stores: int) -> [] int {
+    let log = take(s, 2 * (stores + s[h_phis()]) + 2);
+    if log < 0 {
+        return 1;
+    }
+    s[h_log()] = log;
+    s[h_log_top()] = 0;
     var depth = 1;
     put(s, r_stack(), 0, 0);
     put(s, r_stack(), 1, get(s, r_b_child(), 0));
@@ -1693,7 +1781,7 @@ fn rename[&m, &s](m: &m [int], s: &!s [int], nb: int, stores: int) -> [] int {
         }
     }
     // The blocks not reached.
-    b = 0;
+    var b = 0;
     while b < nb {
         if !reached(s, b) {
             var i = get(s, r_b_first(), b);
