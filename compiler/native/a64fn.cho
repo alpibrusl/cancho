@@ -23,6 +23,7 @@ import selfhost.regalloc as ra;
 import selfhost.a64share as sh;
 import selfhost.ranges as rg;
 import selfhost.passes;
+import selfhost.ct;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -847,6 +848,12 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
 // as it is or the new `phi`s do not fit the output's table, which is then counted.
 fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], func: int) -> [] int {
     rg.count(text, m, o, func);
+    // The constant-time mark, of the text as it is given (after inlining): what section 23.3 of `docs/native-backend.md` does not allow is not done in it.
+    o[out.h_ct()] = 0;
+    if ct.marked(text, m, func) {
+        o[out.h_ct()] = 1;
+        o[out.h_marked()] = o[out.h_marked()] + 1;
+    }
     if gen.naked(text, m, func) {
         // no frame: its assembly alone (section 19)
         return gen.naked_function(text, m, o, func);

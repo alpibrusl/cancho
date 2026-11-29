@@ -302,8 +302,30 @@ pub fn set_cleaned[&o](o: &!o [int], c: (int, int, int, int, int)) -> [] int {
     return 0;
 }
 
-pub fn header() -> [] int {
+// The constant-time mark (`docs/native-backend.md` section 23.2, `ct.cho`): whether the function being written is marked, and how many of the module's are.
+pub fn h_ct() -> [] int {
     return 61;
+}
+
+pub fn h_marked() -> [] int {
+    return 62;
+}
+
+// Is the function being written marked as constant-time: may a rewrite that section 23.3 does not allow in one not be made?
+pub fn constant_time[&o](o: &o [int]) -> [] bool {
+    return len(o) >= header() && o[h_ct()] != 0;
+}
+
+// The marked functions of the module.
+pub fn marked[&o](o: &o [int]) -> [] int {
+    if len(o) < header() {
+        return 0;
+    }
+    return o[h_marked()];
+}
+
+pub fn header() -> [] int {
+    return 63;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----
@@ -348,6 +370,10 @@ pub fn why_machine() -> [] int {
     return 30;
 }
 
+pub fn why_constant_time() -> [] int {
+    return 31;
+}
+
 pub fn why_text(why: int) -> [] &static [byte] {
     if why == 30 {
         return "a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system (x86-64 and macOS are later)";
@@ -378,6 +404,9 @@ pub fn why_text(why: int) -> [] &static [byte] {
     }
     if why == 29 {
         return "a frame or an offset larger than the native backend reaches";
+    }
+    if why == 31 {
+        return "a `select` of an aggregate in a function marked as constant-time (it calls `value_barrier`), which the native backend writes only as a branch on the condition (docs/native-backend.md section 23.3)";
     }
     return lm.why_text(why);
 }

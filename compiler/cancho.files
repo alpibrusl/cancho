@@ -76,6 +76,7 @@ native/a64frame.cho
 native/a64gen.cho
 native/a64share.cho
 native/a64sys.cho
+native/ct.cho
 native/dead.cho
 native/elf.cho
 native/folding.cho

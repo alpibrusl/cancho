@@ -1,0 +1,5 @@
+ok the_marked_functions_of_std_are_counted
+ok every_marked_function_is_the_same_for_four_secrets_natively
+ok a_branch_on_the_secret_is_seen
+ok an_address_from_the_secret_is_seen
+ok the_llvm_build_gives_the_same_answers

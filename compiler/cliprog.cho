@@ -175,14 +175,14 @@ pub fn make_binary[&h, &i, &a, &f, &x, &r, &o, &c](heap: &!h Heap, io: &!i Io, a
 // the refusal said and 1.
 pub fn judge[&h, &i, &r, &p, &a](heap: &!h Heap, io: &!i Io, args: &a Args, ir: &r [byte], backend: int, target: int, path: &p [byte], json: bool) -> [heap, io_write, err_write, args] int {
     let judged = llback.through(heap, ir, backend, target, clibase.registers(args), clibase.inline_limit(args), clibase.has_flag(args, "--keep-checks"), clibase.passes(args));
-    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
+    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached, marked } = judged;
     buffer.drop(heap, text);
     if why != 0 {
         return clibase.refuse_backend(heap, io, path, json, line, why);
     }
     if clibase.has_flag(args, "--report-checks") {
         report_checks(heap, io, copies, index_there, index_left, overflow_there, overflow_left, other_there);
-        report_cleaned(heap, io, folded, decided, reduced, dead, unreached);
+        report_cleaned(heap, io, folded, decided, reduced, dead, unreached, marked);
     }
     return 0;
 }
@@ -203,14 +203,16 @@ fn report_checks[&h, &i](heap: &!h Heap, io: &!i Io, copies: int, index_there: i
     return 0;
 }
 
-// What `--report-checks` prints of the clean-ups (`docs/native-backend.md` section 22.7): what each pass did over the program.
-fn report_cleaned[&h, &i](heap: &!h Heap, io: &!i Io, folded: int, decided: int, reduced: int, dead: int, unreached: int) -> [heap, io_write] int {
+// What `--report-checks` prints of the clean-ups (`docs/native-backend.md` section 22.7): what each pass did over the program; and the functions marked as
+// constant-time (section 23.4).
+fn report_cleaned[&h, &i](heap: &!h Heap, io: &!i Io, folded: int, decided: int, reduced: int, dead: int, unreached: int, marked: int) -> [heap, io_write] int {
     var b = buffer.append(heap, buffer.empty(heap, 256), "folded: ");
     b = buffer.append(heap, buffer.push_nat(heap, b, folded), "\nbranches decided: ");
     b = buffer.append(heap, buffer.push_nat(heap, b, decided), "\nreduced: ");
     b = buffer.append(heap, buffer.push_nat(heap, b, reduced), "\nremoved: ");
     b = buffer.append(heap, buffer.push_nat(heap, b, dead), "\nblocks no longer reached: ");
-    b = buffer.append(heap, buffer.push_nat(heap, b, unreached), "\n");
+    b = buffer.append(heap, buffer.push_nat(heap, b, unreached), "\nconstant-time functions: ");
+    b = buffer.append(heap, buffer.push_nat(heap, b, marked), "\n");
     borrow b as &bb in {
         buffer.write(io, bb);
     }
@@ -328,11 +330,11 @@ pub fn make_through[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i 
         return cliimage.make(heap, io, args, fs, ir, out, path);
     }
     let judged = llback.through(heap, ir, backend, target, clibase.registers(args), clibase.inline_limit(args), clibase.has_flag(args, "--keep-checks"), clibase.passes(args));
-    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached } = judged;
+    let llback.Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there, folded, decided, reduced, dead, unreached, marked } = judged;
     var status = 0;
     if why == 0 && clibase.has_flag(args, "--report-checks") {
         report_checks(heap, io, copies, index_there, index_left, overflow_there, overflow_left, other_there);
-        report_cleaned(heap, io, folded, decided, reduced, dead, unreached);
+        report_cleaned(heap, io, folded, decided, reduced, dead, unreached, marked);
     }
     if why != 0 {
         status = clibase.refuse_backend(heap, io, path, false, line, why);

@@ -1,0 +1,49 @@
+edition 7;
+module selfhost.ct;
+
+// ct.cho -- the constant-time mark of `docs/native-backend.md` section 23.2: a function is marked when its text calls `value_barrier`, which the front end
+// writes as `call i64 asm "", "=r,0"(i64 x)` (`compiler/wordcode.cho`, `docs/value-barrier.md` section 3). The code generator asks it of each function it
+// writes (`a64fn.function`, after inlining), keeps the answer in the output's header (`llout.h_ct`) and counts the marked functions (`llout.h_marked`); a
+// rewrite that is not allowed in a marked function (section 23.3: today only the branch of a `select` of an aggregate, `a64gen.select`) asks
+// `llout.constant_time`. Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+
+// The text of `value_barrier`'s assembly and its constraints, as the front end writes them: nothing, and the output tied to the input.
+pub fn barrier_text() -> [] &static [byte] {
+    return "\"\", \"=r,0\"";
+}
+
+// Is the record at `rec` a call of `value_barrier`?
+pub fn is_barrier[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
+    if lm.cell(m, rec) != lr.r_instr() || lm.cell(m, rec + 2) != lr.op_call() || lm.cell(m, rec + 9) < 1 {
+        return false;
+    }
+    let callee = rec + lb.instr_head();
+    if lm.cell(m, callee + 1) != lr.o_asm() {
+        return false;
+    }
+    return lm.spells(text, lm.cell(m, callee + 2), lm.cell(m, callee + 3), barrier_text());
+}
+
+// Is the function whose record is at `func` marked: does any instruction of its body call `value_barrier`?
+pub fn marked[&t, &m](text: &t [byte], m: &m [int], func: int) -> [] bool {
+    if lm.cell(m, func) != lr.r_func() {
+        return false;
+    }
+    let top = lm.cell(m, lm.h_top());
+    var at = func + lm.cell(m, func + 1);
+    while at > func && at < top && lm.cell(m, at) != lr.r_end() && lm.cell(m, at) != lr.r_func() {
+        if is_barrier(text, m, at) {
+            return true;
+        }
+        let size = lm.cell(m, at + 1);
+        if size < 2 {
+            return false;
+        }
+        at = at + size;
+    }
+    return false;
+}

@@ -1,0 +1,332 @@
+edition 5;
+
+// ct_trace.cho -- the program of the constant-time trace test (`docs/native-backend.md` section 23): each function of the library marked as
+// constant-time (a function that calls `value_barrier`), reached through the call a program makes of it, with a secret it is given. Built for no system
+// (`--target aarch64-none-elf --emit obj`) and run by `tests/native/ct_trace.py`, a small interpreter of the encoded instructions, which is the
+// machine: `ct_word(i)` answers word `i` of the run's secret, `ct_mark(k)` says that section `k` begins, `ct_out(v)` takes a word of the answer.
+// The interpreter runs the program once a secret and compares, section by section, the addresses of the instructions executed and of the
+// memory read and written.
+//
+// Nothing here may branch on a secret or index by one, or the test would fail on this file and not on the library: the secrets go into slices
+// by position, and the answers out by position.
+
+import std.field25519;
+import std.field25519_51;
+import std.x25519;
+import std.p256_kernels;
+import std.p256_pt;
+import std.bigmod;
+import std.ecdh;
+import std.chacha20;
+
+extern fn ct_word[&f](ffi: &f Ffi("ct"), i: int) -> [ffi("ct")] int;
+
+extern fn ct_mark[&f](ffi: &f Ffi("ct"), k: int) -> [ffi("ct")] int;
+
+extern fn ct_out[&f](ffi: &f Ffi("ct"), v: int) -> [ffi("ct")] int;
+
+// Bytes of the secret from word `at` on, one byte a word.
+fn secret_bytes[&f, &o](ffi: &f Ffi("ct"), at: int, out: &!o [byte]) -> [ffi("ct")] int {
+    var i = 0;
+    while i < len(out) {
+        out[i] = byte_of(ct_word(ffi, at + i) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Words of the secret from word `at` on, each cut to its low `bits`.
+fn secret_words[&f, &o](ffi: &f Ffi("ct"), at: int, bits: int, out: &!o [int]) -> [ffi("ct")] int {
+    let mask = (1 << bits) - 1;
+    var i = 0;
+    while i < len(out) {
+        out[i] = ct_word(ffi, at + i) & mask;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn out_bytes[&f, &s](ffi: &f Ffi("ct"), s: &s [byte]) -> [ffi("ct")] int {
+    var i = 0;
+    while i < len(s) {
+        ct_out(ffi, int_of(s[i]));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn out_words[&f, &s](ffi: &f Ffi("ct"), s: &s [int]) -> [ffi("ct")] int {
+    var i = 0;
+    while i < len(s) {
+        ct_out(ffi, s[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1: `field25519.cswap`, 16 limbs, a secret bit.
+fn swap16[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let p = alloc_slice[r](16, 0);
+        let q = alloc_slice[r](16, 0);
+        secret_words(ffi, 0, 16, p);
+        secret_words(ffi, 16, 16, q);
+        ct_mark(ffi, 1);
+        field25519.cswap(p, q, ct_word(ffi, 32) & 1);
+        ct_mark(ffi, 0);
+        out_words(ffi, p);
+        out_words(ffi, q);
+    }
+    return 0;
+}
+
+// 2: `field25519.pack`, whose choice of the reduced value is `cswap_at`'s.
+fn pack16[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let a = alloc_slice[r](16, 0);
+        let t = alloc_slice[r](field25519.scratch_len(), 0);
+        let out = alloc_slice[r](32, byte_of(0));
+        secret_words(ffi, 0, 16, a);
+        ct_mark(ffi, 2);
+        field25519.pack(out, a, t);
+        ct_mark(ffi, 0);
+        out_bytes(ffi, out);
+    }
+    return 0;
+}
+
+// 3: `field25519_51.cswap`, five limbs, a secret bit.
+fn swap5[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let p = alloc_slice[r](5, 0);
+        let q = alloc_slice[r](5, 0);
+        secret_words(ffi, 0, 51, p);
+        secret_words(ffi, 5, 51, q);
+        ct_mark(ffi, 3);
+        field25519_51.cswap(p, q, ct_word(ffi, 10) & 1);
+        ct_mark(ffi, 0);
+        out_words(ffi, p);
+        out_words(ffi, q);
+    }
+    return 0;
+}
+
+// 4: `x25519.scalarmult`, a secret scalar and the base point: the ladder and its `cswap`s.
+fn x25519_base[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let k = alloc_slice[r](32, byte_of(0));
+        let u = alloc_slice[r](32, byte_of(0));
+        let out = alloc_slice[r](32, byte_of(0));
+        secret_bytes(ffi, 0, k);
+        u[0] = byte_of(9);
+        ct_mark(ffi, 4);
+        let code = x25519.scalarmult(k, u, out);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, out);
+    }
+    return 0;
+}
+
+// 5: `p256_kernels.canon_p` and `canon_n`, an element of ten limbs of 28 bits that may or may not be below the modulus.
+fn canon[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let w = alloc_slice[r](30, 0);
+        secret_words(ffi, 0, 28, w[0..10]);
+        w[9] = ct_word(ffi, 9) & 15;
+        ct_mark(ffi, 5);
+        p256_kernels.canon_p(w, 0, 10);
+        p256_kernels.canon_n(w, 0, 20);
+        ct_mark(ffi, 0);
+        out_words(ffi, w);
+    }
+    return 0;
+}
+
+// 6: `p256_pt.base_multiply`, a secret scalar times the generator: the comb and its `select`.
+fn p256_base[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let k = alloc_slice[r](32, byte_of(0));
+        let x = alloc_slice[r](32, byte_of(0));
+        let y = alloc_slice[r](32, byte_of(0));
+        let w = alloc_slice[r](p256_pt.work_len(), 0);
+        secret_bytes(ffi, 0, k);
+        // In [1, n): the top byte below n's 0xff... is enough for the test, and the low bit set keeps it from 0.
+        k[0] = byte_of(int_of(k[0]) & 127);
+        k[31] = byte_of(int_of(k[31]) | 1);
+        ct_mark(ffi, 6);
+        let code = p256_pt.base_multiply(k, x, y, w);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, x);
+        out_bytes(ffi, y);
+    }
+    return 0;
+}
+
+// 7: `bigmod`'s `add`, `sub` and `mul` modulo P-256's p, of two secrets: `ct_reduce` and `sub`'s mask.
+fn modular[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let n = alloc_slice[r](32, byte_of(255));
+        // p = 2^256 - 2^224 + 2^192 + 2^96 - 1, big-endian.
+        n[4] = byte_of(0);
+        n[5] = byte_of(0);
+        n[6] = byte_of(0);
+        n[7] = byte_of(1);
+        var i = 8;
+        while i < 20 {
+            n[i] = byte_of(0);
+            i = i + 1;
+        }
+        let a = alloc_slice[r](32, byte_of(0));
+        let b = alloc_slice[r](32, byte_of(0));
+        secret_bytes(ffi, 0, a);
+        secret_bytes(ffi, 32, b);
+        a[0] = byte_of(int_of(a[0]) & 127);
+        b[0] = byte_of(int_of(b[0]) & 127);
+        let w = alloc_slice[r](bigmod.registers_len(4), 0);
+        bigmod.setup(n, w);
+        bigmod.load_secret(a, w, bigmod.reg(0));
+        bigmod.load_secret(b, w, bigmod.reg(1));
+        ct_mark(ffi, 7);
+        bigmod.add(w, bigmod.reg(0), bigmod.reg(1), bigmod.reg(2));
+        bigmod.sub(w, bigmod.reg(0), bigmod.reg(1), bigmod.reg(3));
+        bigmod.mul(w, bigmod.reg(2), bigmod.reg(3), bigmod.reg(2));
+        ct_mark(ffi, 0);
+        let out = alloc_slice[r](32, byte_of(0));
+        bigmod.store_reg(w, bigmod.reg(2), out);
+        out_bytes(ffi, out);
+    }
+    return 0;
+}
+
+// 8: `ecdh.public_key` on P-384, a secret scalar: `std.bigmod`'s registers and `ecdh.select`. Its work is larger than a region's chunk, so it is
+// on the heap.
+fn p384_base[&f, &h](ffi: &f Ffi("ct"), heap: &!h Heap) -> [ffi("ct"), heap] int {
+    let w = box_slice(heap, ecdh.work_len(), 0);
+    region r {
+        let k = alloc_slice[r](48, byte_of(0));
+        let out = alloc_slice[r](97, byte_of(0));
+        secret_bytes(ffi, 0, k);
+        k[0] = byte_of(int_of(k[0]) & 127);
+        k[47] = byte_of(int_of(k[47]) | 1);
+        borrow mut w as &!x in {
+            ct_mark(ffi, 8);
+            let code = ecdh.public_key(384, k, out, contents(x));
+            ct_mark(ffi, 0);
+            ct_out(ffi, code);
+        }
+        out_bytes(ffi, out);
+    }
+    unbox_slice(heap, w);
+    return 0;
+}
+
+// 9: `chacha20.poly1305`, a secret one-time key over a public message: the accumulator's last reduction is `poly_finish`'s.
+fn poly[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let key = alloc_slice[r](32, byte_of(0));
+        let msg = alloc_slice[r](64, byte_of(7));
+        let tag = alloc_slice[r](16, byte_of(0));
+        secret_bytes(ffi, 0, key);
+        ct_mark(ffi, 9);
+        let code = chacha20.poly1305(key, msg, tag);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, tag);
+    }
+    return 0;
+}
+
+// Public bytes from hexadecimal digits.
+fn from_hex[&s, &o](s: &s [byte], out: &!o [byte]) -> [] int {
+    var i = 0;
+    while i < len(out) {
+        out[i] = byte_of(nibble(int_of(s[2 * i])) * 16 + nibble(int_of(s[2 * i + 1])));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+// 10: `p256_pt.point_multiply`, a secret scalar times a public point (the generator, given as a peer's): the ladder and its `select`.
+fn p256_point[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let k = alloc_slice[r](32, byte_of(0));
+        let px = alloc_slice[r](32, byte_of(0));
+        let py = alloc_slice[r](32, byte_of(0));
+        let x = alloc_slice[r](32, byte_of(0));
+        let w = alloc_slice[r](p256_pt.work_len(), 0);
+        from_hex("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", px);
+        from_hex("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5", py);
+        secret_bytes(ffi, 0, k);
+        k[0] = byte_of(int_of(k[0]) & 127);
+        k[31] = byte_of(int_of(k[31]) | 1);
+        ct_mark(ffi, 10);
+        let code = p256_pt.point_multiply(k, px, py, x, w);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, x);
+    }
+    return 0;
+}
+
+fn all[&f, &h](ffi: &f Ffi("ct"), heap: &!h Heap) -> [ffi("ct"), heap] int {
+    let which = ct_word(ffi, 0 - 1);
+    if which & 1 != 0 {
+        swap16(ffi);
+    }
+    if which & 2 != 0 {
+        pack16(ffi);
+    }
+    if which & 4 != 0 {
+        swap5(ffi);
+    }
+    if which & 8 != 0 {
+        x25519_base(ffi);
+    }
+    if which & 16 != 0 {
+        canon(ffi);
+    }
+    if which & 32 != 0 {
+        p256_base(ffi);
+    }
+    if which & 64 != 0 {
+        modular(ffi);
+    }
+    if which & 128 != 0 {
+        p384_base(ffi, heap);
+    }
+    if which & 256 != 0 {
+        poly(ffi);
+    }
+    if which & 512 != 0 {
+        p256_point(ffi);
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock } = split(world);
+    release(io);
+    release(fs);
+    release(args);
+    release(net);
+    release(clock);
+    let ct = narrow(ffi, "ct");
+    var status = 0;
+    borrow ct as &p in {
+        borrow mut heap as &!h in {
+            status = all(p, h);
+        }
+    }
+    release(ct);
+    release(heap);
+    return status;
+}
