@@ -199,6 +199,8 @@ units() {
   while read -r unit; do
     [ -f "$dir/status/$(echo "$unit" | tr / _)" ] || lost="$lost $unit"
   done < "$dir/mine"
+  # The times are written whatever happened: a part that failed still says how long its tests took.
+  [ -z "$times" ] || LC_ALL=C sort -k2 "$dir/times" > "$times"
   if [ -s "$dir/failed" ]; then
     while read -r unit; do
       echo "gate: $unit failed; what it said:" >&2
@@ -208,7 +210,6 @@ units() {
     rm -rf "$dir"; fail tests
   fi
   [ -z "$lost" ] || { echo "gate: these tests did not say how they ended:$lost" >&2; rm -rf "$dir"; fail tests; }
-  [ -z "$times" ] || LC_ALL=C sort -k2 "$dir/times" > "$times"
   stage "  the slowest: $(sort -rn "$dir/times" | head -n 5 | awk '{ printf "%s%s %s s", (NR > 1 ? ", " : ""), $2, $1 }')"
   stage "  $(wc -l < "$dir/mine" | tr -d ' ') tests passed"
   rm -rf "$dir"
