@@ -1,0 +1,672 @@
+edition 7;
+module selfhost.inline;
+
+// inline.cho -- a small function copied into its callers (`docs/native-backend.md` section 21.2). The module is read as always; `plan` decides, from the
+// reader's table, which functions are copied (defined, with no attribute, not recursive, no inline assembly, no `llvm.returnaddress`, an `alloca` counted
+// only by a constant, and of at most `limit` instructions once what they copy is counted, bottom-up over the call graph); `write` writes the module again
+// with each call of one written as its body, through the printer (`llprint.cho`), and the text it makes is read into a new table, which the rest of the
+// backend is given as any module. The plan is pure, with no trap on any table: a plan too small for the module plans nothing.
+//
+// The plan is one `[int]` of `room(m)` cells: a header, then eight cells for each function of the module (in the order of the table), then the two stacks
+// of the walk of the call graph (Tarjan's, made a loop).
+
+import std.buffer;
+import std.math;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lltop as lt;
+import selfhost.llprint as lp;
+
+// ---- the header ----
+
+fn h_funcs() -> [] int {
+    return 0;
+}
+
+fn h_limit() -> [] int {
+    return 1;
+}
+
+// How many functions may be copied, and how many calls will be.
+fn h_copied() -> [] int {
+    return 2;
+}
+
+fn h_sites() -> [] int {
+    return 3;
+}
+
+// The cells of naming frames the deepest copy needs (`llprint.frame_cells`).
+fn h_need() -> [] int {
+    return 4;
+}
+
+// How many calls `write` wrote as copies.
+fn h_written() -> [] int {
+    return 5;
+}
+
+fn h_ready() -> [] int {
+    return 6;
+}
+
+fn header() -> [] int {
+    return 8;
+}
+
+// ---- a function's cells ----
+
+fn cells() -> [] int {
+    return 8;
+}
+
+// Its record, its instructions as written, its size once what it copies is counted, what is known of it, the naming cells its copies need, and Tarjan's
+// three: its number in the walk (-1 before), the least number it reaches, and whether it is on the stack.
+fn c_rec() -> [] int {
+    return 0;
+}
+
+fn c_own() -> [] int {
+    return 1;
+}
+
+fn c_size() -> [] int {
+    return 2;
+}
+
+fn c_state() -> [] int {
+    return 3;
+}
+
+fn c_need() -> [] int {
+    return 4;
+}
+
+fn c_index() -> [] int {
+    return 5;
+}
+
+fn c_low() -> [] int {
+    return 6;
+}
+
+fn c_on() -> [] int {
+    return 7;
+}
+
+// What is known of a function: its body may be copied; it is in a cycle of the call graph; it is copied; its size is known.
+fn s_body() -> [] int {
+    return 1;
+}
+
+fn s_recursive() -> [] int {
+    return 2;
+}
+
+fn s_copied() -> [] int {
+    return 4;
+}
+
+fn s_done() -> [] int {
+    return 8;
+}
+
+fn fc[&p](p: &p [int], f: int, c: int) -> [] int {
+    return lm.cell(p, header() + cells() * f + c);
+}
+
+fn set_fc[&p](p: &!p [int], f: int, c: int, value: int) -> [] int {
+    let i = header() + cells() * f + c;
+    if f >= 0 && f < p[h_funcs()] && i < len(p) {
+        p[i] = value;
+    }
+    return 0;
+}
+
+fn tarjan_base[&p](p: &p [int]) -> [] int {
+    return header() + cells() * p[h_funcs()];
+}
+
+fn walk_base[&p](p: &p [int]) -> [] int {
+    return tarjan_base(p) + p[h_funcs()];
+}
+
+// ---- the table ----
+
+fn next[&m](m: &m [int], rec: int) -> [] int {
+    return lm.next_record(m, rec);
+}
+
+fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+fn opnd(rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+fn locals_of[&m](m: &m [int], func: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    if lm.cell(m, names) != lr.r_locals() {
+        return 0;
+    }
+    return lm.cell(m, names + 2);
+}
+
+// The function the call at `rec` calls by name, if the module defines it: its record, or 0.
+fn callee[&m](m: &m [int], rec: int) -> [] int {
+    if lm.cell(m, rec) != lr.r_instr() || op_of(m, rec) != lr.op_call() || lm.cell(m, rec + 9) < 1 || lm.cell(m, opnd(rec, 0) + 1) != lr.o_global() {
+        return 0;
+    }
+    let def = lm.cell(m, lm.cell(m, opnd(rec, 0) + 2) + 2);
+    if def <= 0 || lm.cell(m, def) != lr.r_func() {
+        return 0;
+    }
+    return def;
+}
+
+// Is the call at `rec` the check every function makes first on a machine with no system (section 19.2)? A copy does not make it again.
+fn stack_check[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
+    if op_of(m, rec) != lr.op_call() || lm.cell(m, opnd(rec, 0) + 1) != lr.o_global() {
+        return false;
+    }
+    let name = lm.cell(m, opnd(rec, 0) + 3);
+    return lm.spells(text, name, lm.name_end(text, name), "@cancho_stack_check");
+}
+
+// The number of the function whose record is `rec` (the records are in order): or -1.
+fn index_of[&p](p: &p [int], rec: int) -> [] int {
+    var lo = 0;
+    var hi = p[h_funcs()] - 1;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let r = fc(p, mid, c_rec());
+        if r == rec {
+            return mid;
+        }
+        if r < rec {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return 0 - 1;
+}
+
+// May the call at `rec` be the callee's body (whatever the callee is)? Its operands are the callee's parameters, one each, none `align N`, and the call
+// names no function type (which only a call of a function of `...` does).
+fn site_ok[&m](m: &m [int], rec: int, def: int) -> [] bool {
+    let n = lm.cell(m, rec + 9);
+    if n - 1 != lm.cell(m, def + 6) || lm.cell(m, rec + 3) & lr.f_typed() != 0 || lm.cell(m, rec + 6) != lm.cell(m, def + 5) {
+        return false;
+    }
+    var k = 1;
+    while k < n {
+        if lm.cell(m, opnd(rec, k) + 1) == lr.o_align() {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Is the call at `rec` written as the body of what it calls?
+fn copied_call[&m, &p](m: &m [int], p: &p [int], rec: int) -> [] bool {
+    let def = callee(m, rec);
+    if def == 0 || !site_ok(m, rec, def) {
+        return false;
+    }
+    let g = index_of(p, def);
+    return g >= 0 && fc(p, g, c_state()) & s_copied() != 0;
+}
+
+// May the body of the function at `func` be copied, whatever its size? No attribute, no vector, no inline assembly, no `llvm.returnaddress` (both mean
+// something of the frame they are in), and an `alloca` counted only by a constant.
+fn body_ok[&t, &m](text: &t [byte], m: &m [int], func: int) -> [] bool {
+    if lm.cell(m, func + 8) > lm.cell(m, func + 7) || lm.cell(m, func + 12) != 0 {
+        return false;
+    }
+    var at = next(m, func);
+    let top = lm.cell(m, lm.h_top());
+    while at < top && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            let op = op_of(m, at);
+            if op == lr.op_call() {
+                let kind = lm.cell(m, opnd(at, 0) + 1);
+                if kind == lr.o_asm() {
+                    return false;
+                }
+                if kind == lr.o_global() {
+                    let name = lm.cell(m, opnd(at, 0) + 3);
+                    if lm.spells(text, name, lm.name_end(text, name), "@llvm.returnaddress") {
+                        return false;
+                    }
+                }
+            }
+            if op == lr.op_alloca() && lm.cell(m, at + 3) & lr.f_counted() != 0 && lm.cell(m, opnd(at, 1) + 1) != lr.o_int() {
+                return false;
+            }
+        }
+        at = next(m, at);
+    }
+    return true;
+}
+
+// ---- the plan ----
+
+// How many cells the plan of the module in `m` needs.
+pub fn room[&m](m: &m [int]) -> [] int {
+    if len(m) < lm.header() {
+        return header();
+    }
+    return header() + (cells() + 3) * lm.cell(m, lm.h_nfuncs()) + 8;
+}
+
+// How many calls the plan copies, and how many functions it lets be copied.
+pub fn sites[&p](p: &p [int]) -> [] int {
+    return lm.cell(p, h_sites());
+}
+
+pub fn copied[&p](p: &p [int]) -> [] int {
+    return lm.cell(p, h_copied());
+}
+
+pub fn written[&p](p: &p [int]) -> [] int {
+    return lm.cell(p, h_written());
+}
+
+// The size of the function at `func` once its calls that are copied are counted as what they copy, and the naming cells a copy of it needs: what is known
+// when all it calls is known (its callees come first in the walk).
+fn finish[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], f: int) -> [] int {
+    let func = fc(p, f, c_rec());
+    var size = 0;
+    var deepest = 0;
+    var at = next(m, func);
+    let top = lm.cell(m, lm.h_top());
+    while at < top && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() && !stack_check(text, m, at) {
+            if copied_call(m, p, at) {
+                let g = index_of(p, callee(m, at));
+                // The callee's body, and the `alloca`, the jump and the `load` of its result.
+                size = size + fc(p, g, c_size()) + 3;
+                if fc(p, g, c_need()) > deepest {
+                    deepest = fc(p, g, c_need());
+                }
+                p[h_sites()] = p[h_sites()] + 1;
+            } else {
+                size = size + 1;
+            }
+        }
+        at = next(m, at);
+    }
+    set_fc(p, f, c_size(), size);
+    set_fc(p, f, c_need(), lp.frame_cells(locals_of(m, func)) + deepest);
+    if fc(p, f, c_need()) > p[h_need()] {
+        p[h_need()] = fc(p, f, c_need());
+    }
+    var state = fc(p, f, c_state()) | s_done();
+    if state & s_body() != 0 && state & s_recursive() == 0 && size <= p[h_limit()] && p[h_limit()] > 0 {
+        state = state | s_copied();
+        p[h_copied()] = p[h_copied()] + 1;
+    }
+    set_fc(p, f, c_state(), state);
+    return 0;
+}
+
+// The walk from function `v` (Tarjan's, with the stack of the walk in the plan: a function and the record of the next call to look at). Each cycle found
+// (a function that calls itself, or the functions of a component of more than one) is marked recursive; each component is finished when its callees are.
+fn walk_from[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], v: int, counter: int) -> [] int {
+    let nf = p[h_funcs()];
+    let ts = tarjan_base(p);
+    let ws = walk_base(p);
+    var number = counter;
+    var tsp = 0;
+    var wsp = 0;
+    set_fc(p, v, c_index(), number);
+    set_fc(p, v, c_low(), number);
+    set_fc(p, v, c_on(), 1);
+    number = number + 1;
+    p[ts + tsp] = v;
+    tsp = tsp + 1;
+    p[ws] = v;
+    p[ws + 1] = next(m, fc(p, v, c_rec()));
+    wsp = 1;
+    let top = lm.cell(m, lm.h_top());
+    while wsp > 0 {
+        let u = p[ws + 2 * (wsp - 1)];
+        var at = p[ws + 2 * (wsp - 1) + 1];
+        var w = 0 - 1;
+        while w < 0 && at < top && lm.cell(m, at) != lr.r_end() {
+            let def = callee(m, at);
+            at = next(m, at);
+            if def != 0 {
+                w = index_of(p, def);
+            }
+        }
+        p[ws + 2 * (wsp - 1) + 1] = at;
+        if w >= 0 {
+            if w == u {
+                set_fc(p, u, c_state(), fc(p, u, c_state()) | s_recursive());
+            } else if fc(p, w, c_index()) < 0 {
+                if tsp >= nf || wsp >= nf {
+                    return number;
+                }
+                set_fc(p, w, c_index(), number);
+                set_fc(p, w, c_low(), number);
+                set_fc(p, w, c_on(), 1);
+                number = number + 1;
+                p[ts + tsp] = w;
+                tsp = tsp + 1;
+                p[ws + 2 * wsp] = w;
+                p[ws + 2 * wsp + 1] = next(m, fc(p, w, c_rec()));
+                wsp = wsp + 1;
+            } else if fc(p, w, c_on()) == 1 {
+                set_fc(p, u, c_low(), math.min(fc(p, u, c_low()), fc(p, w, c_index())));
+            }
+        } else {
+            // Every call of `u` looked at.
+            wsp = wsp - 1;
+            if wsp > 0 {
+                let parent = p[ws + 2 * (wsp - 1)];
+                set_fc(p, parent, c_low(), math.min(fc(p, parent, c_low()), fc(p, u, c_low())));
+            }
+            if fc(p, u, c_low()) == fc(p, u, c_index()) {
+                // A component: `u` and what is above it on the stack.
+                var first = tsp - 1;
+                while first > 0 && p[ts + first] != u {
+                    first = first - 1;
+                }
+                let many = tsp - first > 1;
+                var k = first;
+                while k < tsp {
+                    let x = p[ts + k];
+                    set_fc(p, x, c_on(), 0);
+                    if many {
+                        set_fc(p, x, c_state(), fc(p, x, c_state()) | s_recursive());
+                    }
+                    k = k + 1;
+                }
+                k = first;
+                while k < tsp {
+                    finish(text, m, p, p[ts + k]);
+                    k = k + 1;
+                }
+                tsp = first;
+            }
+        }
+    }
+    return number;
+}
+
+// The plan for the module in `m` (read from `text` with no refusal) with functions of at most `limit` instructions copied: how many calls it copies. A plan
+// smaller than `room(m)` plans nothing.
+pub fn plan[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], limit: int) -> [] int {
+    if len(p) < header() {
+        return 0;
+    }
+    var k = 0;
+    while k < len(p) {
+        p[k] = 0;
+        k = k + 1;
+    }
+    if len(m) < lm.header() || lm.failed(m) || lm.cell(m, lm.h_ready()) == 0 || len(p) < room(m) {
+        return 0;
+    }
+    p[h_limit()] = limit;
+    // The functions, in order.
+    var nf = 0;
+    var at = lm.cell(m, lm.h_rec());
+    let top = lm.cell(m, lm.h_top());
+    let most = lm.cell(m, lm.h_nfuncs());
+    while at < top {
+        if lm.cell(m, at) == lr.r_func() && nf < most {
+            p[header() + cells() * nf + c_rec()] = at;
+            nf = nf + 1;
+        }
+        at = next(m, at);
+    }
+    p[h_funcs()] = nf;
+    var f = 0;
+    while f < nf {
+        set_fc(p, f, c_index(), 0 - 1);
+        if body_ok(text, m, fc(p, f, c_rec())) {
+            set_fc(p, f, c_state(), s_body());
+        }
+        f = f + 1;
+    }
+    var counter = 0;
+    f = 0;
+    while f < nf {
+        if fc(p, f, c_index()) < 0 {
+            counter = walk_from(text, m, p, f, counter);
+        }
+        f = f + 1;
+    }
+    // A function the walk did not finish (its stacks were full: not with a plan of `room(m)`) is copied nowhere, and nothing is.
+    f = 0;
+    while f < nf {
+        if fc(p, f, c_state()) & s_done() == 0 {
+            p[h_sites()] = 0;
+            p[h_copied()] = 0;
+            return 0;
+        }
+        f = f + 1;
+    }
+    p[h_ready()] = 1;
+    return p[h_sites()];
+}
+
+// ---- the module written again ----
+
+// The name of the first block of the function at `func`, without its `%`: its label, or the number LLVM gave it if something named it so, or `c$e`.
+fn entry_name[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], func: int) -> [heap] buffer.Buffer {
+    var at = next(m, func);
+    let top = lm.cell(m, lm.h_top());
+    while at < top && lm.cell(m, at) != lr.r_block() && lm.cell(m, at) != lr.r_end() {
+        at = next(m, at);
+    }
+    if lm.cell(m, at) == lr.r_block() {
+        if lm.cell(m, at + 3) >= 0 {
+            return lp.copy(heap, out, text, lm.cell(m, at + 3), lm.name_end(text, lm.cell(m, at + 3)));
+        }
+        let id = lm.cell(m, at + 2);
+        let names = lm.cell(m, func + 9);
+        let place = lm.cell(m, names + 3 + 4 * id);
+        if id >= 0 && id < locals_of(m, func) && place > 0 && lm.name_end(text, place) > place {
+            return lp.copy(heap, out, text, place, lm.name_end(text, place));
+        }
+    }
+    return lp.say(heap, out, "c$e");
+}
+
+// `c$k` in the names of frame `f`, with its `%` if `sigil`.
+fn end_name[&h, &x](heap: &!h Heap, out: buffer.Buffer, cx: &x [int], f: int, k: int, sigil: bool) -> [heap] buffer.Buffer {
+    var b = out;
+    if sigil {
+        b = buffer.push(heap, b, byte_of('%'));
+    }
+    b = lp.prefix(heap, b, cx, f);
+    return buffer.push_nat(heap, lp.say(heap, b, "c$"), k);
+}
+
+// May the call at `rec` be copied in a frame whose copies' frames begin at `top`? What the plan says, and room for the copy's names.
+fn copied_here[&m, &p, &x](m: &m [int], p: &p [int], cx: &x [int], rec: int, top: int) -> [] bool {
+    if !copied_call(m, p, rec) {
+        return false;
+    }
+    let g = index_of(p, callee(m, rec));
+    return top + fc(p, g, c_need()) <= len(cx);
+}
+
+// Frame `child` made the frame of the call at `rec` (copy `k` of frame `f`): its names begin `c$k.` inside `f`'s, its parameters are the call's operands,
+// and no block of it yet ends a copy. The callee's record.
+fn enter[&m, &x](m: &m [int], cx: &!x [int], f: int, k: int, rec: int, child: int) -> [] int {
+    let def = callee(m, rec);
+    let gn = locals_of(m, def);
+    cx[child + lp.x_parent()] = f;
+    cx[child + lp.x_copy()] = k;
+    cx[child + lp.x_call()] = rec;
+    cx[child + lp.x_locals()] = gn;
+    var c = 0;
+    while c < 2 * gn {
+        cx[child + lp.x_map() + c] = 0;
+        c = c + 1;
+    }
+    var j = 0;
+    while j < lm.cell(m, def + 6) {
+        let id = lm.cell(m, def + lt.func_head() + 3 * j + 1);
+        if id >= 0 && id < gn {
+            cx[child + lp.x_map() + gn + id] = j + 1;
+        }
+        j = j + 1;
+    }
+    return def;
+}
+
+// The `alloca`s of the copies written into the function at `func` (frame `f`, its copies' frames from `top`), copies of copies too, with their names:
+// written in the first block of the function being written, so that each is made once, as the generator makes every `alloca` once (section 21.2) and as
+// LLVM makes one in its first block. Each copy's `alloca` of its result is one of them.
+fn allocas[&h, &t, &m, &p, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], p: &p [int], cx: &!x [int], f: int, func: int, top: int) -> [heap] buffer.Buffer {
+    var b = out;
+    var k = 0;
+    let end = lm.cell(m, lm.h_top());
+    var at = next(m, func);
+    while at < end && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            if f > 0 && op_of(m, at) == lr.op_alloca() {
+                b = lp.instruction(heap, b, text, m, at, cx, f);
+            } else if copied_here(m, p, cx, at, top) {
+                let ty = lm.cell(m, at + 6);
+                if ty != lm.ty_void() {
+                    b = lp.say(heap, end_name(heap, lp.say(heap, b, "  "), cx, f, k, true), "r = alloca ");
+                    b = lp.say(heap, lp.type_text(heap, b, text, m, ty), "\n");
+                }
+                let def = enter(m, cx, f, k, at, top);
+                b = allocas(heap, b, text, m, p, cx, top, def, top + lp.frame_cells(locals_of(m, def)));
+                k = k + 1;
+            }
+        }
+        at = next(m, at);
+    }
+    return b;
+}
+
+// The body of the function at `func` in frame `f` (whose names begin at `f` and whose copies' at `top`), as text: each call the plan copies written as the
+// callee's body in a frame of its own; in a copy, each `ret` a store of its value and a jump to where the copy ends, and no check of the stack.
+fn body[&h, &t, &m, &p, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], p: &!p [int], cx: &!x [int], f: int, func: int, top: int) -> [heap] buffer.Buffer {
+    var b = out;
+    let n = locals_of(m, func);
+    let copy = f > 0;
+    let end = lm.cell(m, lm.h_top());
+    // The blocks a copy ends in: what a `phi` that names one names instead.
+    var current = 0 - 1;
+    var k = 0;
+    var at = next(m, func);
+    while at < end && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_block() {
+            current = lm.cell(m, at + 2);
+        } else if lm.cell(m, at) == lr.r_instr() && copied_here(m, p, cx, at, top) {
+            if current >= 0 && current < n {
+                cx[f + lp.x_map() + current] = k + 1;
+            }
+            k = k + 1;
+        }
+        at = next(m, at);
+    }
+    k = 0;
+    var first = true;
+    at = next(m, func);
+    while at < end && lm.cell(m, at) != lr.r_end() {
+        let kind = lm.cell(m, at);
+        if kind == lr.r_block() {
+            if !copy {
+                b = lp.record(heap, b, text, m, at);
+                if first {
+                    b = allocas(heap, b, text, m, p, cx, f, func, top);
+                }
+            } else if first {
+                b = lp.say(heap, entry_name(heap, lp.prefix(heap, b, cx, f), text, m, func), ":\n");
+            } else {
+                b = lp.say(heap, lp.copy(heap, lp.prefix(heap, b, cx, f), text, lm.cell(m, at + 3), lm.name_end(text, lm.cell(m, at + 3))), ":\n");
+            }
+            first = false;
+        } else if kind == lr.r_instr() && !(copy && (stack_check(text, m, at) || op_of(m, at) == lr.op_alloca())) {
+            // In a copy, neither a check of the stack (the stack is the caller's) nor an `alloca` (it is in the caller's first block) is written here.
+            if copy && op_of(m, at) == lr.op_ret() {
+                let parent = lm.cell(cx, f + lp.x_parent());
+                let which = lm.cell(cx, f + lp.x_copy());
+                if lm.cell(m, at + 9) > 0 {
+                    b = lp.typed(heap, lp.say(heap, b, "  store "), text, m, opnd(at, 0), cx, f);
+                    b = lp.say(heap, end_name(heap, lp.say(heap, b, ", ptr "), cx, parent, which, true), "r\n");
+                }
+                b = lp.say(heap, end_name(heap, lp.say(heap, b, "  br label "), cx, parent, which, true), "\n");
+            } else if copied_here(m, p, cx, at, top) {
+                let ty = lm.cell(m, at + 6);
+                let child = top;
+                let def = enter(m, cx, f, k, at, child);
+                b = lp.say(heap, end_name(heap, lp.say(heap, b, "  br label "), cx, f, k, true), ".");
+                b = lp.say(heap, entry_name(heap, b, text, m, def), "\n");
+                b = body(heap, b, text, m, p, cx, child, def, child + lp.frame_cells(locals_of(m, def)));
+                b = lp.say(heap, end_name(heap, b, cx, f, k, false), ":\n");
+                if lm.cell(m, at + 4) >= 0 {
+                    b = lp.say(heap, lp.local_name(heap, lp.say(heap, b, "  "), text, cx, f, lm.cell(m, at + 5)), " = load ");
+                    b = lp.say(heap, lp.type_text(heap, b, text, m, ty), ", ptr ");
+                    b = lp.say(heap, end_name(heap, b, cx, f, k, true), "r\n");
+                }
+                p[h_written()] = p[h_written()] + 1;
+                k = k + 1;
+            } else {
+                b = lp.instruction(heap, b, text, m, at, cx, f);
+            }
+        }
+        at = next(m, at);
+    }
+    return b;
+}
+
+// The module in `m`, read from `text`, written again with the calls of `plan` (made by `plan` for this table) as the bodies of what they call. A plan that
+// copies nothing writes nothing: the module is then the text it was.
+pub fn write[&h, &t, &m, &p](heap: &!h Heap, text: &t [byte], m: &m [int], p: &!p [int]) -> [heap] buffer.Buffer {
+    var b = buffer.empty(heap, 0);
+    if lm.cell(p, h_ready()) != 1 || p[h_sites()] == 0 || len(m) < lm.header() || lm.failed(m) {
+        return b;
+    }
+    b = buffer.reserve(heap, b, len(text) + len(text) / 2 + 4096);
+    let frames = box_slice(heap, p[h_need()] + lp.frame_cells(0) + 8, 0);
+    borrow mut frames as &!fw in {
+        let cx = contents(fw);
+        var at = lm.cell(m, lm.h_rec());
+        let top = lm.cell(m, lm.h_top());
+        while at < top {
+            b = lp.record(heap, b, text, m, at);
+            if lm.cell(m, at) == lr.r_func() {
+                let n = locals_of(m, at);
+                if lp.frame_cells(n) <= len(cx) {
+                    cx[lp.x_parent()] = 0 - 1;
+                    cx[lp.x_copy()] = 0;
+                    cx[lp.x_call()] = 0 - 1;
+                    cx[lp.x_locals()] = n;
+                    var c = 0;
+                    while c < 2 * n {
+                        cx[lp.x_map() + c] = 0;
+                        c = c + 1;
+                    }
+                    b = body(heap, b, text, m, p, cx, 0, at, lp.frame_cells(n));
+                }
+                // On to its end, which `record` writes; a function whose names do not fit the frames (the plan made room for every one) as it was.
+                at = next(m, at);
+                while at < top && lm.cell(m, at) != lr.r_end() {
+                    if lp.frame_cells(n) > len(cx) {
+                        b = lp.record(heap, b, text, m, at);
+                    }
+                    at = next(m, at);
+                }
+            } else {
+                at = next(m, at);
+            }
+        }
+    }
+    unbox_slice(heap, frames);
+    return b;
+}

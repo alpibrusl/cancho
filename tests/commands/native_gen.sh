@@ -8,7 +8,7 @@
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho"
 
 begin the_generator_writes_the_code_that_was_run
 # shellcheck disable=SC2086
@@ -32,13 +32,13 @@ end
 begin the_variables_made_values_are_the_code_that_was_run
 "$work/dump" tests/native/gen/vars.ll registers > "$work/vars.s" 2> "$work/vars.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/vars.txt")" "ok: words 380 functions 10 relocations 32" "what it says with the pass"
+same "$(cat "$work/vars.txt")" "ok: words 306 functions 10 relocations 32" "what it says with the pass"
 same "$(cmp -s "$work/vars.s" tests/native/gen/vars.s; echo $?)" 0 "the assembly against tests/native/gen/vars.s"
 "$work/dump" tests/native/gen/vars.ll > "$work/vars0.s" 2> "$work/vars0.txt"
 same "$(cat "$work/vars0.txt")" "ok: words 722 functions 10 relocations 32" "what it says without"
 same "$(cmp -s "$work/vars0.s" tests/native/gen/vars-no-registers.s; echo $?)" 0 "the assembly against tests/native/gen/vars-no-registers.s"
 "$work/dump" tests/native/gen/tricky.ll registers > "$work/tricky-registers.s" 2> "$work/tricky-registers.txt"
-same "$(cat "$work/tricky-registers.txt")" "ok: words 1066 functions 15 relocations 73" "what it says of tricky.ll with the pass"
+same "$(cat "$work/tricky-registers.txt")" "ok: words 931 functions 15 relocations 73" "what it says of tricky.ll with the pass"
 same "$(cmp -s "$work/tricky-registers.s" tests/native/gen/tricky-registers.s; echo $?)" 0 "tricky.ll with the pass against tests/native/gen/tricky-registers.s"
 end
 
@@ -51,10 +51,10 @@ same "$(diff "$work/changed.s" tests/native/gen/tricky.s | grep -c '^[<>]')" 2 "
 end
 
 # Every instruction and every function of LLVM's own the compiler may write (tests/native/subset.txt) is lowered or refused on purpose
-# (tests/native/lowering.txt), and every one that is lowered is in the module above, so it was run.
+# (tests/native/lowering.txt), and every one that is lowered is in the module above, so it was run, or says which test runs it (`lowered, run in`).
 begin every_form_is_lowered_or_refused_and_the_lowered_ones_were_run
 grep '^instruction \|^intrinsic ' tests/native/subset.txt | LC_ALL=C sort > "$work/may.txt"
-grep '^instruction \|^intrinsic ' tests/native/lowering.txt | sed 's/ lowered$//; s/ refused .*$//' | LC_ALL=C sort > "$work/decided.txt"
+grep '^instruction \|^intrinsic ' tests/native/lowering.txt | sed 's/ lowered$//; s/ lowered, run in .*$//; s/ refused .*$//' | LC_ALL=C sort > "$work/decided.txt"
 same "$(diff "$work/may.txt" "$work/decided.txt" | head -3)" "" "tests/native/subset.txt against tests/native/lowering.txt"
 [ "$(wc -l < "$work/may.txt" | tr -d ' ')" -gt 50 ] || fail "the list is short: $(wc -l < "$work/may.txt") forms"
 "$cancho" build scripts/ll-census.cho --std -o "$work/census" > /dev/null 2>&1
@@ -88,6 +88,18 @@ printf 'define i64 @f(i64 %%a) {\nentry:\n  br label %%next\nnext:\n  %%p = phi 
 refused phi "generate: line 3: an instruction whose operands are not of a type the native backend has code for"
 printf 'define void @f() {\nentry:\n  call void @llvm.nothing()\n  %%u = frobnicate i64 1\n  ret void\n}\n' > "$work/unread.ll"
 refused unread "read: line 4: an instruction the native backend does not read"
+# a function marked `naked` is its assembly and nothing else (docs/native-backend.md section 19): other assembly, another instruction, a jump, assembly with a value; and the
+# address a function was called from is asked of the function itself only
+printf 'define void @f() naked {\nentry:\n  call void asm sideeffect "ret", ""()\n  unreachable\n}\n' > "$work/naked.ll"
+refused naked "generate: line 3: inline assembly the native backend has no instruction for"
+printf 'define void @f(ptr %%p) naked {\nentry:\n  store i64 0, ptr %%p\n  unreachable\n}\n' > "$work/nakedstore.ll"
+refused nakedstore "generate: line 3: inline assembly the native backend has no instruction for"
+printf 'define void @f() naked {\nentry:\n  br label %%next\nnext:\n  unreachable\n}\n' > "$work/nakedblocks.ll"
+refused nakedblocks "generate: line 3: inline assembly the native backend has no instruction for"
+printf 'define void @f() naked {\nentry:\n  %%s = call i64 asm "mov $0, sp", "=r"()\n  unreachable\n}\n' > "$work/nakedvalue.ll"
+refused nakedvalue "generate: line 3: inline assembly the native backend has no instruction for"
+printf 'declare ptr @llvm.returnaddress(i32)\ndefine ptr @f() {\nentry:\n  %%a = call ptr @llvm.returnaddress(i32 1)\n  ret ptr %%a\n}\n' > "$work/caller.ll"
+refused caller "generate: line 4: a function of LLVM's own the native backend has no code for"
 end
 
 # The modules the compiler writes for a machine with no system go through whole: the probes of the tests of that target, registers and volatile accesses in them.

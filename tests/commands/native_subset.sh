@@ -20,8 +20,13 @@ fi
 if ! "$cancho" build tests/probes/freestanding.cho --std --target aarch64-none-elf --emit ll -o "$work/bare.ll" > "$work/bare.txt" 2>&1; then
     fail "the probe for no system said: $(head -c 300 "$work/bare.txt")"
 fi
+# and a block that runs as the native backend is given it (docs/native-backend.md section 19: its switch is a naked function there, and the `module asm`
+# LLVM is given in its place is LLVM's alone)
+if ! "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --emit ll -o "$work/runs.ll" > "$work/runs.txt" 2>&1; then
+    fail "the probe of a block that runs said: $(head -c 300 "$work/runs.txt")"
+fi
 # shellcheck disable=SC2086
-"$work/census" "$work/compiler.ll" "$work/bare.ll" $apart --subset tests/native/subset.txt > "$work/outside.txt" 2>&1
+"$work/census" "$work/compiler.ll" "$work/bare.ll" "$work/runs.ll" $apart --subset tests/native/subset.txt > "$work/outside.txt" 2>&1
 same "$?" 0 "the status of the census against the subset"
 same "$(head -3 "$work/outside.txt")" "" "the forms outside the subset"
 end

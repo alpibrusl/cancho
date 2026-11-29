@@ -21,6 +21,7 @@ import selfhost.a64gen as gen;
 import selfhost.mem2reg as m2;
 import selfhost.regalloc as ra;
 import selfhost.a64share as sh;
+import selfhost.ranges as rg;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -37,14 +38,7 @@ fn next[&m](m: &m [int], rec: int) -> [] int {
 
 // The first instruction at or after `rec` (constants are records too, and come before what uses them): its record, or 0 at the end of the block.
 fn instruction_at[&m](m: &m [int], rec: int) -> [] int {
-    var at = rec;
-    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) == lr.r_const() {
-        at = next(m, at);
-    }
-    if lm.cell(m, at) == lr.r_instr() {
-        return at;
-    }
-    return 0;
+    return rg.instruction_at(m, rec);
 }
 
 // ---- the frame ----
@@ -267,6 +261,18 @@ fn leave[&o](o: &!o [int]) -> [] int {
     out.emit(o, a64.load_store_pair(1, 0, 1, 1, 29, 30, 31, 2));
     out.emit(o, a64.branch_reg(2, 30));
     return 0;
+}
+
+// A `ret` once its value is where the caller takes it: the end; with registers, the end the first `ret` wrote, jumped to (section 20.3).
+fn finish[&o](o: &!o [int]) -> [] int {
+    if o[out.h_registers()] == 1 && o[out.h_end_at()] >= 0 {
+        out.emit(o, a64.branch(0, o[out.h_end_at()] - out.here(o)));
+        return 0;
+    }
+    if o[out.h_registers()] == 1 {
+        o[out.h_end_at()] = out.here(o);
+    }
+    return leave(o);
 }
 
 // ---- blocks ----
@@ -750,7 +756,7 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
                 cc.walk(m, o, ty, 0, cc.w_result_out(), 0);
             }
         }
-        return leave(o);
+        return finish(o);
     }
     if op == lr.op_br() {
         if n == 1 {
@@ -799,6 +805,11 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
 // The function whose record is at `func`; with a side table `s` that is not empty, its variables made values first (`mem2reg.cho`), unless the pass left it
 // as it is or the new `phi`s do not fit the output's table, which is then counted.
 fn function[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], func: int) -> [] int {
+    rg.count(text, m, o, func);
+    if gen.naked(text, m, func) {
+        // no frame: its assembly alone (section 19)
+        return gen.naked_function(text, m, o, func);
+    }
     // What is put back if the function is written again: the code, the relocations, the counts.
     let top = o[out.h_top()];
     let relocations = o[out.h_rel_top()];
@@ -808,6 +819,8 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [
     let spilled = o[out.h_spilled()];
     let unallocated = o[out.h_unallocated()];
     let shared_n = o[out.h_shared()];
+    let index_gone = o[out.h_index_gone()];
+    let overflow_gone = o[out.h_overflow_gone()];
     o[out.h_far()] = 0;
     o[out.h_long()] = 0;
     attempt(text, m, s, o, func);
@@ -821,6 +834,8 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [
         o[out.h_spilled()] = spilled;
         o[out.h_unallocated()] = unallocated;
         o[out.h_shared()] = shared_n;
+        o[out.h_index_gone()] = index_gone;
+        o[out.h_overflow_gone()] = overflow_gone;
         o[out.h_far()] = 0;
         o[out.h_long()] = 1;
         o[out.h_again()] = o[out.h_again()] + 1;
@@ -858,16 +873,21 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
         locals = n + m2.phis(s);
     }
     out.begin_function(o, func, locals);
+    if promoted && o[out.h_ranges()] == 1 {
+        // The checks that cannot fail, removed before the allocation reads what is used (`docs/native-backend.md` section 21.4).
+        rg.decide(text, m, s, o, func);
+    }
     if len(s) > 0 && m2.status(s) == 0 {
         // The values given registers (`regalloc.cho`): each local's, and the registers to keep for the caller.
-        ra.allocate(m, s, func, promoted);
+        ra.allocate(text, m, s, func, promoted);
         if ra.status(s) == 1 {
             var id = 0;
             while id < locals {
                 out.set_reg(o, id, ra.register(s, id));
                 id = id + 1;
             }
-            o[out.h_saved()] = ra.used(s);
+            // Only those a callee keeps are saved and restored (section 20.2).
+            o[out.h_saved()] = ra.kept(s);
             o[out.h_allocated()] = o[out.h_allocated()] + ra.allocated(s);
             o[out.h_spilled()] = o[out.h_spilled()] + ra.spilled(s);
         } else {
@@ -879,6 +899,7 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
     if out.failed(o) {
         return 0;
     }
+    o[out.h_end_at()] = 0 - 1;
     entry(m, o, func);
     var at = next(m, func);
     var b = 0 - 1;
@@ -905,6 +926,10 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
                 i = i + 2;
             } else if keep {
                 control(text, m, s, o, func, at, promoted, b);
+            } else if m2.action(s, i) == m2.a_jump() {
+                // A check that cannot fail: a jump to where it goes when it holds (section 21.4).
+                o[out.h_cond_kind()] = 0;
+                jump(text, m, s, o, func, lm.cell(m, opnd(m, at, 2) + 2), promoted, b, true);
             } else if m2.action(s, i) == m2.a_replaced() {
                 replaced(text, m, s, o, at, i);
             }
@@ -931,11 +956,20 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [i
 // value has its slot as in section 12 (`--no-registers`, section 17.5).
 pub fn generate[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int]) -> [] int {
     // A conditional branch reaches a mebibyte: 2^18 words either way.
-    return generate_reaching(text, m, s, o, (1 << 18) - 1);
+    return written(text, m, s, o, (1 << 18) - 1, false);
+}
+
+// `generate`, with the checks proven never to fail removed when `ranges` (and the side table is not empty: `docs/native-backend.md` section 21.4).
+pub fn generate_checked[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], ranges: bool) -> [] int {
+    return written(text, m, s, o, (1 << 18) - 1, ranges);
 }
 
 // `generate`, with conditional branches taken to reach `reach` words: a test makes it short, to see a function written again in the long form.
 pub fn generate_reaching[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], reach: int) -> [] int {
+    return written(text, m, s, o, reach, false);
+}
+
+fn written[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], reach: int, ranges: bool) -> [] int {
     out.layout(m, o);
     if len(o) < out.header() {
         return 1;
@@ -952,6 +986,9 @@ pub fn generate_reaching[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [i
         o[out.h_registers()] = 1;
     }
     o[out.h_reach()] = reach;
+    if ranges && len(s) > 0 {
+        o[out.h_ranges()] = 1;
+    }
     var at = lm.cell(m, lm.h_rec());
     while at < lm.cell(m, lm.h_top()) && !out.failed(o) {
         if lm.cell(m, at) == lr.r_func() {

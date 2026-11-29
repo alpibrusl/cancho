@@ -26,12 +26,8 @@ show:
 poke:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd100c3ff
-	.inst 0xa90053f3
-	.inst 0xaa0003f3
-	.inst 0xaa0103f4
-	.inst 0xf9000274
-	.inst 0xa94053f3
+	.inst 0xd10083ff
+	.inst 0xf9000001
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -40,29 +36,22 @@ poke:
 fib:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd10283ff
-	.inst 0xa90053f3
-	.inst 0xa9015bf5
-	.inst 0xf90013f7
-	.inst 0xaa0003f3
-	.inst 0xd2800014
-	.inst 0xd2800035
-	.inst 0xd2800016
-	.inst 0xeb1302df
+	.inst 0xd101c3ff
+	.inst 0xd2800008
+	.inst 0xd2800027
+	.inst 0xd2800006
+	.inst 0xeb0000df
 	.inst 0x540000ea
-	.inst 0x8b150294
-	.inst 0x910006d6
-	.inst 0xaa1403f1
-	.inst 0xaa1503f4
-	.inst 0xaa1103f5
+	.inst 0x8b070108
+	.inst 0x910004c6
+	.inst 0xaa0803f1
+	.inst 0xaa0703e8
+	.inst 0xaa1103e7
 	.inst 0x17fffff9
 	.inst 0xd2807d0a
-	.inst 0x9b0a7e97
-	.inst 0x8b1502f7
-	.inst 0xaa1703e0
-	.inst 0xa94053f3
-	.inst 0xa9415bf5
-	.inst 0xf94013f7
+	.inst 0x9b0a7d05
+	.inst 0x8b0700a5
+	.inst 0xaa0503e0
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -71,17 +60,15 @@ fib:
 diamond:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd10143ff
-	.inst 0xa90053f3
-	.inst 0x12000013
-	.inst 0xaa0103f4
-	.inst 0xb4000093
+	.inst 0xd10103ff
+	.inst 0x12000000
+	.inst 0xb40000a0
 	.inst 0xd280004a
-	.inst 0x9b0a7e93
-	.inst 0x14000002
-	.inst 0x91019293
-	.inst 0xaa1303e0
-	.inst 0xa94053f3
+	.inst 0x9b0a7c28
+	.inst 0xaa0803e0
+	.inst 0x14000003
+	.inst 0x91019028
+	.inst 0xaa0803e0
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -90,29 +77,22 @@ diamond:
 nested:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd10303ff
-	.inst 0xa90053f3
-	.inst 0xa9015bf5
-	.inst 0xf90013f7
-	.inst 0xaa0003f3
-	.inst 0xd2800014
-	.inst 0xd2800015
-	.inst 0xeb1302bf
+	.inst 0xd10243ff
+	.inst 0xd2800008
+	.inst 0xd2800007
+	.inst 0xeb0000ff
 	.inst 0x5400016a
-	.inst 0xd2800016
-	.inst 0xeb1502df
+	.inst 0xd2800006
+	.inst 0xeb0700df
 	.inst 0x540000aa
-	.inst 0x9b167eb7
-	.inst 0x8b170294
-	.inst 0x910006d6
+	.inst 0x9b067ce5
+	.inst 0x8b050108
+	.inst 0x910004c6
 	.inst 0x17fffffb
-	.inst 0x910006b7
-	.inst 0xaa1703f5
+	.inst 0x910004e5
+	.inst 0xaa0503e7
 	.inst 0x17fffff5
-	.inst 0xaa1403e0
-	.inst 0xa94053f3
-	.inst 0xa9415bf5
-	.inst 0xf94013f7
+	.inst 0xaa0803e0
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -121,37 +101,28 @@ nested:
 floats:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd102c3ff
-	.inst 0xa90053f3
-	.inst 0xf9000bf5
-	.inst 0x6d01a7e8
-	.inst 0xfd0017ea
-	.inst 0xaa0003f3
+	.inst 0xd10203ff
 	.inst 0xd2e7ff11
-	.inst 0x9e670228
+	.inst 0x9e67023f
 	.inst 0xd2e7fe11
-	.inst 0x9e670229
-	.inst 0x1e624129
-	.inst 0xd2800014
-	.inst 0xeb13029f
+	.inst 0x9e67023e
+	.inst 0x1e6243de
+	.inst 0xd2800008
+	.inst 0xeb00011f
 	.inst 0x5400014a
 	.inst 0xd2e7fc11
 	.inst 0x9e670231
-	.inst 0x1e712908
+	.inst 0x1e712bff
 	.inst 0xd2e80011
 	.inst 0x9e670231
 	.inst 0x1e624231
-	.inst 0x1e310929
-	.inst 0x91000694
+	.inst 0x1e310bde
+	.inst 0x91000508
 	.inst 0x17fffff6
-	.inst 0x1e22c12a
-	.inst 0x1e6a290a
-	.inst 0x9e780155
-	.inst 0xaa1503e0
-	.inst 0xa94053f3
-	.inst 0xf9400bf5
-	.inst 0x6d41a7e8
-	.inst 0xfd4017ea
+	.inst 0x1e22c3dd
+	.inst 0x1e7d2bfd
+	.inst 0x9e7803a7
+	.inst 0xaa0703e0
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -160,40 +131,34 @@ floats:
 narrow:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd102c3ff
-	.inst 0xa90053f3
-	.inst 0xf9000bf5
-	.inst 0xaa0003f3
-	.inst 0xf100067f
+	.inst 0xd10243ff
+	.inst 0xf100041f
 	.inst 0x54000080
-	.inst 0xf1000a7f
+	.inst 0xf100081f
 	.inst 0x540000c0
 	.inst 0x1400000d
-	.inst 0xd28000f3
-	.inst 0xd2800034
-	.inst 0xd2807d15
+	.inst 0xd28000e8
+	.inst 0xd2800027
+	.inst 0xd2807d06
 	.inst 0x1400000c
-	.inst 0xd2807d13
+	.inst 0xd2807d08
 	.inst 0xd28008ca
-	.inst 0x9b0a7e73
-	.inst 0x53003e73
-	.inst 0xd2800014
-	.inst 0xaa1303f5
-	.inst 0xd2801ff3
+	.inst 0x9b0a7d08
+	.inst 0x53003d08
+	.inst 0xd2800007
+	.inst 0xaa0803e6
+	.inst 0xd2801fe8
 	.inst 0x14000004
-	.inst 0xd2801ff3
-	.inst 0xd2800014
-	.inst 0xd2807d15
+	.inst 0xd2801fe8
+	.inst 0xd2800007
+	.inst 0xd2807d06
 	.inst 0xd290d40a
 	.inst 0xf2a0002a
-	.inst 0x9b0a7e94
-	.inst 0x8b140273
+	.inst 0x9b0a7ce7
+	.inst 0x8b070108
 	.inst 0xd2807d0a
-	.inst 0x9b0a7eb4
-	.inst 0x8b140273
-	.inst 0xaa1303e0
-	.inst 0xa94053f3
-	.inst 0xf9400bf5
+	.inst 0x9b0a7cc7
+	.inst 0x8b070100
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -202,30 +167,27 @@ narrow:
 escape:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd101c3ff
-	.inst 0xa90053f3
-	.inst 0xf9000bf5
+	.inst 0xd10183ff
+	.inst 0xf90003f3
 	.inst 0xaa0003f3
-	.inst 0x910103e9
-	.inst 0xf9001fe9
-	.inst 0x9100e3ee
+	.inst 0x9100c3e9
+	.inst 0xf90017e9
+	.inst 0x9100a3ee
 	.inst 0xf94001c0
-	.inst 0x910083ee
+	.inst 0x910043ee
 	.inst 0xd28000a9
 	.inst 0xf90001c9
-	.inst 0x910083ee
+	.inst 0x910043ee
 	.inst 0xf94001c1
 	bl poke
-	.inst 0xf9401fed
-	.inst 0xf94001b4
-	adrp x21, cell
-	add x21, x21, :lo12:cell
-	.inst 0xf94002b5
-	.inst 0x8b130293
-	.inst 0x8b150273
-	.inst 0xaa1303e0
-	.inst 0xa94053f3
-	.inst 0xf9400bf5
+	.inst 0xf94017ed
+	.inst 0xf94001a8
+	adrp x7, cell
+	add x7, x7, :lo12:cell
+	.inst 0xf94000e7
+	.inst 0x8b130108
+	.inst 0x8b070100
+	.inst 0xf94003f3
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -234,31 +196,23 @@ escape:
 mixed:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd10343ff
-	.inst 0xa90053f3
-	.inst 0xa9015bf5
-	.inst 0xf90013f7
-	.inst 0xaa0003f3
-	.inst 0xd2800014
-	.inst 0xd2800015
-	.inst 0x92800016
-	.inst 0x92400297
-	.inst 0xf10006ff
+	.inst 0xd10283ff
+	.inst 0xd2800008
+	.inst 0xd2800007
+	.inst 0x92800006
+	.inst 0x92400105
+	.inst 0xf10004bf
 	.inst 0x54000040
 	.inst 0x14000003
-	.inst 0x8b1402b5
-	.inst 0xaa1403f6
-	.inst 0x91000694
-	.inst 0xeb13029f
+	.inst 0x8b0800e7
+	.inst 0xaa0803e6
+	.inst 0x91000508
+	.inst 0xeb00011f
 	.inst 0x5400004a
 	.inst 0x17fffff7
 	.inst 0xd284e20a
-	.inst 0x9b0a7ed3
-	.inst 0x8b150273
-	.inst 0xaa1303e0
-	.inst 0xa94053f3
-	.inst 0xa9415bf5
-	.inst 0xf94013f7
+	.inst 0x9b0a7cc8
+	.inst 0x8b070100
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -267,145 +221,117 @@ mixed:
 main:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd10283ff
-	.inst 0xf90003f3
-	.inst 0x910083ee
-	.inst 0xb90001c0
-	.inst 0x9100a3ee
-	.inst 0xf90001c1
+	.inst 0xd10243ff
 	.inst 0x910043ee
+	.inst 0xb90001c0
+	.inst 0x910063ee
+	.inst 0xf90001c1
+	.inst 0x910003ee
 	.inst 0xd2800009
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl fib
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800149
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl fib
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800029
 	.inst 0x390001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0x394001c0
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd28002a9
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c1
 	bl diamond
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800009
 	.inst 0x390001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0x394001c0
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd28002a9
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c1
 	bl diamond
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd28000a9
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl nested
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800009
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl nested
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800149
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl floats
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800029
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl narrow
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800049
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl narrow
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800069
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl narrow
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2807d09
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl escape
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd28000e9
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl mixed
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800029
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
 	bl mixed
-	.inst 0xaa0003f3
-	.inst 0xaa1303e0
 	bl show
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xd2800009
 	.inst 0xb90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xb94001c0
-	.inst 0xf94003f3
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0

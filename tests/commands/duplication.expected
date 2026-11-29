@@ -1,2 +1,2 @@
-files walked: 344, parsed: 344, duplicated entries: 19 (allowed: 19)
+files walked: 346, parsed: 346, duplicated entries: 19 (allowed: 19)
 ok no_function_body_is_duplicated_across_files

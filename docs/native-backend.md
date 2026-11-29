@@ -1092,7 +1092,8 @@ After `mem2reg` the values are SSA values with one definition each. For each fun
 4. **Which registers.** The first version allocates only those a callee must keep: `x19` to `x28` (ten) and `d8` to `d15`
    (eight), saved in the prologue and restored before each `ret` only if used. Then nothing changes at a call, and the
    convention cannot be broken by it. `x0` to `x15` stay what they are today (arguments, results, scratch). Caller-saved
-   registers for intervals that cross no call are the second version, measured against the first.
+   registers for intervals that cross no call are the second version, measured against the first. *Built* in slice 4: section 20,
+   which also lets a value that ends at a call stay in the register it is passed in, and a parameter in the one it arrives in.
 5. **Values that never get a register**: aggregates, `i128`, an `alloca`'s address (a frame offset already), and anything of a
    function that has an instruction the generator lowers through memory as a whole (section 12.3). Each keeps its slot.
 
@@ -1173,7 +1174,7 @@ image size of section 16.5, 1.71 MB for cancho-os, which must come under its 2 M
 2. Liveness, intervals, linear scan over `x19`-`x28` and `d8`-`d15`, register moves for `phi`s. **Done**: section 17.9.
 3. The fused compare and branch. **Done**, with the copies of aggregates, the jump to the next block and constant operands:
    section 18.
-4. Caller-saved registers, if 2 leaves a third of the self-build time still to find.
+4. Caller-saved registers, if 2 leaves a third of the self-build time still to find. **Done**, with one end a function: section 20.
 
 ### 17.8 What was measured
 
@@ -1415,3 +1416,573 @@ of the file list above.
 What is left: caller-saved registers (slice 4); a value moved into `x0`... one argument at a time; one epilogue a function
 instead of one a `ret` (2,745 `ret`s in 1,482 functions of the kernel); the address of an `alloca` stored in a slot and loaded at
 each use, where it is a constant offset from the stack pointer; a call's aggregate argument and result still walked through `x14`.
+
+---
+
+## 19. A block that runs, through the native backend (N8)
+
+cancho-os's `src/run.cho` runs each program in a block of its own (`system ... runs (block, at, size) as (...) in { }`,
+`docs/bare-system.md` 11e), and that statement was refused with `--backend native` (`unsupported-by-backend`) until the native
+backend wrote three things LLVM was given and it was not: the switch between two stacks, the check of the stack's end at every
+function, and the trap's way out of a program. So cancho-os could not be built natively at all. This section is the design,
+written before the code, and what was measured of it.
+
+### 19.1 What the LLVM path writes for `runs`, and what the native reader lacked
+
+Read from `--emit ll` of `tests/probes/bare_runs.cho` (and `compiler/syscode.cho`, `compiler/driver.cho`, `runtime/bare.ll`):
+
+| what | the form | native, before |
+|---|---|---|
+| the switch | 28 lines of `module asm` (`.text`, `.p2align 2`, the label `cancho_switch:`, 25 instructions) and `declare void @cancho_switch(ptr, ptr)` | **refused**: the reader takes no `module asm` line |
+| the room left on a program's stack, in `@cancho_runs_away` | `call i64 asm "mov $0, sp", "=r"()` | refused: inline assembly it has no instruction for |
+| where a trap was called from, in the trap of a module with a block that runs | `call ptr @llvm.returnaddress(i32 0)` | refused: a function of LLVM's own it has no code for |
+| the check at every function | `call void @cancho_stack_check()`, first in each function's entry (`emit.header_end`) | not written for the native backend; `@cancho_stack_check` itself (`bare.ll`: an `alloca`, `ptrtoint`, a compare) it had |
+| the rest | `noreturn noinline` functions, a call through a loaded pointer (`call void %hook(ptr %at)`), a function's address stored, `llvm.memset` | read and lowered already |
+
+No naked function and no other inline assembly is in the module. The census against `tests/native/subset.txt` of the probe's
+module as the native backend is now given it found two more forms nothing had counted, a constant `getelementptr inbounds` as
+the address of a `store` (what is lent, stored in `@cancho_sys_lent`); the generator lowered them already.
+
+### 19.2 The switch: one list, two assemblers, the same words
+
+Three ways were open: the reader takes `module asm` and the native backend assembles it; or it is given the switch as a function
+whose body it knows; or the switch is written in the encoder and nothing in the module says what it is. The last keeps no text
+the two backends share, and so nothing that shows they are the same. The first needs `stp`, `ldp`, `ret`, the `d` registers and
+`mov` to and from `sp` in `a64asm.cho` (section 16.3), and a way for the object writer and the image writer to put assembled
+sections among the module's functions, which neither has; it is the more general road, for a second piece of assembly that
+needs it.
+
+**The second is taken.** `compiler/syscode.cho` keeps the 25 instructions as one list (`switch_lines`). For LLVM they are written
+as before, as `module asm`, and LLVM's module is byte for byte what it was. For the native backend they are written as
+
+```
+define internal void @cancho_switch(ptr %from, ptr %to) naked noinline {
+entry:
+  call void asm sideeffect "stp x19, x20, [x0, #0]\0A...\0Aret", ""()
+  unreachable
+}
+```
+
+which is also what LLVM's documentation asks of a naked function (assembly and `unreachable`), so clang takes it too. The reader
+takes the word `naked` among a function's attributes. A function so marked is written by `a64gen.naked_function` with no
+frame, no prologue and no return: its one block may hold `call ... asm` of a text the generator knows and `unreachable`, which
+writes nothing; anything else, another text included, is refused (`inline assembly the native backend has no instruction for`,
+a rule of the generator, not a trap). The text of the switch is known as a whole string, and its words come from the encoder
+(`a64gen.switch_words`: six `stp`, `mov x9, sp`, `str`, four `stp` of `d` registers, the same loads from `x1`, `ret`).
+
+Why this keeps the two backends provably the same: there is one list of instructions in the compiler, and the words are held to
+clang's assembler. **The 25 words in LLVM's object (assembled by LLVM from the `module asm`), in the native object (written by
+the encoder) and in clang's object of the native form of the module are the same**, and the test holds both of the compiler's
+objects, and the native executable, to the words clang's assembler made, recorded in the test as bytes (`freestanding.sh`); it
+also holds the native function to its 100 bytes, so that a frame taken around them (which the test showed can work by luck,
+below) fails it. A change to the list that the generator does not know is a refusal of the native build, not a wrong switch.
+
+What the switch relies on of the code around it is the calling convention's: a call keeps `x19` to `x29`, `sp` and `d8` to
+`d15`, and nothing else. The native backend keeps values across a call only in those (section 17.3, `x19`..`x28`, `d8`..`d15`),
+addresses its frame from `sp` and keeps `x29` as the frame pointer, so for it, as for LLVM, a switch is a call that comes back
+with what a call keeps.
+
+**The trap's where.** `llvm.returnaddress(i32 0)` is `ldr x9, [x29, #8]`: every function's frame begins with `stp x29, x30,
+[sp, #-16]!` and `mov x29, sp` (`a64fn.entry`), so the x30 it was called with is above the frame pointer. Any other depth is
+refused. `mov $0, sp` is `add x9, sp, #0`.
+
+**The check at every function** is written for the native backend too (`emit.header_end`): it is the first instruction of
+each function's entry, after the native prologue has taken the whole frame and stored the parameters and the registers it
+keeps, which is where LLVM's is too.
+
+### 19.3 What is not the same, and why
+
+The native backend's frames are larger than LLVM's (a slot for each value that has no register, section 17), and two numbers of
+11e were sized for LLVM's:
+
+- **The stack ends 4 KiB above the heap's end**, so that a frame of up to 4 KiB taken before its check writes nothing below the
+  stack. LLVM's largest frame in cancho-os's kernel is 2,960 bytes (11e). The native kernel has 24 functions whose frame is over
+  4 KiB, the largest 12,896 bytes (measured below). So with the native backend the stack ends **16 KiB** above the heap's end.
+- **A kernel's answer needs room on the program's stack**, which `@cancho_runs_away` asks before the module's function runs (16
+  KiB with LLVM, or the program fails, why 3). Counted over the call graph of the object (each function's frame and the deepest
+  of what it calls, a call back into a function on the path counted once; not a bound, since the kernel's code has recursion),
+  the deepest answer of cancho-os's kernel takes **5,488 bytes with LLVM and 27,872 with the native backend** (`connect`; then
+  `write` 25,696, `cancho_write_bytes` 25,088). So with the native backend the room is **64 KiB**.
+
+Both are written by `syscode.cho` by the backend the module is for. So a program near the end of its stack can fail sooner when
+the kernel is built natively; it would have reached the end sooner anyway, its frames being larger. The value it ends with, why
+it fails, and that nothing outside its block is written, are the same: what the tests compare.
+
+### 19.4 Tests that can fail
+
+- `tests/probes/bare_runs.cho` has a fifth program, which calls itself and asks the kernel for something (a flush) at every
+  call, so that the room for an answer runs out before the stack does; and the kernel prints where the program that reads past a
+  string failed. `freestanding.sh` boots it as LLVM built it and, built natively, as an object linked by `ld.lld`, as an ELF
+  executable through `tests/native/asm/virt.layout`, and as an object with `--no-registers`: the same line each time
+  (`it runs 1 2 42 s 2 3 1 @ s 3 3 2 s 4 3 3 s 5 3 3 s 1 g d`), and the place the program failed is in the same function of the
+  probe in LLVM's ELF and in the native one (`nm`). It holds the switch's words as above, and that the native module has no
+  `module asm`, the same number of checks of the stack as LLVM's, and its own two numbers of 19.3.
+- `native_gen.sh`: a naked function with other assembly, with an instruction that is not assembly, with a jump, with
+  assembly that has a value (there is no frame to keep it in), and `llvm.returnaddress` of depth 1, each refused with its line.
+- `native_subset.sh` counts the probe's module as the native backend is given it: the new forms are in `tests/native/subset.txt`
+  (`asm "mov $0, sp", "=r"`, the switch's string, `intrinsic llvm.returnaddress`, `word define naked`, `word store
+  getelementptr`, `word store inbounds`). `module asm` is not: no module for the native backend has it. `lowering.txt` says that
+  `llvm.returnaddress` is lowered and run in `freestanding.sh`, since the address it gives is the same in no two builds and
+  `tricky.ll` prints what it computes.
+
+### 19.5 What was measured
+
+On Linux x86-64 with clang 18.1.3, `ld.lld` and `qemu-system-aarch64` 8.2.2 as in section 18.6; nothing on an AArch64 machine or
+a real board. cancho-os is alpibrusl/cancho-os#71 (8e7665c, 0.0.55, the first with `runs`), cancho-ssh and cancho-tools at the
+commits its workflow pins, built from a scratch worktree with its own `build.sh`; the kernel's instructions and frames are those
+of `--emit obj` of the same files, counted by `llvm-objdump -d`.
+
+| what | result |
+|---|---|
+| `tests/probes/bare_runs.cho`, LLVM's build and the native object, the native executable and the native object with `--no-registers` | **the same line on the serial port** (19.4), each of five programs a hundred times; the program that reads past a string failed in the same function of the probe in both ELFs |
+| The switch's 25 words | the same in LLVM's object, the native object, clang's object of the native module, the native executable, and cancho-os's two `kernel8.img` (LLVM's and the native one), once each |
+| **cancho-os built natively** | `kernel8.img` **1,482,992 bytes** (LLVM: 800,400), `kernel-virt.elf` 1,487,088 (948,616); the layout's limit is 7.5 MB since cancho-os#70. 342,038 instructions in the object (LLVM: 186,359) |
+| cancho-os's workflow steps, run for both images with the workflow's own commands (`./test.sh` copied with its forwarded ports moved): the shell, files on a disk, files written, versions and the record, a lent system, a program reads the disk, the tools against the same tools on this machine, a tool writes, a tool renames, directories, long names, **a program that goes wrong ends alone** (`fail trap`, `fail memory`, `fail deep` on the Pi 3's SD card, the record judged by `checklog.py` and the volume by `fsck.fat -n`; then 300 of them typed into one OpenSSH session on `virt`, all 300 answered `FAILED`), the heap, and a program's whole answer over SSH | **the native image passes every one that LLVM's passes.** One line fails for both, the last of "a program reads the disk": `hash BIG.BIN` (300,000 bytes) on the Pi 3's SD card has not answered within the second `test.sh` gives a line in this container; given three seconds more, both answer the hash `sha256sum` gives. Two failed for the native image only while another job loaded the machine (the servos' bus, and the SD card's `hash` of 154,857 bytes in "a tool writes a file"), and passed run again alone |
+| What the check at every function costs, on cancho-os#70 (no `runs`), built natively by `main` and by this change | **+1,431 instructions** (338,690 to 340,121: one `bl` in each of the kernel's functions); the image 1,466,608 to 1,474,800 bytes (one more page of the layout's `align 4096`). LLVM has 7,111 calls of the check, one in each copy of a function written into another |
+| Frames | the native kernel's largest is 12,896 bytes and 24 are over 4 KiB; LLVM's largest is 2,800 |
+| The room a kernel's answer takes on a program's stack (19.3, over the call graph) | 5,488 bytes with LLVM, 27,872 natively |
+| `tests/accept` and `examples` (152 files) built for `linux-aarch64` natively, with registers and with `--no-registers`, by `main` and by this change | **300 objects the same bytes**; the 2 that the front end refuses, refused by both |
+
+The tests broken on purpose, each a change to one line of the compiler, built and given `freestanding.sh`:
+
+| the change | what fails |
+|---|---|
+| the `d` registers of the switch stored one word lower | the switch's words in the native object; the native probe runs its first program again and again (the registers it came back with were not its own) |
+| the trap's where read from `[x29]`, not `[x29, #8]` | the function the program failed in (`cancho_sys_dial_check`, not the probe's) |
+| no check at every function with the native backend | the count of checks, and all three native boots stop at the fourth program, which calls itself past its stack |
+| a function marked `naked` given a frame as any other | the size of the switch only. **The probe still printed its line**: the switch then saves the frame pointer and stack of its own frame, and the caller's frame record below them happens to hold what it would have restored. So the size is checked |
+| `mov $0, sp` written as `sp + 16 MiB` | the fifth program built with `--no-registers`: the room is never asked, the kernel's answer overruns the program's stack, the trap is the kernel's, and the machine stops. With registers the answer (a flush) is small enough that the program's own check ends it first, and that boot passes |
+| `naked` taken out of `tests/native/subset.txt`; `llvm.returnaddress` out of `lowering.txt` | `native_subset.sh` names the form; `native_gen.sh` names the difference |
+| a naked function's assembly allowed a value | `native_gen.sh`: two words written where a refusal was wanted |
+
+### 19.6 Not done
+
+- **The two numbers of 19.3 are not a bound.** The room for an answer is counted over a call graph whose cycles are cut, and no
+  test makes a frame of the native backend larger than 4 KiB at the stack's end (cancho-os's 24 are the kernel's, not a
+  program's). A program that recursed to just above the room and then asked the kernel to connect could still overrun it if the
+  kernel's own recursion goes deeper than the count; the trap would be the kernel's, and the board would reset, as with LLVM.
+- The check could be made before the native prologue takes the frame (a compare of `sp` less the frame with the end), which would
+  make the 16 KiB unnecessary; it is in `a64fn.entry`, the register allocator's neighbour, and is left for a slice of its own.
+- `module asm` stays outside what the native reader takes; a second piece of assembly in a module would want the assembler of
+  section 16.3 and a way to place what it makes, as 19.2 says.
+- Stage `native` of the gate runs on Linux on AArch64 only, and was not run; nothing it builds is changed (the 300 objects above).
+- cancho-os's own workflow (its native row is still allowed to fail) and its `netout.sh`, `keys.sh`, `agents.sh`: not run here.
+## 20. Registers a caller keeps, and one end a function (N9 slice 4): the design
+
+Section 18.6 left four things. This section is the design of the two that are done here, written before the code, and what was
+measured of each step as it was built is section 20.5; where building showed a claim here wrong it is corrected in place and says so.
+
+### 20.1 What the generator keeps for itself
+
+Slices 2 and 3 give values only `x19` to `x28` and `d8` to `d15`, which a callee keeps, so that nothing changes at a call; the price
+is that every function that uses one saves and restores it, and that ten general registers are all there are. To use the others, the
+registers the generator writes without asking were found by reading every place it names one (`a64frame.cho`, `a64gen.cho`,
+`a64call.cho`, `a64fn.cho`):
+
+| registers | what writes them |
+|---|---|
+| `x9` to `x15` | the operands, results and addresses of one instruction of the module, free between two |
+| `x16`, `x17` | the address of a name and of what an indirect call calls; an offset the immediates do not reach, a constant on its way to a `d` register, the register a cycle of `phi` moves is broken through |
+| `d16`, `d17` | floating-point operands; `d17` is also a value on its way through the stack and the cycle's register |
+| `x0` to `x7`, `d0` to `d7` | the arguments of a call, the parameters at the entry, the result at a call and at a `ret`: written at those three places and nowhere else |
+| `x8` | the address of a result in memory: read at the entry, written before a call that returns one |
+| `x18`, `x29`, `x30` | never: the platform's register, the frame pointer and the return address |
+
+So the registers a caller keeps that no instruction of the module writes are `x0` to `x8` and `d0` to `d7`, between the places
+above, and `d18` to `d31`, always. The only instruction that writes all of them is a call that calls: a `call` whose callee is
+neither inline assembly nor a function of LLVM's (`@llvm.`), which the generator writes inline (section 12.3; nothing else it
+writes is a `bl` or a `blr`).
+
+### 20.2 Which interval may have which register
+
+Positions are section 17.3's. A call is at the position of its instruction `p`; its operands are read at `p` and its result is
+defined at `p + 1`. For an interval `[a, e]`:
+
+1. **It meets no call** (no call at a position `p` with `a <= p <= e`): any register of its kind. `x0` to `x8`, `d0` to `d7` and
+   `d18` to `d31` are tried before the ones a callee keeps, which cost a save and a restore; of them the highest free is taken, so
+   that the low ones, which arguments and results are in, are left for the values below.
+2. **It meets one call, at its last position `e`, and is an operand of it**: a value that ends where it is passed. If it is an
+   argument passed in a register, `x<k>` or `d<k>`, it may have that register and no other a caller keeps: the arguments are moved one
+   at a time, and `x<k>` is written only by the argument that goes in it, which is this value, so every other move that reads this
+   value (it passed twice, or as the callee's address) still finds it. A value that is only the callee's address or an argument on the
+   stack may have none a caller keeps.
+3. **It meets a call anywhere else**: it is live after a call, and only the registers a callee keeps hold it.
+4. **It begins where the function does** (a parameter, `a` = 0): the parameters are moved from where the caller put them one at a
+   time, so of `x0` to `x8` and `d0` to `d7` it may have only the one it arrives in (and the move is no instruction); `d18` to `d31`
+   are free. With 2 or 3 this narrows further: a parameter passed on in the same register.
+
+Which argument goes in which register is worked out by the allocator as `a64call.walk` does for scalars: an integer of at most 64 bits
+or a pointer takes the next of `x0` to `x7`, a `float` or a `double` the next of `d0` to `d7`; at the first argument (or parameter) of
+another type (in parts, or of 128 bits) the counting stops and no later one has a register of its own, which is always right.
+
+A value that is a call's result prefers `x0` (`d0`), where the call leaves it, and one that a `ret` returns prefers the same: when it
+is free and allowed, the move is no instruction. When no register the interval may have is free, the active interval of its kind that
+holds one it may have and ends last is given back to its slot, if it ends after this one; otherwise this one keeps its slot
+(section 17.3's rule, over the registers it may have).
+
+Only the registers a callee keeps are saved at the entry and restored at the end.
+
+The data: four cells more a value (the last call it is an operand of, the register it is passed in there, the register it arrives in,
+and the register it is best in), and one a position (how many calls come at or before it, so that whether an interval meets a call,
+and how many, is a difference of two cells). *Corrected when it was built:* the design said three, folding the last two into one; but one
+is a bound and the other a wish (a call's result is best in `x0` and may have any register; a parameter may have no other of `x0` to
+`x8` than its own), so they are two.
+
+What will say it is right: a unit test each for 1 to 4 (a value live across a call in a register a callee keeps, a value passed in
+its own argument register, a parameter left where it arrives, a result left in `x0`), each shown able to fail by the allocator broken
+to allow what it must not; the random differentials of sections 17.9 and 18.6 with the step on; the 152 programs against LLVM; the
+self-build's fixed point.
+
+### 20.3 One end a function
+
+With registers, the first `ret` of a function written is its end as before (the registers a callee keeps restored, the frame given
+back, `ret`), and each later `ret`, once its value is in `x0` or `d0`, is a `b` to that end. 2,745 `ret`s in 1,482 functions of
+section 18.1's kernel each wrote the end again.
+
+### 20.4 Not in this slice
+
+An `alloca`'s address (an offset from the stack pointer, stored in a slot at the `alloca` and loaded at each use); a call's arguments
+moved as one parallel copy (rule 2 keeps only the ones already in place); a call's aggregate arguments and results walked through
+`x14`. Section 20.5 says what the first was measured to be worth.
+
+### 20.5 What was measured
+
+At the commit of the slice, on Linux x86-64; AArch64 code under `qemu-aarch64` and `qemu-system-aarch64` 8.2.2 as in section 18.6, on
+a machine other work shared (a load of 3 to 9). Nothing below was run on an AArch64 machine or a real board; stage `native` of the
+gate and the CI job `native-self-build` were not run for it. cancho-os is at its 0.0.55, built from a scratch worktree with its own
+`build.sh` and `BACKEND=native`; its instructions are those of `--emit obj` of the same files, counted by `llvm-objdump -d`, and agree
+with `gen_dump`'s words for the module's text.
+
+```sh
+cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc,a64share}.cho tests/native/regalloc_test.cho    # and branch_test.cho
+seq 1 100 | xargs -P 3 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 WORK      # and GEN=share ... {} 20
+```
+
+| step | cancho-os's kernel: instructions | its image (`kernel8.img`) |
+|---|---|---|
+| slice 3 (section 18), for 0.0.55 | 338,690 | 1,466,608 bytes |
+| 20.2, registers a caller keeps | 324,490 (-14,200, 4.2 %) | 1,409,264 |
+| 20.3, one end a function | **317,597** (-6,893) | **1,384,688** (-81,920 against slice 3) |
+
+What moved, in the kernel's disassembly, slice 3 against this slice: `stp`/`ldp` of `x19` to `x28` 11,891 and 5,166; `str`/`ldr` of
+them at the stack pointer 4,286 and 3,034; `ret` 2,811 and 1,509 (at most one in each of the 1,510 functions); register-to-register `mov` 27,539
+and 22,858. The `mov`s left are mostly arguments moved into `x0`... from the registers a callee keeps, which rule 2 does not reach
+(20.4).
+
+| what | result |
+|---|---|
+| **The natively built compiler building the compiler** (sources to an object, `--backend native --no-registers` in both runs, under qemu, one after the other) | two pairs, at a load of 8 to 13: **300 s with this slice and 313 s with slice 3's generator**, then in the other order **258 s and 287 s**: 4 % and 10 % less, within what the machine's other work moves a run by, so less than slice 3's 23 % and not measured more closely than that. The objects the two wrote are the same bytes, and the same as the x86-64 compiler's with `--no-registers` |
+| **The fixed point** | the natively built compiler of this slice building the compiler with registers (281 s) writes the same object, byte for byte, as the x86-64 compiler writes for it: stage 2 and stage 3 have the same code |
+| The compiler's own object (`--emit obj --host linux-aarch64`) | `size`'s text 5,315,268 against slice 3's 5,565,004 (4.5 % less) and `--no-registers`' 10,392,276 |
+| `tests/native/gen/vars.ll` and `tricky.ll` with registers | 306 words (slice 3: 380) and 931 (1,066); both, linked and run, printed what clang's build prints (`vars.printed`, `tricky.printed`); `vars.s` and `tricky-registers.s` are that code. `--no-registers` writes `vars-no-registers.s` and `tricky.s` as before |
+| `tests/accept` and `examples` (152 files), each built natively with registers and by LLVM, run under qemu, output and status compared | **150 the same**, counting `process_group_kill`, whose LLVM build ended by the 20 s limit in the run of three at a time and once in three alone (the native build ended 0 each time: the race of section 17.8); `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end, as before |
+| The same 152, and the compiler's own object, built with `--no-registers` by this compiler and by slice 3's | **the same bytes**, the 2 refused by both |
+| The random differentials (100 modules of `regalloc_random.py` of 50 functions, 100 of `share_random.py` of 20), each by clang and by the generator with and without registers | **all the same three ways**, after 20.2 and after 20.3: 293,378 values given registers, 3,952 left in slots (slice 2's run of the same modules: 280,241 and 17,089). With every conditional branch taken to reach eight words (`short`), 30 of each, the same |
+| cancho-os's kernel booted | through `board/pi.layout` in QEMU's raspi3b and through `board/virt.layout` in QEMU's virt (a copy of `test.sh` with `-nic none` and its forwarded ports moved, as in section 18.6): `about`, `echo ci`, `ticks`, `heap` answer and `crash` reports the trap and halts as slice 3's image does; on virt `net up` brings the link up, and with a key built into the image OpenSSH logged in and ran `about`, exit status 0 |
+| The tests broken on purpose (`native_regalloc`, 10 tests; `native_branch`, 7; the two random differentials, 20 modules each) | a value that meets a call anywhere allowed the registers a caller keeps (rule 3 removed): 1 unit test, 20 and 20 random; the register a value is passed in not required (rule 2 allowing all of them): 1 unit test, 20 and 20; a parameter not held to the register it arrives in (rule 4 removed): 1 unit test, 9 and 1 random; every `ret` writing the end again: 2 unit tests (the code is right, only longer); the jump of a later `ret` one word past the end: the unit test that follows it |
+| `alloca`s of the kernel's module that stay `alloca`s | 919 of 13,480 (the rest are promoted); 548 of them are used only as the address of `load`s and `store`s (3,764 uses), whose address would be computed from `sp` in as many words as it is loaded; the 548 `add`/`str` pairs at the `alloca`s are about 1,100 instructions, 0.3 % of the kernel, which is why 20.4 leaves it (counted by a script over the module's text, not kept) |
+
+`scripts/gate.sh --skip native` with the stamped compiler: every stage passes but the command tests that fail in this container on
+`main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6), and `http_server`, which failed once in the
+gate's run and passed alone, where slice 3's compiler, run alone just after, failed it twice in another of its tests: the load of the machine.
+
+What is left: a call's arguments moved as one parallel copy, so that a value need not be in a register a callee keeps only to be
+passed (the largest share of the `mov`s above); an interval split at a call rather than kept whole in a register a callee keeps;
+the `alloca` addresses of 20.4; a call's aggregates walked through `x14`.
+
+---
+
+## 21. Inlining, and the checks that can be proven away (N10): the design
+
+N10's issue (#851) asks for three things: a small function copied into its caller, an interval for each value of the SSA form, and
+the index and overflow checks those intervals prove removed, each counted. This section is the design, written before the code, with
+the numbers it starts from; what was measured of each step as it was built is section 21.7, and where building showed a claim here
+wrong it is corrected in place and says so.
+
+### 21.1 Where it starts
+
+Counted by a script over the text (`--emit ll --backend native`, the compiler's own sources for `--host linux-aarch64`, and cancho-os
+0.0.55's kernel for `--target aarch64-none-elf`, at the commit of section 20); neither script is kept, and the counts the compiler makes
+itself (21.5) replace them once it does:
+
+| | the compiler | cancho-os's kernel |
+|---|---|---|
+| functions; instructions | 4,096; 460,118 | 1,520; 196,654 |
+| calls; of them, calls of a function the module defines | 66,977; 57,079 | 25,812; 20,991 |
+| of those, the calls of `cancho_trap` (a check's trap) and `cancho_stack_check` | 16,787; 0 | 11,257; 1,434 |
+| functions of at most 4, 8, 16, 32, 64 instructions | 800, 844, 1,136, 1,541, 2,303 | 341, 422, 484, 633, 855 |
+| the calls of those (a callee counted once a call) | 20,560, 21,189, 25,090, 34,348, 45,727 | 1,122, 1,429, 15,284, 16,368, 18,195 |
+| **checks**: a `br` whose first block is `call void @cancho_trap()` and `unreachable` | **16,773** | **11,256** |
+| of them, an index (`icmp uge` or `icmp ugt` is the condition) | 6,665 | 5,186 |
+| an overflow (`extractvalue ..., 1` of `llvm.{s,u}{add,sub,mul}.with.overflow.i64`) | 9,257 | 4,758 |
+| another (a division by zero or of the least number by -1, a shift's amount is not, a float's conversion, ...) | 851 | 1,312 |
+
+The hottest callees of the compiler are `std.buffer`'s (`append`, 4,057 calls; `push`, 1,808; `bytes`, 1,484) and `std.bytes`'s; most
+of the tiny ones are the header functions every table of the compiler is read through (`fn h_top() -> [] int { return 0; }`: five
+instructions as the front end writes them, an `alloca`-free `ret`). The kernel's step between 8 and 12 instructions is `cancho_trap`
+(11,257 calls) and `cancho_stack_check` (1,434): neither is copied, since both have an attribute (`noreturn`, `noinline`). *Corrected when it
+was built:* this paragraph first named a callee it had not measured.
+
+### 21.2 Inlining
+
+**What is inlined.** A call `call T @g(args)` is replaced by a copy of `g`'s body when all of these hold:
+
+- `g` is defined in the module, with no attribute (so not `noinline`, `naked`, `noreturn`), no `...` among its parameters, and the
+  call names exactly its parameters, none with `align N` and with no explicit function type;
+- `g` is not recursive: it is in no cycle of the module's call graph (a function that calls itself, or two that call each other, are
+  never copied; a function that calls a recursive one may be);
+- `g` has no inline assembly and calls no `llvm.returnaddress` (both mean something about the frame they are in), and an `alloca`
+  with a count only of a constant;
+- **its size**, the instructions of its body once the calls in it that are inlined are replaced by what they copy, is at most the
+  limit. The order is bottom-up over the call graph: a callee's size is known before any caller's.
+
+**How the table is copied.** As text. The module is read as always; the plan above is made from the reader's table; then the module
+is written again by the printer of section 10 (`llprint.cho`), with each inlined call written as the callee's body, and the new text is
+read into a new table, which `mem2reg`, the allocation and the code generator are given as they are given any module. So the copy is
+a module LLVM can read too: the test of 21.6 gives the inlined text to clang, and a program built from it must do what it did, which
+holds the inliner to an implementation it does not share code with. At a call `%r = call T @g(a, b)` in block `B` of the caller:
+
+```
+entry:                                   ; the caller's first block
+  %c$k.r = alloca T                      ; when T is not void
+  %c$k.x = alloca ...                    ; each `alloca` of g, renamed
+  ...
+B:
+  br label %c$k.entry                    ; the callee's first block, renamed
+c$k.entry:                               ; g's blocks, each name `x` written `c$k.x`; a parameter written as its argument
+  ...
+  store T v, ptr %c$k.r                  ; each `ret T v`
+  br label %c$k
+c$k:                                     ; the rest of B
+  %r = load T, ptr %c$k.r
+```
+
+`k` counts the inlined calls of the function being written, and a copy inside a copy is named inside its copy's names (`c$2.c$1.x`): no
+name the compiler writes has a `$` (counted: none in either module of 21.1), so no name made here can be one the module has. The result
+goes through an `alloca` so that `mem2reg` makes the `phi` of the `ret`s (one `ret` is a `store` and a `load` it promotes away). A `phi`
+of the caller that names `B` as where it comes from names `c$k` (the last copy's end in `B`) instead, since that is where the jump from
+`B` now is. *Corrected when it was built*, twice: the names were first `$k.x`, and the reader takes a `$` at the start of a line for a
+sigil, so the text the inliner wrote did not read back (`c$` is the fix, and the test of 21.6 reads every text it writes); and the copy's
+`alloca`s were first where the callee had them, in its first block, which in the caller is a block of the loop around the call. The code
+generator gives every `alloca` one place in the frame wherever it is, so its code was right; but clang makes an `alloca` outside the first
+block anew each time it runs, and the compiler built by clang from its own module inlined at 64 ran out of stack in a loop. Every copy's
+`alloca`s (copies of copies too) are now written in the first block of the function being written, so each is made once, as the
+generator makes it. A callee's `call void @cancho_stack_check()` is not copied: once copied, its frame is the caller's frame, which the caller's
+own check has measured, and the stack pointer does not move after the prologue (section 12), so the copy's check would compare the same
+numbers again. The callee itself is still written (it may be called from elsewhere, or have its address taken).
+
+**The limit** is chosen by measurement: the compiler's code and its time to build the compiler, and cancho-os's kernel, at limits 0
+(none), 4, 8, 16, 32, 64; the curve is section 21.7 (*as built*, 4 was left out of it, and the default is 16). `--inline N` (not in `--help`, as `--backend roundtrip` is not) sets it for a
+build, so that the curve can be measured again; `--no-registers` builds with neither inlining nor what follows, as before.
+
+**What could go wrong, and the answer.** A copy in a loop used its callee's places again each time round, where a call had fresh ones: the
+generator gives every `alloca` one place in the frame anyway (section 12.1), the front end stores to every variable before it reads it, and
+a cancho reference cannot outlive its callee, so nothing can tell. Frames grow by the
+callee's slots; the stack's end has the room of section 19.3, and the larger frames are measured (21.7). A refusal of the code generator
+names a line of the module: with inlining, the line would be of a text nobody has seen, so a module the generator refuses after
+inlining is generated again without it, and the refusal is the one of the module that was written.
+
+### 21.3 Intervals
+
+After `mem2reg` (section 17.2), for each function, an interval `[lo, hi]` of signed 64-bit numbers for each `i64` value, found by
+iterating over the blocks in reverse postorder to a fixed point. Values of other types are not given one; `zext` and `sext` give an
+`i64` one from the width they extend.
+
+| value | interval |
+|---|---|
+| a constant `c` | `[c, c]` |
+| `add`, `sub`, `mul` | the exact interval when no two numbers of the operands' intervals can wrap, else every number |
+| `extractvalue P, 0` of `P = llvm.sadd/ssub/smul.with.overflow.i64(a, b)` | as `add`, `sub`, `mul` |
+| `and a, b` | `[0, hi]` when one operand is `[0, hi]` (the least `hi` when both are) |
+| `or`, `xor` | `[0, 2^k - 1]` when both are at least 0 and below `2^k` |
+| `urem a, c`, `srem a, c`, `udiv`, `sdiv`, `lshr`, `ashr` by a constant | what the constant bounds: `[0, c - 1]` for `urem`, and so on (the code has each) |
+| `zext` from `i1`, `i8`, `i16`, `i32`; `sext` from them | `[0, 2^n - 1]`; `[-2^(n-1), 2^(n-1) - 1]` |
+| `select c, a, b`; a `phi` (the module's or `mem2reg`'s) | the hull of the operands' |
+| anything else: a `load`, a call's result, a parameter | every number |
+
+**A condition is a fact where it holds.** A block `D` with one predecessor `P`, whose `br i1 %c, %t, %f` goes to `D` on one side only,
+knows `c` (if `D` is `t`) or `not c`; when `c` is `icmp PRED x, y` (or `and` of two on the true side, `or` of two on the false), that
+is a fact about `x` and `y` in every block `D` dominates. In SSA neither can be another value there: every path to such a block passes
+the edge last after their definitions (the argument is in the code's comment). So the interval of `x` *at a block* is its interval
+narrowed by the facts of the blocks that dominate it: `x < y` makes `x` at most `hi(y) - 1`; `x <u y` with `y` at least 0 makes `x`
+`[0, hi(y) - 1]`; and so on for the others, and the same for `y`. An instruction's operands are taken at its block, a `phi`'s at the
+block each comes from. So from `while i < n` with `i` from 0 stepping by one, inside the loop `i` is `[0, MAX - 1]`, `i + 1` cannot
+overflow, and the `phi` of `i` is `[0, MAX]`.
+
+**The fixed point.** Every interval starts empty and only grows (each new one is the hull of the old and what the operands give), so the
+end is a post-fixed point, which is what makes it sound; a `phi` of the head of a loop (a block that a block it dominates jumps to) that
+grows a third time grows to every number on the side it grew, which ends the iteration (a value can do that twice, and every cycle of
+values goes through such a `phi` when every loop has one way in). A function the iteration has not ended in 64 passes is given up on: its
+checks stay. *Corrected when it was built:* the design widened every value that grew a third time, and so `k & 7` in a loop, which grows
+by one each pass until `k`'s `phi` is widened, was widened to every number before the mask could bound it; and a value the iteration
+gives no interval (a parameter, a `load`, a call's result) was at first the empty interval rather than every number, which a fact about
+it then could not narrow (the first run removed nothing in a loop of `i < len(xs)`, and a program written to see why showed it).
+
+**A sum where its check holds.** *Added when it was built.* `extractvalue P, 0` of an overflow intrinsic whose flag is the condition of a
+check, and whose every use is in the block the check goes on to (that block having no other way in), is there the sum itself, not what
+wrapped: so its interval is what the operands' ends give, cut to the numbers, even when they could overflow. Without it, `i = i + 1` under
+`while i <= n` left `i` with no lower end, and nothing about it could be proven (the mutant of 21.6 that takes `<=` for `<` lived).
+
+**Lengths.** The text does not say which `i64` is a length: a slice is two scalars (`ptr`, `i64`), a parameter's two, or a field of a
+struct. So `len(s)` is non-negative only where something shows it: a constant (an array the program wrote), or an interval. The issue's
+"from `len(s)`, non-negative" is not taken as an assumption (the issue rules that out), and an index check does not need it: `0 <= i`
+and `i < len` together make `i <u len` whatever `len` is.
+
+### 21.4 What counts as a proof, and what is removed
+
+A **check** is a `br i1 %c, label %T, label %O` whose `T` is the block `call void @cancho_trap()` and `unreachable` the front end writes
+(`emit.trap_if`). Its kind is the definition of `%c`:
+
+- **index**: `icmp uge a, b` (the check that `a <u b`: an element, a shift's amount, `byte_of`) or `icmp ugt a, b` (that `a <=u b`: the
+  ends of a range). Proven when, at the compare's block, `lo(a) >= 0` and either `hi(a) < lo(b)` (`<=` for `ugt`), or a fact there says
+  `a < b` (signed or not; `<=` for `ugt`) of these same two values, or for `ugt` `a` is `b` or 0. Two operands are the same value when
+  they are one local after `mem2reg`'s replacements, or one constant.
+- **overflow**: `extractvalue P, 1` of an overflow intrinsic. Proven when, at the call's block, no two numbers of the operands'
+  intervals overflow (signed for `s...`; for `u...` both at least 0 and the result within `[0, MAX]`, or `a >= b` for `usub`).
+- **other**: anything else. Counted, never removed.
+
+A proven check's `br` becomes a jump to `O` (an action of `mem2reg`'s side table, `a_jump`, which the allocation reads as no use of
+`%c`), its compare is removed when the `br` was its only use, and the trap's call is removed when that edge was the only way to it. For
+an overflow check, the call and its two parts are written as before (section 18.4), with the flags left for a branch that is not
+written: `adds`, `subs` or the product and its check, and then the jump.
+Nothing is assumed: not that a length is non-negative, not that a loop ends, not that a value read from memory is what was stored there.
+
+### 21.5 Counted
+
+`cancho build --backend native --report-checks ...` prints, for the program, each kind's checks, how many were removed and how many are
+left. The same counts are kept in the code generator's header for every module, so the tests read them. *As built* (`build`, `run` and
+`check`; not in `--help`, which is what `--backend roundtrip` and `--inline N` are not in either):
+
+```
+calls inlined: 8590
+checks      there  removed  left
+index        7608     2337  5271
+overflow     9698     1866  7832
+other         886        0   886
+all         18192     4203 13989
+```
+
+`--keep-checks` builds with the analysis off (the counts are still made, and nothing is removed), so that a program that runs wrongly can
+be bisected to it as `--no-registers` bisects the registers, and the curve of 21.7 measures inlining alone.
+
+### 21.6 What will say it worked
+
+From the issue, each able to fail:
+
+- **Inlining**: the module after inlining given to clang, for every program of `tests/accept` and `examples` and for the compiler, builds
+  programs that print and end as before; the random differentials of sections 17.9 and 18.6 with it on; a unit test each for a callee too
+  large, recursive, with an attribute, with assembly, and for a `phi` that names a block a call was in, each shown able to fail by the
+  inliner broken to allow it.
+- **Soundness**: programs whose checks are needed (an index one past the end in a loop of `i <= n`, an index from a mask one too wide, a
+  sum that overflows at the last step, a length from memory) must still trap, with the status they had, built natively; a mutation of
+  the analysis that makes an interval wrong (an `and`'s bound one lower, a `<=` taken for `<`, a phi's hull of its first value only, a
+  widening that stops early, a fact's sense turned round, a remainder's bound one lower) must be caught by them. *Corrected when it was
+  built:* the list first named mutations that make an interval wider (an `and`'s bound one higher, a fact's `- 1` left out), which can
+  only prove less; those are caught by the unit tests' counts of what is proven, and the programs are for the ones that prove too much.
+- Every program of `tests/accept` expected to trap traps with the same status; the N9 gates pass again (the 152 programs against LLVM,
+  the random differentials, the fixed point, cancho-os booted) with the measurements retaken; and the share of index and overflow checks
+  removed, for the compiler and for cancho-os, is stated.
+
+### 21.7 What was measured
+
+At the commit of the slice, on Linux x86-64; AArch64 code under `qemu-aarch64` and `qemu-system-aarch64` 8.2.2 as in section 20.5, on a
+machine of four cores other work shared at times (the timed runs were made one at a time, at a load of about 1). Nothing below was run on an
+AArch64 machine or a real board; stage `native` of the gate and the CI job `native-self-build` were not run for it. cancho-os is its 0.0.56
+(the scratch worktree of section 20.5), built with its own `build.sh` and `BACKEND=native`; its instructions are those of `--emit obj` of the
+same files, counted by `llvm-objdump -d`.
+
+**The curve** (21.2). Each limit is the compiler built natively with `--inline N --keep-checks` (inlining alone), its code (`size`'s text of
+`--emit obj`), the time that compiler takes under qemu to build `gen_dump.cho` and the sixteen files of the code generator to an object (a
+frozen copy of them, so that every run builds the same text; twice each), and cancho-os's kernel built with the same flags. Every one of
+the natively built compilers wrote the same object for that workload as the x86-64 compiler.
+
+| limit | calls copied (the compiler) | the compiler's code | the workload, two runs | cancho-os: instructions | its image |
+|---|---|---|---|---|---|
+| 0 (none) | 0 | 5,402,652 | 45.4 s, 45.1 s | 323,010 | 1,409,264 |
+| 8 | 4,826 | 5,448,916 (+0.9 %) | 42.5 s, 41.5 s | 326,783 | 1,401,072 |
+| **16** | 8,589 | 5,605,252 (+3.7 %) | 37.6 s, 38.7 s | 348,721 | 1,482,992 |
+| 32 | 18,329 | 6,502,120 (+20.3 %) | 36.6 s, 38.5 s | 380,820 | 1,593,584 |
+| 64 | 26,973 | 7,826,044 (+44.9 %) | 30.0 s, 29.0 s | 492,308 | 1,978,608 |
+
+**Frames** (19.3's stack's end has 16 KiB of room for a frame taken before its check): the kernel's largest at 0 is 12,896 bytes (24 over 4
+KiB), at 16 it is 12,272 (26 over 4 KiB), and at 64 it is 25,968, with three over 16 KiB: a kernel built with `--inline 64` that runs
+programs in blocks of their own would need that room made larger, which is one more reason 64 is not the default. (Counted from the
+`sub sp` of each function of the object; the room a kernel's answer takes, 19.3's 64 KiB, was not counted again.)
+
+**16 is the limit**: it takes 16 % off the workload for 3.7 % more code, and the step to 32 takes nothing more that two runs can tell from
+the noise for 16 % more code. 64 takes 22 % more off, for 40 % more code and a kernel image 33 % larger; it stays what `--inline 64`
+gives, for a build that wants speed. Why the step from 32 to 64 buys so much more than the one from 16 to 32 was not measured.
+
+**The checks** (21.4), counted by the compiler (`--report-checks`), at the default and with `--inline 0`:
+
+| | the compiler: index | overflow | other | cancho-os's kernel: index | overflow | other |
+|---|---|---|---|---|---|---|
+| there, `--inline 0` | 6,749 | 9,651 | 882 | 5,185 | 4,758 | 1,309 |
+| removed, `--inline 0` | 1,770 (26.2 %) | 1,662 (17.2 %) | 0 | 1,845 (35.6 %) | 1,468 (30.9 %) | 0 |
+| there, the default (16) | 7,608 | 9,698 | 886 | 5,188 | 4,806 | 1,672 |
+| **removed, the default** | **2,337 (30.7 %)** | **1,866 (19.2 %)** | 0 | **2,015 (38.8 %)** | **1,824 (38.0 %)** | 0 |
+
+With inlining there are more checks, since each copy has its callee's; the share removed is of what is there. The script of 21.1 counted
+16,773 and 11,256 on the modules of section 20's commit; the compiler's own counts of today's modules are 17,282 (the compiler has two files
+more) and 11,252.
+
+What it bought, apart: removing checks alone (`--inline 0`) takes cancho-os's kernel from 323,010 instructions to 316,439 (2.0 % fewer) and
+its image from 1,409,264 bytes to 1,380,592, and the compiler's code from 5,402,652 to 5,375,000 (0.5 %); the workload's time did not move
+(45.2 s and 46.3 s against 45.4 s and 45.1 s). The default (both) gives the kernel 341,451 instructions and a 1,454,320-byte image (3.2 %
+larger than section 20's 1,409,264, under its layout's 7.5 MB), and the compiler 5,569,400 bytes of code (3.1 % more) and the workload 37.6
+s and 38.1 s (16 % less; within two runs, the analysis adds nothing to inlining's time).
+
+| what | result |
+|---|---|
+| The unit suites | `native_inline` 5 tests, `native_ranges` 14, and the nine `native_*` suites of section 20, all pass |
+| `tests/accept` and `examples` (152 files), each built natively (the default) and by LLVM for `linux-aarch64`, run under qemu, output and status compared | **150 the same**, three times; `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end both ways. `process_group_kill` once differed, by the LLVM build ending by the 20 s limit, and alone five times it did so twice and the native build never: the race of section 17.8. No program there ends by a trap (the three that end other than 0 end 7, both ways) |
+| The same 152 with `--backend roundtrip --inline 16`: the text the inliner wrote, built by clang, run here | **150 the same** as LLVM's build of the module as it was written |
+| The same 152 and the compiler's own object with `--no-registers`, by this compiler and by section 20's | **the same bytes**, the 2 refused by both |
+| `tests/commands/traps.cho`, every program built natively (a wrapper that runs it under qemu) | `ok: traps`: every check that traps with LLVM traps, every program that exits 0 exits 0 |
+| `tests/commands/checks_needed.cho`, with LLVM and natively | `ok` both ways: the twelve programs whose checks are needed are killed by the trap, the four whose index checks are each proven (the native build removes all of them) exit 0 |
+| The random differentials (100 modules of `regalloc_random.py` of 50 functions, 100 of `share_random.py` of 20) with `INLINE=` at 64: clang, the generator with and without registers, and the inlined text by clang and by the generator | **all the same five ways**; 8,800 and 17,061 calls copied |
+| The command tests `native_gen`, `native_subset`, `native_elf`, `native_image`, `freestanding` | their expected outputs, unchanged |
+| cancho-os booted (QEMU's raspi3b) | `about`, `heap` answer; on a FAT32 card `fail trap`, `fail memory`, `fail deep` end with `programs.trap`, `programs.memory`, `programs.stack` and the board goes on (`echo` after each); `hash hello.txt` is `4e47996f...b4c8`, which is what `mtype` and `sha256sum` give |
+| **The fixed point** | the natively built compiler (the default) building the compiler to an object writes **the same object, byte for byte**, as the x86-64 compiler writes for it (262 s under qemu, while the gate ran beside it: not a time to compare with section 20's) |
+
+The tests broken on purpose. Each mutant of `ranges.cho` was built into the compiler and given `native_ranges` and `checks_needed` (built
+natively); each of `inline.cho` and `llprint.cho` given `native_inline`:
+
+| the change | what fails |
+|---|---|
+| `and` of two numbers at least 0 one below the smaller | 1 unit test; `a_mask_as_wide_as_the_length` exits where it trapped |
+| a fact `a <= b` taken for `a < b` in an index's proof | 1 unit test; `one_past_the_end_in_a_loop_of_le`. *Before the sum of 21.3 was added this mutant lived*: `i + 1` under `i <= n` gave `i` no lower end, so nothing in such a loop was proven, mutated or not |
+| a new phi's hull of its first value only | 5 unit tests; 6 programs |
+| the iteration taken as settled after one pass | 5 unit tests; 6 programs |
+| the sense of a fact turned round | 8 unit tests; 1 program |
+| `srem` by `c` taken as below `c - 1` | 1 unit test; `a_remainder_as_large_as_the_length` |
+| the sum's check proven by the lower ends alone | 3 unit tests; `a_sum_that_overflows_at_its_last_step` |
+| `x <u y` narrowing `x` when `y` may be below 0 | 2 unit tests (no program: the front end's lengths are not below 0) |
+| a guarded sum taken as exact where its check has not held | 1 unit test (no program: the front end uses a sum only after its check) |
+| `and` one above the smaller (proves less) | 1 unit test, no program: as it should be |
+| inlining: a cycle of two not taken for recursion; a `phi` not renamed; a parameter not replaced; an attribute allowed; the check of the stack copied; `llvm.returnaddress` allowed; the copy's `alloca`s left where they were | 1, 1, 2, 1, 1, 1 and 2 unit tests |
+| inlining: the arguments given to the parameters in the reverse order | 20 of 20 random modules: clang refuses the text |
+
+A program the analysis is not sure of loses nothing: no check that a program here needs was removed, and the counts above are of what was.
+
+`scripts/gate.sh --skip native --jobs 2` with the stamped compiler (40 minutes, with the fixed point's run beside it): stages `fmt`, `files`,
+`links`, `seed`, `walk` and `reject` pass (`fmt` once two blank lines were taken out of the new files); of stage `tests`, every test passes
+but the three that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port
+could be used) and `bootstrap`, whose transcript counts the files of the command line's closure, 142 now with `inline.cho` and
+`ranges.cho` where it said 140: its expected output is corrected, and run again alone it passes. `duplication`'s count of files walked is
+corrected the same way (346), after the copies of `next`, `smaller` and `larger` the new files had were taken out (`llmod.next_record`,
+`std.math`).
+
+### 21.8 Not done
+
+- **A limit by heat.** A limit by how often a callee is called, or called in a loop, rather than by its size alone; and what the step of
+  the curve from 32 to 64 is made of. Not measured.
+- **Lengths.** A length the text does not show (a parameter's, a field's, a `load`'s) has no interval; `i < len - 1`, `s[i + 1]` and
+  `j < i < len` are not proven (the relational facts are of two values, not of a value and an offset). The `other` checks (a division by
+  zero, the least number divided by -1, a float's conversion) are not looked at.
+- **A check proven by another check** of a different value (`i < len` from `i + 1 <= len`), and a check moved out of a loop: loop
+  transformations are not in N10's scope.
+- **What is inlined is still written**: a function every call of which was copied stays in the object (its symbol may be called from
+  outside, or its address taken); an internal one could go. The kernel's image grows by that.
+- Stage `native` of the gate and cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`) were not run; nor was anything on an AArch64
+  machine or a real board.

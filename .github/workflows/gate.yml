@@ -1,0 +1,82 @@
+name: gate parts
+
+# The gate (scripts/gate.sh) of one machine, in parts on several runners at once (docs/gate.md section 6). ci.yml calls this once per machine, and its job
+# `gate (TARGET)` passes only if every job here did: that is the name `main` requires. The parts are the gate's own stages, cut where gate.sh cuts them:
+# `--skip tests` runs every other stage, and `--only tests --shard I/N` the I-th of N parts of stage tests (each test is in exactly one part, dealt by tests/gate-times.txt;
+# the tests of tests/gate-serial.txt run alone at the end of their part). Together they are `scripts/gate.sh`, which any one machine can still run whole.
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner (ubuntu-latest, macos-latest)
+        required: true
+        type: string
+      target:
+        description: The machine's name in the job names (linux-x86_64, darwin-aarch64)
+        required: true
+        type: string
+
+jobs:
+  # The compiler in cancho, built from the committed seed once for every part (or restored from the cache of the same build: .github/actions/seed-compiler),
+  # and handed to the parts as an artifact. Stage `seed` of the gate still builds the seed itself: that is what it checks.
+  compiler:
+    name: compiler (${{ inputs.target }})
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: cancho
+        uses: ./.github/actions/seed-compiler
+        with:
+          out: ${{ runner.temp }}/standalone
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cancho-${{ inputs.target }}
+          path: ${{ steps.cancho.outputs.cancho }}
+          if-no-files-found: error
+          retention-days: 3
+
+  part:
+    name: ${{ inputs.target }}, ${{ matrix.part }}
+    needs: compiler
+    runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: stages
+            args: --skip tests
+          - part: tests 1/4
+            args: --only tests --shard 1/4 --jobs 2 --keep-going
+          - part: tests 2/4
+            args: --only tests --shard 2/4 --jobs 2 --keep-going
+          - part: tests 3/4
+            args: --only tests --shard 3/4 --jobs 2 --keep-going
+          - part: tests 4/4
+            args: --only tests --shard 4/4 --jobs 2 --keep-going
+    steps:
+      - uses: actions/checkout@v4
+      # docs/native-backend.md section 16: tests/commands/native_image.sh boots the image the compiler wrote, where there is a machine to boot it on.
+      - name: qemu-system-aarch64, for the image test, and ld.lld, for the block that runs (docs/bare-system.md, 11e)
+        if: runner.os == 'Linux' && matrix.part != 'stages'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm lld
+      - uses: actions/download-artifact@v4
+        with:
+          name: cancho-${{ inputs.target }}
+          path: ${{ runner.temp }}/cancho
+      # A part of stage tests also writes how long each of its tests took (`--times`), kept as an artifact: tests/gate-times.txt is refreshed from them
+      # when the parts drift apart (docs/gate.md section 6).
+      - name: scripts/gate.sh ${{ matrix.args }}
+        run: |
+          chmod +x "$RUNNER_TEMP/cancho/cancho"
+          case "${{ matrix.part }}" in
+            tests*) set -- --times "$RUNNER_TEMP/gate-times.txt" ;;
+            *) set -- ;;
+          esac
+          scripts/gate.sh --cancho "$RUNNER_TEMP/cancho/cancho" ${{ matrix.args }} "$@"
+      - if: always() && startsWith(matrix.part, 'tests')
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-times-${{ inputs.target }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/gate-times.txt
+          if-no-files-found: ignore
+          retention-days: 14

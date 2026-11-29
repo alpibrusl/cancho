@@ -8,7 +8,9 @@
 #   seq 1 60 | xargs -P 4 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 /tmp/regalloc-random     # the run of section 17.9
 #
 # GEN_DUMP is tests/native/gen_dump.cho built with compiler/native/*.cho. With GEN=share the module is one of tests/native/share_random.py (aggregates,
-# section 18.2) instead of tests/native/regalloc_random.py.
+# section 18.2) instead of tests/native/regalloc_random.py. With INLINE=EXE (tests/native/inline_dump.cho built) the module is also written with its
+# functions of at most LIMIT (default 64) instructions copied into their callers (section 21.2), and that text is built by clang and by the generator
+# with registers: five builds that must print the same.
 dump=$1; seed=$2; count=${3:-50}; top=${4:-${TMPDIR:-/tmp}/regalloc-random}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$top/$seed
@@ -24,14 +26,28 @@ for mode in registers none; do
     clang --target=aarch64-linux-gnu -c $mode.s -o $mode.o
     aarch64-linux-gnu-gcc $mode.o data.o -o $mode.prog -lm
 done
-for prog in clang registers none; do
+progs="clang registers none"
+if [ -n "$INLINE" ]; then
+    "$INLINE" module.ll "${LIMIT:-64}" > inl.ll 2> inl.txt || { echo "$seed DIFF inline: $(cat inl.txt)"; exit 0; }
+    clang --target=aarch64-linux-gnu -O0 -Wno-override-module -c inl.ll -o clang-inl.o 2> clang-inl.err || { echo "$seed DIFF clang-inl: $(head -c 200 clang-inl.err)"; exit 0; }
+    aarch64-linux-gnu-gcc clang-inl.o -o clang-inl.prog -lm
+    "$dump" inl.ll registers counts > inl.s 2> inl-registers.txt || { echo "$seed DIFF inl: $(cat inl-registers.txt)"; exit 0; }
+    clang --target=aarch64-linux-gnu -c inl.s -o inl.o
+    aarch64-linux-gnu-gcc inl.o data.o -o inl.prog -lm
+    progs="$progs clang-inl inl"
+fi
+for prog in $progs; do
     timeout 60 qemu-aarch64 -L /usr/aarch64-linux-gnu ./$prog.prog > $prog.out 2>&1
     echo "[status $?]" >> $prog.out
 done
 rm -f qemu_*.core
-if cmp -s clang.out registers.out && cmp -s clang.out none.out; then
-    echo "$seed same $(($(wc -l < clang.out) - 1)) $(cat registers.txt)"
+same=yes
+for prog in $progs; do
+    cmp -s clang.out $prog.out || same=no
+done
+if [ $same = yes ]; then
+    echo "$seed same $(($(wc -l < clang.out) - 1)) $(cat registers.txt) $(cat inl.txt 2>/dev/null)"
     rm -f ./*.o ./*.prog ./*.s
 else
-    echo "$seed DIFF registers=$(cmp -s clang.out registers.out && echo same || echo differs) none=$(cmp -s clang.out none.out && echo same || echo differs)"
+    echo "$seed DIFF$(for prog in $progs; do printf ' %s=%s' $prog "$(cmp -s clang.out $prog.out && echo same || echo differs)"; done)"
 fi

@@ -898,6 +898,12 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
         out.emit(o, a64.udf(0xc11f));
         return 0;
     }
+    if is(text, from, to, "returnaddress") && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_int() && lm.cell(m, opnd(m, rec, 1) + 2) == 0 {
+        // Where the function was called from: the x30 the frame's first pair keeps (`a64fn.entry`), above the frame pointer. The trap of a block
+        // that runs is the one function that asks (docs/bare-system.md 11e).
+        out.emit(o, a64.load_store(3, 0, 1, 9, 29, 1));
+        return put(m, o, rec, ty, 9);
+    }
     return out.fail(o, out.why_intrinsic());
 }
 
@@ -1024,6 +1030,14 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
         out.emit(o, a64.barrier(6, 15));
         return 0;
     }
+    if is(text, from, to, "\"mov $0, sp\", \"=r\"") {
+        // Where the stack is, for the room a program's stack has left (`@cancho_runs_away`, docs/bare-system.md 11e).
+        out.emit(o, a64.addsub_imm(1, 0, 0, 9, 31, 0, 0));
+        return put(m, o, rec, ty, 9);
+    }
+    if is(text, from, to, switch_text()) {
+        return switch_words(o);
+    }
     if to - from > 16 && lm.spells(text, from, from + 9, "\"mrs $0, ") && lm.spells(text, to - 7, to, "\", \"=r\"") {
         let register = a64sys.encoding(text[from + 9..to - 7]);
         if register < 0 {
@@ -1043,6 +1057,96 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
         return 0;
     }
     return out.fail(o, out.why_asm());
+}
+
+// ---- the switch of a block that runs (docs/native-backend.md section 19) ----
+
+// The text of the one function the compiler marks `naked`, `@cancho_switch` (`compiler/syscode.cho`, `switch_lines`): the 21 words the processor's
+// calling rules keep stored at x0 and loaded from x1, and the return. LLVM assembles the same lines from the module's `module asm`.
+fn switch_text() -> [] &static [byte] {
+    return "\"stp x19, x20, [x0, #0]\\0Astp x21, x22, [x0, #16]\\0Astp x23, x24, [x0, #32]\\0Astp x25, x26, [x0, #48]\\0Astp x27, x28, [x0, #64]\\0Astp x29, x30, [x0, #80]\\0Amov x9, sp\\0Astr x9, [x0, #96]\\0Astp d8, d9, [x0, #104]\\0Astp d10, d11, [x0, #120]\\0Astp d12, d13, [x0, #136]\\0Astp d14, d15, [x0, #152]\\0Aldp x19, x20, [x1, #0]\\0Aldp x21, x22, [x1, #16]\\0Aldp x23, x24, [x1, #32]\\0Aldp x25, x26, [x1, #48]\\0Aldp x27, x28, [x1, #64]\\0Aldp x29, x30, [x1, #80]\\0Aldr x9, [x1, #96]\\0Amov sp, x9\\0Aldp d8, d9, [x1, #104]\\0Aldp d10, d11, [x1, #120]\\0Aldp d12, d13, [x1, #136]\\0Aldp d14, d15, [x1, #152]\\0Aret\", \"\"";
+}
+
+// Those 25 instructions, from the encoder: twelve stores (`load` 0, at x0) or loads (1, from x1) of each half, the stack pointer through x9 between them.
+fn switch_half[&o](o: &!o [int], load: int) -> [] int {
+    var k = 0;
+    while k < 6 {
+        out.emit(o, a64.load_store_pair(1, 0, 2, load, 19 + 2 * k, 20 + 2 * k, load, 2 * k));
+        k = k + 1;
+    }
+    if load == 0 {
+        out.emit(o, a64.addsub_imm(1, 0, 0, 9, 31, 0, 0));
+        out.emit(o, a64.load_store(3, 0, 0, 9, 0, 12));
+    } else {
+        out.emit(o, a64.load_store(3, 0, 1, 9, 1, 12));
+        out.emit(o, a64.addsub_imm(1, 0, 0, 31, 9, 0, 0));
+    }
+    k = 0;
+    while k < 4 {
+        out.emit(o, a64.load_store_pair(1, 1, 2, load, 8 + 2 * k, 9 + 2 * k, load, 13 + 2 * k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn switch_words[&o](o: &!o [int]) -> [] int {
+    switch_half(o, 0);
+    switch_half(o, 1);
+    out.emit(o, a64.branch_reg(2, 30));
+    return 0;
+}
+
+// Is the function at `func` marked `naked` (its attributes are kept as their text, `lltop.define`)?
+pub fn naked[&t, &m](text: &t [byte], m: &m [int], func: int) -> [] bool {
+    let to = lm.cell(m, func + 8);
+    var i = lm.cell(m, func + 7);
+    while i + 5 <= to {
+        if lm.spells(text, i, i + 5, "naked") && (i + 5 == to || lm.at(text, i + 5) == ' ') && (i == lm.cell(m, func + 7) || lm.at(text, i - 1) == ' ') {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// A function marked `naked`: no frame and no return of its own, only its inline assembly, which must be text this file knows. Its one block holds
+// nothing but `call ... asm` and the `unreachable` after it (what LLVM asks of a naked function too); anything else is refused, not guessed at.
+pub fn naked_function[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], func: int) -> [] int {
+    o[out.h_line()] = lm.cell(m, func + 13);
+    out.begin_function(o, func, 0);
+    var at = func + lm.cell(m, func + 1);
+    var blocks = 0;
+    while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() && !out.failed(o) {
+        let kind = lm.cell(m, at);
+        if kind == lr.r_block() {
+            blocks = blocks + 1;
+            if blocks > 1 {
+                return out.fail(o, out.why_asm());
+            }
+        } else if kind == lr.r_instr() {
+            o[out.h_line()] = lm.cell(m, at + 8);
+            let op = op_of(m, at);
+            if op == lr.op_call() && lm.cell(m, opnd(m, at, 0) + 1) == lr.o_asm() && count_of(m, at) == 1 && result_of(m, at) < 0 {
+                // (no operand and no result: a naked function has no frame to keep either in)
+                let callee = opnd(m, at, 0);
+                assembly(text, m, o, at, lm.cell(m, callee + 2), lm.cell(m, callee + 3));
+            } else if op != lr.op_unreachable() {
+                return out.fail(o, out.why_asm());
+            }
+        } else if kind != lr.r_const() && kind != lr.r_locals() {
+            return out.fail(o, out.why_asm());
+        }
+        let size = lm.cell(m, at + 1);
+        if size < 2 {
+            at = lm.cell(m, lm.h_top());
+        } else {
+            at = at + size;
+        }
+    }
+    if out.failed(o) {
+        return 0;
+    }
+    return out.end_function(o);
 }
 
 // `call`: the arguments to where the callee expects them, the call, and the result from where it left it.

@@ -1,0 +1,43 @@
+# The tests of the gate's stage tests that `scripts/gate.sh --jobs N` runs alone, one at a time, after the others have ended (docs/gate.md section 6).
+# One test a line, by the name gate.sh gives it (`list/NAME`, `command/NAME`, `RUNNER/NAME`), then why. A test is here if it listens, connects or
+# sends on a socket, waits on a clock, or sleeps: what such a test measures is the machine's time, and a loaded machine is late (a stall of
+# http_server or sockets under load once made a gate red). A name that is no test is refused by gate.sh. The serial gate (no --jobs) runs every test
+# in its old order, this file or not.
+script_tests/api                  listens and connects (an HTTP server and its client)
+script_tests/backends             listens; sleeps 0.3 s for a server to start
+script_tests/capture              deadlines of 0.6 s and 2 s on a child
+script_tests/conn_peer_sock       connects to a server it starts
+script_tests/freestanding         clock_ms, tcp_connect
+script_tests/http                 an HTTP client against a server it starts
+script_tests/http_fetch_nb        the non-blocking HTTP client against servers it starts
+script_tests/http_server          a server, connections and their timeouts
+script_tests/http_server_stream   a server streaming bodies
+script_tests/http_server_upload   a server taking uploads, one that stalls on purpose
+script_tests/net                  sockets
+script_tests/ports                ports bound and connected
+script_tests/processes            deadlines on children, sleeps
+script_tests/process_release      children waited for
+script_tests/signals              signals timed by sleeps
+script_tests/sockets              a server and clients, timeouts
+script_tests/thread_state         UDP, sleeps
+script_tests/udp                  UDP sends and receives
+tls_scripts/conn_peer             connects to a server it starts
+tls_scripts/https_hello           the HTTPS example served and fetched
+tls_scripts/tls                   TLS clients against servers it starts
+tls_scripts/tls_auth              the same, with client certificates
+tls_scripts/tls_client_auth       the same
+tls_scripts/tls_echo              the TLS echo server
+tls_scripts/tls_echo_fixed        the TLS echo server
+tls_scripts/tls_fuzz              a server fed damaged handshakes
+tls_scripts/tls_pool              connections pooled against a server
+tls_scripts/tls_server            the TLS server against clients
+command/backends_parallel         children run at once and timed
+command/global_state              threads and sockets
+command/http_client               the HTTP client against a server it starts
+command/listen_host               listens on hosts and ports
+command/narrow_many               network capabilities narrowed and used
+command/net_bounds                sockets at their bounds
+command/net_hosts                 connections to hosts
+command/net_split                 sockets split across capabilities
+command/process_group             children in a group, timed
+command/spawn_detached_under      a detached child, waited for

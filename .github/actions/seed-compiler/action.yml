@@ -1,0 +1,37 @@
+# The compiler in cancho, built from the committed seed by scripts/build-standalone.sh --seed, or restored from the cache of an earlier build whose inputs
+# were the same (docs/gate.md section 6). The key is scripts/compiler-key.sh: the files of seed/, compiler/ and std/, the scripts the build runs, the clang
+# it is given, the machine and the runner's image. A build saved under a key reproduced itself (stage 2 the same as stage 3) when it was made, or the job
+# that made it failed and saved nothing. The gate's stage `seed` does not use this: it builds the seed every time, which is what it checks.
+name: seed compiler
+description: The compiler in cancho, from the seed or from the cache of the same build
+inputs:
+  out:
+    description: The directory the compiler goes in (OUT/cancho)
+    required: true
+outputs:
+  cancho:
+    description: The path of the compiler
+    value: ${{ steps.done.outputs.cancho }}
+  cache-hit:
+    description: Whether the compiler came from the cache
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: echo "key=$(sh scripts/compiler-key.sh)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.out }}/cancho
+        key: ${{ steps.key.outputs.key }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/build-standalone.sh --seed --out "${{ inputs.out }}" --rev "$(git rev-parse HEAD)"
+    - id: done
+      shell: bash
+      run: |
+        echo "the compiler: ${{ steps.cache.outputs.cache-hit == 'true' && 'from the cache' || 'built from the seed' }} (${{ steps.key.outputs.key }})"
+        "${{ inputs.out }}/cancho" --version
+        echo "cancho=${{ inputs.out }}/cancho" >> "$GITHUB_OUTPUT"

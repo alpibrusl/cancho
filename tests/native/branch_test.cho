@@ -1,6 +1,6 @@
 // branch_test.cho -- smaller code with registers (`docs/native-backend.md` sections 18.3 to 18.5): a compare and the branch on it are a `cmp` with its
 // constant as the immediate and one `b.cond`, the edge to the next block falling through; a compare with zero is `cbz`; an overflow check, its two parts and
-// the branch on it are `adds` and a `b.cond`, with nothing stored; a function whose conditional branch does not reach its block is written again with
+// the branch on it are `adds` and a `b.cond`, with nothing stored; a function of two `ret`s has one end (section 20.3); a function whose conditional branch does not reach its block is written again with
 // `b`s; constants of `add`, `and`, `shl` are immediates. No damaged byte or truncation of such a module, once read, reaches a trap.
 //
 //     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho tests/native/branch_test.cho
@@ -90,12 +90,14 @@ fn test_a_compare_and_its_branch_are_a_cmp_and_one_b_cond[&h](heap: &!h Heap) ->
     let text = compare();
     // `cmp x19, #10`: the constant is the immediate.
     test.assert_eq(count(heap, text, 0xfffffc1f, 0xf100281f), 1);
-    // One conditional branch (to `no`, when not less: `yes` is next and falls through) and no `cset`, `tbz` or `b`.
+    // One conditional branch (to `no`, when not less: `yes` is next and falls through) and no `cset` or `tbz`; the one `b` is the second `ret`'s, to the
+    // end the first wrote (section 20.3), and there is one `ret` of the machine.
     test.assert_eq(count(heap, text, b_cond_mask() | 15, b_cond() | 10), 1);
     test.assert_eq(count(heap, text, b_cond_mask(), b_cond()), 1);
     test.assert_eq(count(heap, text, cset_mask(), cset_w()), 0);
     test.assert_eq(count(heap, text, 0x7e000000, 0x36000000), 0);
-    test.assert_eq(count(heap, text, 0xfc000000, 0x14000000), 0);
+    test.assert_eq(count(heap, text, 0xfc000000, 0x14000000), 1);
+    test.assert_eq(count(heap, text, 0xffffffff, 0xd65f03c0), 1);
     return 0;
 }
 
@@ -127,7 +129,8 @@ fn test_a_branch_that_does_not_reach_is_written_again_with_b[&h](heap: &!h Heap)
     test.assert_eq(over, 1);
     let (jumps, again2) = words(heap, text, 1, 0xfc000000, 0x14000000);
     test.assert_eq(again2, 1);
-    test.assert_eq(jumps, 1);
+    // That `b`, and the second `ret`'s to the end (section 20.3).
+    test.assert_eq(jumps, 2);
     // Reaching far enough, it is not.
     let (short, again3) = words(heap, text, 64, b_cond_mask(), b_cond());
     test.assert_eq(again3, 0);
@@ -142,6 +145,60 @@ fn test_constants_are_the_immediates_of_add_and_and_shl[&h](heap: &!h Heap) -> [
     test.assert_eq(count(heap, text, 0xfffffc00, 0x92401c00), 1);
     test.assert_eq(count(heap, text, 0xfffffc00, 0xd37df000), 1);
     test.assert_eq(count(heap, text, 0x7f800000, 0x52800000), 0);
+    return 0;
+}
+
+// The code of the module `text` with registers: 1 when every `b` in it lands on an end (`mov sp, x29`, then `ldp x29, x30`) and there is one `b` at least,
+// 0 when one lands elsewhere, -1 when it was not written.
+fn jumps_to_the_end[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let table = box_slice(heap, lm.room(text), 0);
+    var answer = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            let code = box_slice(heap, out.room(m), 0);
+            let side = box_slice(heap, m2.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut code as &!cw in {
+                    let o = contents(cw);
+                    if a64fn.generate(text, m, contents(sw), o) == 0 {
+                        answer = 0;
+                        var found = 0;
+                        var wrong = 0;
+                        var k = 0;
+                        while k < out.here(o) {
+                            let w = out.word(o, k);
+                            if w & 0xfc000000 == 0x14000000 {
+                                var off = w & 0x3ffffff;
+                                if off >> 25 == 1 {
+                                    off = off - (1 << 26);
+                                }
+                                let at = k + off;
+                                found = found + 1;
+                                if at < 0 || at + 1 >= out.here(o) || out.word(o, at) != 0x910003bf || out.word(o, at + 1) != 0xa8c17bfd {
+                                    wrong = wrong + 1;
+                                }
+                            }
+                            k = k + 1;
+                        }
+                        if found > 0 && wrong == 0 {
+                            answer = 1;
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, code);
+        }
+    }
+    unbox_slice(heap, table);
+    return answer;
+}
+
+fn test_a_second_ret_is_a_jump_to_the_end_the_first_wrote[&h](heap: &!h Heap) -> [heap] int {
+    // `compare` returns in two blocks: one end, one `ret` of the machine (counted above), and the other a `b` to it.
+    test.assert_eq(jumps_to_the_end(heap, compare()), 1);
+    test.assert_eq(count(heap, compare(), 0xffffffff, 0xd65f03c0), 1);
     return 0;
 }
 
