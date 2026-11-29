@@ -1,12 +1,14 @@
 edition 14;
 
 // bare_runs.cho -- a program for no system with a block that runs (`docs/bare-system.md`, 11e): the body is a program in a block of
-// memory of its own, on its own stack, and a trap in it ends it and not the machine. Each of four programs runs a hundred times in
+// memory of its own, on its own stack, and a trap in it ends it and not the machine. Each of five programs runs a hundred times in
 // the same block: one that ends with 42, one that reads past a string (a check of the language), one that asks for more memory
-// than the block has, and one that calls itself until its stack ends. After the first of each the kernel prints which, the state
-// and the value or why, and `s` once the other ninety-nine failed where the first did. Then how many times the kernel answered,
-// `g` if the words on each side of the block are as they were, and `d`; last, a program whose answer traps in the kernel's own
-// code, which stops the machine. tests/commands/freestanding.sh boots it in QEMU as `virt`.
+// than the block has, one that calls itself until its stack ends, and one that does too and asks the kernel for something at each
+// call (so that the room the kernel's answer needs runs out first). After the first of each the kernel prints which, the state
+// and the value or why, and `s` once the other ninety-nine failed where the first did; after the first that reads past a string,
+// `@` and where it failed, which the test holds to the program's code. Then how many times the kernel answered, `g` if the words
+// on each side of the block are as they were, and `d`; last, a program whose answer traps in the kernel's own code, which stops
+// the machine. tests/commands/freestanding.sh boots it in QEMU as `virt`, built by either backend.
 import probe_runs;
 
 fn deep(n: int) -> [] int {
@@ -14,6 +16,15 @@ fn deep(n: int) -> [] int {
         return 0;
     }
     return 1 + deep(n - 1) + deep(0);
+}
+
+// The kernel asked for something (a flush, which it does not count) at every call, until the program's stack has no room for its answer.
+fn asks[&i](io: &!i Io, n: int) -> [io_write] int {
+    flush_out(io);
+    if n == 0 {
+        return 0;
+    }
+    return 1 + asks(io, n - 1);
 }
 
 // 64,000 bytes of the block's heap kept for each call, until there is none.
@@ -41,6 +52,9 @@ fn program[&i, &h](io: &!i Io, heap: &!h Heap, which: int, n: int) -> [io_write,
     }
     if which == 4 {
         return deep(1000000);
+    }
+    if which == 5 {
+        return asks(io, 1000000);
     }
     write_bytes(io, "!");
     return 0;
@@ -85,9 +99,9 @@ fn main(world: World) -> [] int {
             region r {
                 let used = alloc_slice[r](1, 0);
                 var which = 1;
-                while which <= 5 {
+                while which <= 6 {
                     var times = 100;
-                    if which == 5 {
+                    if which == 6 {
                         // what was seen so far; then a program whose answer traps in the kernel's own code, which stops the
                         // machine, so that `x` is never printed
                         number(c, used[0]);
@@ -118,12 +132,17 @@ fn main(world: World) -> [] int {
                             put(c, ' ');
                             number(c, mmio_read64(m, block + 8));
                             put(c, 10);
+                            if which == 2 {
+                                put(c, '@');
+                                number(c, at);
+                                put(c, 10);
+                            }
                         } else if at != first {
                             same = false;
                         }
                         n = n + 1;
                     }
-                    if same && which < 5 {
+                    if same && which < 6 {
                         put(c, 's');
                         put(c, 10);
                     }

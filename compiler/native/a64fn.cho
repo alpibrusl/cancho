@@ -799,6 +799,10 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
 // The function whose record is at `func`; with a side table `s` that is not empty, its variables made values first (`mem2reg.cho`), unless the pass left it
 // as it is or the new `phi`s do not fit the output's table, which is then counted.
 fn function[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], func: int) -> [] int {
+    if gen.naked(text, m, func) {
+        // no frame: its assembly alone (section 19)
+        return gen.naked_function(text, m, o, func);
+    }
     // What is put back if the function is written again: the code, the relocations, the counts.
     let top = o[out.h_top()];
     let relocations = o[out.h_rel_top()];

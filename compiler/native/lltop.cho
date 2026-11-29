@@ -219,7 +219,7 @@ fn declare[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
     return 0;
 }
 
-// `define [internal] T @name(T %a, ...) [noreturn | noinline | alwaysinline | "key"[="value"]]... {`. The attributes are kept as their text.
+// `define [internal] T @name(T %a, ...) [noreturn | noinline | alwaysinline | naked | "key"[="value"]]... {`. The attributes are kept as their text.
 fn define[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
     m[lm.h_pos()] = 1;
     var flags = 0;
@@ -283,7 +283,7 @@ fn define[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
     while lm.pos(m) < last {
         let i = lm.pos(m);
         if lm.tk(m, i) == lm.t_word() {
-            if lr.word_index(text, lm.ts(m, i), lm.te(m, i), " noreturn noinline alwaysinline nounwind ") == 0 {
+            if lr.word_index(text, lm.ts(m, i), lm.te(m, i), " noreturn noinline alwaysinline nounwind naked ") == 0 {
                 return lm.fail(m, lm.why_word(), lm.ts(m, i));
             }
         } else if lm.tk(m, i) != lm.t_string() && !lm.is_punct(text, m, i, '=') {

@@ -297,8 +297,24 @@ end
 
 # A block that runs (docs/bare-system.md, 11e): the body is a program in a block of memory of its own, on its own stack, and a trap
 # in it ends it and not the machine. Where there are a qemu-system-aarch64 and an ld.lld the probe is booted, and QEMU's serial
-# line is the judge: each of four programs a hundred times, the words on each side of the block untouched, and a trap in the
+# line is the judge: each of five programs a hundred times, the words on each side of the block untouched, and a trap in the
 # kernel's own answer still the machine's. What the rule refuses is refused with the rule's sentence.
+runs_line="it runs 1 2 42 s 2 3 1 @ s 3 3 2 s 4 3 3 s 5 3 3 s 1 g d "
+# boot_runs ELF NAME: the probe booted as QEMU's `virt`, and its serial line in $work/NAME.serial
+boot_runs() {
+    rm -f "$work/$2.serial"
+    (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/$2.serial" -kernel "$1" > /dev/null 2>&1 &
+     pid=$!; n=0; while [ $n -lt 300 ] && ! grep -q '^d' "$work/$2.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+}
+# the serial line of NAME with where the program failed left out, and that place: the function of the linked ELF whose code holds it (`nm`)
+runs_seen() { tr '\n' ' ' < "$work/$1.serial" | sed 's/@[0-9]*/@/'; }
+runs_where() {
+    at=$(grep '^@' "$work/$1.serial" | tr -d '@')
+    [ -n "$at" ] || return 0
+    nm -n "$work/$1.elf" | while read -r v k n; do case $k in t|T) [ $((0x$v)) -le "$at" ] && echo "$n" ;; esac; done | tail -1
+}
+booting=no
+if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1; then booting=yes; fi
 begin a_block_that_runs_is_left_by_a_trap_and_the_machine_goes_on
 if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --emit ll -o "$work/runs.ll" > "$work/runs.txt" 2>&1; then
     # (the switch is defined in the module's assembly, which the reader of calls does not read)
@@ -308,12 +324,10 @@ if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --t
 else
     fail "a program with a block that runs said: $(head -c 300 "$work/runs.txt")"
 fi
-if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --emit obj -o "$work/runs.o" > "$work/runso.txt" 2>&1; then
+if [ $booting = yes ] && "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --emit obj -o "$work/runs.o" > "$work/runso.txt" 2>&1; then
     clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/runsboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/runsboot.o" "$work/runs.o" -o "$work/runs.elf"
-    rm -f "$work/runs.serial"
-    (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/runs.serial" -kernel "$work/runs.elf" > /dev/null 2>&1 &
-     pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/runs.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
-    same "$(tr '\n' ' ' < "$work/runs.serial")" "it runs 1 2 42 s 2 3 1 s 3 3 2 s 4 3 3 s 1 g d " "what the probe prints on the serial line"
+    boot_runs "$work/runs.elf" runs
+    same "$(runs_seen runs)" "$runs_line" "what the probe prints on the serial line"
 else
     echo "freestanding: no qemu-system-aarch64 or ld.lld here: the block that runs was built and not booted" >&2
 fi
@@ -324,11 +338,61 @@ sed 's/runs (m, block, 1048576) as/runs (m, block) as/' tests/probes/bare_runs.c
 for case in names:unknown-name assigns:assign-to-immutable two:arity-mismatch; do
     "$cancho" check "$work/${case%%:*}.cho" tests/probes/bare_runs_sys.cho --target aarch64-none-elf --output json > "$work/refused.txt" 2>&1
     same "$(grep -c "\"${case#*:}\"" "$work/refused.txt")" 1 "${case%%:*} is refused by ${case#*:}"
+    "$cancho" check "$work/${case%%:*}.cho" tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --output json > "$work/refused.txt" 2>&1
+    same "$(grep -c "\"${case#*:}\"" "$work/refused.txt")" 1 "${case%%:*} is refused by ${case#*:}, with the backend of cancho's own"
 done
 "$cancho" check tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --output json > "$work/host.txt" 2>&1
 same "$(grep -c '"unsupported-on-target"' "$work/host.txt")" 1 "a block that runs, for this machine"
-"$cancho" check tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --output json > "$work/native.txt" 2>&1
-same "$(grep -c '"unsupported-by-backend"' "$work/native.txt")" 1 "a block that runs, with the backend of cancho's own"
+end
+
+# The same probe built by the backend of cancho's own (docs/native-backend.md section 19), as an object linked by ld.lld, as an ELF
+# executable and, with its variables left in memory, as an object again: each prints what LLVM's build prints, and the program that
+# reads past a string failed in the same function of the probe as there. The switch is a function marked `naked` whose text the
+# backend writes with its encoder: the 25 words of it below are the ones clang's assembler made of the `module asm` of LLVM's module
+# (`llvm-objdump -d`, as bytes), and both objects must hold them.
+begin a_block_that_runs_is_built_by_the_backend_of_canchos_own_and_left_the_same_way
+switch=135000a9155801a9176002a9196803a91b7004a91d7805a9e9030091093000f908a4066d0aac076d0cb4086d0ebc096d335040a9355841a9376042a9396843a93b7044a93d7845a9293040f93f01009128a4466d2aac476d2cb4486d2ebc496dc0035fd6
+holds() { od -An -tx1 -v "$1" | tr -d ' \n' | grep -o "$switch" | wc -l | tr -d ' '; }
+if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --emit ll -o "$work/runsn.ll" > "$work/runsn.txt" 2>&1; then
+    same "$(calls_undefined "$work/runsn.ll")" "" "what the module for the native backend calls and does not define"
+    same "$(grep -c '^module asm' "$work/runsn.ll")" 0 "no assembly of the module's own"
+    same "$(grep -c '^define internal void @cancho_switch(ptr %from, ptr %to) naked noinline {' "$work/runsn.ll")" 1 "the switch is a naked function"
+    same "$(grep -c 'call void @cancho_stack_check()' "$work/runsn.ll")" "$(grep -c 'call void @cancho_stack_check()' "$work/runs.ll")" "every function asks for its stack, as for LLVM"
+    # its frames are larger: the room for the kernel's answer and above the heap's end are its own (section 19.3)
+    same "$(grep -c '%need = sub i64 %sp, 65536$' "$work/runsn.ll") $(grep -c '%need = sub i64 %sp, 16384$' "$work/runs.ll")" "1 1" "the room for the kernel's answer"
+    same "$(grep -c '%end = add i64 %low, 16384$' "$work/runsn.ll") $(grep -c '%end = add i64 %low, 4096$' "$work/runs.ll")" "1 1" "where the stack ends"
+else
+    fail "a block that runs, with the backend of cancho's own, said: $(head -c 300 "$work/runsn.txt")"
+fi
+if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --emit obj -o "$work/runsn.o" > "$work/runsno.txt" 2>&1; then
+    same "$(holds "$work/runsn.o")" 1 "the switch in the native object"
+    # and they are all its function is: no frame is taken around them (`naked`)
+    same "$(nm -S "$work/runsn.o" | awk '$4 == "cancho_switch" { print $2 }')" 0000000000000064 "the size of the switch"
+    [ -f "$work/runs.o" ] && same "$(holds "$work/runs.o")" 1 "the switch in clang's object"
+else
+    fail "an object of a block that runs, with the backend of cancho's own, said: $(head -c 300 "$work/runsno.txt")"
+fi
+if [ $booting = yes ] && [ -f "$work/runsboot.o" ] && [ -f "$work/runsn.o" ]; then
+    ld.lld -T tests/probes/bare_runs/virt.ld "$work/runsboot.o" "$work/runsn.o" -o "$work/runsn.elf"
+    boot_runs "$work/runsn.elf" runsn
+    same "$(runs_seen runsn)" "$runs_line" "what the native object prints on the serial line"
+    same "$(runs_where runsn)" "$(runs_where runs)" "the function the program failed in"
+    case "$(runs_where runsn)" in lexs_*) ;; *) fail "the program failed outside the probe's code: $(runs_where runsn)" ;; esac
+    if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --layout tests/native/asm/virt.layout --emit exe -o "$work/runsx.elf" > "$work/runsx.txt" 2>&1; then
+        same "$(holds "$work/runsx.elf")" 1 "the switch in the native executable"
+        boot_runs "$work/runsx.elf" runsx
+        same "$(runs_seen runsx)" "$runs_line" "what the native executable prints on the serial line"
+    else
+        fail "an executable of a block that runs said: $(head -c 300 "$work/runsx.txt")"
+    fi
+    if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --target aarch64-none-elf --backend native --no-registers --emit obj -o "$work/runsm.o" > "$work/runsm.txt" 2>&1; then
+        ld.lld -T tests/probes/bare_runs/virt.ld "$work/runsboot.o" "$work/runsm.o" -o "$work/runsm.elf"
+        boot_runs "$work/runsm.elf" runsm
+        same "$(runs_seen runsm)" "$runs_line" "what the native object with its variables in memory prints"
+    else
+        fail "--no-registers said: $(head -c 300 "$work/runsm.txt")"
+    fi
+fi
 end
 
 begin an_object_for_no_system_is_an_elf_for_aarch64
