@@ -344,8 +344,6 @@ fn sat_mul(a: int, b: int) -> [] int {
     return least();
 }
 
-
-
 // An interval: whether it holds a number at all (`some`), and its two ends.
 pub struct Iv {
     some: bool,

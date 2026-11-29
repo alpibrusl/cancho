@@ -314,7 +314,6 @@ fn finish[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], f: int) -> [] 
     return 0;
 }
 
-
 // The walk from function `v` (Tarjan's, with the stack of the walk in the plan: a function and the record of the next call to look at). Each cycle found
 // (a function that calls itself, or the functions of a component of more than one) is marked recursive; each component is finished when its callees are.
 fn walk_from[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], v: int, counter: int) -> [] int {
@@ -655,8 +654,12 @@ pub fn write[&h, &t, &m, &p](heap: &!h Heap, text: &t [byte], m: &m [int], p: &!
                     }
                     b = body(heap, b, text, m, p, cx, 0, at, lp.frame_cells(n));
                 }
-                // On to its end, which `record` writes.
+                // On to its end, which `record` writes; a function whose names do not fit the frames (the plan made room for every one) as it was.
+                at = next(m, at);
                 while at < top && lm.cell(m, at) != lr.r_end() {
+                    if lp.frame_cells(n) > len(cx) {
+                        b = lp.record(heap, b, text, m, at);
+                    }
                     at = next(m, at);
                 }
             } else {

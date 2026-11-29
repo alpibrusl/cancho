@@ -2,8 +2,9 @@ edition 7;
 module checks_needed_test;
 
 // checks_needed.cho -- the checks the native backend may remove, held to the programs that need them (`docs/native-backend.md` section 21.6). Each case
-// is a program built and run, as in `traps.cho`: one whose check is needed must still be killed by a signal (a trap), and one whose checks can all be
-// proven never to fail must still exit 0. The first kind are the ways an interval could be taken too narrow: an index one past the end, a mask or a
+// is a program built and run, as in `traps.cho`: one whose check is needed must still be killed by a signal (a trap), and one whose index checks are
+// each proven never to fail (every element in a loop, masks and remainders below the length, a counter stepped below a bound, constants and whole ranges)
+// must still exit 0. The first kind are the ways an interval could be taken too narrow: an index one past the end, a mask or a
 // remainder as wide as the length, an index below zero, a bound of another length, a counter stepped past the bound it was checked against, a sum and a
 // product that overflow at their last step, a counter that counts down, an index and a bound read from memory. With LLVM (stage `tests`) they say what
 // the program does; with the native backend (stage `native`, `tests/native/commands.txt`) they say the analysis removed no check a program needs.
