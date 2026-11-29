@@ -416,6 +416,29 @@ else
 fi
 end
 
+# Two programs whose every call of the clock is "later" once (docs/bare-system.md, 11g): each leaves its block at each call and is asked again when
+# it is entered again, and its count of calls answered is its own. Built by LLVM and by the backend of cancho's own, the serial is the same.
+begin a_block_that_runs_is_left_at_any_call_and_entered_again
+turns=" 1:4/ 2:4/a 1:4/b 2:4/a 1:4/b 2:4/a 1:4/b 2:4/a 1:4/b 2:4/a 1:2=51/b 2:2=52/d/"
+if "$cancho" build tests/probes/bare_runs_turns.cho tests/probes/bare_runs_turns_sys.cho --target aarch64-none-elf --emit ll -o "$work/turns.ll" > "$work/turns.txt" 2>&1; then
+    # every function the system block writes for a call checks for "later": write, flush and the clock here
+    same "$(grep -c 'icmp eq i64 %r, -9223372036854775808' "$work/turns.ll")" 4 "the calls that check for later"
+else
+    fail "a program left at any call said: $(head -c 300 "$work/turns.txt")"
+fi
+for backend in llvm native; do
+    if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs_turns.cho tests/probes/bare_runs_turns_sys.cho --target aarch64-none-elf --emit obj --backend $backend -o "$work/turns.$backend.o" > "$work/turnso.txt" 2>&1; then
+        clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/turnsboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/turnsboot.o" "$work/turns.$backend.o" -o "$work/turns.$backend.elf"
+        rm -f "$work/turns.serial"
+        (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/turns.serial" -kernel "$work/turns.$backend.elf" > /dev/null 2>&1 &
+         pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/turns.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+        same "$(tr '\n' '/' < "$work/turns.serial")" "$turns" "what the probe prints on the serial line, built by $backend"
+    else
+        echo "freestanding: no qemu-system-aarch64 or ld.lld here, or the $backend object was not made: the blocks left at any call were not booted" >&2
+    fi
+done
+end
+
 begin an_object_for_no_system_is_an_elf_for_aarch64
 if "$cancho" build tests/probes/freestanding.cho --std --target aarch64-none-elf --emit obj -o "$work/bare.o" > "$work/obj.txt" 2>&1; then
     # The four bytes of the magic, then (at 18) the machine: 183, AArch64, little-endian.

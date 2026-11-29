@@ -142,17 +142,57 @@ fn system_asks[&s](st: &!s [int], callee: int, n: int, more: bool, turn: int) ->
     return 0;
 }
 
-// After a call that may wait (`getchar`, `poller_wait`), in `%r`: the least whole number is "later" (`docs/bare-system.md`, 11f).
-// While a program runs, it leaves the block by `@cancho_runs_waiter` and, entered again, asks the same function again from `lent`,
-// what is lent loaded anew; with no program running the answer goes on as it is. The code after it is under `label`.
+// After every call, in `%r`: the least whole number is "later" (`docs/bare-system.md`, 11f and 11g). While a program runs, it leaves
+// the block by `@cancho_runs_waiter` and, entered again, asks the same function again from `lent`, what is lent loaded anew; with no
+// program running the answer goes on as it is. The code after it is under `label`. A lent function answers "later" before it has done
+// anything, so that asking again is asking once (11g): that is the system's to keep.
 fn system_later[&s](st: &!s [int], label: &static [byte]) -> [] int {
-    emit.str(st, "  %later = icmp eq i64 %r, -9223372036854775808\n  br i1 %later, label %wait, label %");
+    return system_later_at(st, label, 0 - 1);
+}
+
+// The same for the answer in `%r<turn>`, when the function is asked more than once (`turn` at least 0): its labels are numbered.
+fn system_later_at[&s](st: &!s [int], label: &static [byte], turn: int) -> [] int {
+    emit.str(st, "  %later");
+    later_n(st, turn);
+    emit.str(st, " = icmp eq i64 %r");
+    later_n(st, turn);
+    emit.str(st, ", -9223372036854775808\n  br i1 %later");
+    later_n(st, turn);
+    emit.str(st, ", label %wait");
+    later_n(st, turn);
+    emit.str(st, ", label %");
     emit.str(st, label);
-    emit.str(st, "\nwait:\n  %waiter = load ptr, ptr @cancho_runs_waiter\n  %nowait = icmp eq ptr %waiter, null\n  br i1 %nowait, label %");
+    later_n(st, turn);
+    emit.str(st, "\nwait");
+    later_n(st, turn);
+    emit.str(st, ":\n  %waiter");
+    later_n(st, turn);
+    emit.str(st, " = load ptr, ptr @cancho_runs_waiter\n  %nowait");
+    later_n(st, turn);
+    emit.str(st, " = icmp eq ptr %waiter");
+    later_n(st, turn);
+    emit.str(st, ", null\n  br i1 %nowait");
+    later_n(st, turn);
+    emit.str(st, ", label %");
     emit.str(st, label);
-    emit.str(st, ", label %park\npark:\n  call void %waiter()\n  br label %lent\n");
+    later_n(st, turn);
+    emit.str(st, ", label %park");
+    later_n(st, turn);
+    emit.str(st, "\npark");
+    later_n(st, turn);
+    emit.str(st, ":\n  call void %waiter");
+    later_n(st, turn);
+    emit.str(st, "()\n  br label %lent\n");
     emit.str(st, label);
+    later_n(st, turn);
     return emit.str(st, ":\n");
+}
+
+fn later_n[&s](st: &!s [int], turn: int) -> [] int {
+    if turn >= 0 {
+        emit.nat(st, turn);
+    }
+    return 0;
 }
 
 // The function of the runtime that operation `op` is, written among the constants: 1 `out`, 2 `err`, 3 `in`, 4 `flush`,
@@ -180,7 +220,9 @@ pub fn system_glue[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
     system_open(st, n);
     if op == 1 || op == 2 {
         system_call(st, callee, n, true);
-        emit.str(st, "ptr %p, i64 %n)\n  ret i64 %r\n}\n");
+        emit.str(st, "ptr %p, i64 %n)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 3 {
         system_call(st, callee, n, false);
         emit.str(st, ")\n");
@@ -189,12 +231,16 @@ pub fn system_glue[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
     } else if op == 4 {
         // what `flush_out` reads: whether it failed, nothing, and why
         system_call(st, callee, n, false);
-        emit.str(st, ")\n  %bad = icmp ne i64 %r, 0\n  %f = zext i1 %bad to i64\n  store i64 %f, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 0, ptr %o1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %r, ptr %o2\n  ret void\n}\n");
+        emit.str(st, ")\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp ne i64 %r, 0\n  %f = zext i1 %bad to i64\n  store i64 %f, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 0, ptr %o1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %r, ptr %o2\n  ret void\n}\n");
     } else {
         // the argument's bytes go to a place of their own, with a zero after them: `arg` measures it as a C string
         emit.str(st, "  %far = icmp uge i64 %n, 64\n  br i1 %far, label %bad, label %near\nbad:\n  call void @cancho_trap()\n  unreachable\nnear:\n  %own = load ptr, ptr @cancho_args_at\n  %noown = icmp eq ptr %own, null\n  %args = select i1 %noown, ptr @cancho_sys_args, ptr %own\n  %buf = getelementptr inbounds [64 x [256 x i8]], ptr %args, i64 0, i64 %n, i64 0\n");
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %n, ptr %buf, i64 255)\n  %long = icmp ugt i64 %r, 255\n  br i1 %long, label %bad, label %fits\nfits:\n  %end = getelementptr inbounds i8, ptr %buf, i64 %r\n  store i8 0, ptr %end\n  ret ptr %buf\n}\n");
+        emit.str(st, "i64 %n, ptr %buf, i64 255)\n");
+        system_later(st, "took");
+        emit.str(st, "  %long = icmp ugt i64 %r, 255\n  br i1 %long, label %bad, label %fits\nfits:\n  %end = getelementptr inbounds i8, ptr %buf, i64 %r\n  store i8 0, ptr %end\n  ret ptr %buf\n}\n");
     }
     if op == 1 {
         // `putchar` is one byte to the same function
@@ -296,26 +342,33 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         system_call(st, callee, n, true);
         if op == 6 {
             emit.str(st, "ptr %src, i64 %len)\n");
+            system_later(st, "took");
             system_triple(st);
         } else {
-            emit.str(st, "ptr %src, i64 %len, i64 %mode)\n  ret i64 %r\n}\n");
+            emit.str(st, "ptr %src, i64 %len, i64 %mode)\n");
+            system_later(st, "took");
+            emit.str(st, "  ret i64 %r\n}\n");
         }
     } else if op == 7 {
         // a name that is not one component is refused here, as the runtime refuses it: 22 is EINVAL
         emit.str(st, "  %one = call i1 @cancho_sys_component(ptr %name, i64 %len)\n  br i1 %one, label %go, label %no\nno:\n  store i64 1, ptr %out\n  %n1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 -1, ptr %n1\n  %n2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 22, ptr %n2\n  ret void\ngo:\n  %h = load i64, ptr %dir\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h, ptr %name, i64 %len, i64 %which)\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 13 {
         emit.str(st, "  %h = load i64, ptr %dir\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h)\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 14 {
         // what `dir_next` reads: 0 a name, 1 the end, 2 a failure; the name's length; its kind; why
         emit.str(st, "  %h = load i64, ptr %list\n");
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %h, ptr %buf, i64 %room)\n  %bad = icmp slt i64 %r, 0\n  %end = icmp eq i64 %r, 0\n  %t1 = select i1 %end, i64 1, i64 0\n  %tag = select i1 %bad, i64 2, i64 %t1\n  store i64 %tag, ptr %out\n  %low = and i64 %r, 65535\n  %n0 = select i1 %bad, i64 0, i64 %low\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %n0, ptr %o1\n  %high = lshr i64 %r, 16\n  %k0 = select i1 %bad, i64 0, i64 %high\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %k0, ptr %o2\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o3 = getelementptr inbounds i64, ptr %out, i64 3\n  store i64 %why, ptr %o3\n  ret void\n}\n");
+        emit.str(st, "i64 %h, ptr %buf, i64 %room)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %end = icmp eq i64 %r, 0\n  %t1 = select i1 %end, i64 1, i64 0\n  %tag = select i1 %bad, i64 2, i64 %t1\n  store i64 %tag, ptr %out\n  %low = and i64 %r, 65535\n  %n0 = select i1 %bad, i64 0, i64 %low\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %n0, ptr %o1\n  %high = lshr i64 %r, 16\n  %k0 = select i1 %bad, i64 0, i64 %high\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %k0, ptr %o2\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o3 = getelementptr inbounds i64, ptr %out, i64 3\n  store i64 %why, ptr %o3\n  ret void\n}\n");
     } else if op == 16 {
         // what `dir_stat` reads: whether it failed, the kind, the size, the time it was changed, why. The program's
         // function is asked three times, `which` 0, 1 and 2, and the first that fails is the answer.
@@ -325,7 +378,9 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
             system_asks(st, callee, n, true, w);
             emit.str(st, "i64 %h, ptr %name, i64 %len, i64 ");
             emit.nat(st, w);
-            emit.str(st, ")\n  %b");
+            emit.str(st, ")\n");
+            system_later_at(st, "took", w);
+            emit.str(st, "  %b");
             emit.nat(st, w);
             emit.str(st, " = icmp slt i64 %r");
             emit.nat(st, w);
@@ -354,50 +409,65 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "  %a = call i1 @cancho_sys_component(ptr %from, i64 %flen)\n  %b = call i1 @cancho_sys_component(ptr %to, i64 %tlen)\n  %one = and i1 %a, %b\n  br i1 %one, label %go, label %no\nno:\n  store i64 1, ptr %out\n  %n1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 -1, ptr %n1\n  %n2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 22, ptr %n2\n  ret void\ngo:\n  %h = load i64, ptr %dir\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h, ptr %from, i64 %flen, ptr %to, i64 %tlen, i64 %fresh)\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 21 {
         emit.str(st, "  %one = call i1 @cancho_sys_component(ptr %name, i64 %len)\n  br i1 %one, label %go, label %no\nno:\n  store i64 1, ptr %out\n  %n1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 -1, ptr %n1\n  %n2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 22, ptr %n2\n  ret void\ngo:\n  %h = load i64, ptr %dir\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h, ptr %name, i64 %len)\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 22 {
         emit.str(st, "  %h = load i64, ptr %dir\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h)\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 23 {
         // `clock_ms` (0) and `clock_unix_ms` (1): milliseconds, since some moment or since 1970
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %wall)\n  ret i64 %r\n}\n");
+        emit.str(st, "i64 %wall)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 24 {
         // what `tcp_connect` reads: whether it failed, the connection's handle, and why
         system_call(st, callee, n, true);
         emit.str(st, "ptr %name, i64 %len, i64 %port)\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 25 {
         // what `conn_read` reads: 0 bytes came, 1 the other end closed, 3 a failure (2, not yet, is never answered: a
         // connection here waits); how many; why. Reading into no room is refused as the runtime refuses it: 22 is EINVAL
         emit.str(st, "  %h = load i64, ptr %conn\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  %nothing = icmp eq i64 %len, 0\n  br i1 %nothing, label %no, label %go\nno:\n  store i64 3, ptr %out\n  store i64 -1, ptr %o1\n  store i64 22, ptr %o2\n  ret void\ngo:\n");
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %h, ptr %buf, i64 %len)\n  %bad = icmp slt i64 %r, 0\n  %end = icmp eq i64 %r, 0\n  %t1 = select i1 %end, i64 1, i64 0\n  %tag = select i1 %bad, i64 3, i64 %t1\n  store i64 %tag, ptr %out\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+        emit.str(st, "i64 %h, ptr %buf, i64 %len)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %end = icmp eq i64 %r, 0\n  %t1 = select i1 %end, i64 1, i64 0\n  %tag = select i1 %bad, i64 3, i64 %t1\n  store i64 %tag, ptr %out\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  store i64 %why, ptr %o2\n  ret void\n}\n");
     } else if op == 26 {
         // what `conn_write` reads: 0 so many were taken, 2 a failure (1, not yet, is never answered); how many; why
         emit.str(st, "  %h = load i64, ptr %conn\n");
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %h, ptr %buf, i64 %len)\n  %bad = icmp slt i64 %r, 0\n  %tag = select i1 %bad, i64 2, i64 0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+        emit.str(st, "i64 %h, ptr %buf, i64 %len)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %tag = select i1 %bad, i64 2, i64 0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
     } else if op == 27 {
         // what `poller_new` reads: whether it failed, the poller's handle, and why
         system_call(st, callee, n, false);
         emit.str(st, ")\n");
+        system_later(st, "took");
         system_triple(st);
     } else if op == 28 {
         emit.str(st, "  %p = load i64, ptr %poller\n  %h = load i64, ptr %handle\n");
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %p, i64 %h, i64 %token, i64 %events, i64 %modify)\n  ret i64 %r\n}\n");
+        emit.str(st, "i64 %p, i64 %h, i64 %token, i64 %events, i64 %modify)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 29 {
         emit.str(st, "  %p = load i64, ptr %poller\n  %h = load i64, ptr %handle\n");
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %p, i64 %h)\n  ret i64 %r\n}\n");
+        emit.str(st, "i64 %p, i64 %h)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 30 {
         // a wait may be "later": the program leaves the block, and asks again when it is entered again
         emit.str(st, "  %p = load i64, ptr %poller\n");
@@ -407,13 +477,19 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 9 || op == 17 {
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %fd, ptr %p, i64 %n)\n  ret i64 %r\n}\n");
+        emit.str(st, "i64 %fd, ptr %p, i64 %n)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 10 {
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %fd, i64 %at, ptr %p, i64 %n)\n  ret i64 %r\n}\n");
+        emit.str(st, "i64 %fd, i64 %at, ptr %p, i64 %n)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else {
         system_call(st, callee, n, true);
-        emit.str(st, "i64 %fd)\n  ret i64 %r\n}\n");
+        emit.str(st, "i64 %fd)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     }
     st[49] = keep;
     return 0;
