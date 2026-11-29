@@ -1689,3 +1689,300 @@ gate's run and passed alone, where slice 3's compiler, run alone just after, fai
 What is left: a call's arguments moved as one parallel copy, so that a value need not be in a register a callee keeps only to be
 passed (the largest share of the `mov`s above); an interval split at a call rather than kept whole in a register a callee keeps;
 the `alloca` addresses of 20.4; a call's aggregates walked through `x14`.
+
+---
+
+## 21. Inlining, and the checks that can be proven away (N10): the design
+
+N10's issue (#851) asks for three things: a small function copied into its caller, an interval for each value of the SSA form, and
+the index and overflow checks those intervals prove removed, each counted. This section is the design, written before the code, with
+the numbers it starts from; what was measured of each step as it was built is section 21.7, and where building showed a claim here
+wrong it is corrected in place and says so.
+
+### 21.1 Where it starts
+
+Counted by a script over the text (`--emit ll --backend native`, the compiler's own sources for `--host linux-aarch64`, and cancho-os
+0.0.55's kernel for `--target aarch64-none-elf`, at the commit of section 20); neither script is kept, and the counts the compiler makes
+itself (21.5) replace them once it does:
+
+| | the compiler | cancho-os's kernel |
+|---|---|---|
+| functions; instructions | 4,096; 460,118 | 1,520; 196,654 |
+| calls; of them, calls of a function the module defines | 66,977; 57,079 | 25,812; 20,991 |
+| of those, the calls of `cancho_trap` (a check's trap) and `cancho_stack_check` | 16,787; 0 | 11,257; 1,434 |
+| functions of at most 4, 8, 16, 32, 64 instructions | 800, 844, 1,136, 1,541, 2,303 | 341, 422, 484, 633, 855 |
+| the calls of those (a callee counted once a call) | 20,560, 21,189, 25,090, 34,348, 45,727 | 1,122, 1,429, 15,284, 16,368, 18,195 |
+| **checks**: a `br` whose first block is `call void @cancho_trap()` and `unreachable` | **16,773** | **11,256** |
+| of them, an index (`icmp uge` or `icmp ugt` is the condition) | 6,665 | 5,186 |
+| an overflow (`extractvalue ..., 1` of `llvm.{s,u}{add,sub,mul}.with.overflow.i64`) | 9,257 | 4,758 |
+| another (a division by zero or of the least number by -1, a shift's amount is not, a float's conversion, ...) | 851 | 1,312 |
+
+The hottest callees of the compiler are `std.buffer`'s (`append`, 4,057 calls; `push`, 1,808; `bytes`, 1,484) and `std.bytes`'s; most
+of the tiny ones are the header functions every table of the compiler is read through (`fn h_top() -> [] int { return 0; }`: five
+instructions as the front end writes them, an `alloca`-free `ret`). The kernel's step between 8 and 12 instructions is `cancho_trap`
+(11,257 calls) and `cancho_stack_check` (1,434): neither is copied, since both have an attribute (`noreturn`, `noinline`). *Corrected when it
+was built:* this paragraph first named a callee it had not measured.
+
+### 21.2 Inlining
+
+**What is inlined.** A call `call T @g(args)` is replaced by a copy of `g`'s body when all of these hold:
+
+- `g` is defined in the module, with no attribute (so not `noinline`, `naked`, `noreturn`), no `...` among its parameters, and the
+  call names exactly its parameters, none with `align N` and with no explicit function type;
+- `g` is not recursive: it is in no cycle of the module's call graph (a function that calls itself, or two that call each other, are
+  never copied; a function that calls a recursive one may be);
+- `g` has no inline assembly and calls no `llvm.returnaddress` (both mean something about the frame they are in), and an `alloca`
+  with a count only of a constant;
+- **its size**, the instructions of its body once the calls in it that are inlined are replaced by what they copy, is at most the
+  limit. The order is bottom-up over the call graph: a callee's size is known before any caller's.
+
+**How the table is copied.** As text. The module is read as always; the plan above is made from the reader's table; then the module
+is written again by the printer of section 10 (`llprint.cho`), with each inlined call written as the callee's body, and the new text is
+read into a new table, which `mem2reg`, the allocation and the code generator are given as they are given any module. So the copy is
+a module LLVM can read too: the test of 21.6 gives the inlined text to clang, and a program built from it must do what it did, which
+holds the inliner to an implementation it does not share code with. At a call `%r = call T @g(a, b)` in block `B` of the caller:
+
+```
+entry:                                   ; the caller's first block
+  %c$k.r = alloca T                      ; when T is not void
+  %c$k.x = alloca ...                    ; each `alloca` of g, renamed
+  ...
+B:
+  br label %c$k.entry                    ; the callee's first block, renamed
+c$k.entry:                               ; g's blocks, each name `x` written `c$k.x`; a parameter written as its argument
+  ...
+  store T v, ptr %c$k.r                  ; each `ret T v`
+  br label %c$k
+c$k:                                     ; the rest of B
+  %r = load T, ptr %c$k.r
+```
+
+`k` counts the inlined calls of the function being written, and a copy inside a copy is named inside its copy's names (`c$2.c$1.x`): no
+name the compiler writes has a `$` (counted: none in either module of 21.1), so no name made here can be one the module has. The result
+goes through an `alloca` so that `mem2reg` makes the `phi` of the `ret`s (one `ret` is a `store` and a `load` it promotes away). A `phi`
+of the caller that names `B` as where it comes from names `c$k` (the last copy's end in `B`) instead, since that is where the jump from
+`B` now is. *Corrected when it was built*, twice: the names were first `$k.x`, and the reader takes a `$` at the start of a line for a
+sigil, so the text the inliner wrote did not read back (`c$` is the fix, and the test of 21.6 reads every text it writes); and the copy's
+`alloca`s were first where the callee had them, in its first block, which in the caller is a block of the loop around the call. The code
+generator gives every `alloca` one place in the frame wherever it is, so its code was right; but clang makes an `alloca` outside the first
+block anew each time it runs, and the compiler built by clang from its own module inlined at 64 ran out of stack in a loop. Every copy's
+`alloca`s (copies of copies too) are now written in the first block of the function being written, so each is made once, as the
+generator makes it. A callee's `call void @cancho_stack_check()` is not copied: once copied, its frame is the caller's frame, which the caller's
+own check has measured, and the stack pointer does not move after the prologue (section 12), so the copy's check would compare the same
+numbers again. The callee itself is still written (it may be called from elsewhere, or have its address taken).
+
+**The limit** is chosen by measurement: the compiler's code and its time to build the compiler, and cancho-os's kernel, at limits 0
+(none), 4, 8, 16, 32, 64; the curve is section 21.7 (*as built*, 4 was left out of it, and the default is 16). `--inline N` (not in `--help`, as `--backend roundtrip` is not) sets it for a
+build, so that the curve can be measured again; `--no-registers` builds with neither inlining nor what follows, as before.
+
+**What could go wrong, and the answer.** A copy in a loop used its callee's places again each time round, where a call had fresh ones: the
+generator gives every `alloca` one place in the frame anyway (section 12.1), the front end stores to every variable before it reads it, and
+a cancho reference cannot outlive its callee, so nothing can tell. Frames grow by the
+callee's slots; the stack's end has the room of section 19.3, and the larger frames are measured (21.7). A refusal of the code generator
+names a line of the module: with inlining, the line would be of a text nobody has seen, so a module the generator refuses after
+inlining is generated again without it, and the refusal is the one of the module that was written.
+
+### 21.3 Intervals
+
+After `mem2reg` (section 17.2), for each function, an interval `[lo, hi]` of signed 64-bit numbers for each `i64` value, found by
+iterating over the blocks in reverse postorder to a fixed point. Values of other types are not given one; `zext` and `sext` give an
+`i64` one from the width they extend.
+
+| value | interval |
+|---|---|
+| a constant `c` | `[c, c]` |
+| `add`, `sub`, `mul` | the exact interval when no two numbers of the operands' intervals can wrap, else every number |
+| `extractvalue P, 0` of `P = llvm.sadd/ssub/smul.with.overflow.i64(a, b)` | as `add`, `sub`, `mul` |
+| `and a, b` | `[0, hi]` when one operand is `[0, hi]` (the least `hi` when both are) |
+| `or`, `xor` | `[0, 2^k - 1]` when both are at least 0 and below `2^k` |
+| `urem a, c`, `srem a, c`, `udiv`, `sdiv`, `lshr`, `ashr` by a constant | what the constant bounds: `[0, c - 1]` for `urem`, and so on (the code has each) |
+| `zext` from `i1`, `i8`, `i16`, `i32`; `sext` from them | `[0, 2^n - 1]`; `[-2^(n-1), 2^(n-1) - 1]` |
+| `select c, a, b`; a `phi` (the module's or `mem2reg`'s) | the hull of the operands' |
+| anything else: a `load`, a call's result, a parameter | every number |
+
+**A condition is a fact where it holds.** A block `D` with one predecessor `P`, whose `br i1 %c, %t, %f` goes to `D` on one side only,
+knows `c` (if `D` is `t`) or `not c`; when `c` is `icmp PRED x, y` (or `and` of two on the true side, `or` of two on the false), that
+is a fact about `x` and `y` in every block `D` dominates. In SSA neither can be another value there: every path to such a block passes
+the edge last after their definitions (the argument is in the code's comment). So the interval of `x` *at a block* is its interval
+narrowed by the facts of the blocks that dominate it: `x < y` makes `x` at most `hi(y) - 1`; `x <u y` with `y` at least 0 makes `x`
+`[0, hi(y) - 1]`; and so on for the others, and the same for `y`. An instruction's operands are taken at its block, a `phi`'s at the
+block each comes from. So from `while i < n` with `i` from 0 stepping by one, inside the loop `i` is `[0, MAX - 1]`, `i + 1` cannot
+overflow, and the `phi` of `i` is `[0, MAX]`.
+
+**The fixed point.** Every interval starts empty and only grows (each new one is the hull of the old and what the operands give), so the
+end is a post-fixed point, which is what makes it sound; a `phi` of the head of a loop (a block that a block it dominates jumps to) that
+grows a third time grows to every number on the side it grew, which ends the iteration (a value can do that twice, and every cycle of
+values goes through such a `phi` when every loop has one way in). A function the iteration has not ended in 64 passes is given up on: its
+checks stay. *Corrected when it was built:* the design widened every value that grew a third time, and so `k & 7` in a loop, which grows
+by one each pass until `k`'s `phi` is widened, was widened to every number before the mask could bound it; and a value the iteration
+gives no interval (a parameter, a `load`, a call's result) was at first the empty interval rather than every number, which a fact about
+it then could not narrow (the first run removed nothing in a loop of `i < len(xs)`, and a program written to see why showed it).
+
+**A sum where its check holds.** *Added when it was built.* `extractvalue P, 0` of an overflow intrinsic whose flag is the condition of a
+check, and whose every use is in the block the check goes on to (that block having no other way in), is there the sum itself, not what
+wrapped: so its interval is what the operands' ends give, cut to the numbers, even when they could overflow. Without it, `i = i + 1` under
+`while i <= n` left `i` with no lower end, and nothing about it could be proven (the mutant of 21.6 that takes `<=` for `<` lived).
+
+**Lengths.** The text does not say which `i64` is a length: a slice is two scalars (`ptr`, `i64`), a parameter's two, or a field of a
+struct. So `len(s)` is non-negative only where something shows it: a constant (an array the program wrote), or an interval. The issue's
+"from `len(s)`, non-negative" is not taken as an assumption (the issue rules that out), and an index check does not need it: `0 <= i`
+and `i < len` together make `i <u len` whatever `len` is.
+
+### 21.4 What counts as a proof, and what is removed
+
+A **check** is a `br i1 %c, label %T, label %O` whose `T` is the block `call void @cancho_trap()` and `unreachable` the front end writes
+(`emit.trap_if`). Its kind is the definition of `%c`:
+
+- **index**: `icmp uge a, b` (the check that `a <u b`: an element, a shift's amount, `byte_of`) or `icmp ugt a, b` (that `a <=u b`: the
+  ends of a range). Proven when, at the compare's block, `lo(a) >= 0` and either `hi(a) < lo(b)` (`<=` for `ugt`), or a fact there says
+  `a < b` (signed or not; `<=` for `ugt`) of these same two values, or for `ugt` `a` is `b` or 0. Two operands are the same value when
+  they are one local after `mem2reg`'s replacements, or one constant.
+- **overflow**: `extractvalue P, 1` of an overflow intrinsic. Proven when, at the call's block, no two numbers of the operands'
+  intervals overflow (signed for `s...`; for `u...` both at least 0 and the result within `[0, MAX]`, or `a >= b` for `usub`).
+- **other**: anything else. Counted, never removed.
+
+A proven check's `br` becomes a jump to `O` (an action of `mem2reg`'s side table, `a_jump`, which the allocation reads as no use of
+`%c`), its compare is removed when the `br` was its only use, and the trap's call is removed when that edge was the only way to it. For
+an overflow check, the call and its two parts are written as before (section 18.4), with the flags left for a branch that is not
+written: `adds`, `subs` or the product and its check, and then the jump.
+Nothing is assumed: not that a length is non-negative, not that a loop ends, not that a value read from memory is what was stored there.
+
+### 21.5 Counted
+
+`cancho build --backend native --report-checks ...` prints, for the program, each kind's checks, how many were removed and how many are
+left. The same counts are kept in the code generator's header for every module, so the tests read them. *As built* (`build`, `run` and
+`check`; not in `--help`, which is what `--backend roundtrip` and `--inline N` are not in either):
+
+```
+calls inlined: 8590
+checks      there  removed  left
+index        7608     2337  5271
+overflow     9698     1866  7832
+other         886        0   886
+all         18192     4203 13989
+```
+
+`--keep-checks` builds with the analysis off (the counts are still made, and nothing is removed), so that a program that runs wrongly can
+be bisected to it as `--no-registers` bisects the registers, and the curve of 21.7 measures inlining alone.
+
+### 21.6 What will say it worked
+
+From the issue, each able to fail:
+
+- **Inlining**: the module after inlining given to clang, for every program of `tests/accept` and `examples` and for the compiler, builds
+  programs that print and end as before; the random differentials of sections 17.9 and 18.6 with it on; a unit test each for a callee too
+  large, recursive, with an attribute, with assembly, and for a `phi` that names a block a call was in, each shown able to fail by the
+  inliner broken to allow it.
+- **Soundness**: programs whose checks are needed (an index one past the end in a loop of `i <= n`, an index from a mask one too wide, a
+  sum that overflows at the last step, a length from memory) must still trap, with the status they had, built natively; a mutation of
+  the analysis that makes an interval wrong (an `and`'s bound one lower, a `<=` taken for `<`, a phi's hull of its first value only, a
+  widening that stops early, a fact's sense turned round, a remainder's bound one lower) must be caught by them. *Corrected when it was
+  built:* the list first named mutations that make an interval wider (an `and`'s bound one higher, a fact's `- 1` left out), which can
+  only prove less; those are caught by the unit tests' counts of what is proven, and the programs are for the ones that prove too much.
+- Every program of `tests/accept` expected to trap traps with the same status; the N9 gates pass again (the 152 programs against LLVM,
+  the random differentials, the fixed point, cancho-os booted) with the measurements retaken; and the share of index and overflow checks
+  removed, for the compiler and for cancho-os, is stated.
+
+### 21.7 What was measured
+
+At the commit of the slice, on Linux x86-64; AArch64 code under `qemu-aarch64` and `qemu-system-aarch64` 8.2.2 as in section 20.5, on a
+machine of four cores other work shared at times (the timed runs were made one at a time, at a load of about 1). Nothing below was run on an
+AArch64 machine or a real board; stage `native` of the gate and the CI job `native-self-build` were not run for it. cancho-os is its 0.0.56
+(the scratch worktree of section 20.5), built with its own `build.sh` and `BACKEND=native`; its instructions are those of `--emit obj` of the
+same files, counted by `llvm-objdump -d`.
+
+**The curve** (21.2). Each limit is the compiler built natively with `--inline N --keep-checks` (inlining alone), its code (`size`'s text of
+`--emit obj`), the time that compiler takes under qemu to build `gen_dump.cho` and the sixteen files of the code generator to an object (a
+frozen copy of them, so that every run builds the same text; twice each), and cancho-os's kernel built with the same flags. Every one of
+the natively built compilers wrote the same object for that workload as the x86-64 compiler.
+
+| limit | calls copied (the compiler) | the compiler's code | the workload, two runs | cancho-os: instructions | its image |
+|---|---|---|---|---|---|
+| 0 (none) | 0 | 5,402,652 | 45.4 s, 45.1 s | 323,010 | 1,409,264 |
+| 8 | 4,826 | 5,448,916 (+0.9 %) | 42.5 s, 41.5 s | 326,783 | 1,401,072 |
+| **16** | 8,589 | 5,605,252 (+3.7 %) | 37.6 s, 38.7 s | 348,721 | 1,482,992 |
+| 32 | 18,329 | 6,502,120 (+20.3 %) | 36.6 s, 38.5 s | 380,820 | 1,593,584 |
+| 64 | 26,973 | 7,826,044 (+44.9 %) | 30.0 s, 29.0 s | 492,308 | 1,978,608 |
+
+**Frames** (19.3's stack's end has 16 KiB of room for a frame taken before its check): the kernel's largest at 0 is 12,896 bytes (24 over 4
+KiB), at 16 it is 12,272 (26 over 4 KiB), and at 64 it is 25,968, with three over 16 KiB: a kernel built with `--inline 64` that runs
+programs in blocks of their own would need that room made larger, which is one more reason 64 is not the default. (Counted from the
+`sub sp` of each function of the object; the room a kernel's answer takes, 19.3's 64 KiB, was not counted again.)
+
+**16 is the limit**: it takes 16 % off the workload for 3.7 % more code, and the step to 32 takes nothing more that two runs can tell from
+the noise for 16 % more code. 64 takes 22 % more off, for 40 % more code and a kernel image 33 % larger; it stays what `--inline 64`
+gives, for a build that wants speed. Why the step from 32 to 64 buys so much more than the one from 16 to 32 was not measured.
+
+**The checks** (21.4), counted by the compiler (`--report-checks`), at the default and with `--inline 0`:
+
+| | the compiler: index | overflow | other | cancho-os's kernel: index | overflow | other |
+|---|---|---|---|---|---|---|
+| there, `--inline 0` | 6,749 | 9,651 | 882 | 5,185 | 4,758 | 1,309 |
+| removed, `--inline 0` | 1,770 (26.2 %) | 1,662 (17.2 %) | 0 | 1,845 (35.6 %) | 1,468 (30.9 %) | 0 |
+| there, the default (16) | 7,608 | 9,698 | 886 | 5,188 | 4,806 | 1,672 |
+| **removed, the default** | **2,337 (30.7 %)** | **1,866 (19.2 %)** | 0 | **2,015 (38.8 %)** | **1,824 (38.0 %)** | 0 |
+
+With inlining there are more checks, since each copy has its callee's; the share removed is of what is there. The script of 21.1 counted
+16,773 and 11,256 on the modules of section 20's commit; the compiler's own counts of today's modules are 17,282 (the compiler has two files
+more) and 11,252.
+
+What it bought, apart: removing checks alone (`--inline 0`) takes cancho-os's kernel from 323,010 instructions to 316,439 (2.0 % fewer) and
+its image from 1,409,264 bytes to 1,380,592, and the compiler's code from 5,402,652 to 5,375,000 (0.5 %); the workload's time did not move
+(45.2 s and 46.3 s against 45.4 s and 45.1 s). The default (both) gives the kernel 341,451 instructions and a 1,454,320-byte image (3.2 %
+larger than section 20's 1,409,264, under its layout's 7.5 MB), and the compiler 5,569,400 bytes of code (3.1 % more) and the workload 37.6
+s and 38.1 s (16 % less; within two runs, the analysis adds nothing to inlining's time).
+
+| what | result |
+|---|---|
+| The unit suites | `native_inline` 5 tests, `native_ranges` 14, and the nine `native_*` suites of section 20, all pass |
+| `tests/accept` and `examples` (152 files), each built natively (the default) and by LLVM for `linux-aarch64`, run under qemu, output and status compared | **150 the same**, three times; `audio_hello` and `aliasing_in_a_slice_of_references` refused by the front end both ways. `process_group_kill` once differed, by the LLVM build ending by the 20 s limit, and alone five times it did so twice and the native build never: the race of section 17.8. No program there ends by a trap (the three that end other than 0 end 7, both ways) |
+| The same 152 with `--backend roundtrip --inline 16`: the text the inliner wrote, built by clang, run here | **150 the same** as LLVM's build of the module as it was written |
+| The same 152 and the compiler's own object with `--no-registers`, by this compiler and by section 20's | **the same bytes**, the 2 refused by both |
+| `tests/commands/traps.cho`, every program built natively (a wrapper that runs it under qemu) | `ok: traps`: every check that traps with LLVM traps, every program that exits 0 exits 0 |
+| `tests/commands/checks_needed.cho`, with LLVM and natively | `ok` both ways: the twelve programs whose checks are needed are killed by the trap, the four whose index checks are each proven (the native build removes all of them) exit 0 |
+| The random differentials (100 modules of `regalloc_random.py` of 50 functions, 100 of `share_random.py` of 20) with `INLINE=` at 64: clang, the generator with and without registers, and the inlined text by clang and by the generator | **all the same five ways**; 8,800 and 17,061 calls copied |
+| The command tests `native_gen`, `native_subset`, `native_elf`, `native_image`, `freestanding` | their expected outputs, unchanged |
+| cancho-os booted (QEMU's raspi3b) | `about`, `heap` answer; on a FAT32 card `fail trap`, `fail memory`, `fail deep` end with `programs.trap`, `programs.memory`, `programs.stack` and the board goes on (`echo` after each); `hash hello.txt` is `4e47996f...b4c8`, which is what `mtype` and `sha256sum` give |
+| **The fixed point** | the natively built compiler (the default) building the compiler to an object writes **the same object, byte for byte**, as the x86-64 compiler writes for it (262 s under qemu, while the gate ran beside it: not a time to compare with section 20's) |
+
+The tests broken on purpose. Each mutant of `ranges.cho` was built into the compiler and given `native_ranges` and `checks_needed` (built
+natively); each of `inline.cho` and `llprint.cho` given `native_inline`:
+
+| the change | what fails |
+|---|---|
+| `and` of two numbers at least 0 one below the smaller | 1 unit test; `a_mask_as_wide_as_the_length` exits where it trapped |
+| a fact `a <= b` taken for `a < b` in an index's proof | 1 unit test; `one_past_the_end_in_a_loop_of_le`. *Before the sum of 21.3 was added this mutant lived*: `i + 1` under `i <= n` gave `i` no lower end, so nothing in such a loop was proven, mutated or not |
+| a new phi's hull of its first value only | 5 unit tests; 6 programs |
+| the iteration taken as settled after one pass | 5 unit tests; 6 programs |
+| the sense of a fact turned round | 8 unit tests; 1 program |
+| `srem` by `c` taken as below `c - 1` | 1 unit test; `a_remainder_as_large_as_the_length` |
+| the sum's check proven by the lower ends alone | 3 unit tests; `a_sum_that_overflows_at_its_last_step` |
+| `x <u y` narrowing `x` when `y` may be below 0 | 2 unit tests (no program: the front end's lengths are not below 0) |
+| a guarded sum taken as exact where its check has not held | 1 unit test (no program: the front end uses a sum only after its check) |
+| `and` one above the smaller (proves less) | 1 unit test, no program: as it should be |
+| inlining: a cycle of two not taken for recursion; a `phi` not renamed; a parameter not replaced; an attribute allowed; the check of the stack copied; `llvm.returnaddress` allowed; the copy's `alloca`s left where they were | 1, 1, 2, 1, 1, 1 and 2 unit tests |
+| inlining: the arguments given to the parameters in the reverse order | 20 of 20 random modules: clang refuses the text |
+
+A program the analysis is not sure of loses nothing: no check that a program here needs was removed, and the counts above are of what was.
+
+`scripts/gate.sh --skip native --jobs 2` with the stamped compiler (40 minutes, with the fixed point's run beside it): stages `fmt`, `files`,
+`links`, `seed`, `walk` and `reject` pass (`fmt` once two blank lines were taken out of the new files); of stage `tests`, every test passes
+but the three that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port
+could be used) and `bootstrap`, whose transcript counts the files of the command line's closure, 142 now with `inline.cho` and
+`ranges.cho` where it said 140: its expected output is corrected, and run again alone it passes. `duplication`'s count of files walked is
+corrected the same way (346), after the copies of `next`, `smaller` and `larger` the new files had were taken out (`llmod.next_record`,
+`std.math`).
+
+### 21.8 Not done
+
+- **A limit by heat.** A limit by how often a callee is called, or called in a loop, rather than by its size alone; and what the step of
+  the curve from 32 to 64 is made of. Not measured.
+- **Lengths.** A length the text does not show (a parameter's, a field's, a `load`'s) has no interval; `i < len - 1`, `s[i + 1]` and
+  `j < i < len` are not proven (the relational facts are of two values, not of a value and an offset). The `other` checks (a division by
+  zero, the least number divided by -1, a float's conversion) are not looked at.
+- **A check proven by another check** of a different value (`i < len` from `i + 1 <= len`), and a check moved out of a loop: loop
+  transformations are not in N10's scope.
+- **What is inlined is still written**: a function every call of which was copied stays in the object (its symbol may be called from
+  outside, or its address taken); an internal one could go. The kernel's image grows by that.
+- Stage `native` of the gate and cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`) were not run; nor was anything on an AArch64
+  machine or a real board.

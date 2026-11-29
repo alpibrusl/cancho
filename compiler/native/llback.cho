@@ -16,13 +16,21 @@ import selfhost.elf;
 import selfhost.layout as la;
 import selfhost.a64asm as asm;
 import selfhost.image;
+import selfhost.inline as inl;
 
 // What became of a module: the text to give clang (`roundtrip`) or the bytes of its object (`native`), and the refusal if there was one (`why` 0 for none; else the line of the
-// module and the reason, a code of `llout.why_text`, which has the reader's and the code generator's).
+// module and the reason, a code of `llout.why_text`, which has the reader's and the code generator's). And what the native backend did that is counted
+// (`docs/native-backend.md` section 21.5): the calls written as the bodies of what they call, and the checks of each kind there were and that are left.
 pub res struct Judged {
     text: buffer.Buffer,
     line: int,
     why: int,
+    copies: int,
+    index_there: int,
+    index_left: int,
+    overflow_there: int,
+    overflow_left: int,
+    other_there: int,
 }
 
 pub fn native() -> [] int {
@@ -33,17 +41,94 @@ pub fn roundtrip() -> [] int {
     return 2;
 }
 
+// The size of the functions copied into their callers when the command line does not say (`--inline N`, section 21.2): chosen by the curve of section 21.7.
+pub fn inline_limit() -> [] int {
+    return 16;
+}
+
+fn limit_of(asked: int) -> [] int {
+    if asked < 0 {
+        return inline_limit();
+    }
+    return asked;
+}
+
+// The module `ir` written again with the calls of functions of at most `limit` instructions written as their bodies (section 21.2): nothing (an empty text)
+// when the module is refused or nothing is copied; and how many calls were.
+fn inlined[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int) -> [heap] (buffer.Buffer, int) {
+    var text = buffer.empty(heap, 0);
+    var copies = 0;
+    if limit <= 0 {
+        return (text, 0);
+    }
+    let table = box_slice(heap, lm.room(ir), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(ir, m, strict) == 0 {
+            let plan = box_slice(heap, inl.room(m), 0);
+            borrow mut plan as &!pw in {
+                let p = contents(pw);
+                if inl.plan(ir, m, p, limit) > 0 {
+                    buffer.drop(heap, text);
+                    text = inl.write(heap, ir, m, p);
+                    copies = inl.written(p);
+                }
+            }
+            unbox_slice(heap, plan);
+        }
+    }
+    unbox_slice(heap, table);
+    return (text, copies);
+}
+
 // The module `ir`, written for the target `target` of the driver (0 Linux on x86-64, 1 Darwin, 2 Linux on AArch64, 3 AArch64 with no system), through the
-// backend `backend`; for the native one with its variables made values (`registers`, section 17) or not (`--no-registers`).
-pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool) -> [heap] Judged {
+// backend `backend`; for the native one with its variables made values (`registers`, section 17) or not (`--no-registers`), and with registers its small
+// functions copied into their callers (`limit`, -1 for `inline_limit()`, 0 for none: section 21.2) and the checks proven never to fail removed unless `keep`
+// (section 21.4). `--backend roundtrip` with a limit writes the module the inliner wrote.
+pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, limit: int, keep: bool) -> [heap] Judged {
     var strict = 0;
     if backend == native() {
         strict = 1;
     }
+    var copy = buffer.empty(heap, 0);
+    var written = 0;
+    if registers && (backend == native() && (target == 2 || target == 3) || backend == roundtrip() && limit > 0) {
+        buffer.drop(heap, copy);
+        let (text, n) = inlined(heap, ir, strict, limit_of(limit));
+        copy = text;
+        written = n;
+    }
+    var empty = true;
+    borrow copy as &eb in {
+        empty = buffer.size(eb) == 0;
+    }
+    if empty {
+        buffer.drop(heap, copy);
+        return made(heap, ir, backend, target, registers, keep, strict, 0);
+    }
+    var judged = Judged { text: buffer.empty(heap, 0), line: 0, why: 0, copies: 0, index_there: 0, index_left: 0, overflow_there: 0, overflow_left: 0, other_there: 0 };
+    borrow copy as &cb in {
+        let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there } = judged;
+        buffer.drop(heap, text);
+        judged = made(heap, buffer.bytes(cb), backend, target, registers, keep, strict, written);
+    }
+    buffer.drop(heap, copy);
+    let Judged { text, line, why, copies, index_there, index_left, overflow_there, overflow_left, other_there } = judged;
+    if why == 0 {
+        return Judged { text: text, line: line, why: why, copies: copies, index_there: index_there, index_left: index_left, overflow_there: overflow_there, overflow_left: overflow_left, other_there: other_there };
+    }
+    // The code generator refused what was copied: the module as it was written, so that a refusal names one of its lines (section 21.2).
+    buffer.drop(heap, text);
+    return made(heap, ir, backend, target, registers, keep, strict, 0);
+}
+
+// The module `ir` read and made what `through` says, with `copies` the calls the inliner wrote as copies in it.
+fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, keep: bool, strict: int, copies: int) -> [heap] Judged {
     let table = box_slice(heap, lm.room(ir), 0);
     var text = buffer.empty(heap, 0);
     var line = 0;
     var why = 0;
+    var counts = (0, 0, 0, 0, 0);
     borrow mut table as &!tw in {
         let m = contents(tw);
         if lt.read(ir, m, strict) != 0 {
@@ -64,13 +149,14 @@ pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int,
             borrow mut code as &!cw in {
                 borrow mut side as &!sw in {
                     let o = contents(cw);
-                    if a64fn.generate(ir, m, contents(sw), o) != 0 {
+                    if a64fn.generate_checked(ir, m, contents(sw), o, !keep) != 0 {
                         line = lm.cell(o, out.h_fail_line());
                         why = lm.cell(o, out.h_fail_why());
                         if why == 0 {
                             why = out.why_room();
                         }
                     } else {
+                        counts = out.checks(o);
                         let (file, bad) = elf.object(heap, ir, m, o);
                         buffer.drop(heap, text);
                         text = file;
@@ -85,7 +171,8 @@ pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int,
         }
     }
     unbox_slice(heap, table);
-    return Judged { text: text, line: line, why: why };
+    let (ix, il, ox, ol, xx) = counts;
+    return Judged { text: text, line: line, why: why, copies: copies, index_there: ix, index_left: il, overflow_there: ox, overflow_left: ol, other_there: xx };
 }
 
 // The cells of the side table of `mem2reg.cho` for the module in `m`: none when the variables stay in memory.
@@ -111,8 +198,39 @@ pub res struct Imaged {
 }
 
 // The module `ir` with the boot page `page` (`boot` false for none), placed as the layout `plan` says: the flat image, or with `executable` an ELF
-// executable that holds it.
-pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool) -> [heap] Imaged {
+// executable that holds it. With `registers`, its small functions copied into their callers first (`limit`) and its checks proven never to fail removed
+// unless `keep`, as `through` does; a refusal of what was copied is made again of the module as it was written.
+pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, limit: int, keep: bool) -> [heap] Imaged {
+    var copy = buffer.empty(heap, 0);
+    if registers {
+        buffer.drop(heap, copy);
+        let (text, n) = inlined(heap, ir, 1, limit_of(limit));
+        copy = text;
+    }
+    var empty = true;
+    borrow copy as &eb in {
+        empty = buffer.size(eb) == 0;
+    }
+    if empty {
+        buffer.drop(heap, copy);
+        return imaged(heap, ir, plan, page, boot, executable, registers, keep);
+    }
+    var made_of = Imaged { file: buffer.empty(heap, 0), stage: 0, line: 0, why: 0, space: 0, from: 0, size: 0, number: 0 };
+    borrow copy as &cb in {
+        let Imaged { file, stage, line, why, space, from, size, number } = made_of;
+        buffer.drop(heap, file);
+        made_of = imaged(heap, buffer.bytes(cb), plan, page, boot, executable, registers, keep);
+    }
+    buffer.drop(heap, copy);
+    let Imaged { file, stage, line, why, space, from, size, number } = made_of;
+    if stage == 0 {
+        return Imaged { file: file, stage: stage, line: line, why: why, space: space, from: from, size: size, number: number };
+    }
+    buffer.drop(heap, file);
+    return imaged(heap, ir, plan, page, boot, executable, registers, keep);
+}
+
+fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, keep: bool) -> [heap] Imaged {
     let table = box_slice(heap, lm.room(ir), 0);
     var result = buffer.empty(heap, 0);
     var stage = 0;
@@ -145,7 +263,7 @@ pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte]
                         let a = contents(aw);
                         var status = 0;
                         borrow mut side as &!sw in {
-                            status = a64fn.generate(ir, m, contents(sw), o);
+                            status = a64fn.generate_checked(ir, m, contents(sw), o, !keep);
                         }
                         if status != 0 {
                             stage = 1;

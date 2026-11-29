@@ -290,13 +290,18 @@ fn r_alloc() -> [] int {
     return 40;
 }
 
-// The rest: frontiers, phis, their values, their index, the log.
-fn r_pool() -> [] int {
+// What `ranges.cho` works with (`docs/native-backend.md` section 21.3), which this pass does not read or write either.
+fn r_range() -> [] int {
     return 41;
 }
 
-fn regions() -> [] int {
+// The rest: frontiers, phis, their values, their index, the log.
+fn r_pool() -> [] int {
     return 42;
+}
+
+fn regions() -> [] int {
+    return 43;
 }
 
 pub fn header() -> [] int {
@@ -326,6 +331,9 @@ fn region_len(r: int, n: int, i: int, b: int, e: int) -> [] int {
     if r == r_alloc() {
         return alloc_room(n, i, b);
     }
+    if r == r_range() {
+        return range_room(n, i, b);
+    }
     // The pool: measured on the compiler's own module, where no function used more than (section 17.8).
     return 6 * i + 4 * e + 4 * b + 256;
 }
@@ -337,6 +345,13 @@ pub fn alloc_room(n: int, i: int, b: int) -> [] int {
     let u = 2 * n + 8;
     let words = (u + 63) / 64;
     return 32 + 11 * u + 2 * b + 4 * b * words + 2 * (2 * (i + b) + 8) + 64;
+}
+
+// The cells `ranges.cho` asks for a function of at most `n` names, `i` instructions and `b` blocks: six for each value (the names and as many new phis
+// again, as for the allocator), one for each instruction, and twenty for each block (its place in the dominator tree, a stack, and four facts of two
+// values each); `ranges.need` must not ask for more.
+pub fn range_room(n: int, i: int, b: int) -> [] int {
+    return 6 * (2 * n + 8) + i + 20 * b + 32;
 }
 
 // ---- cells ----
@@ -409,11 +424,7 @@ fn count_of[&m](m: &m [int], rec: int) -> [] int {
 
 // The record after `rec` (the code generator walks the module with it too).
 pub fn next[&m](m: &m [int], rec: int) -> [] int {
-    let size = lm.cell(m, rec + 1);
-    if size < 2 {
-        return lm.cell(m, lm.h_top());
-    }
-    return rec + size;
+    return lm.next_record(m, rec);
 }
 
 fn is_end(op: int) -> [] bool {
@@ -724,6 +735,73 @@ pub fn alloc_cells[&s](s: &s [int]) -> [] int {
         return 0;
     }
     return length(s, r_alloc());
+}
+
+// Where the cells of `ranges.cho` are, and how many.
+pub fn range_base[&s](s: &s [int]) -> [] int {
+    return base(s, r_range());
+}
+
+pub fn range_cells[&s](s: &s [int]) -> [] int {
+    if len(s) < header() {
+        return 0;
+    }
+    return length(s, r_range());
+}
+
+// A conditional `br` the checks of `ranges.cho` proved always goes to its second block: an action of the side table, written by that pass after this one,
+// which the allocator and the code generator read as a jump there (`docs/native-backend.md` section 21.4).
+pub fn a_jump() -> [] int {
+    return 3;
+}
+
+// Instruction `i` given the action `what` (`ranges.cho`, after the pass): nothing happens outside the function's instructions.
+pub fn set_action[&s](s: &!s [int], i: int, what: int) -> [] int {
+    if i >= 0 && i < instructions(s) {
+        put(s, r_act(), i, what);
+    }
+    return 0;
+}
+
+// Block `b`'s predecessors (how many, and the `k`th), its immediate dominator (the first block's is itself; -1 for a block not reached), its first child
+// and next sibling in the dominator tree (-1: none), and whether the first block reaches it.
+pub fn predecessors[&s](s: &s [int], b: int) -> [] int {
+    if b < 0 || b >= blocks(s) {
+        return 0;
+    }
+    return get(s, r_b_npred(), b);
+}
+
+pub fn predecessor_of[&s](s: &s [int], b: int, k: int) -> [] int {
+    if k < 0 || k >= predecessors(s, b) {
+        return 0 - 1;
+    }
+    return pred(s, b, k);
+}
+
+pub fn idom[&s](s: &s [int], b: int) -> [] int {
+    if b < 0 || b >= blocks(s) || !reached(s, b) {
+        return 0 - 1;
+    }
+    return get(s, r_b_idom(), b);
+}
+
+pub fn dom_child[&s](s: &s [int], b: int) -> [] int {
+    if b < 0 || b >= blocks(s) {
+        return 0 - 1;
+    }
+    return get(s, r_b_child(), b);
+}
+
+pub fn dom_sibling[&s](s: &s [int], b: int) -> [] int {
+    if b < 0 || b >= blocks(s) {
+        return 0 - 1;
+    }
+    return get(s, r_b_sib(), b);
+}
+
+pub fn is_reached[&s](s: &s [int], b: int) -> [] bool {
+    return b >= 0 && b < blocks(s) && reached(s, b);
 }
 
 // What `promote` said of the function last given (0 done).

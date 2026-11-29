@@ -11,12 +11,12 @@ import selfhost.llread as lr;
 import selfhost.llbody as lb;
 import selfhost.lltop as lt;
 
-fn say[&h, &w](heap: &!h Heap, out: buffer.Buffer, words: &w [byte]) -> [heap] buffer.Buffer {
+pub fn say[&h, &w](heap: &!h Heap, out: buffer.Buffer, words: &w [byte]) -> [heap] buffer.Buffer {
     return buffer.append(heap, out, words);
 }
 
 // `text[from..to]`, with the bounds checked.
-fn copy[&h, &t](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], from: int, to: int) -> [heap] buffer.Buffer {
+pub fn copy[&h, &t](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], from: int, to: int) -> [heap] buffer.Buffer {
     if from < 0 || to > len(text) || from >= to {
         return out;
     }
@@ -119,21 +119,21 @@ fn parameters[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m
 }
 
 // The operands `n` of them at `at`, each with its type, with commas between.
-fn typed_list[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, n: int) -> [heap] buffer.Buffer {
+fn typed_list[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, n: int, cx: &x [int], f: int) -> [heap] buffer.Buffer {
     var b = out;
     var k = 0;
     while k < n {
         if k > 0 {
             b = say(heap, b, ", ");
         }
-        b = typed(heap, b, text, m, at + 4 * k);
+        b = typed(heap, b, text, m, at + 4 * k, cx, f);
         k = k + 1;
     }
     return b;
 }
 
 // A constant's record, as a value.
-fn constant[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int) -> [heap] buffer.Buffer {
+fn constant[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int, cx: &x [int]) -> [heap] buffer.Buffer {
     let kind = lm.cell(m, record + 2);
     let n = lm.cell(m, record + 4);
     let parts = record + lr.const_head();
@@ -156,16 +156,16 @@ fn constant[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: 
         return say(heap, b, "]");
     }
     if kind == lr.c_array() {
-        return say(heap, typed_list(heap, say(heap, b, "["), text, m, parts, n), "]");
+        return say(heap, typed_list(heap, say(heap, b, "["), text, m, parts, n, cx, 0 - 1), "]");
     }
     if kind == lr.c_vector() {
-        return say(heap, typed_list(heap, say(heap, b, "<"), text, m, parts, n), ">");
+        return say(heap, typed_list(heap, say(heap, b, "<"), text, m, parts, n, cx, 0 - 1), ">");
     }
     if kind == lr.c_struct() {
         if n == 0 {
             return say(heap, b, "{}");
         }
-        return say(heap, typed_list(heap, say(heap, b, "{ "), text, m, parts, n), " }");
+        return say(heap, typed_list(heap, say(heap, b, "{ "), text, m, parts, n, cx, 0 - 1), " }");
     }
     // A constant expression.
     let op = lm.cell(m, record + 5);
@@ -181,22 +181,84 @@ fn constant[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: 
     if op == lr.op_gep() {
         b = type_text(heap, b, text, m, lm.cell(m, parts));
         b = say(heap, b, ", ");
-        b = typed_list(heap, b, text, m, parts + 4, n - 1);
+        b = typed_list(heap, b, text, m, parts + 4, n - 1, cx, 0 - 1);
     } else {
-        b = typed(heap, b, text, m, parts);
+        b = typed(heap, b, text, m, parts, cx, 0 - 1);
         b = say(heap, b, " to ");
         b = type_text(heap, b, text, m, lm.cell(m, parts + 4));
     }
     return say(heap, b, ")");
 }
 
+// ---- names in a copy (`docs/native-backend.md` section 21.2) ----
+//
+// A function written into its caller is written with its names renamed and its parameters replaced by the call's arguments. What says how is a frame of
+// `cx` at `f` (-1: none, the names as they are), which `inline.cho` makes: the frame of the caller it is copied into, which copy of that caller's it is,
+// the call it replaces, how many locals the function has, and two maps of them, a cell each (0: none): for a block, 1 + the copy that ends it last (a `phi`
+// that names the block names where that copy ends), and for a parameter, the argument it is (1 + its place among the call's operands, after the callee).
+pub fn x_parent() -> [] int {
+    return 0;
+}
+
+pub fn x_copy() -> [] int {
+    return 1;
+}
+
+pub fn x_call() -> [] int {
+    return 2;
+}
+
+pub fn x_locals() -> [] int {
+    return 3;
+}
+
+pub fn x_map() -> [] int {
+    return 4;
+}
+
+// The cells of a frame of a function of `n` locals.
+pub fn frame_cells(n: int) -> [] int {
+    return x_map() + 2 * n;
+}
+
+// What the names of frame `f` begin with: `c$k.` for each copy from the function being written down to it (a name may not begin with `$`, which the
+// reader takes for a sigil; no name the compiler writes has one, so none made so is one of the module's). A frame with no parent is that function's.
+pub fn prefix[&h, &x](heap: &!h Heap, out: buffer.Buffer, cx: &x [int], f: int) -> [heap] buffer.Buffer {
+    if f < 0 || lm.cell(cx, f + x_parent()) < 0 || lm.cell(cx, f + x_parent()) >= f {
+        return out;
+    }
+    let b = prefix(heap, out, cx, lm.cell(cx, f + x_parent()));
+    return say(heap, buffer.push_nat(heap, say(heap, b, "c$"), lm.cell(cx, f + x_copy())), ".");
+}
+
+// The local whose name is at `name`, with its `%`, in frame `f`.
+pub fn local_name[&h, &t, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], cx: &x [int], f: int, name: int) -> [heap] buffer.Buffer {
+    let b = prefix(heap, buffer.push(heap, out, byte_of('%')), cx, f);
+    return copy(heap, b, text, name, lm.name_end(text, name));
+}
+
+// A block named where a `phi` comes from: the end of the last copy written into it, if one is (`c$k`), else the block.
+fn incoming[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, cx: &x [int], f: int) -> [heap] buffer.Buffer {
+    let id = lm.cell(m, at + 2);
+    if lm.cell(m, at + 1) == lr.o_label() && f >= 0 && id >= 0 && id < lm.cell(cx, f + x_locals()) && lm.cell(cx, f + x_map() + id) > 0 {
+        let b = prefix(heap, buffer.push(heap, out, byte_of('%')), cx, f);
+        return buffer.push_nat(heap, say(heap, b, "c$"), lm.cell(cx, f + x_map() + id) - 1);
+    }
+    return value(heap, out, text, m, at, cx, f);
+}
+
 // The operand at `at`, without its type.
-fn value[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int) -> [heap] buffer.Buffer {
+pub fn value[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, cx: &x [int], f: int) -> [heap] buffer.Buffer {
     let kind = lm.cell(m, at + 1);
     let a = lm.cell(m, at + 2);
     let b = lm.cell(m, at + 3);
+    if kind == lr.o_local() && f >= 0 && a >= 0 && a < lm.cell(cx, f + x_locals()) && lm.cell(cx, f + x_map() + lm.cell(cx, f + x_locals()) + a) > 0 && lm.cell(cx, f + x_parent()) < f {
+        // A parameter of a function copied into its caller: the argument of the call, in the caller's names.
+        let arg = lm.cell(cx, f + x_call()) + lb.instr_head() + 4 * lm.cell(cx, f + x_map() + lm.cell(cx, f + x_locals()) + a);
+        return value(heap, out, text, m, arg, cx, lm.cell(cx, f + x_parent()));
+    }
     if kind == lr.o_local() || kind == lr.o_label() {
-        return copy(heap, buffer.push(heap, out, byte_of('%')), text, b, lm.name_end(text, b));
+        return local_name(heap, out, text, cx, f, b);
     }
     if kind == lr.o_global() {
         return copy(heap, out, text, b, lm.name_end(text, b));
@@ -215,7 +277,7 @@ fn value[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m 
         return say(heap, out, lr.word_at(lr.constant_words(), a));
     }
     if kind == lr.o_const() {
-        return constant(heap, out, text, m, a);
+        return constant(heap, out, text, m, a, cx);
     }
     if kind == lr.o_index() {
         return buffer.push_nat(heap, out, a);
@@ -224,13 +286,13 @@ fn value[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m 
 }
 
 // The operand at `at`: its type and its value.
-fn typed[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int) -> [heap] buffer.Buffer {
+pub fn typed[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, cx: &x [int], f: int) -> [heap] buffer.Buffer {
     var b = type_text(heap, out, text, m, lm.cell(m, at));
     if lm.cell(m, at + 1) == lr.o_type() {
         return b;
     }
     b = say(heap, b, " ");
-    return value(heap, b, text, m, at);
+    return value(heap, b, text, m, at, cx, f);
 }
 
 fn ordering[&h](heap: &!h Heap, out: buffer.Buffer, which: int) -> [heap] buffer.Buffer {
@@ -248,7 +310,7 @@ fn align[&h](heap: &!h Heap, out: buffer.Buffer, n: int) -> [heap] buffer.Buffer
 }
 
 // What a call calls, and its arguments: the operands at `at`.
-fn call[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, n: int, flags: int, result: int) -> [heap] buffer.Buffer {
+fn call[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int, n: int, flags: int, result: int, cx: &x [int], f: int) -> [heap] buffer.Buffer {
     var b = type_text(heap, out, text, m, result);
     b = say(heap, b, " ");
     if flags & lr.f_typed() != 0 {
@@ -262,7 +324,7 @@ fn call[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [
         }
         b = copy(heap, b, text, lm.cell(m, at + 2), lm.cell(m, at + 3));
     } else {
-        b = value(heap, b, text, m, at);
+        b = value(heap, b, text, m, at, cx, f);
     }
     b = say(heap, b, "(");
     var k = 1;
@@ -277,10 +339,10 @@ fn call[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [
             b = type_text(heap, b, text, m, lm.cell(m, arg + 4));
             b = buffer.push_nat(heap, say(heap, b, " align "), lm.cell(m, arg + 2));
             b = say(heap, b, " ");
-            b = value(heap, b, text, m, arg + 4);
+            b = value(heap, b, text, m, arg + 4, cx, f);
             k = k + 1;
         } else {
-            b = typed(heap, b, text, m, arg);
+            b = typed(heap, b, text, m, arg, cx, f);
         }
         k = k + 1;
     }
@@ -288,7 +350,7 @@ fn call[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [
 }
 
 // The instruction whose record is at `record`, as its line.
-fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int) -> [heap] buffer.Buffer {
+pub fn instruction[&h, &t, &m, &x](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int, cx: &x [int], f: int) -> [heap] buffer.Buffer {
     let op = lm.cell(m, record + 2);
     let flags = lm.cell(m, record + 3);
     let name = lm.cell(m, record + 5);
@@ -298,7 +360,7 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
     let at = record + lb.instr_head();
     var b = say(heap, out, "  ");
     if lm.cell(m, record + 4) >= 0 {
-        b = copy(heap, buffer.push(heap, b, byte_of('%')), text, name, lm.name_end(text, name));
+        b = local_name(heap, b, text, cx, f, name);
         b = say(heap, b, " = ");
     }
     b = say(heap, b, lr.word_at(lr.ops(), op));
@@ -310,10 +372,10 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
             b = say(heap, b, " nsw");
         }
         b = say(heap, b, " ");
-        b = typed(heap, b, text, m, at);
+        b = typed(heap, b, text, m, at, cx, f);
         if n > 1 {
             b = say(heap, b, ", ");
-            b = value(heap, b, text, m, at + 4);
+            b = value(heap, b, text, m, at + 4, cx, f);
         }
     } else if op == lr.op_icmp() || op == lr.op_fcmp() {
         b = say(heap, b, " ");
@@ -323,9 +385,9 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
             b = say(heap, b, lr.word_at(lr.fcmp_words(), aux));
         }
         b = say(heap, b, " ");
-        b = typed(heap, b, text, m, at);
+        b = typed(heap, b, text, m, at, cx, f);
         b = say(heap, b, ", ");
-        b = value(heap, b, text, m, at + 4);
+        b = value(heap, b, text, m, at + 4, cx, f);
     } else if op == lr.op_phi() {
         b = say(heap, b, " ");
         b = type_text(heap, b, text, m, ty);
@@ -335,20 +397,20 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
                 b = say(heap, b, ",");
             }
             b = say(heap, b, " [ ");
-            b = value(heap, b, text, m, at + 4 * k);
+            b = value(heap, b, text, m, at + 4 * k, cx, f);
             b = say(heap, b, ", ");
-            b = value(heap, b, text, m, at + 4 * k + 4);
+            b = incoming(heap, b, text, m, at + 4 * k + 4, cx, f);
             b = say(heap, b, " ]");
             k = k + 2;
         }
     } else if op >= 22 && op <= 31 {
         b = say(heap, b, " ");
-        b = typed(heap, b, text, m, at);
+        b = typed(heap, b, text, m, at, cx, f);
         b = say(heap, b, " to ");
         b = type_text(heap, b, text, m, ty);
     } else if op == lr.op_alloca() {
         b = say(heap, b, " ");
-        b = typed_list(heap, b, text, m, at, n);
+        b = typed_list(heap, b, text, m, at, n, cx, f);
         b = align(heap, b, aux);
     } else if op == lr.op_load() || op == lr.op_store() {
         if flags & lr.f_atomic() != 0 {
@@ -361,9 +423,9 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
         if op == lr.op_load() {
             b = type_text(heap, b, text, m, ty);
             b = say(heap, b, ", ");
-            b = typed(heap, b, text, m, at);
+            b = typed(heap, b, text, m, at, cx, f);
         } else {
-            b = typed_list(heap, b, text, m, at, n);
+            b = typed_list(heap, b, text, m, at, n, cx, f);
         }
         b = ordering(heap, b, flags >> lr.ordering_shift() & 7);
         b = align(heap, b, aux);
@@ -375,7 +437,7 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
             b = say(heap, b, " nuw");
         }
         b = say(heap, b, " ");
-        b = typed_list(heap, b, text, m, at, n);
+        b = typed_list(heap, b, text, m, at, n, cx, f);
     } else if op == lr.op_extractvalue() || op == lr.op_insertvalue() {
         b = say(heap, b, " ");
         var k = 0;
@@ -384,33 +446,33 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
                 b = say(heap, b, ", ");
             }
             if lm.cell(m, at + 4 * k + 1) == lr.o_index() {
-                b = value(heap, b, text, m, at + 4 * k);
+                b = value(heap, b, text, m, at + 4 * k, cx, f);
             } else {
-                b = typed(heap, b, text, m, at + 4 * k);
+                b = typed(heap, b, text, m, at + 4 * k, cx, f);
             }
             k = k + 1;
         }
     } else if op == lr.op_call() {
         b = say(heap, b, " ");
-        b = call(heap, b, text, m, at, n, flags, ty);
+        b = call(heap, b, text, m, at, n, flags, ty, cx, f);
     } else if op == lr.op_ret() {
         if n == 0 {
             b = say(heap, b, " void");
         } else {
             b = say(heap, b, " ");
-            b = typed(heap, b, text, m, at);
+            b = typed(heap, b, text, m, at, cx, f);
         }
     } else if op == lr.op_br() || op == lr.op_select() || op == lr.op_insertelement() || op == lr.op_shufflevector() || op == lr.op_extractelement() {
         b = say(heap, b, " ");
-        b = typed_list(heap, b, text, m, at, n);
+        b = typed_list(heap, b, text, m, at, n, cx, f);
     } else if op == lr.op_switch() {
         b = say(heap, b, " ");
-        b = typed_list(heap, b, text, m, at, 2);
+        b = typed_list(heap, b, text, m, at, 2, cx, f);
         b = say(heap, b, " [");
         var k = 2;
         while k + 1 < n {
             b = say(heap, b, "\n    ");
-            b = typed_list(heap, b, text, m, at + 4 * k, 2);
+            b = typed_list(heap, b, text, m, at + 4 * k, 2, cx, f);
             k = k + 2;
         }
         b = say(heap, b, "\n  ]");
@@ -423,7 +485,7 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
             b = say(heap, b, lr.word_at(lr.rmw_words(), flags >> lr.rmw_shift() & 15));
         }
         b = say(heap, b, " ");
-        b = typed_list(heap, b, text, m, at, n);
+        b = typed_list(heap, b, text, m, at, n, cx, f);
         b = ordering(heap, b, flags >> lr.ordering_shift() & 7);
         if op == lr.op_cmpxchg() {
             b = ordering(heap, b, flags >> lr.ordering_shift() + 3 & 7);
@@ -434,7 +496,7 @@ fn instruction[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], 
 }
 
 // The global whose record is at `record`.
-fn global[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int) -> [heap] buffer.Buffer {
+pub fn global[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int) -> [heap] buffer.Buffer {
     let name = lm.cell(m, record + 2);
     let flags = lm.cell(m, record + 4);
     var b = copy(heap, out, text, name, lm.name_end(text, name));
@@ -462,14 +524,14 @@ fn global[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m
     if lm.cell(m, record + 9) == 0 {
         b = type_text(heap, b, text, m, lm.cell(m, record + 5));
     } else {
-        b = typed(heap, b, text, m, record + 8);
+        b = typed(heap, b, text, m, record + 8, m, 0 - 1);
     }
     b = align(heap, b, lm.cell(m, record + 6));
     return say(heap, b, "\n");
 }
 
 // The first line of the function whose record is at `record`.
-fn function[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int) -> [heap] buffer.Buffer {
+pub fn function[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], record: int) -> [heap] buffer.Buffer {
     let name = lm.cell(m, record + 2);
     let n = lm.cell(m, record + 6);
     var b = say(heap, out, "define ");
@@ -501,6 +563,46 @@ fn function[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: 
     return say(heap, b, " {\n");
 }
 
+// The record at `at` as the text it was read from: a line outside a function, a function's first line or its end, a block's label, an instruction with every
+// name as it is (no frame: the table stands in for the frames it is not asked for).
+pub fn record[&h, &t, &m](heap: &!h Heap, out: buffer.Buffer, text: &t [byte], m: &m [int], at: int) -> [heap] buffer.Buffer {
+    let kind = lm.cell(m, at);
+    var b = out;
+    if kind == lr.r_instr() {
+        b = instruction(heap, b, text, m, at, m, 0 - 1);
+    } else if kind == lr.r_block() {
+        if lm.cell(m, at + 3) >= 0 {
+            b = copy(heap, b, text, lm.cell(m, at + 3), lm.name_end(text, lm.cell(m, at + 3)));
+            b = say(heap, b, ":\n");
+        }
+    } else if kind == lr.r_global() {
+        b = global(heap, b, text, m, at);
+    } else if kind == lr.r_func() {
+        b = function(heap, b, text, m, at);
+    } else if kind == lr.r_end() {
+        b = say(heap, b, "}\n");
+    } else if kind == lr.r_declare() {
+        let name = lm.cell(m, at + 2);
+        let ty = lm.cell(m, at + 4);
+        b = say(heap, b, "declare ");
+        b = type_text(heap, b, text, m, lm.type_part(m, ty, 0));
+        b = say(heap, b, " ");
+        b = copy(heap, b, text, name, lm.name_end(text, name));
+        b = parameters(heap, b, text, m, ty);
+        b = say(heap, b, "\n");
+    } else if kind == lr.r_typedef() {
+        let slot = lm.cell(m, at + 2);
+        b = copy(heap, b, text, lm.cell(m, slot), lm.cell(m, slot) + lm.cell(m, slot + 1));
+        b = say(heap, b, " = type ");
+        b = type_text(heap, b, text, m, lm.cell(m, at + 3));
+        b = say(heap, b, "\n");
+    } else if kind == lr.r_line() {
+        b = copy(heap, b, text, lm.cell(m, at + 2), lm.cell(m, at + 3));
+        b = say(heap, b, "\n");
+    }
+    return b;
+}
+
 // The module in `m`, read from `text`, as LLVM text. A table that holds a refusal, or none that was read, prints as nothing.
 pub fn print[&h, &t, &m](heap: &!h Heap, text: &t [byte], m: &m [int]) -> [heap] buffer.Buffer {
     var b = buffer.empty(heap, len(text) + 4096);
@@ -510,43 +612,11 @@ pub fn print[&h, &t, &m](heap: &!h Heap, text: &t [byte], m: &m [int]) -> [heap]
     var at = m[lm.h_rec()];
     let end = m[lm.h_top()];
     while at < end {
-        let kind = lm.cell(m, at);
         let size = lm.cell(m, at + 1);
         if size < 2 {
             return b;
         }
-        if kind == lr.r_instr() {
-            b = instruction(heap, b, text, m, at);
-        } else if kind == lr.r_block() {
-            if lm.cell(m, at + 3) >= 0 {
-                b = copy(heap, b, text, lm.cell(m, at + 3), lm.name_end(text, lm.cell(m, at + 3)));
-                b = say(heap, b, ":\n");
-            }
-        } else if kind == lr.r_global() {
-            b = global(heap, b, text, m, at);
-        } else if kind == lr.r_func() {
-            b = function(heap, b, text, m, at);
-        } else if kind == lr.r_end() {
-            b = say(heap, b, "}\n");
-        } else if kind == lr.r_declare() {
-            let name = lm.cell(m, at + 2);
-            let ty = lm.cell(m, at + 4);
-            b = say(heap, b, "declare ");
-            b = type_text(heap, b, text, m, lm.type_part(m, ty, 0));
-            b = say(heap, b, " ");
-            b = copy(heap, b, text, name, lm.name_end(text, name));
-            b = parameters(heap, b, text, m, ty);
-            b = say(heap, b, "\n");
-        } else if kind == lr.r_typedef() {
-            let slot = lm.cell(m, at + 2);
-            b = copy(heap, b, text, lm.cell(m, slot), lm.cell(m, slot) + lm.cell(m, slot + 1));
-            b = say(heap, b, " = type ");
-            b = type_text(heap, b, text, m, lm.cell(m, at + 3));
-            b = say(heap, b, "\n");
-        } else if kind == lr.r_line() {
-            b = copy(heap, b, text, lm.cell(m, at + 2), lm.cell(m, at + 3));
-            b = say(heap, b, "\n");
-        }
+        b = record(heap, b, text, m, at);
         at = at + size;
     }
     return b;
