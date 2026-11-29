@@ -1,0 +1,33 @@
+edition 14;
+module probe_turns;
+
+// bare_runs_turns_sys.cho -- the system of tests/probes/bare_runs_turns.cho (`docs/bare-system.md`, 11g). What a program writes goes to the
+// PL011 of QEMU's `virt` machine. `who[0]` is the program the kernel is entering (1 or 2); `who[1]` is 1 when the kernel has just entered it
+// again. The clock is "later" unless the program has just been entered again: then it is the time, which goes up by one a call. Writing is
+// never "later", so that what is printed is printed once.
+
+pub fn out[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: &p [byte]) -> [mmio("0x9000000..0x9000048")] int {
+    var i = 0;
+    while i < len(p) {
+        mmio_write8(con, 0x9000000, int_of(p[i]));
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn err[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: &p [byte]) -> [mmio("0x9000000..0x9000048")] int {
+    return out(con, who, p);
+}
+
+pub fn flush[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int]) -> [] int {
+    return 0;
+}
+
+pub fn clock[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], wall: int) -> [] int {
+    if who[1] == 1 {
+        who[1] = 0;
+        who[2] = who[2] + 1;
+        return who[2];
+    }
+    return 0 - 9223372036854775807 - 1;
+}

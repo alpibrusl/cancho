@@ -1,0 +1,106 @@
+edition 14;
+
+// bare_runs_turns.cho -- two programs for no system, each in a block of its own, whose calls of the clock are "later" (`docs/bare-system.md`,
+// 11g): the system answers "later" to the first call after each time the kernel enters a program, so every call leaves the block once and
+// is asked again when it is entered again. Each program asks the time five times and prints its letter after each; the kernel enters whichever
+// is left, in turn, and prints the state each was left in, until neither is. The first ends with its count of calls answered, times 10, plus
+// 1; the second the same plus 2: each count is its own. tests/commands/freestanding.sh boots it in QEMU as `virt`.
+import probe_turns;
+
+fn program[&i, &c](io: &!i Io, clock: &c Clock, which: int) -> [io_write, clock] int {
+    var count = 0;
+    var last = 0;
+    while count < 5 {
+        let now = clock_ms(clock);
+        if now >= last {
+            count = count + 1;
+        }
+        last = now;
+        if which == 1 {
+            write_bytes(io, "a");
+        } else {
+            write_bytes(io, "b");
+        }
+        flush_out(io);
+    }
+    return count * 10 + which;
+}
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    release(cpu);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48400000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            region r {
+                let who = alloc_slice[r](3, 0);
+                mmio_write64(m, 0x48100000, 0);
+                mmio_write64(m, 0x48200000, 0);
+                var turns = 0;
+                var going = true;
+                while going && turns < 20 {
+                    going = false;
+                    var which = 1;
+                    while which <= 2 {
+                        let block = 0x48000000 + which * 1048576;
+                        let before = mmio_read64(m, block);
+                        if before == 0 || before == 4 {
+                            who[0] = which;
+                            who[1] = 0;
+                            if before == 4 {
+                                who[1] = 1;
+                            }
+                            system probe_turns(c, who) runs (m, block, 1048576) as (io: Io, clock: Clock) in {
+                                return program(io, clock, which);
+                            }
+                            let state = mmio_read64(m, block);
+                            put(c, ' ');
+                            number(c, which);
+                            put(c, ':');
+                            number(c, state);
+                            if state != 4 {
+                                put(c, '=');
+                                number(c, mmio_read64(m, block + 8));
+                            }
+                            put(c, 10);
+                            going = true;
+                        }
+                        which = which + 1;
+                    }
+                    turns = turns + 1;
+                }
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    return 0;
+}

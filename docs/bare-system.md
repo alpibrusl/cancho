@@ -692,6 +692,25 @@ argument across a wait keeps its own bytes while another program is given others
 times, entered in turn; each prints its own argument after every wait, one ends with 42 and the other traps after its
 last (state 3), and the kernel goes on to its end.
 
+## 11g. "Later" at any call
+
+For cancho-os `docs/programs.md` slice 4 (section 13, decided 2026-11-29): the kernel takes its turn at a program's
+next call after 10 ms, whichever call it is.
+
+**Every call.** The function the compiler writes for each of the 30 operations a block's system answers (`write`,
+`flush`, `arg`, the files, the clock, the network, the poller) checks the answer for the least whole number, as
+`getchar` and `poller_wait` did in 11f, and leaves the block the same way. `stat`, which asks the system three
+times, checks each answer, with labels of its own. With no program running the answer goes on as it is, as in 11f;
+the cost in a module with no `runs` is a compare and a branch never taken after each call.
+
+**The rule a system keeps.** A function of the system answers "later" before it has done anything: asked again, the
+same function with the same arguments, it must do what it would have done the first time. The compiler cannot check
+that; it is the system's to keep. A system that says "later" after a write was half done would write twice.
+
+**Shown**: `tests/probes/bare_runs_turns.cho` in QEMU as `virt`, built by LLVM and by the backend of cancho's own:
+two programs whose every call of the clock is "later" once, each leaving its block at each of its five calls; each
+prints its letter after each answer, in the order the kernel entered them, and each ends with its own count.
+
 ## 12. The discharge of §6, designed against the checker
 
 Built as written here; what was learned building it is marked "(built)". Written before the code, after
