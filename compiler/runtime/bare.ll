@@ -430,6 +430,31 @@ no:
 }
 
 ; Is `name[0..len]` a host, and `port` a port, that the bound `bound[0..blen]` of a `Net` reaches? A trap if not, as the
+; `conn_detach` and `conn_attach` (11h): a connection kept by number, as `std.conns` keeps one, and taken back. A handle
+; here is the system's number for what the program holds, and the system checks it on every call: the ticket is the
+; handle itself. (On a hosted target the ticket carries an epoch against a number reused; here a number the program
+; closed and was given again is its own mistake, and reaches nothing it does not hold.)
+define i64 @cancho_conn_detach(i64 %fd, i64 %udp) {
+entry:
+  %bad = icmp slt i64 %fd, 0
+  %t = select i1 %bad, i64 -1, i64 %fd
+  ret i64 %t
+}
+
+define void @cancho_conn_attach(i64 %ticket, i64 %udp, ptr %out) {
+entry:
+  %bad = icmp slt i64 %ticket, 0
+  %tag = select i1 %bad, i64 1, i64 0
+  store i64 %tag, ptr %out
+  %o1 = getelementptr inbounds i64, ptr %out, i64 1
+  %fd = select i1 %bad, i64 -1, i64 %ticket
+  store i64 %fd, ptr %o1
+  %o2 = getelementptr inbounds i64, ptr %out, i64 2
+  %why = select i1 %bad, i64 9, i64 0
+  store i64 %why, ptr %o2
+  ret void
+}
+
 ; `tcp_listen` held to its `net_in` bound (`docs/bare-system.md`, 11h), as `runtime/net.c` holds it: what follows the bound's last
 ; `:`, or the whole bound if it has none, is its port when it is not empty; a bound that is not a number is a port nothing can ask
 ; for. A port that is not the bound's is a trap, before the system is asked.

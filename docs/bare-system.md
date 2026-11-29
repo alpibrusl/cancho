@@ -730,6 +730,11 @@ is not the bound's is a trap (`@cancho_sys_listen_check` in `bare.ll`).
 **Discharged.** A block whose module has `listener`, `take` and `close` discharges `net_in`, whatever its argument,
 and `conn_accept`.
 
+**A connection kept by number.** `conn_detach` and `conn_attach`, which `std.conns` keeps a table of connections
+with, are `bare.ll`'s own: the ticket is the handle, since a handle here is the system's number for what the program
+holds, checked on every call. A hosted ticket carries an epoch against a number used again; here a number the program
+closed and was given again is its own mistake, and reaches nothing it does not hold.
+
 **Shown**: `tests/probes/bare_runs_listen.cho` in QEMU as `virt`, built by LLVM and by the backend of cancho's own: a
 program listens on 7000, is told "later" twice by `tcp_accept`, takes the connection its system then gives it, reads
 "hi" from it, and ends with 2.
