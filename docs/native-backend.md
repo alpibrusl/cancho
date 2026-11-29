@@ -2545,3 +2545,11 @@ than clang -O2 (the self-build 5, the cryptography in software 8 to 10) and up t
 instructions; where something else is the time (cancho-os's console, card and bus; the gate's walk; building) it is at most about a third,
 which three rounds do not resolve, or native is the faster. The proposal (O4, for the owner): `aarch64-none-elf` native by default once the native image has booted the real Pi 4, LLVM until
 then; `linux-aarch64` LLVM by default with native available; macOS and x86-64 not offered, since nothing writes their code.
+
+---
+
+## 25. The second processor: x86-64 (N14)
+
+Kept in its own document, [`native-x64.md`](native-x64.md), since this one is long: the x86-64 encoder (step 1 of N14), its form table
+measured against what clang writes for the compiler on linux-x86_64, how prefixes, REX, ModRM, SIB, displacements and immediates are chosen
+(the shortest, which is LLVM's choice), the vectors from `llvm-mc`, and the list of what D2 got wrong, which the later steps of N14 add to.

@@ -1,0 +1,187 @@
+edition 7;
+module x64_forms;
+
+// x64_forms.cho -- the forms of `compiler/native/x64.cho` by name and by number, and one way to call any of them with a list of operands: what the check of
+// the vectors (`x64_check.cho`) and the suite (`x64_test.cho`) share. A memory operand is four of the operands (base, index, scale, displacement), in the
+// place the function takes its `Mem`. A form added to the encoder is added here, and the count below with it.
+
+import std.bytes;
+import selfhost.x64;
+
+pub fn count() -> [] int {
+    return 45;
+}
+
+// How many operands form `form` takes.
+pub fn arity(form: int) -> [] int {
+    let each = " 4 7 7 4 7 3 3 3 6 6 3 6 2 5 8 6 3 6 4 3 6 4 3 2 2 4 7 3 2 1 2 5 2 1 7 4 4 7 6 4 4 4 4 4 4 ";
+    if form < 1 || form > count() {
+        return 0 - 1;
+    }
+    return int_of(each[2 * form - 1]) - '0';
+}
+
+// The forms, by number: a space before each and after the last.
+pub fn names() -> [] &static [byte] {
+    return " alu_rr alu_rm alu_mr alu_ri alu_mi tst_rr tst_ri mov_rr mov_rm mov_mr mov_ri mov_mi movabs extend_rr extend_rm lea imul_rr imul_rm imul_rri unary_r unary_m shift_ri shift_rc sign_ax setcc cmov_rr cmov_rm jcc jmp call branch_r branch_m stack plain atomic bit_count sse_rr sse_rm sse_store sse_compare sse_cmp sse_logic cvt_from_int cvtt_to_int movq_xr ";
+}
+
+// The number of the form `word` in `forms`, from 1, or 0.
+pub fn form_of[&w](word: &w [byte]) -> [] int {
+    let list = names();
+    var n = 1;
+    var i = 1;
+    while i < len(list) {
+        var end = i;
+        while end < len(list) && int_of(list[end]) != ' ' {
+            end = end + 1;
+        }
+        if bytes.equal(list[i..end], word) {
+            return n;
+        }
+        n = n + 1;
+        i = end + 1;
+    }
+    return 0;
+}
+
+// The form `form` called with the operands `o` (`n` of them), writing at `at` of `b`: how many bytes, -1 for a refusal, -2 for a form or a count of
+// operands that is not known.
+pub fn encode[&b, &o](b: &!b [byte], at: int, form: int, o: &o [int], n: int) -> [] int {
+    if form == 1 && n == 4 {
+        return x64.alu_rr(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 2 && n == 7 {
+        return x64.alu_rm(b, at, o[0], o[1], o[2], x64.mem(o[3], o[4], o[5], o[6]));
+    }
+    if form == 3 && n == 7 {
+        return x64.alu_mr(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]), o[6]);
+    }
+    if form == 4 && n == 4 {
+        return x64.alu_ri(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 5 && n == 7 {
+        return x64.alu_mi(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]), o[6]);
+    }
+    if form == 6 && n == 3 {
+        return x64.tst_rr(b, at, o[0], o[1], o[2]);
+    }
+    if form == 7 && n == 3 {
+        return x64.tst_ri(b, at, o[0], o[1], o[2]);
+    }
+    if form == 8 && n == 3 {
+        return x64.mov_rr(b, at, o[0], o[1], o[2]);
+    }
+    if form == 9 && n == 6 {
+        return x64.mov_rm(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]));
+    }
+    if form == 10 && n == 6 {
+        return x64.mov_mr(b, at, o[0], x64.mem(o[1], o[2], o[3], o[4]), o[5]);
+    }
+    if form == 11 && n == 3 {
+        return x64.mov_ri(b, at, o[0], o[1], o[2]);
+    }
+    if form == 12 && n == 6 {
+        return x64.mov_mi(b, at, o[0], x64.mem(o[1], o[2], o[3], o[4]), o[5]);
+    }
+    if form == 13 && n == 2 {
+        return x64.movabs(b, at, o[0], o[1]);
+    }
+    if form == 14 && n == 5 {
+        return x64.extend_rr(b, at, o[0], o[1], o[2], o[3], o[4]);
+    }
+    if form == 15 && n == 8 {
+        return x64.extend_rm(b, at, o[0], o[1], o[2], o[3], x64.mem(o[4], o[5], o[6], o[7]));
+    }
+    if form == 16 && n == 6 {
+        return x64.lea(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]));
+    }
+    if form == 17 && n == 3 {
+        return x64.imul_rr(b, at, o[0], o[1], o[2]);
+    }
+    if form == 18 && n == 6 {
+        return x64.imul_rm(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]));
+    }
+    if form == 19 && n == 4 {
+        return x64.imul_rri(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 20 && n == 3 {
+        return x64.unary_r(b, at, o[0], o[1], o[2]);
+    }
+    if form == 21 && n == 6 {
+        return x64.unary_m(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]));
+    }
+    if form == 22 && n == 4 {
+        return x64.shift_ri(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 23 && n == 3 {
+        return x64.shift_rc(b, at, o[0], o[1], o[2]);
+    }
+    if form == 24 && n == 2 {
+        return x64.sign_ax(b, at, o[0], o[1]);
+    }
+    if form == 25 && n == 2 {
+        return x64.setcc(b, at, o[0], o[1]);
+    }
+    if form == 26 && n == 4 {
+        return x64.cmov_rr(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 27 && n == 7 {
+        return x64.cmov_rm(b, at, o[0], o[1], o[2], x64.mem(o[3], o[4], o[5], o[6]));
+    }
+    if form == 28 && n == 3 {
+        return x64.jcc(b, at, o[0], o[1], o[2]);
+    }
+    if form == 29 && n == 2 {
+        return x64.jmp(b, at, o[0], o[1]);
+    }
+    if form == 30 && n == 1 {
+        return x64.call(b, at, o[0]);
+    }
+    if form == 31 && n == 2 {
+        return x64.branch_r(b, at, o[0], o[1]);
+    }
+    if form == 32 && n == 5 {
+        return x64.branch_m(b, at, o[0], x64.mem(o[1], o[2], o[3], o[4]));
+    }
+    if form == 33 && n == 2 {
+        return x64.stack(b, at, o[0], o[1]);
+    }
+    if form == 34 && n == 1 {
+        return x64.plain(b, at, o[0]);
+    }
+    if form == 35 && n == 7 {
+        return x64.atomic(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]), o[6]);
+    }
+    if form == 36 && n == 4 {
+        return x64.bit_count(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 37 && n == 4 {
+        return x64.sse_rr(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 38 && n == 7 {
+        return x64.sse_rm(b, at, o[0], o[1], o[2], x64.mem(o[3], o[4], o[5], o[6]));
+    }
+    if form == 39 && n == 6 {
+        return x64.sse_store(b, at, o[0], x64.mem(o[1], o[2], o[3], o[4]), o[5]);
+    }
+    if form == 40 && n == 4 {
+        return x64.sse_compare(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 41 && n == 4 {
+        return x64.sse_cmp(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 42 && n == 4 {
+        return x64.sse_logic(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 43 && n == 4 {
+        return x64.cvt_from_int(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 44 && n == 4 {
+        return x64.cvtt_to_int(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 45 && n == 4 {
+        return x64.movq_xr(b, at, o[0], o[1], o[2], o[3]);
+    }
+    return 0 - 2;
+}
