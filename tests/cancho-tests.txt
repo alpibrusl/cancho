@@ -20,6 +20,8 @@ lex_route | 6 | --std tests/lex/route_test.cho
 native_reader | 11 | --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/llprint.cho tests/native/reader_test.cho
 # The AArch64 encoder (docs/native-backend.md section 11): every logical immediate both ways, operands out of range refused, and no operands reach a trap.
 native_a64 | 6 | --std compiler/native/a64.cho compiler/native/a64sys.cho tests/native/a64_forms.cho tests/native/a64_test.cho
+# The x86-64 encoder (docs/native-x64.md): operands out of range refused, no room refused with nothing written, and no operands reach a trap.
+native_x64 | 4 | --std compiler/native/x64.cho tests/native/x64_forms.cho tests/native/x64_test.cho
 # The native backend's data layout against clang's, and its first code generator on what needs no machine (docs/native-backend.md sections 4 and 12).
 native_layout | 2 | --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho tests/native/layout_test.cho
 native_gen | 3 | --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho tests/native/gen_test.cho

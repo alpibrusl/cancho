@@ -82,7 +82,7 @@ manual's table 2-2 and 2-3, and each has its own vectors:
 | form | instructions | manual |
 |---|---|---|
 | `alu_rr`, `alu_rm`, `alu_mr`, `alu_ri`, `alu_mi` | `add or adc sbb and sub xor cmp` (`op` 0 to 7, the manual's `/digit`): register and register, register and memory each way, register or memory and an immediate | ADD and the seven others; opcodes `00`..`3d`, `80 81 83` |
-| `test_rr`, `test_ri` | `test` of two registers, of a register and an immediate | TEST: `84 85 a8 a9 f6 f7` |
+| `tst_rr`, `tst_ri` | `test` of two registers, of a register and an immediate (not `test_rr`: a function whose name begins `test_` is a test to `cancho test`) | TEST: `84 85 a8 a9 f6 f7` |
 | `mov_rr`, `mov_rm`, `mov_mr`, `mov_ri`, `mov_mi`, `movabs` | `mov` between registers, a load, a store, an immediate of the width (`b0+r b8+r`; `c7` extended from 32 bits for `w` 8), into memory, and `movabs` of 64 bits | MOV: `88 89 8a 8b b0 b8 c6 c7` |
 | `extend_rr`, `extend_rm` | `movzx movsx` from 8 or 16 bits to 16, 32 or 64, and `movsxd` from 32 to 64 | MOVZX, MOVSX, MOVSXD: `0f b6 b7 be bf`, `63` |
 | `lea` | of 32 or 64 bits | LEA: `8d` |
@@ -122,7 +122,7 @@ order of the function's parameters (a memory operand as its four numbers), the b
 
 Beside the random choices (150 a form), four sets are complete, because they are where an encoder of x86-64 goes wrong:
 
-- **every base** (none, the sixteen registers, `rip`) **with every index** (none and the fifteen that may be one), at displacements 0, 1,
+- **every base** (none, the sixteen registers, `rip`) **with every index** (none and the fifteen that may be one; `rip` with none), at displacements 0, 1,
   -1, 127, -128, 128, -129, the largest and the least of 32 bits, through `mov_rm` of 64 bits, the register cycling through all sixteen;
 - **every pair of registers at every width**, through `alu_rr` (the operation cycling), so each REX bit and each byte register is met;
 - **every pair of `xmm` registers**, through `sse_rr`;
@@ -137,8 +137,8 @@ of operands for each form of every size and sign, none of which reaches a trap.
 
 ## 5. The interface D2 gets
 
-What the generator will call, and all of it: `x64.mem(base, index, scale, disp)` (and `x64.at(base, disp)`, `x64.rip(disp)` for the
-common ones) makes a `Mem`; every form is `x64.NAME(code, at, operands...)` with `code: &!c [byte]`, answering the number of bytes it wrote
+What the generator will call, and all of it: `x64.mem(base, index, scale, disp)` (and `x64.based(base, disp)`, `x64.rip_relative(disp)` for
+the common ones) makes a `Mem`; every form is `x64.NAME(code, at, operands...)` with `code: &!c [byte]`, answering the number of bytes it wrote
 at `at` or -1. The names of the registers that have a role (`rax`, `rcx` for a shift, `rdx` for a division, `rsp`, `rbp`) are functions, so
 that selection names no number. The encoder has no state and knows nothing of a program, as `a64.cho` does not.
 
@@ -146,7 +146,32 @@ that selection names no number. The encoder has no state and knows nothing of a 
 
 ## 6. What was measured
 
-Filled in by the commit that adds the encoder.
+`compiler/native/x64.cho` is 814 lines, one file. `python3 tests/native/x64_vectors.py` writes **10,630 vectors for the 45 forms** (55,549 bytes
+of instructions): 150 random choices a form (seven lines for `plain`), the twelve jumps and calls at the edges of their two lengths, and the
+four complete sets of section 4 (2,457 addresses, 1,024 pairs of general registers, 256 of `xmm`, 256 `setcc`).
+
+| what | result |
+|---|---|
+| The 10,630 vectors | every one is the bytes the encoder writes, no more and no fewer, the first time it was run |
+| The check itself | one byte of one vector changed, and one byte taken off the end of another, are each said, with the line (`tests/commands/native_x64.sh`) |
+| 56 calls with an operand out of range (a register 16, `rsp` as an index, a scale of 3, an immediate a bit too wide at each width, a shift by the width, a distance past 32 bits) | each refused |
+| An instruction that does not fit where it is asked for, at either end of the slice | refused, and not one byte of the slice changed; one that just fits is written |
+| A million tuples of operands for each of the 45 forms, of every size and sign, at an index from 0 to 15 of 24 bytes (45 million calls, 6.5 s) | each answer is 1 to 15 bytes inside the slice, or a refusal; none traps |
+| **The encoder broken 33 ways** (below) | **all 33 caught by the vectors** |
+
+The mutants, each one change to `x64.cho`, the check rebuilt and run against the file, with how many vectors then fail: REX.B of a register
+dropped (2,419); REX.R of a register (1,753) and of memory (2,054); REX.X (1,621), and REX.X of an index with no base alone (217); REX.W of
+`movabs` (150); `rbp` and `r13` given `mod` 00 at a displacement of 0 (75), and `r13` alone forgotten (38); no SIB for `rsp` and `r12` (76), and
+for `r12` alone (40); a displacement of -128 not taken as 8 bits (268); a scale of 8 written as 4 (884); the ModRM of `rip` (282); the SIB of an
+address with no base and no index (297); the form of 8 bits never chosen (33), and chosen for bytes too, where there is none (47); the short
+form of `rax` never chosen (40); an immediate not read with its sign at its width (25); an immediate of 64 bits written in 8 bytes (137); a
+shift by one not `d1` (29); `spl`..`dil` without REX (284), and REX for `bl` too (40); `66` after the other prefix (55); a
+short jump's reach counted from its start (4); a long `jmp` of 6 bytes (88); `f2` and `f3` swapped (1,156); the direction of `movd`/`movq`
+(150); `tzcnt` without `f3` (26); 16-bit `alu_rr` without `66` (284); `movsx`'s opcode for `movzx` (118); `cmov`'s two registers swapped (140);
+a call through a register written as a jump (70); `lock` missing on `cmpxchg` (104). One first attempt, "REX for every byte register from 4",
+changed no byte at all: from 8 on a register has REX already, so it was an equivalent mutant, and `bl` was put in its place.
+
+`python3 tests/native/x64_vectors.py --check` regenerates the file and compares: unchanged, on linux-x86_64 with `llvm-mc` 18.1.3.
 
 ---
 
@@ -159,3 +184,14 @@ changed nothing in it, but it shows the first entry, which step 2 will have to m
    writer counts the text in words. x86-64's instructions are bytes, so the place that holds the code, and the offsets of a relocation and
    of a function, have to be counted in bytes for both processors (AArch64's words are then four bytes each, which changes none of them).
    That is a change to the processor-independent part, not a special case: it is recorded here before it is made.
+
+---
+
+## 8. Not done
+
+- **Nothing calls the encoder.** Selection (step 2) does, and brings it into `compiler/cancho.files` then, as N3 did for `a64.cho`.
+- **A distance or an address a linker fills in.** The vectors give `rip`-relative displacements and jump distances as numbers; the bytes a
+  relocation then changes (`R_X86_64_PC32`, `PLT32`, `GOTPCREL`, the 4 bytes at the end of the instruction or before its immediate) are step 4's,
+  and where they lie in each form is what step 4 adds to this interface.
+- **The vectors were made on linux-x86_64 only**, with `llvm-mc` 18.1.3; `python3 tests/native/x64_vectors.py --check` is the command elsewhere.
+- **The forms the census leaves** (section 3, the end): vectors, `bt`, `bswap`, `shld`/`shrd`, the system instructions.

@@ -71,6 +71,7 @@
 2 list/lex_map
 2 list/lex_route
 6 list/native_a64
+7 list/native_x64
 7 list/native_gen
 3 list/native_layout
 7 list/native_mem2reg
@@ -133,6 +134,7 @@
 6 script_tests/mathfn
 0 script_tests/mmio
 2 script_tests/native_a64
+3 script_tests/native_x64
 5 script_tests/native_asm
 11 script_tests/native_elf
 11 script_tests/native_gen
