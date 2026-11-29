@@ -360,7 +360,8 @@ if "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho --t
     same "$(grep -c 'call void @cancho_stack_check()' "$work/runsn.ll")" "$(grep -c 'call void @cancho_stack_check()' "$work/runs.ll")" "every function asks for its stack, as for LLVM"
     # its frames are larger: the room for the kernel's answer and above the heap's end are its own (section 19.3)
     same "$(grep -c '%need = sub i64 %sp, 65536$' "$work/runsn.ll") $(grep -c '%need = sub i64 %sp, 16384$' "$work/runs.ll")" "1 1" "the room for the kernel's answer"
-    same "$(grep -c '%end = add i64 %low, 16384$' "$work/runsn.ll") $(grep -c '%end = add i64 %low, 4096$' "$work/runs.ll")" "1 1" "where the stack ends"
+    # where the stack ends is set twice: when the block is entered, and when a program that waits is entered again (bare-system.md, 11f)
+    same "$(grep -c '%end = add i64 %low, 16384$' "$work/runsn.ll") $(grep -c '%end = add i64 %low, 4096$' "$work/runs.ll")" "2 2" "where the stack ends"
 else
     fail "a block that runs, with the backend of cancho's own, said: $(head -c 300 "$work/runsn.txt")"
 fi
@@ -392,6 +393,26 @@ if [ $booting = yes ] && [ -f "$work/runsboot.o" ] && [ -f "$work/runsn.o" ]; th
     else
         fail "--no-registers said: $(head -c 300 "$work/runsm.txt")"
     fi
+fi
+end
+
+# Two programs in blocks of their own, each told "later" by its system three times (docs/bare-system.md, 11f): the kernel enters
+# whichever waits, in turn, and each goes on where it was, with its own argument; one ends with 42, the other traps after its waits.
+begin a_block_that_runs_is_left_to_wait_and_entered_again
+if "$cancho" build tests/probes/bare_runs_wait.cho tests/probes/bare_runs_wait_sys.cho --target aarch64-none-elf --emit ll -o "$work/wait.ll" > "$work/wait.txt" 2>&1; then
+    same "$(calls_undefined "$work/wait.ll" | sed 's/cancho_switch //')" "" "what the module calls and does not define"
+    same "$(grep -c '^define internal void @cancho_runs_resume(' "$work/wait.ll")" 1 "a program that waits is entered again by one function"
+else
+    fail "a program that waits said: $(head -c 300 "$work/wait.txt")"
+fi
+if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs_wait.cho tests/probes/bare_runs_wait_sys.cho --target aarch64-none-elf --emit obj -o "$work/wait.o" > "$work/waito.txt" 2>&1; then
+    clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/waitboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/waitboot.o" "$work/wait.o" -o "$work/wait.elf"
+    rm -f "$work/wait.serial"
+    (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/wait.serial" -kernel "$work/wait.elf" > /dev/null 2>&1 &
+     pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/wait.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+    same "$(tr '\n' '/' < "$work/wait.serial")" " 1:4/ 2:4/a 1:4/b 2:4/a 1:4/b 2:4/a 1:2=42/b 2:3=1/d/" "what the probe prints on the serial line"
+else
+    echo "freestanding: no qemu-system-aarch64 or ld.lld here: the blocks that wait were built and not booted" >&2
 fi
 end
 

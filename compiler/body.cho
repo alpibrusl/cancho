@@ -671,6 +671,23 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         let dial = system_function(st, text, target, "dial");
         let receive = system_function(st, text, target, "receive");
         let send = system_function(st, text, target, "send");
+        // waiting (`docs/bare-system.md` 11f): a poller, what it watches, and a wait that may be "later"
+        let poller = system_function(st, text, target, "poller");
+        let watch = system_function(st, text, target, "watch");
+        let unwatch = system_function(st, text, target, "unwatch");
+        let wait = system_function(st, text, target, "wait");
+        if ast.ok(st) && poller >= 0 {
+            system_fits(st, text, poller, lt, lent, 0, from, to);
+        }
+        if ast.ok(st) && watch >= 0 {
+            system_fits(st, text, watch, lt, lent, 11111, from, to);
+        }
+        if ast.ok(st) && unwatch >= 0 {
+            system_fits(st, text, unwatch, lt, lent, 11, from, to);
+        }
+        if ast.ok(st) && wait >= 0 {
+            system_fits(st, text, wait, lt, lent, 121, from, to);
+        }
         if ast.ok(st) && dial >= 0 {
             system_fits(st, text, dial, lt, lent, 21, from, to);
         }
@@ -752,6 +769,10 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
             syscode.system_files(st, 24, dial, pushed);
             syscode.system_files(st, 25, receive, pushed);
             syscode.system_files(st, 26, send, pushed);
+            syscode.system_files(st, 27, poller, pushed);
+            syscode.system_files(st, 28, watch, pushed);
+            syscode.system_files(st, 29, unwatch, pushed);
+            syscode.system_files(st, 30, wait, pushed);
             syscode.system_glue(st, 1, out, pushed);
             syscode.system_glue(st, 2, err, pushed);
             syscode.system_glue(st, 3, key, pushed);
@@ -811,6 +832,9 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         }
         if send >= 0 && close >= 0 {
             answers = answers + effects.label_bit(st, "conn_write");
+        }
+        if poller >= 0 && watch >= 0 && unwatch >= 0 && wait >= 0 && close >= 0 {
+            answers = answers + effects.label_bit(st, "poll");
         }
         // the labels with an argument, by their numbers (`effects.arg_label_name`): each was held to its capability's bound before the module is asked
         var args = 0;

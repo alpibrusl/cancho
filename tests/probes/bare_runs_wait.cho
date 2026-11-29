@@ -1,0 +1,119 @@
+edition 14;
+
+// bare_runs_wait.cho -- two programs for no system, each in a block of its own, that wait (`docs/bare-system.md`, 11f). Each
+// takes its argument (its letter), waits on a poller three times, and after each wait prints its letter, which it was given before
+// the first: so a program's argument is its own across a wait, while the other program has been given another. The first ends with
+// 42; the second traps after its last wait. The kernel enters whichever waits, in turn, and prints the state each was left in, until
+// neither waits; then `d`. tests/commands/freestanding.sh boots it in QEMU as `virt`.
+import probe_wait;
+
+fn program[&i, &a, &h](io: &!i Io, args: &a Args, heap: &!h Heap, which: int) -> [io_write, args, heap, poll] int {
+    let mine = arg(args, 0);
+    match poller_new() {
+        Polling::Failed(e) => {
+            return 0 - e;
+        }
+        Polling::Ok(p) => {
+            var poller = p;
+            var pairs = box_slice(heap, 4, 0);
+            var round = 0;
+            while round < 3 {
+                var n = 0;
+                borrow mut poller as &!ph in {
+                    borrow mut pairs as &!eb in {
+                        n = poller_wait(ph, contents(eb), 1000);
+                    }
+                }
+                write_bytes(io, mine);
+                flush_out(io);
+                round = round + 1;
+            }
+            poller_close(poller);
+            unbox_slice(heap, pairs);
+            if which == 2 {
+                let four = "four";
+                return int_of(four[round + 4]);
+            }
+            return 42;
+        }
+    }
+}
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    release(cpu);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48400000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            region r {
+                let who = alloc_slice[r](2, 0);
+                mmio_write64(m, 0x48100000, 0);
+                mmio_write64(m, 0x48200000, 0);
+                var turns = 0;
+                var going = true;
+                while going && turns < 20 {
+                    going = false;
+                    var which = 1;
+                    while which <= 2 {
+                        let block = 0x48000000 + which * 1048576;
+                        let before = mmio_read64(m, block);
+                        if before == 0 || before == 4 {
+                            who[0] = which;
+                            who[1] = 0;
+                            if before == 4 {
+                                who[1] = 1;
+                            }
+                            system probe_wait(c, who) runs (m, block, 1048576) as (io: Io, args: Args, heap: Heap) in {
+                                return program(io, args, heap, which);
+                            }
+                            let state = mmio_read64(m, block);
+                            put(c, ' ');
+                            number(c, which);
+                            put(c, ':');
+                            number(c, state);
+                            if state != 4 {
+                                put(c, '=');
+                                number(c, mmio_read64(m, block + 8));
+                            }
+                            put(c, 10);
+                            going = true;
+                        }
+                        which = which + 1;
+                    }
+                    turns = turns + 1;
+                }
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    return 0;
+}

@@ -626,7 +626,7 @@ null (the kernel's) while the kernel answers; the record's ends keep its heap be
 the program is ever in the kernel's lists, and a program that fails leaves nothing there to give back.
 
 **The arguments** stay in `@cancho_sys_args` in this slice: a program runs from its start to its end or its trap
-before anything else does. The next slice, where a program waits while others run, moves them into the block.
+before anything else does. The next slice, where a program waits while others run, moves them into the block (11f).
 
 **Refused**, each by a rule the checker has: `runs` on any other target (`unsupported-on-target`)~~, and with the
 backend of cancho's own until it writes the switch and the check (`unsupported-by-backend`; cancho-os
@@ -651,6 +651,46 @@ numbers, an `as` type the system does not answer, a `return` with no whole numbe
 The owner took the three points as proposed: `return e` is the program's value; `as` has its types written; the stack
 is a quarter of the block, fixed by the compiler (a fourth word in `runs` if cancho-os's table of programs ever wants
 another size).
+
+## 11f. A block that is left to wait, and entered again
+
+For cancho-os `docs/programs.md` slice 3, whose section 12 says what it asks of the compiler and records what its
+owner decided (2026-11-29): only a program the kernel starts to stay waits; what it waits on is cancho's `Poller`.
+
+**"Later".** The functions a block's system answers already return whole numbers. Two of them may answer the least
+whole number (`-9223372036854775808`), which no operation answers otherwise: `getchar` and `poller_wait`. The
+function the compiler writes around each then, while a program runs (`@cancho_runs_waiter` not null), calls
+`@cancho_runs_wait`, which stores state 4, *waiting*, at the block's first word, takes the lending away
+(`@cancho_sys_on` 0) and switches to the kernel, which goes on after the statement as after an end or a trap. The
+registers saved are those of the call, inside the function that asked: nothing of the kernel's is on the program's
+stack, and no function of the system was left half way (it returned "later" and is done).
+
+**Entered again.** Reaching the statement with a block whose state is 4 does what reaching it does (what is lent is
+stored, `@cancho_sys_on` 1, the count of arguments asked again), then `@cancho_runs_resume`: the block's allocator,
+stack end, hook and arguments are made the program's, the state 1, and the switch loads the registers the program
+left with. It goes on in `@cancho_runs_wait`, which returns into the function that was told "later", and that asks
+the same function of the system again, with what is lent loaded again: the kernel may lend other values on every
+entry (its handles for that program, its line). Entering too soon is harmless: it is told "later" again. The copies of
+the body are made only when the block is fresh.
+
+With no program running (a block that does not run, or a module with none), "later" goes to the program as the
+answer: a system that has no way to come back must not give it.
+
+**A poller, lent.** `poller_new`, `poller_add_conn`, `poller_modify`, `poller_remove`, `poller_wait` and
+`poller_close` are answered on this target by the module's `poller` (nothing of its own: a handle), `watch` (a
+poller, a handle, a token, what is wanted, whether it changes what was watched: 0 or why), `unwatch` (a poller and a
+handle) and `wait` (a poller, the pairs it writes into, how long: how many pairs, minus why, or "later"), and closed
+by `close`, laid out as the runtime of a hosted target lays them out (`runtime/net.c`). A block discharges `poll`
+when its module has all five.
+
+**The arguments** move into the block: from 1024, sixty-four of 256 bytes, where `arg` copies an argument when a
+program runs (`@cancho_args_at`, null otherwise, where they stay in `@cancho_sys_args`). A program that keeps an
+argument across a wait keeps its own bytes while another program is given others. The heap of a block begins at
+17,408.
+
+**Shown**: `tests/probes/bare_runs_wait.cho` in QEMU as `virt`, two programs in two blocks, each told "later" three
+times, entered in turn; each prints its own argument after every wait, one ends with 42 and the other traps after its
+last (state 3), and the kernel goes on to its end.
 
 ## 12. The discharge of §6, designed against the checker
 

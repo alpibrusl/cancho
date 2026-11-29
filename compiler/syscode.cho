@@ -142,6 +142,19 @@ fn system_asks[&s](st: &!s [int], callee: int, n: int, more: bool, turn: int) ->
     return 0;
 }
 
+// After a call that may wait (`getchar`, `poller_wait`), in `%r`: the least whole number is "later" (`docs/bare-system.md`, 11f).
+// While a program runs, it leaves the block by `@cancho_runs_waiter` and, entered again, asks the same function again from `lent`,
+// what is lent loaded anew; with no program running the answer goes on as it is. The code after it is under `label`.
+fn system_later[&s](st: &!s [int], label: &static [byte]) -> [] int {
+    emit.str(st, "  %later = icmp eq i64 %r, -9223372036854775808\n  br i1 %later, label %wait, label %");
+    emit.str(st, label);
+    emit.str(st, "\nwait:\n  %waiter = load ptr, ptr @cancho_runs_waiter\n  %nowait = icmp eq ptr %waiter, null\n  br i1 %nowait, label %");
+    emit.str(st, label);
+    emit.str(st, ", label %park\npark:\n  call void %waiter()\n  br label %lent\n");
+    emit.str(st, label);
+    return emit.str(st, ":\n");
+}
+
 // The function of the runtime that operation `op` is, written among the constants: 1 `out`, 2 `err`, 3 `in`, 4 `flush`,
 // 5 `arg`; and the files (`system_files` below). `callee` is the program's function for it, or -1 if its module has
 // none: then the function traps. The last `n` arguments pushed are what is lent.
@@ -170,14 +183,16 @@ pub fn system_glue[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "ptr %p, i64 %n)\n  ret i64 %r\n}\n");
     } else if op == 3 {
         system_call(st, callee, n, false);
-        emit.str(st, ")\n  %c = trunc i64 %r to i32\n  ret i32 %c\n}\n");
+        emit.str(st, ")\n");
+        system_later(st, "got");
+        emit.str(st, "  %c = trunc i64 %r to i32\n  ret i32 %c\n}\n");
     } else if op == 4 {
         // what `flush_out` reads: whether it failed, nothing, and why
         system_call(st, callee, n, false);
         emit.str(st, ")\n  %bad = icmp ne i64 %r, 0\n  %f = zext i1 %bad to i64\n  store i64 %f, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 0, ptr %o1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %r, ptr %o2\n  ret void\n}\n");
     } else {
         // the argument's bytes go to a place of their own, with a zero after them: `arg` measures it as a C string
-        emit.str(st, "  %far = icmp uge i64 %n, 64\n  br i1 %far, label %bad, label %near\nbad:\n  call void @cancho_trap()\n  unreachable\nnear:\n  %buf = getelementptr inbounds [64 x [256 x i8]], ptr @cancho_sys_args, i64 0, i64 %n, i64 0\n");
+        emit.str(st, "  %far = icmp uge i64 %n, 64\n  br i1 %far, label %bad, label %near\nbad:\n  call void @cancho_trap()\n  unreachable\nnear:\n  %own = load ptr, ptr @cancho_args_at\n  %noown = icmp eq ptr %own, null\n  %args = select i1 %noown, ptr @cancho_sys_args, ptr %own\n  %buf = getelementptr inbounds [64 x [256 x i8]], ptr %args, i64 0, i64 %n, i64 0\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %n, ptr %buf, i64 255)\n  %long = icmp ugt i64 %r, 255\n  br i1 %long, label %bad, label %fits\nfits:\n  %end = getelementptr inbounds i8, ptr %buf, i64 %r\n  store i8 0, ptr %end\n  ret ptr %buf\n}\n");
     }
@@ -207,6 +222,11 @@ fn system_triple[&s](st: &!s [int]) -> [] int {
 // And the network: 24 `dial` (a host and a port, held to the bound of the `Out` first), 25 `receive` (bytes from a
 // connection: how many came, 0 at its end) and 26 `send` (bytes to one: how many were taken); a connection is closed by
 // `close`, as a file is, so the handles of both are the system's to tell apart.
+// And waiting (11f): 27 `poller` (a poller made: its handle), 28 `watch` (a poller, a connection's handle, a token, what is wanted:
+// 1 read, 2 write, and whether it changes what was watched: 0, or the reason it failed, as the runtime answers), 29 `unwatch` (a
+// poller and a handle: 0 or why), 30 `wait` (a poller, the pairs of token and what happened to write into, and how long: how many
+// pairs, minus why, or "later", the least whole number, when a program is to wait for it: section 11f). A poller is closed by
+// `close`, as a file is.
 // Each of the program's functions answers a whole number: a handle or a count, or minus the reason it failed, which is
 // what the runtime's own answer. A path was held to the capability's prefix, and a name to being one component, before
 // the program's function is asked: those are the language's promises, not the system's.
@@ -254,6 +274,14 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "define void @cancho_net_conn_read(ptr %conn, ptr %buf, i64 %len, ptr %out) {\nentry:\n");
     } else if op == 26 {
         emit.str(st, "define void @cancho_net_conn_write(ptr %conn, ptr %buf, i64 %len, ptr %out) {\nentry:\n");
+    } else if op == 27 {
+        emit.str(st, "define void @cancho_poller_new(ptr %out) {\nentry:\n");
+    } else if op == 28 {
+        emit.str(st, "define i64 @cancho_poller_ctl(ptr %poller, ptr %handle, i64 %token, i64 %events, i64 %modify, i64 %packed) {\nentry:\n");
+    } else if op == 29 {
+        emit.str(st, "define i64 @cancho_poller_remove(ptr %poller, ptr %handle, i64 %packed) {\nentry:\n");
+    } else if op == 30 {
+        emit.str(st, "define i64 @cancho_poller_wait(ptr %poller, ptr %pairs, i64 %length, i64 %timeout, i64 %packed) {\nentry:\n");
     } else {
         emit.str(st, "define i64 @cancho_fd_close(i64 %fd) {\nentry:\n");
     }
@@ -357,6 +385,26 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "  %h = load i64, ptr %conn\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h, ptr %buf, i64 %len)\n  %bad = icmp slt i64 %r, 0\n  %tag = select i1 %bad, i64 2, i64 0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+    } else if op == 27 {
+        // what `poller_new` reads: whether it failed, the poller's handle, and why
+        system_call(st, callee, n, false);
+        emit.str(st, ")\n");
+        system_triple(st);
+    } else if op == 28 {
+        emit.str(st, "  %p = load i64, ptr %poller\n  %h = load i64, ptr %handle\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %p, i64 %h, i64 %token, i64 %events, i64 %modify)\n  ret i64 %r\n}\n");
+    } else if op == 29 {
+        emit.str(st, "  %p = load i64, ptr %poller\n  %h = load i64, ptr %handle\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %p, i64 %h)\n  ret i64 %r\n}\n");
+    } else if op == 30 {
+        // a wait may be "later": the program leaves the block, and asks again when it is entered again
+        emit.str(st, "  %p = load i64, ptr %poller\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %p, ptr %pairs, i64 %length, i64 %timeout)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
     } else if op == 9 || op == 17 {
         system_call(st, callee, n, true);
         emit.str(st, "i64 %fd, ptr %p, i64 %n)\n  ret i64 %r\n}\n");
@@ -373,10 +421,10 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
 
 // ------------------------------------------------------------ a block that runs (docs/bare-system.md, 11e) ---
 //
-// The block `at .. at + size` is the program's. From `at`: 0 the state (0 fresh, 1 running, 2 ended, 3 failed), 8 the value it
-// ended with or why it failed, 16 where, 24 its 21 saved registers, 192 its allocator's record (52 words), 608 the whole numbers and
-// booleans the body copies; its heap from 1024 to the stack's end, three quarters in; its stack from there to the top. The
-// kernel's registers, while a program runs, are in `@cancho_sys_back`.
+// The block `at .. at + size` is the program's. From `at`: 0 the state (0 fresh, 1 running, 2 ended, 3 failed, 4 waiting: 11f), 8
+// the value it ended with or why it failed, 16 where, 24 its 21 saved registers, 192 its allocator's record (52 words), 608 the whole
+// numbers and booleans the body copies, 1024 its arguments (64 of 256 bytes: 11f); its heap from 17408 to the stack's end, three
+// quarters in; its stack from there to the top. The kernel's registers, while a program runs, are in `@cancho_sys_back`.
 
 // The 25 instructions of the switch, one a line: what the processor's calling rules keep (x19 to x30, the stack pointer, d8 to d15) stored at
 // the first argument and loaded from the second, and the return, to where the second's x30 says.
@@ -431,16 +479,28 @@ pub fn runs_functions[&s](st: &!s [int]) -> [] int {
     emit.str(st, "define internal void @cancho_runs_start() noreturn noinline {\nentry:\n  %b = load ptr, ptr @cancho_sys_block\n  %c = getelementptr i8, ptr %b, i64 608\n  %v = call i64 @cancho_runs_body(ptr %c)\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 %v, ptr %vp\n  store i64 2, ptr %b\n  store i64 0, ptr @cancho_sys_on\n  %r = getelementptr i8, ptr %b, i64 24\n  call void @cancho_switch(ptr %r, ptr @cancho_sys_back)\n  unreachable\n}\n\n");
     // a program fails: why, and where the trap was called from
     emit.str(st, "define internal void @cancho_runs_failed(ptr %at) noreturn noinline {\nentry:\n  %b = load ptr, ptr @cancho_sys_block\n  %w = load i64, ptr @cancho_sys_why\n  %none = icmp eq i64 %w, 0\n  %why = select i1 %none, i64 1, i64 %w\n  store i64 3, ptr %b\n  %wp = getelementptr i64, ptr %b, i64 1\n  store i64 %why, ptr %wp\n  %where = ptrtoint ptr %at to i64\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 %where, ptr %ap\n  store i64 0, ptr @cancho_sys_why\n  store i64 0, ptr @cancho_sys_on\n  %r = getelementptr i8, ptr %b, i64 24\n  call void @cancho_switch(ptr %r, ptr @cancho_sys_back)\n  unreachable\n}\n\n");
-    // the kernel enters the block, and is back when the program has ended or failed. The stack's end is 4 KiB above the heap's, so
-    // that a frame taken before its check writes nothing below the stack; 16 KiB with the backend of cancho's own, whose frames are
-    // larger (docs/native-backend.md section 19.3)
-    emit.str(st, "define internal void @cancho_runs_enter(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 0, ptr %vp\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 0, ptr %ap\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  call void @llvm.memset.p0.i64(ptr %rec, i8 0, i64 416, i1 false)\n  %heap = add i64 %a, 1024\n  %h50 = getelementptr i64, ptr %rec, i64 50\n  store i64 %heap, ptr %h50\n  %h51 = getelementptr i64, ptr %rec, i64 51\n  store i64 %low, ptr %h51\n  %regs = getelementptr i8, ptr %b, i64 24\n  call void @llvm.memset.p0.i64(ptr %regs, i8 0, i64 168, i1 false)\n  %lr = getelementptr i64, ptr %regs, i64 11\n  store ptr @cancho_runs_start, ptr %lr\n  %sp = getelementptr i64, ptr %regs, i64 12\n  store i64 %top, ptr %sp\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, ");
+    // the kernel enters the block, and is back when the program has ended, failed or waits. The stack's end is 4 KiB above the
+    // heap's, so that a frame taken before its check writes nothing below the stack; 16 KiB with the backend of cancho's own, whose
+    // frames are larger (docs/native-backend.md section 19.3)
+    emit.str(st, "define internal void @cancho_runs_enter(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 0, ptr %vp\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 0, ptr %ap\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  call void @llvm.memset.p0.i64(ptr %rec, i8 0, i64 416, i1 false)\n  %heap = add i64 %a, 17408\n  %h50 = getelementptr i64, ptr %rec, i64 50\n  store i64 %heap, ptr %h50\n  %h51 = getelementptr i64, ptr %rec, i64 51\n  store i64 %low, ptr %h51\n  %regs = getelementptr i8, ptr %b, i64 24\n  call void @llvm.memset.p0.i64(ptr %regs, i8 0, i64 168, i1 false)\n  %lr = getelementptr i64, ptr %regs, i64 11\n  store ptr @cancho_runs_start, ptr %lr\n  %sp = getelementptr i64, ptr %regs, i64 12\n  store i64 %top, ptr %sp\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, ");
     if st[55] & nativert.bit() != 0 {
         emit.str(st, "16384");
     } else {
         emit.str(st, "4096");
     }
-    emit.str(st, "\n  store i64 %end, ptr @cancho_stack_end\n  store ptr @cancho_runs_failed, ptr @cancho_runs_hook\n  store i64 1, ptr @cancho_sys_on\n  call void @cancho_switch(ptr @cancho_sys_back, ptr %regs)\n  store i64 0, ptr @cancho_stack_end\n  store ptr null, ptr @cancho_bare_arena\n  store ptr null, ptr @cancho_runs_hook\n  store ptr null, ptr @cancho_sys_block\n  ret void\n}\n\n");
+    emit.str(st, "\n  store i64 %end, ptr @cancho_stack_end\n  store ptr @cancho_runs_failed, ptr @cancho_runs_hook\n  store ptr @cancho_runs_wait, ptr @cancho_runs_waiter\n  %args = getelementptr i8, ptr %b, i64 1024\n  store ptr %args, ptr @cancho_args_at\n  store i64 1, ptr @cancho_sys_on\n  call void @cancho_switch(ptr @cancho_sys_back, ptr %regs)\n  call void @cancho_runs_left()\n  ret void\n}\n\n");
+    // a program that waits is entered again: what it is lent was stored by the statement; its registers are where it left them
+    emit.str(st, "define internal void @cancho_runs_resume(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  %regs = getelementptr i8, ptr %b, i64 24\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, ");
+    if st[55] & nativert.bit() != 0 {
+        emit.str(st, "16384");
+    } else {
+        emit.str(st, "4096");
+    }
+    emit.str(st, "\n  store i64 %end, ptr @cancho_stack_end\n  store ptr @cancho_runs_failed, ptr @cancho_runs_hook\n  store ptr @cancho_runs_wait, ptr @cancho_runs_waiter\n  %args = getelementptr i8, ptr %b, i64 1024\n  store ptr %args, ptr @cancho_args_at\n  store i64 1, ptr @cancho_sys_on\n  call void @cancho_switch(ptr @cancho_sys_back, ptr %regs)\n  call void @cancho_runs_left()\n  ret void\n}\n\n");
+    // the kernel is back, however the program left: nothing of it is the kernel's any more
+    emit.str(st, "define internal void @cancho_runs_left() {\nentry:\n  store i64 0, ptr @cancho_stack_end\n  store ptr null, ptr @cancho_bare_arena\n  store ptr null, ptr @cancho_runs_hook\n  store ptr null, ptr @cancho_runs_waiter\n  store ptr null, ptr @cancho_args_at\n  store ptr null, ptr @cancho_sys_block\n  ret void\n}\n\n");
+    // a program told "later" leaves the block waiting, and goes on from here when it is entered again
+    emit.str(st, "define internal void @cancho_runs_wait() noinline {\nentry:\n  %b = load ptr, ptr @cancho_sys_block\n  store i64 4, ptr %b\n  store i64 0, ptr @cancho_sys_on\n  %r = getelementptr i8, ptr %b, i64 24\n  call void @cancho_switch(ptr %r, ptr @cancho_sys_back)\n  ret void\n}\n\n");
     // around the module's function, while a program runs: room on its stack for the kernel's answer (16 KiB, or the program
     // fails, why 3), and the answer made by the kernel, with the kernel's allocator. The backend of cancho's own takes frames
     // about five times as large, so its room is 64 KiB (docs/native-backend.md section 19.3).
@@ -606,8 +666,8 @@ pub fn runs_cut[&s](st: &!s [int], m1: int, m2: int) -> [] int {
 
 // Where the block was, in the function: `at` and `size` held to what `runs` asks (a trap with nothing lent, the kernel's, if
 // not: `size` a power of two of 64 KiB or more, `at` a multiple of 16, the block inside one range of the bound `text[from..to]`
-// of `mem`, the empty bound being every address); then, if the state is 0, the copies and the program, until it has ended or
-// failed.
+// of `mem`, the empty bound being every address); then, if the state is 0, the copies and the program, until it has ended, failed
+// or waits; if it is 4, the program that waits goes on, until the same.
 pub fn runs_site[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, ak: bool, av: int, ar: int, zk: bool, zv: int, zr: int) -> [] int {
     emit.str(st, "  %runs.at = add i64 0, ");
     emit.operand(st, 1, ak, av, ar);
@@ -665,7 +725,7 @@ pub fn runs_site[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, ak:
     } else {
         emit.str(st, "  %runs.bad = or i1 %runs.b2, false\n");
     }
-    emit.str(st, "  br i1 %runs.bad, label %runs.wrong, label %runs.right\nruns.wrong:\n  call void @cancho_trap()\n  unreachable\nruns.right:\n  %runs.b = inttoptr i64 %runs.at to ptr\n  %runs.state = load i64, ptr %runs.b\n  %runs.fresh = icmp eq i64 %runs.state, 0\n  br i1 %runs.fresh, label %runs.go, label %runs.past\nruns.go:\n");
+    emit.str(st, "  br i1 %runs.bad, label %runs.wrong, label %runs.right\nruns.wrong:\n  call void @cancho_trap()\n  unreachable\nruns.right:\n  %runs.b = inttoptr i64 %runs.at to ptr\n  %runs.state = load i64, ptr %runs.b\n  %runs.fresh = icmp eq i64 %runs.state, 0\n  br i1 %runs.fresh, label %runs.go, label %runs.other\nruns.other:\n  %runs.waits = icmp eq i64 %runs.state, 4\n  br i1 %runs.waits, label %runs.again, label %runs.past\nruns.again:\n  call void @cancho_runs_resume(ptr %runs.b, i64 %runs.size)\n  br label %runs.past\nruns.go:\n");
     var k = 0;
     while k < st[69] {
         emit.str(st, "  %runs.q");
