@@ -763,7 +763,19 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
                 // A condition left for a `br` is for the one right after.
                 o[out.h_cond_kind()] = 0;
             }
-            if !promoted || m2.action(s, i) == m2.a_keep() {
+            let keep = !promoted || m2.action(s, i) == m2.a_keep();
+            var parts = sh.overflow_parts(text, m, o, at);
+            if promoted && parts != 0 && m2.action(s, i + 1) != m2.a_keep() {
+                // A sum the clean-ups found or removed (`native-backend.md` section 22): the check is written alone, and each part as it is.
+                parts = 0;
+            }
+            if keep && parts != 0 {
+                // The overflow check and its two parts, written as one (section 18.4).
+                let first = first_instruction(m, lm.next_record(m, at));
+                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), lm.cell(m, parts + 4), feeds_branch(m, o, parts));
+                at = parts;
+                i = i + 2;
+            } else if keep {
                 control(text, m, s, o, func, at, promoted, b);
             } else if m2.action(s, i) == m2.a_jump() {
                 // A check that cannot fail: a jump to where it goes when it holds (`native-backend.md` section 21.4).

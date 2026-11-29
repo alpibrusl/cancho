@@ -477,29 +477,6 @@ fn feeds_branch[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] bool {
     return after != 0 && op_of(m, after) == lr.op_br() && lm.cell(m, after + 9) == 3 && lm.cell(m, opnd(m, after, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, after, 0) + 2) == id;
 }
 
-// The overflow check at `rec` (`llvm.*.with.overflow.i64`) when the two `extractvalue`s of its result are written right after it, in order, and nothing else
-// uses it: the record of the second; else 0.
-fn overflow_parts[&t, &m, &o](text: &t [byte], m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = lm.cell(m, rec + 4);
-    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || sh.uses(o, id) != 2 || lv.overflow_name(text, m, rec) < 0 {
-        return 0;
-    }
-    let first = instruction_at(m, next(m, rec));
-    if first == 0 || !part_of(m, first, id, 0) {
-        return 0;
-    }
-    let second = instruction_at(m, next(m, first));
-    if second == 0 || !part_of(m, second, id, 1) {
-        return 0;
-    }
-    return second;
-}
-
-// Is the instruction at `rec` `extractvalue` of the local `id`, part `k`?
-fn part_of[&m](m: &m [int], rec: int, id: int, k: int) -> [] bool {
-    return op_of(m, rec) == lr.op_extractvalue() && lm.cell(m, rec + 9) == 2 && lm.cell(m, opnd(m, rec, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, rec, 0) + 2) == id && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(m, rec, 1) + 2) == k;
-}
-
 // ---- the moves of a jump into the `phi`s that have registers ----
 //
 // The moves are `llvalue.cho`'s five cells each (`lv.add_move`); what each is in AArch64's instructions, and the copy they make together, are here.
@@ -893,7 +870,7 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
                 // A condition left for a `br` is for the one right after (section 18.4).
                 o[out.h_cond_kind()] = 0;
             }
-            var parts = overflow_parts(text, m, o, at);
+            var parts = sh.overflow_parts(text, m, o, at);
             let keep = !promoted || m2.action(s, i) == m2.a_keep();
             if promoted && parts != 0 && m2.action(s, i + 1) != m2.a_keep() {
                 // A sum the clean-ups found or removed (`docs/native-backend.md` section 22): the check is written alone, and each part as it is. (A flag

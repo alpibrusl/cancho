@@ -24,6 +24,7 @@ import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
+import selfhost.ranges as rg;
 
 // The cells of a local in the output's room for this pass.
 fn c_uses() -> [] int {
@@ -462,4 +463,29 @@ pub fn has_bit[&m](m: &m [int], ty: int, depth: int) -> [] bool {
 // check, section 18.4). Only with registers: `--no-registers` runs no pass.
 pub fn uses[&o](o: &o [int], id: int) -> [] int {
     return get(o, id, c_uses());
+}
+
+// ---- what a code generator with registers writes as one (`docs/native-backend.md` section 18.4; both generators) ----
+
+// The overflow check at `rec` (`llvm.*.with.overflow.i64`) when the two `extractvalue`s of its result are written right after it, in order, and nothing else
+// uses it: the record of the second; else 0.
+pub fn overflow_parts[&t, &m, &o](text: &t [byte], m: &m [int], o: &o [int], rec: int) -> [] int {
+    let id = lm.cell(m, rec + 4);
+    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || uses(o, id) != 2 || lv.overflow_name(text, m, rec) < 0 {
+        return 0;
+    }
+    let first = rg.instruction_at(m, m2.next(m, rec));
+    if first == 0 || !part_of(m, first, id, 0) {
+        return 0;
+    }
+    let second = rg.instruction_at(m, m2.next(m, first));
+    if second == 0 || !part_of(m, second, id, 1) {
+        return 0;
+    }
+    return second;
+}
+
+// Is the instruction at `rec` `extractvalue` of the local `id`, part `k`?
+pub fn part_of[&m](m: &m [int], rec: int, id: int, k: int) -> [] bool {
+    return op_of(m, rec) == lr.op_extractvalue() && lm.cell(m, rec + 9) == 2 && lm.cell(m, opnd(m, rec, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, rec, 0) + 2) == id && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(m, rec, 1) + 2) == k;
 }

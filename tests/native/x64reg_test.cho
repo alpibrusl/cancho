@@ -1,8 +1,9 @@
 // x64reg_test.cho -- x86-64's code generator with registers (`docs/native-x64.md` section 14): a value live across a call is in a register a callee keeps,
 // saved at the entry and restored at the end; a parameter passed on in its own register is not moved; a compare and its branch are one jump; two `phi`s
 // that swap in registers go through `r10`; two `ret`s are one end; a block written next is fallen into; without the side table no value has a register; a
-// `select` of doubles is no branch in a function marked as constant-time; and no damaged byte and no truncation of a module, once read, reaches a trap in
-// the generator with registers.
+// `select` of doubles is no branch in a function marked as constant-time; a parameter is cut to its width as it arrives; a checked sum is an `add` and
+// one `jo` or `jno`; an element of an array is one `lea`; a store from a register is its type's width; and no damaged byte and no truncation of a
+// module, once read, reaches a trap in the generator with registers.
 //
 //     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64gen.cho compiler/native/x64fn.cho tests/native/x64reg_test.cho
 
@@ -453,6 +454,117 @@ fn test_a_parameter_that_arrives_in_a_register_is_cut_to_its_width[&h](heap: &!h
             // `%x` stays in `rdi`, where it arrives, and the move that cuts it is `mov edi, edi`, which clears the high half.
             test.assert_eq(contents(rw)[id_of(heap, narrow_parameter(), "x")], 7);
             test.assert(find_mov32(contents(cw), n, 7, 7) >= 0);
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+// A checked sum, as the front end writes one: the overflow check, its two parts, and the branch to the trap on the flag.
+fn checked_sum() -> [] &static [byte] {
+    return "declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)\ndeclare void @trap()\ndefine i64 @f(i64 %a, i64 %b) {\nentry:\n  %s = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %a, i64 %b)\n  %v = extractvalue {i64, i1} %s, 0\n  %o = extractvalue {i64, i1} %s, 1\n  br i1 %o, label %bad, label %ok\nbad:\n  call void @trap()\n  unreachable\nok:\n  ret i64 %v\n}\n";
+}
+
+fn test_an_overflow_check_its_parts_and_its_branch_are_an_add_and_one_jump_on_the_flag[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, checked_sum(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            var jo = 0;
+            var seto = 0;
+            var k = 0;
+            while k + 1 < n {
+                if contents(cw)[k] == 0x0f && (contents(cw)[k + 1] == 0x80 || contents(cw)[k + 1] == 0x81) {
+                    jo = jo + 1;
+                }
+                if contents(cw)[k] == 0x0f && (contents(cw)[k + 1] == 0x90 || contents(cw)[k + 1] == 0x91) {
+                    seto = seto + 1;
+                }
+                k = k + 1;
+            }
+            test.assert_eq(jo, 1);
+            test.assert_eq(seto, 0);
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+// An element of an array of words read through a pointer and an index, as the front end's slices are.
+fn element_load() -> [] &static [byte] {
+    return "define i64 @f(ptr %p, i64 %i) {\nentry:\n  %q = getelementptr i64, ptr %p, i64 %i\n  %v = load i64, ptr %q\n  ret i64 %v\n}\n";
+}
+
+fn test_an_element_is_one_lea_and_its_load_reads_through_the_register[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, element_load(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            let c = contents(cw);
+            // `lea q, [p + i*8]`: the opcode, a ModRM with an index and no displacement, a SIB of scale 8 whose base is `p`'s register (`rdi`, where it
+            // arrives); then `mov v, [q]` (`8b`, the ModRM of no displacement) with no `imul`.
+            var leas = 0;
+            var imuls = 0;
+            var k = 0;
+            while k + 2 < n {
+                if c[k] == 0x8d && c[k + 1] & 0xc7 == 0x04 && c[k + 2] >> 6 == 3 && c[k + 2] & 7 == 7 {
+                    leas = leas + 1;
+                }
+                if c[k] == 0x0f && c[k + 1] == 0xaf || c[k] == 0x6b || c[k] == 0x69 {
+                    imuls = imuls + 1;
+                }
+                k = k + 1;
+            }
+            test.assert_eq(leas, 1);
+            test.assert_eq(imuls, 0);
+        }
+    }
+    unbox_slice(heap, regs);
+    unbox_slice(heap, code);
+    return 0;
+}
+
+// Bytes and words stored through a pointer from registers: each the width of its type, and no wider, which would write over what is beside it.
+fn narrow_stores() -> [] &static [byte] {
+    return "define void @f(ptr %p, i8 %b, i16 %h, i32 %w) {\nentry:\n  %q = getelementptr i8, ptr %p, i64 1\n  store i8 %b, ptr %q\n  store i16 %h, ptr %p\n  store i32 %w, ptr %p\n  ret void\n}\n";
+}
+
+fn test_a_store_from_a_register_is_the_width_of_its_type[&h](heap: &!h Heap) -> [heap] int {
+    let regs = box_slice(heap, 8, 0);
+    let code = box_slice(heap, 4096, 0);
+    borrow mut regs as &!rw in {
+        borrow mut code as &!cw in {
+            let n = written(heap, narrow_stores(), true, contents(rw), contents(cw));
+            test.assert(n > 0);
+            let c = contents(cw);
+            // A store to `[r]` (ModRM of no displacement, not through `rsp`): `88` of a byte, `66 89` of 16 bits (a REX between them), `89` with no REX.W of 32 bits; none is
+            // `REX.W 89`, of 64.
+            var bytes = 0;
+            var halves = 0;
+            var wide = 0;
+            var k = 1;
+            while k + 1 < n {
+                let through = c[k + 1] >> 6 == 0 && c[k + 1] & 7 != 4 && c[k + 1] & 7 != 5;
+                if c[k] == 0x88 && through {
+                    bytes = bytes + 1;
+                }
+                if c[k] == 0x89 && through && (c[k - 1] == 0x66 || k > 1 && c[k - 2] == 0x66 && c[k - 1] & 0xf0 == 0x40) {
+                    halves = halves + 1;
+                }
+                if c[k] == 0x89 && through && c[k - 1] & 0xf8 == 0x48 {
+                    wide = wide + 1;
+                }
+                k = k + 1;
+            }
+            test.assert_eq(bytes, 1);
+            test.assert_eq(halves, 1);
+            test.assert_eq(wide, 0);
         }
     }
     unbox_slice(heap, regs);
