@@ -274,6 +274,7 @@ fn system_triple[&s](st: &!s [int]) -> [] int {
 // pairs, minus why, or "later", the least whole number, when a program is to wait for it: section 11f). A poller is closed by
 // `close`, as a file is. And listening (11h): 31 `listener` (a port, a backlog, and an address or 0: the listener's handle), 32
 // `take` (a listener: a connection's handle, or "later" when nobody is waiting). A listener is watched by `watch` and closed by `close`.
+// And a file changed where it is (11i): 33 `write_at` (bytes at an offset: how many were taken) and 34 `cut` (a file cut or grown to a length).
 // Each of the program's functions answers a whole number: a handle or a count, or minus the reason it failed, which is
 // what the runtime's own answer. A path was held to the capability's prefix, and a name to being one component, before
 // the program's function is asked: those are the language's promises, not the system's.
@@ -334,6 +335,10 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "define void @cancho_net_tcp_listen(i64 %port, i64 %backlog, i64 %flags, ptr %bound, i64 %bound_len, i64 %host, ptr %out) {\nentry:\n  call void @cancho_sys_listen_check(i64 %port, ptr %bound, i64 %bound_len)\n");
     } else if op == 32 {
         emit.str(st, "define void @cancho_net_tcp_accept(ptr %listener, ptr %out) {\nentry:\n");
+    } else if op == 33 {
+        emit.str(st, "define i64 @cancho_fd_pwrite(i64 %fd, ptr %p, i64 %n, i64 %at) {\nentry:\n");
+    } else if op == 34 {
+        emit.str(st, "define i64 @cancho_fd_truncate(i64 %fd, i64 %len) {\nentry:\n");
     } else {
         emit.str(st, "define i64 @cancho_fd_close(i64 %fd) {\nentry:\n");
     }
@@ -500,9 +505,14 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "i64 %fd, ptr %p, i64 %n)\n");
         system_later(st, "took");
         emit.str(st, "  ret i64 %r\n}\n");
-    } else if op == 10 {
+    } else if op == 10 || op == 33 {
         system_call(st, callee, n, true);
         emit.str(st, "i64 %fd, i64 %at, ptr %p, i64 %n)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
+    } else if op == 34 {
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %fd, i64 %len)\n");
         system_later(st, "took");
         emit.str(st, "  ret i64 %r\n}\n");
     } else {
