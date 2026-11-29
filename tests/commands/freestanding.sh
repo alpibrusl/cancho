@@ -439,6 +439,28 @@ for backend in llvm native; do
 done
 end
 
+# A program that listens (docs/bare-system.md, 11h): a `Ports` the block makes, `tcp_listen` held to its bound, `tcp_accept` told "later"
+# twice before a connection is taken, and what comes on it read. Built by LLVM and by the backend of cancho's own, the serial is the same.
+begin a_block_that_runs_listens_and_takes_a_connection
+if "$cancho" build tests/probes/bare_runs_listen.cho tests/probes/bare_runs_listen_sys.cho --target aarch64-none-elf --emit ll -o "$work/listen.ll" > "$work/listen.txt" 2>&1; then
+    same "$(grep -c '^define void @cancho_net_tcp_listen(' "$work/listen.ll") $(grep -c '^define void @cancho_net_tcp_accept(' "$work/listen.ll")" "1 1" "listening and taking, written by the block"
+    same "$(grep -c 'call void @cancho_sys_listen_check(' "$work/listen.ll")" 1 "the port held to its bound"
+else
+    fail "a program that listens said: $(head -c 300 "$work/listen.txt")"
+fi
+for backend in llvm native; do
+    if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs_listen.cho tests/probes/bare_runs_listen_sys.cho --target aarch64-none-elf --emit obj --backend $backend -o "$work/listen.$backend.o" > "$work/listeno.txt" 2>&1; then
+        clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/listenboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/listenboot.o" "$work/listen.$backend.o" -o "$work/listen.$backend.elf"
+        rm -f "$work/listen.serial"
+        (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/listen.serial" -kernel "$work/listen.$backend.elf" > /dev/null 2>&1 &
+         pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/listen.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+        same "$(tr '\n' '/' < "$work/listen.serial")" " 1:4/ 1:4/hi 1:2=2/d/" "what the probe prints on the serial line, built by $backend"
+    else
+        echo "freestanding: no qemu-system-aarch64 or ld.lld here, or the $backend object was not made: the block that listens was not booted" >&2
+    fi
+done
+end
+
 begin an_object_for_no_system_is_an_elf_for_aarch64
 if "$cancho" build tests/probes/freestanding.cho --std --target aarch64-none-elf --emit obj -o "$work/bare.o" > "$work/obj.txt" 2>&1; then
     # The four bytes of the magic, then (at 18) the machine: 183, AArch64, little-endian.
