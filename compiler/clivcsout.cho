@@ -74,8 +74,10 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
     let (doc, status, errno) = vcsstore.parts(answer);
     var code = 0;
     var has_id = false;
+    var marked = false;
     borrow doc as &dq in {
         has_id = len(buffer.bytes(dq)) > 0;
+        marked = vcsstore.scan_marked(buffer.bytes(dq));
     }
     if status == 0 {
         borrow doc as &db in {
@@ -95,6 +97,11 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
             buffer.drop(heap, said);
         }
         code = 1;
+    } else if (status == 1 || status == 31) && marked {
+        // A path the scan refuses, with its path (`vcsscan.path_detail`).
+        borrow doc as &db in {
+            code = path_refusal(heap, io, command, status, buffer.bytes(db));
+        }
     } else if status == 13 && has_id {
         // A file too large in a scan, with its detail (`vcsscan.too_large`); the store's own 13 has none and is the generic refusal.
         borrow doc as &db in {
@@ -282,6 +289,26 @@ fn too_large_refusal[&h, &i, &c, &d](heap: &!h Heap, io: &!i Io, command: &c [by
     b = buffer.append(heap, vcsrepo.member(heap, b, 2, false, "size"), size);
     b = buffer.append(heap, vcsrepo.member(heap, b, 2, false, "limit"), limit);
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "file-too-large");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow said as &sb in {
+        buffer.write(io, sb);
+    }
+    buffer.drop(heap, said);
+    return 1;
+}
+
+// The refusal of a path the scan refuses (1 `path-escapes`, 31 `path-unsupported`): `detail` is a byte 1 and the path (`vcsscan.path_detail`). The message is
+// the one of the status; the path is named beside it.
+fn path_refusal[&h, &i, &c, &d](heap: &!h Heap, io: &!i Io, command: &c [byte], status: int, detail: &d [byte]) -> [heap, io_write] int {
+    let path = detail[1..len(detail)];
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), sentence(status));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), vcsstatus.tag(status));
     b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
     let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
     borrow said as &sb in {

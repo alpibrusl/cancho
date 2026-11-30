@@ -483,8 +483,8 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
             let scanned = vcsscan.scan(heap, root, scratch);
             let (work, ws, we) = vcsstore.parts(scanned);
             buffer.drop(heap, new_tree);
-            if ws == 13 {
-                // A file too large names itself (`vcsscan.too_large`): the refusal keeps the detail.
+            if ws != 0 {
+                // A refused scan names itself (`vcsscan`): the refusal keeps the detail, where it has one.
                 buffer.drop(heap, named);
                 named = work;
                 new_tree = buffer.empty(heap, 0);

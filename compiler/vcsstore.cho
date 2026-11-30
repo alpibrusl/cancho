@@ -246,10 +246,24 @@ fn make_temp[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, base: &n [byte], text:
 
 // ---- objects -----------------------------------------------------------------------------------------------------------------
 
-// A failed answer keeps its bytes when they say what failed: 11 (the id `get` names) and 13 (a scan's file, see `vcsscan`); any other failure answers with none.
-// `bytes` is consumed.
+// Whether `bytes` are a scan's detail of a refused path (`vcsscan.path_detail`): they start with byte 1.
+pub fn scan_marked[&k](bytes: &k [byte]) -> [] bool {
+    if len(bytes) == 0 {
+        return false;
+    }
+    return bytes[0] == byte_of(1);
+}
+
+// A failed answer keeps its bytes when they say what failed: 11 (the id `get` names), 13 (a scan's file, see `vcsscan`), and 1 or 31 when the bytes are a
+// scan's path (`scan_marked`); any other failure answers with none. `bytes` is consumed.
 pub fn keep_id[&h](heap: &!h Heap, bytes: buffer.Buffer, status: int, errno: int) -> [heap] Object {
-    if status == 11 || status == 13 {
+    var keep = status == 11 || status == 13;
+    if status == 1 || status == 31 {
+        borrow bytes as &kb in {
+            keep = scan_marked(buffer.bytes(kb));
+        }
+    }
+    if keep {
         return Object { bytes: bytes, status: status, errno: errno };
     }
     buffer.drop(heap, bytes);

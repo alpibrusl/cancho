@@ -83,3 +83,12 @@ rm -f ".cancho/vcs/objects/change/$(printf %s "$pid" | cut -c1-2)/$(printf %s "$
 r log; exits 1 "log over a missing parent"; has '"tag": "object-missing"' "log over a missing parent is object-missing"
 same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$pid" "log names the missing parent"
 end
+
+begin vcs_read_a_refused_path_names_itself
+rm -rf "$work/vl"; mkdir -p "$work/vl"; cp -R "$fx/." "$work/vl/"; cd "$work/vl" || exit 1
+ln -s "$(printf '\377\376')" badlink
+r status; exits 1 "status with a link whose target is not UTF-8"; has '"tag": "path-unsupported"' "status with a link whose target is not UTF-8 is path-unsupported"
+same "$(sed -n 's/.*"path": "\([^"]*\)".*/\1/p' "$work/vr.out")" badlink "the refusal names the link"
+r record --all --intent-prompt x --time 9; exits 1 "record with that link"; has '"tag": "path-unsupported"' "record with that link is path-unsupported"
+same "$(sed -n 's/.*"path": "\([^"]*\)".*/\1/p' "$work/vr.out")" badlink "record names the link"
+end

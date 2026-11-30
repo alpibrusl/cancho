@@ -124,6 +124,13 @@ fn add_entry[&h, &s, &c, &p](heap: &!h Heap, scratch: &!s [int], out: buffer.Buf
 }
 
 // The file `name` of `dir` as a line of a tree (its mode from the execute bits), or the status that stopped it: 13, 10, or those of `check_path`.
+// The detail of a path the scan refuses (1 `path-escapes`, 31 `path-unsupported`): a byte 1, then the path. The byte tells it from the bytes another
+// command answers 1 or 31 with (`vcsstore.keep_id`, `clivcsout.answered`).
+fn path_detail[&h, &p](heap: &!h Heap, rel: &p [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, len(rel) + 1), byte_of(1));
+    return buffer.append(heap, b, rel);
+}
+
 // The detail of a file too large for a blob: its path, its size and the limit, each after a NUL (the answer's bytes; `clivcsout` writes them).
 fn too_large[&h, &p](heap: &!h Heap, rel: &p [byte], size: int) -> [heap] buffer.Buffer {
     var b = buffer.append(heap, buffer.empty(heap, len(rel) + 32), rel);
@@ -161,9 +168,13 @@ fn file_entry[&h, &d, &s, &n, &p](heap: &!h Heap, dir: &d Dir, scratch: &!s [int
                 let paths = vcsobj.check_path(rel);
                 if paths == 1 {
                     code = 1;
+                    buffer.drop(heap, b);
+                    b = path_detail(heap, rel);
                 } else if paths == 2 {
                     // `vcsstore` uses 2 for "absent", so `path-unsupported` is 31 here.
                     code = 31;
+                    buffer.drop(heap, b);
+                    b = path_detail(heap, rel);
                 }
                 if code == 0 {
                     b = add_entry(heap, scratch, b, mode, buffer.bytes(cb), rel);
@@ -193,12 +204,18 @@ fn link_entry[&h, &d, &s, &n, &p](heap: &!h Heap, dir: &d Dir, scratch: &!s [int
                 let target = room[0..n];
                 if !utf8.is_valid(target) {
                     code = 31;
+                    buffer.drop(heap, b);
+                    b = path_detail(heap, rel);
                 } else {
                     let paths = vcsobj.check_path(rel);
                     if paths == 1 {
                         code = 1;
+                        buffer.drop(heap, b);
+                        b = path_detail(heap, rel);
                     } else if paths == 2 {
                         code = 31;
+                        buffer.drop(heap, b);
+                        b = path_detail(heap, rel);
                     }
                     if code == 0 {
                         b = add_entry(heap, scratch, b, "120000", target, rel);
@@ -400,9 +417,9 @@ pub fn scan[&h, &d, &s](heap: &!h Heap, root: &d Dir, scratch: &!s [int]) -> [he
     }
     buffer.drop(heap, rules);
     if code != 0 {
-        if code == 13 {
-            // The file is too large: its detail is in `lines` (`too_large`).
-            return vcsstore.Object { bytes: lines, status: 13, errno: 0 };
+        if code == 13 || code == 1 || code == 31 {
+            // A file too large or a path refused: its detail is in `lines` (`too_large`, `path_detail`).
+            return vcsstore.Object { bytes: lines, status: code, errno: 0 };
         }
         buffer.drop(heap, lines);
         return vcsstore.Object { bytes: buffer.empty(heap, 0), status: code, errno: why };

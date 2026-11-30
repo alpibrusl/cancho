@@ -1124,11 +1124,11 @@ pub fn record_command[&h, &i, &r, &d, &s, &x, &a, &p, &m, &n, &u, &e, &z](heap: 
     buffer.drop(heap, branch);
     buffer.drop(heap, head_id);
     buffer.drop(heap, head_tree);
-    if code == 13 {
-        // A file too large names itself: the scan's detail (`vcsscan.too_large`) is the answer's bytes.
+    if code == 13 || code == 1 || code == 31 {
+        // A file too large or a path refused names itself: the scan's detail (`vcsscan`) is the answer's bytes, kept when it is one.
         let (old, os, oe) = vcsstore.parts(answer);
         buffer.drop(heap, old);
-        answer = vcsstore.keep_id(heap, work, 13, 0);
+        answer = vcsstore.keep_id(heap, work, code, 0);
     } else {
         buffer.drop(heap, work);
     }
