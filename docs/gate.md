@@ -183,6 +183,10 @@ The serial gate stopped in stage `tests` on six scripts: the three that fail in 
 `conn_peer_sock`); `api` and `http_server`, whose failing case gives a read 500 ms and which passed when the same scripts ran with the machine less
 loaded (6.3); and `cli_vcs_publish`, whose report is cut short in the log, so why is not known (it ran in a `git clone --shared` of `main`, the later
 runs in the worktree, and it passed in every later run). `api` and `http_server` are why some tests must not share a machine's time with others.
+(Corrected 2026-11-30: for `http_server` the load was very likely not the cause. Its held cases had a race of the test's own, a `listening`
+left in a file by the previous case and read before the next peer had emptied it, which fails one case or another with an empty transcript,
+the case's 500 ms read included, more often on a busy machine but on a quiet one too: 7 runs of 55 in a loop. It is fixed in the test;
+`docs/http-server.md` section 10 has the cause and the counts. The script stays in `tests/gate-serial.txt`: it still measures time.)
 
 `history.py --explain` on a full clone (833 commits): 1,165 revisions replayed (109 generated ones not), **78 min 43 s** (73 min of CPU),
 "plateau holds". About 2 to 4 s a revision, nearly all of it `cancho check` and the `git grep` of `with_imports`.
