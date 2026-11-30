@@ -111,14 +111,14 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
 }
 
 // A refusal that this module makes itself, said.
-// A refusal that names the key it is about: `key` is the key's name as the command was given it. Its document is the refusal's, with `key` before `tag`.
-pub fn refused_with_key[&h, &i, &c, &m, &t, &k](heap: &!h Heap, io: &!i Io, command: &c [byte], message: &m [byte], tag: &t [byte], key: &k [byte]) -> [heap, io_write] int {
+// A refusal with one more field: `field` (its name) is `value`, written before `tag`. Its document is the refusal's.
+pub fn refused_with[&h, &i, &c, &m, &t, &f, &v](heap: &!h Heap, io: &!i Io, command: &c [byte], message: &m [byte], tag: &t [byte], field: &f [byte], value: &v [byte]) -> [heap, io_write] int {
     var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
     b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
     b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "key"), key);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, field), value);
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
     b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
     let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");

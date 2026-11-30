@@ -627,7 +627,7 @@ fn switch_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
             var message = buffer.append(heap, buffer.empty(heap, 64), "`heads/");
             message = buffer.append(heap, buffer.append(heap, message, target), "` is not a ref name");
             borrow message as &mb in {
-                code = clivcsout.refused(heap, io, "switch", buffer.bytes(mb), "bad-ref-name");
+                code = clivcsout.refused_with(heap, io, "switch", buffer.bytes(mb), "bad-ref-name", "name", target);
             }
             buffer.drop(heap, message);
             buffer.drop(heap, doc);
@@ -886,7 +886,9 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
                                                 code = 1;
                                                 buffer.drop(heap, doc);
                                             } else if status == 61 {
-                                                code = clivcsout.refused(heap, io, "record", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change");
+                                                borrow doc as &db in {
+                                                    code = clivcsout.refused_with(heap, io, "record", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change", "ref", buffer.bytes(db));
+                                                }
                                                 buffer.drop(heap, doc);
                                             } else if status == 52 {
                                                 code = clivcsout.refused(heap, io, "record", "`--time` is unix seconds", "bad-argument");
@@ -1011,7 +1013,9 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                                             code = 1;
                                             buffer.drop(heap, doc);
                                         } else if status == 61 {
-                                            code = clivcsout.refused(heap, io, "revert", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change");
+                                            borrow doc as &db in {
+                                                code = clivcsout.refused_with(heap, io, "revert", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change", "ref", buffer.bytes(db));
+                                            }
                                             buffer.drop(heap, doc);
                                         } else if status == 52 {
                                             code = clivcsout.refused(heap, io, "revert", "`--time` is unix seconds", "bad-argument");
@@ -1189,7 +1193,7 @@ fn init_command[&h, &i, &a, &f, &c](heap: &!h Heap, io: &!i Io, args: &a Args, f
                         message = buffer.append(heap, message, branch);
                         message = buffer.append(heap, message, "` is not a ref name");
                         borrow message as &mb in {
-                            code = clivcsout.refused(heap, io, "init", buffer.bytes(mb), "bad-ref-name");
+                            code = clivcsout.refused_with(heap, io, "init", buffer.bytes(mb), "bad-ref-name", "name", branch);
                         }
                         buffer.drop(heap, message);
                     } else {
@@ -1323,7 +1327,7 @@ fn branch_ref[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, options: op
         message = buffer.append(heap, message, "` is not a ref name");
         var code = 1;
         borrow message as &mb in {
-            code = clivcsout.refused(heap, io, "branch", buffer.bytes(mb), "bad-ref-name");
+            code = clivcsout.refused_with(heap, io, "branch", buffer.bytes(mb), "bad-ref-name", "name", name);
         }
         buffer.drop(heap, message);
         buffer.drop(heap, full);

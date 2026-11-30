@@ -128,10 +128,11 @@ repo five
 printf '%s\n' "$SEED" > "$work/seed.txt"
 rv keys new agent --seed-file "$work/seed.txt"; ok "keys new"
 rv keys require main; ok "keys require"; shown
-rv keys require 'not a branch'; said bad-ref-name "a branch name with a space"
+rv keys require 'not a branch'; said bad-ref-name "a branch name with a space"; same "$(jf name)" "not a branch" "the refusal names the name given"
 rv verify; said unsigned-change "verify of a required branch at an unsigned change"; shown
 printf 'module a;\npub fn twice(n: int) -> [] int { return n * 2; }\n' > a.cho
 rv record --all --time 600 --intent-prompt 'unsigned'; said unsigned-change "a record with no key on a required branch"; shown
+same "$(jf ref)" heads/main "the refusal names the branch that asks for a signature"
 same "$(cat .cancho/vcs/refs/heads/main)" "$c1" "the branch did not move"
 rv record --all --dry-run --time 600; said unsigned-change "a dry run says the same"
 rv record --all --time 600 --intent-prompt 'signed' --key agent; ok "record --key"; c2=$(jf change)

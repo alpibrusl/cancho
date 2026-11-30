@@ -133,7 +133,7 @@ refuse refuse_not_a_repository not-a-repository status
 cd "$here" || exit 1; sbx=$here; canon=$(pwd -P)
 # nothing-selected, bad-ref-name, bad-revision
 refuse - nothing-selected record
-refuse - bad-ref-name branch create bad..name
+refuse - bad-ref-name branch create bad..name; same "$(jf name)" bad..name "the refusal names the name given"
 refuse - bad-revision show nonesuch
 # path-escapes
 refuse refuse_path_escapes path-escapes restore ../elsewhere

@@ -951,10 +951,10 @@ pub fn changed[&h, &i, &r, &d, &s, &t, &p, &q, &e, &b, &a, &m, &n, &u, &w, &x, &
         borrow refname as &rn in {
             asked = vcsattest.required(heap, vcs, buffer.bytes(rn));
         }
-        buffer.drop(heap, refname);
         if asked {
-            return vcsstore.Object { bytes: buffer.empty(heap, 0), status: 61, errno: 0 };
+            return vcsstore.Object { bytes: refname, status: 61, errno: 0 };
         }
+        buffer.drop(heap, refname);
     }
     var checked = buffer.empty(heap, 0);
     if !no_gate {

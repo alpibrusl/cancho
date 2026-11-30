@@ -27,12 +27,12 @@ import selfhost.vcsstore;
 import selfhost.vcsswitch;
 
 // `before`, `what` and `after` as the message of a refusal of `command` with `tag`, said.
-// `refuse`, for a refusal about the key `what`: the document names the key too.
-fn refuse_key[&h, &i, &c, &w, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], before: &static [byte], what: &w [byte], after: &static [byte], tag: &t [byte]) -> [heap, io_write] int {
+// `refuse`, for a refusal about `what` (a key's name, a branch's name): the document names it too, in the field `field`.
+fn refuse_named[&h, &i, &c, &w, &t, &f](heap: &!h Heap, io: &!i Io, command: &c [byte], before: &static [byte], what: &w [byte], after: &static [byte], tag: &t [byte], field: &f [byte]) -> [heap, io_write] int {
     var message = buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), before), what), after);
     var code = 1;
     borrow message as &mb in {
-        code = clivcsout.refused_with_key(heap, io, command, buffer.bytes(mb), tag, what);
+        code = clivcsout.refused_with(heap, io, command, buffer.bytes(mb), tag, field, what);
     }
     buffer.drop(heap, message);
     return code;
@@ -61,7 +61,7 @@ pub fn signer[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         return vcsstore.Object { bytes: seed, status: 0, errno: 0 };
     }
     buffer.drop(heap, seed);
-    let code = refuse_key(heap, io, command, "this repository has no key `", name, "` (`cancho vcs keys new NAME` makes one)", "key-not-found");
+    let code = refuse_named(heap, io, command, "this repository has no key `", name, "` (`cancho vcs keys new NAME` makes one)", "key-not-found", "key");
     return vcsstore.Object { bytes: buffer.empty(heap, 0), status: 1, errno: code };
 }
 
@@ -412,7 +412,7 @@ fn keys_new[&h, &i, &a, &f, &d, &w](heap: &!h Heap, io: &!i Io, args: &a Args, f
         let made = vcsattest.new_key(heap, vcs, name, buffer.bytes(db));
         let (public, status, errno) = vcsstore.parts(made);
         if status == 63 {
-            code = refuse_key(heap, io, "keys", "this repository has a key `", name, "` already", "key-exists");
+            code = refuse_named(heap, io, "keys", "this repository has a key `", name, "` already", "key-exists", "key");
         } else if status == 64 {
             code = refuse(heap, io, "keys", "a key's name is letters, digits, `-` and `_`, and a seed is 64 lowercase hexadecimal digits: `", name, "` could not be made", "bad-argument");
         } else if status != 0 {
@@ -580,7 +580,7 @@ pub fn keys_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a 
             if vcsstore.check_ref_name(buffer.bytes(nb)) {
                 code = keys_add(heap, io, vcs, "required", buffer.bytes(nb));
             } else {
-                code = refuse(heap, io, "keys", "`", value, "` is not a branch name", "bad-ref-name");
+                code = refuse_named(heap, io, "keys", "`", value, "` is not a branch name", "bad-ref-name", "name");
             }
         }
         buffer.drop(heap, name);
@@ -647,7 +647,9 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                             }
                             buffer.drop(heap, doc);
                         } else if status == 61 {
-                            code = clivcsout.refused(heap, io, "replay", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change");
+                            borrow doc as &db in {
+                                code = clivcsout.refused_with(heap, io, "replay", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change", "ref", buffer.bytes(db));
+                            }
                             buffer.drop(heap, doc);
                         } else if status == 70 {
                             code = clivcsout.refused(heap, io, "replay", "only a change with exactly one parent can be replayed", "replay-unsupported");
