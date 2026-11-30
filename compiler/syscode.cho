@@ -91,8 +91,66 @@ pub fn system_count[&s](st: &!s [int], count: int) -> [] int {
     return emit.str(st, ", ptr @cancho_argc\n");
 }
 
+// ---- a program for a system that keeps it apart (`docs/program-target.md`) ----------------------------------------------------
+// A module built with `--program` (bit 128 of the target) has the same functions of the runtime as a lent system's, the same code
+// around the call, and in the place of the call of the program's function an `svc`: `@cancho_svc`, given the operation's number
+// first and its arguments after, moves the number to x8 and the arguments down to x0..x6. Nothing is lent, so nothing is loaded
+// and no "later" is waited for here: a call that must wait is the system's to make wait, since the program is stopped until it
+// is answered.
+
+pub fn program_bit() -> [] int {
+    return 2097152;
+}
+
+pub fn is_program[&s](st: &!s [int]) -> [] bool {
+    return st[55] & program_bit() != 0;
+}
+
+// The one function that leaves the program: the number in x0 to x8, the arguments down by one, the system asked, its answer in x0.
+// For AArch64 with no system the arguments of a variadic call are where a named one's are (AAPCS64), so one function serves every
+// operation. Its text is known to the native backend (`native/a64gen.cho`, `svc_text`) as `@cancho_switch`'s is.
+pub fn svc_text() -> [] &static [byte] {
+    return "mov x8, x0\\0Amov x0, x1\\0Amov x1, x2\\0Amov x2, x3\\0Amov x3, x4\\0Amov x4, x5\\0Amov x5, x6\\0Amov x6, x7\\0Asvc #0\\0Aret";
+}
+
+// What a program's module has that a lent system's does not: `@cancho_svc`, every function of the runtime a system answers (each
+// asking by number: the operation's of `system_files` and `system_glue`), and the entry, which asks how many arguments there are
+// (1001), runs `main`, and says the program has ended with its value (1000). Written once, after the program's functions.
+pub fn program_functions[&s](st: &!s [int]) -> [] int {
+    system_globals(st);
+    let keep = st[49];
+    st[49] = 3;
+    emit.str(st, "define i64 @cancho_svc(i64 %op, ...) naked noinline {\nentry:\n  call void asm sideeffect \"");
+    emit.str(st, svc_text());
+    emit.str(st, "\", \"\"()\n  unreachable\n}\n");
+    emit.str(st, "define void @cancho_program_start() noreturn {\nentry:\n  %count = call i64 (i64, ...) @cancho_svc(i64 1001)\n  %c = trunc i64 %count to i32\n  %r = call i32 @main(i32 %c, ptr null)\n  %w = sext i32 %r to i64\n  %end = call i64 (i64, ...) @cancho_svc(i64 1000, i64 %w)\n  call void @cancho_trap()\n  unreachable\n}\n");
+    st[49] = keep;
+    var op = 6;
+    while op <= 34 {
+        // (15, a listing closed, is asked as `close`, 12; 22, a directory kept, as `sync`, 18: as a lent system's module answers them)
+        var asked = op;
+        if op == 15 {
+            asked = 12;
+        } else if op == 22 {
+            asked = 18;
+        }
+        system_files(st, op, asked, 0);
+        op = op + 1;
+    }
+    op = 1;
+    while op <= 5 {
+        system_glue(st, op, op, 0);
+        op = op + 1;
+    }
+    return 0;
+}
+
 // The start of one of the functions: nothing lent is a trap; then what is lent, loaded.
 fn system_open[&s](st: &!s [int], n: int) -> [] int {
+    if is_program(st) {
+        // (`none`, the trap, is kept: a path outside its capability goes there before the system is asked)
+        return emit.str(st, "  br label %lent\nnone:\n  call void @cancho_trap()\n  unreachable\nlent:\n");
+    }
     emit.str(st, "  %on = load i64, ptr @cancho_sys_on\n  %off = icmp eq i64 %on, 0\n  br i1 %off, label %none, label %lent\nnone:\n  call void @cancho_trap()\n  unreachable\nlent:\n");
     let first = st[52] - n;
     var i = 0;
@@ -120,6 +178,15 @@ fn system_asks[&s](st: &!s [int], callee: int, n: int, more: bool, turn: int) ->
     emit.str(st, "  %r");
     if turn >= 0 {
         emit.nat(st, turn);
+    }
+    if is_program(st) {
+        // the operation's number, then its arguments: `@cancho_svc`
+        emit.str(st, " = call i64 (i64, ...) @cancho_svc(i64 ");
+        emit.nat(st, callee);
+        if more {
+            emit.str(st, ", ");
+        }
+        return 0;
     }
     emit.str(st, " = call i64 @lexs_");
     emit.nat(st, callee);
@@ -152,6 +219,15 @@ fn system_later[&s](st: &!s [int], label: &static [byte]) -> [] int {
 
 // The same for the answer in `%r<turn>`, when the function is asked more than once (`turn` at least 0): its labels are numbered.
 fn system_later_at[&s](st: &!s [int], label: &static [byte], turn: int) -> [] int {
+    if is_program(st) {
+        emit.str(st, "  br label %");
+        emit.str(st, label);
+        later_n(st, turn);
+        emit.str(st, "\n");
+        emit.str(st, label);
+        later_n(st, turn);
+        return emit.str(st, ":\n");
+    }
     emit.str(st, "  %later");
     later_n(st, turn);
     emit.str(st, " = icmp eq i64 %r");

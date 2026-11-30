@@ -1099,6 +1099,9 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
     if is(text, from, to, switch_text()) {
         return switch_words(o);
     }
+    if is(text, from, to, svc_text()) {
+        return svc_words(o);
+    }
     if to - from > 16 && lm.spells(text, from, from + 9, "\"mrs $0, ") && lm.spells(text, to - 7, to, "\", \"=r\"") {
         let register = a64sys.encoding(text[from + 9..to - 7]);
         if register < 0 {
@@ -1153,6 +1156,25 @@ fn switch_half[&o](o: &!o [int], load: int) -> [] int {
 fn switch_words[&o](o: &!o [int]) -> [] int {
     switch_half(o, 0);
     switch_half(o, 1);
+    out.emit(o, a64.branch_reg(2, 30));
+    return 0;
+}
+
+// The text of `@cancho_svc`, the one function of a program built with `--program` that leaves it (`compiler/syscode.cho`, `svc_text`;
+// `docs/program-target.md`): the operation's number to x8, the arguments down by one register, the system asked, and the return.
+fn svc_text() -> [] &static [byte] {
+    return "\"mov x8, x0\\0Amov x0, x1\\0Amov x1, x2\\0Amov x2, x3\\0Amov x3, x4\\0Amov x4, x5\\0Amov x5, x6\\0Amov x6, x7\\0Asvc #0\\0Aret\", \"\"";
+}
+
+// Those ten instructions: `mov` is `orr` with the zero register.
+fn svc_words[&o](o: &!o [int]) -> [] int {
+    out.emit(o, a64.logic_shift(1, 1, 0, 8, 31, 0, 0, 0));
+    var k = 0;
+    while k < 7 {
+        out.emit(o, a64.logic_shift(1, 1, 0, k, 31, k + 1, 0, 0));
+        k = k + 1;
+    }
+    out.emit(o, a64.exception(0, 0));
     out.emit(o, a64.branch_reg(2, 30));
     return 0;
 }
