@@ -967,7 +967,7 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
                         }
                         buffer.drop(heap, whole);
                     }
-                    if status != 0 && !(per < ast.emit_most() && emit.overflowed(st)) {
+                    if status != 0 && !(per < ast.emit_most() && emit.ran_out(st)) {
                         status = refusal(io, st);
                     }
                 } else if mode == 9 {
@@ -1066,7 +1066,7 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
                         }
                     }
                 }
-                if growable && per < ast.emit_most() && emit.overflowed(st) {
+                if growable && per < ast.emit_most() && emit.ran_out(st) {
                     // the code outgrew its room: written again, with twice as much (what was written is thrown away, and nothing was printed)
                     again = true;
                 }

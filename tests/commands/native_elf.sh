@@ -73,10 +73,12 @@ case "$(grep -c 'llvm.x86.sha256rnds2(' "$work/sha.x64.llvm.ll")" in 0) fail "th
 same "$(grep -c 'llvm.x86.sha256rnds2(' "$work/sha.x64.ll")" "$(grep -c 'llvm.x86.sha256rnds2(' "$work/sha.x64.llvm.ll")" "the hash instructions for x86-64, as in LLVM's"
 same "$(question "$work/sha.x64.ll")" "$(question "$work/sha.x64.llvm.ll")" "what the question asks on x86-64, as in LLVM's"
 "$cancho" build examples/hello.cho --std --emit ll --host linux --backend native -o "$work/hello.x64.ll" > /dev/null 2>&1
-same "$(question "$work/hello.x64.ll")" "entry:;  ret i8 0;" "what the question of a program that reaches no cipher answers on x86-64"
+# (since `--std` brings only the library a program imports, alpibrusl/cancho#916, a program that reaches no cipher has no question at all: the few
+# functions that said "no instructions" were there because a module of the library it never imported had switched the ciphers' support on)
+same "$(grep -c 'cancho_hw_' "$work/hello.x64.ll")" 0 "the questions of a program that reaches no cipher, on x86-64"
 "$cancho" build examples/hello.cho --std --emit ll --host linux-aarch64 --backend native -o "$work/hello.ll" > /dev/null 2>&1
 same "$(grep -c '<[0-9]* x ' "$work/hello.ll")" 0 "vectors in a program that reaches no cipher"
-same "$(question "$work/hello.ll")" "entry:;  ret i8 0;" "what its question answers"
+same "$(grep -c 'cancho_hw_' "$work/hello.ll")" 0 "its questions"
 end
 
 # A program the front end refuses is refused the same way whichever backend is asked for: the backend is not reached. So tests/reject needs no native run.

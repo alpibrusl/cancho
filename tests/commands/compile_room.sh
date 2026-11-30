@@ -32,6 +32,11 @@ if "$cancho" build "$work/none.cho" --std -o "$work/none" > "$work/none.txt" 2>&
 else
     fail "with --std and no import: $(head -c 300 "$work/none.txt")"
 fi
+# a module whose text is a token a word (as the TLS mutants write theirs) imports the same: `import std . buffer ;`
+printf 'edition 5 ; module spaced_x ; import std . buffer ; import std . json ; pub fn f ( ) -> [ ] int { return 1 ; }\n' > "$work/spaced.cho"
+printf 'edition 6;\nimport spaced_x;\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);\n    release(io);\n    release(ffi);\n    release(fs);\n    release(heap);\n    release(args);\n    release(net);\n    release(clock);\n    release(signals);\n    return spaced_x.f();\n}\n' > "$work/usesp.cho"
+"$cancho" check "$work/usesp.cho" "$work/spaced.cho" --std > "$work/spaced.txt" 2>&1
+same "$?" 0 "imports written a token a word"
 # std.json imports std.buffer and std.bytes (at least): a program that imports std.json only is built with them
 printf 'edition 6;\nimport std.json;\n\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);\n    release(signals);\n    release(ffi);\n    release(fs);\n    release(args);\n    release(net);\n    release(clock);\n    release(io);\n    release(heap);\n    return 3;\n}\n' > "$work/json.cho"
 if "$cancho" build "$work/json.cho" --std -o "$work/json" > "$work/json.txt" 2>&1; then
