@@ -41,7 +41,7 @@ pub fn zeros[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buff
 }
 
 // `b` padded with zeros to a multiple of `align`.
-fn pad[&h](heap: &!h Heap, b: buffer.Buffer, align: int) -> [heap] buffer.Buffer {
+pub fn pad[&h](heap: &!h Heap, b: buffer.Buffer, align: int) -> [heap] buffer.Buffer {
     var size = 0;
     borrow b as &r in {
         size = buffer.size(r);
@@ -52,7 +52,7 @@ fn pad[&h](heap: &!h Heap, b: buffer.Buffer, align: int) -> [heap] buffer.Buffer
     return zeros(heap, b, (align - size % align) % align);
 }
 
-fn size_of_buffer(b: buffer.Buffer) -> [] (buffer.Buffer, int) {
+pub fn size_of_buffer(b: buffer.Buffer) -> [] (buffer.Buffer, int) {
     var size = 0;
     borrow b as &r in {
         size = buffer.size(r);
@@ -84,19 +84,19 @@ fn single_bits(d: int) -> [] int {
 // ---- what is known of each name: four cells a slot of the module's table of names ----
 
 // The section a name is in (0 undefined, or one of the numbers below), where it is in it, its size, and its number among the symbols (0: it has none).
-fn s_text() -> [] int {
+pub fn s_text() -> [] int {
     return 1;
 }
 
-fn s_rodata() -> [] int {
+pub fn s_rodata() -> [] int {
     return 2;
 }
 
-fn s_data() -> [] int {
+pub fn s_data() -> [] int {
     return 3;
 }
 
-fn s_bss() -> [] int {
+pub fn s_bss() -> [] int {
     return 4;
 }
 
@@ -169,12 +169,16 @@ pub fn value_for[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], i
             return (zeros(heap, b, size), r, 1);
         }
         if c.slot >= 0 {
-            // An address: the linker writes it (R_AARCH64_ABS64 is 257, R_X86_64_64 is 1).
+            // An address: the linker writes it (R_AARCH64_ABS64 is 257, R_X86_64_64 is 1). Mach-O's ARM64_RELOC_UNSIGNED (0) has no addend of its own: what
+            // is added is in the place (`macho.cho`).
             if size != 8 || info[info_of(m, c.slot) + 3] == 0 {
                 bad = 1;
             }
             let (kept, here) = size_of_buffer(b);
             r = rela(heap, r, here, info[info_of(m, c.slot) + 3], abs64, c.offset);
+            if abs64 == 0 {
+                return (le(heap, kept, c.offset, 8), r, bad);
+            }
             return (zeros(heap, kept, 8), r, bad);
         }
         return (le(heap, b, c.offset, size), r, 0);
@@ -254,7 +258,7 @@ pub fn value_for[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], i
 
 // How a name is bound: 0 it is not a symbol (a type's name, a function of LLVM's, a name declared and never used), 1 a symbol of this object alone, 2 one
 // other objects see, 3 one another object must define.
-fn binding[&t, &m](text: &t [byte], m: &m [int], slot: int) -> [] int {
+pub fn binding[&t, &m](text: &t [byte], m: &m [int], slot: int) -> [] int {
     let record = lm.cell(m, slot + 2);
     let kind = lm.cell(m, record);
     if lm.at(text, lm.cell(m, slot)) != '@' {
@@ -291,7 +295,7 @@ fn binding[&t, &m](text: &t [byte], m: &m [int], slot: int) -> [] int {
 }
 
 // The slot of the name a record of the module gives (a function, a global, a declaration), or -1.
-fn named[&m](m: &m [int], record: int) -> [] int {
+pub fn named[&m](m: &m [int], record: int) -> [] int {
     let kind = lm.cell(m, record);
     if kind == lr.r_func() || kind == lr.r_global() || kind == lr.r_declare() {
         return lm.cell(m, record + 3);
@@ -346,6 +350,76 @@ fn section[&h](heap: &!h Heap, b: buffer.Buffer, name: int, kind: int, flags: in
     return le(heap, o, entry, 8);
 }
 
+// Where each function of `o` and each value of the module in `m` is, in the four cells a name has in `info` (section, place, size, and the number its
+// symbol was given before: `value_for` names the symbols of the addresses it finds by it), with the values' bytes made: the bytes of the constants that
+// hold no address, and of the other values; the relocations of the second (24 bytes each, as `.rela.data` holds them, of the kind `abs64`); the size of the
+// values that are all zero; and 1 when a value has no form. Shared by the two object writers: ELF's sections and Mach-O's are the same four, in that order.
+pub fn place[&h, &t, &m, &o, &i](heap: &!h Heap, text: &t [byte], m: &m [int], o: &o [int], info: &!i [int], abs64: int) -> [heap] (buffer.Buffer, buffer.Buffer, buffer.Buffer, int, int) {
+    let unit = out.unit(o);
+    var bad = 0;
+    var bss = 0;
+    var rodata = buffer.empty(heap, 4096);
+    var data = buffer.empty(heap, 4096);
+    var rela_data = buffer.empty(heap, 256);
+    let first = lm.cell(m, lm.h_rec());
+    let last = lm.cell(m, lm.h_top());
+    // Where each function is.
+    var f = 0;
+    while f < out.functions(o) {
+        let cell = info_of(m, lm.cell(m, out.function(o, f, 0) + 3));
+        info[cell] = s_text();
+        info[cell + 1] = unit * out.function(o, f, 1);
+        info[cell + 2] = unit * (out.function(o, f, 2) - out.function(o, f, 1));
+        f = f + 1;
+    }
+    // The values, each in its section.
+    var at = first;
+    while at < last && lm.cell(m, at + 1) >= 2 {
+        if lm.cell(m, at) == lr.r_global() && lm.cell(m, at + 4) & 4 == 0 {
+            let cell = info_of(m, lm.cell(m, at + 3));
+            let flags = lm.cell(m, at + 4);
+            let ty = lm.cell(m, at + 5);
+            let size = ly.size_of(m, ty);
+            var align = ly.align_of(m, ty);
+            if lm.cell(m, at + 6) > align {
+                align = lm.cell(m, at + 6);
+            }
+            if align > 16 {
+                bad = 1;
+                align = 16;
+            }
+            info[cell + 2] = size;
+            if is_zero(m, at + 8) || flags & 8 != 0 {
+                bss = ly.up(bss, align);
+                info[cell] = s_bss();
+                info[cell + 1] = bss;
+                bss = bss + size;
+            } else if has_address(m, at + 8, 0) || flags & 32 == 0 {
+                data = pad(heap, data, align);
+                let (kept, here) = size_of_buffer(data);
+                info[cell] = s_data();
+                info[cell + 1] = here;
+                let (b2, r2, bad2) = value_for(heap, text, m, info, kept, rela_data, at + 8, ty, 0, abs64);
+                data = b2;
+                rela_data = r2;
+                bad = bad | bad2;
+            } else {
+                rodata = pad(heap, rodata, align);
+                let (kept, here) = size_of_buffer(rodata);
+                info[cell] = s_rodata();
+                info[cell + 1] = here;
+                // A constant with no address in it has no relocation: the buffer for them is passed and comes back as it went.
+                let (b2, r2, bad2) = value_for(heap, text, m, info, kept, rela_data, at + 8, ty, 0, abs64);
+                rodata = b2;
+                rela_data = r2;
+                bad = bad | bad2;
+            }
+        }
+        at = at + lm.cell(m, at + 1);
+    }
+    return (rodata, data, rela_data, bss, bad);
+}
+
 // The object: the module in `m` (read from `text`) and its code in `o`, as the bytes of an ELF relocatable file for the processor `o` is for (AArch64, or
 // x86-64: `docs/native-x64.md` section 11), each cell of the code `out.unit(o)` bytes. The second answer is 0, or 1 for a module with a value the object
 // has no form for, or with no code.
@@ -363,9 +437,9 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
     }
     let slots = lm.cell(m, lm.h_gh_size());
     let table = box_slice(heap, 4 * slots + 4, 0);
-    var rodata = buffer.empty(heap, 4096);
-    var data = buffer.empty(heap, 4096);
-    var rela_data = buffer.empty(heap, 256);
+    var rodata = buffer.empty(heap, 0);
+    var data = buffer.empty(heap, 0);
+    var rela_data = buffer.empty(heap, 0);
     var rela_text = buffer.empty(heap, 24 * out.relocations(o) + 24);
     var symtab = zeros(heap, buffer.empty(heap, 4096), 24);
     var strtab = buffer.push(heap, buffer.empty(heap, 4096), byte_of(0));
@@ -393,65 +467,20 @@ pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &
             }
             pass = pass + 1;
         }
-        // Where each function is.
-        var f = 0;
-        while f < out.functions(o) {
-            let cell = info_of(m, lm.cell(m, out.function(o, f, 0) + 3));
-            info[cell] = s_text();
-            info[cell + 1] = unit * out.function(o, f, 1);
-            info[cell + 2] = unit * (out.function(o, f, 2) - out.function(o, f, 1));
-            f = f + 1;
-        }
-        // The values, each in its section.
-        var at = first;
-        while at < last && lm.cell(m, at + 1) >= 2 {
-            if lm.cell(m, at) == lr.r_global() && lm.cell(m, at + 4) & 4 == 0 {
-                let cell = info_of(m, lm.cell(m, at + 3));
-                let flags = lm.cell(m, at + 4);
-                let ty = lm.cell(m, at + 5);
-                let size = ly.size_of(m, ty);
-                var align = ly.align_of(m, ty);
-                if lm.cell(m, at + 6) > align {
-                    align = lm.cell(m, at + 6);
-                }
-                if align > 16 {
-                    bad = 1;
-                    align = 16;
-                }
-                info[cell + 2] = size;
-                if is_zero(m, at + 8) || flags & 8 != 0 {
-                    bss = ly.up(bss, align);
-                    info[cell] = s_bss();
-                    info[cell + 1] = bss;
-                    bss = bss + size;
-                } else if has_address(m, at + 8, 0) || flags & 32 == 0 {
-                    data = pad(heap, data, align);
-                    let (kept, here) = size_of_buffer(data);
-                    info[cell] = s_data();
-                    info[cell + 1] = here;
-                    let (b2, r2, bad2) = value_for(heap, text, m, info, kept, rela_data, at + 8, ty, 0, abs64);
-                    data = b2;
-                    rela_data = r2;
-                    bad = bad | bad2;
-                } else {
-                    rodata = pad(heap, rodata, align);
-                    let (kept, here) = size_of_buffer(rodata);
-                    info[cell] = s_rodata();
-                    info[cell + 1] = here;
-                    // A constant with no address in it has no relocation: the buffer for them is passed and comes back as it went.
-                    let (b2, r2, bad2) = value_for(heap, text, m, info, kept, rela_data, at + 8, ty, 0, abs64);
-                    rodata = b2;
-                    rela_data = r2;
-                    bad = bad | bad2;
-                }
-            }
-            at = at + lm.cell(m, at + 1);
-        }
+        let (ro0, da0, rd0, bss0, bad0) = place(heap, text, m, o, info, abs64);
+        buffer.drop(heap, rodata);
+        buffer.drop(heap, data);
+        buffer.drop(heap, rela_data);
+        rodata = ro0;
+        data = da0;
+        rela_data = rd0;
+        bss = bss0;
+        bad = bad | bad0;
         // The table of symbols, in the order they were numbered.
         pass = 1;
         number = 1;
         while pass <= 3 {
-            at = first;
+            var at = first;
             while at < last && lm.cell(m, at + 1) >= 2 {
                 let slot = named(m, at);
                 if slot >= 0 && binding(text, m, slot) == pass && info[info_of(m, slot) + 3] == number {

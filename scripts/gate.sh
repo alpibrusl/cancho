@@ -18,9 +18,9 @@
 # tests/accept and every example built and run, every fixture of tests/reject refused by its rule; `--selfhost`, since the compiler is the one in cancho), reject
 # (scripts/reject-golden.cho check against tests/reject.golden), tests (every `cancho test` run listed in tests/cancho-tests.txt, with the number of tests it must pass; the scripts of
 # tests/commands run through tests/commands/script_tests.cho, which are what the Rust conformance suite was, G4).
-# Stage native (docs/native-backend.md sections 13 and 14, docs/native-x64.md section 12): the programs of stage walk, the `cancho test` runs and the command tests of stage tests again, built by the native backend
+# Stage native (docs/native-backend.md sections 13 and 14, docs/native-x64.md section 12, docs/native-macho.md): the programs of stage walk, the `cancho test` runs and the command tests of stage tests again, built by the native backend
 # (`--backend native`: no clang and no LLVM between the program and its object), each held to what its fixture says it prints. On a machine the native backend
-# writes no code for (it has Linux on AArch64 and on x86-64) the stage says so and passes.
+# writes no code for (it has Linux on AArch64 and on x86-64, and macOS on AArch64) the stage says so and passes.
 # Run from anywhere; it works from the root of the repository. Exit status: 0 if every stage ran and passed, 1 if one failed, 2 for a bad call.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -255,7 +255,7 @@ if wanted reject; then
 fi
 
 if wanted native; then
-  if [ "$(uname -sm)" = "Linux aarch64" ] || [ "$(uname -sm)" = "Linux x86_64" ]; then
+  if [ "$(uname -sm)" = "Linux aarch64" ] || [ "$(uname -sm)" = "Linux x86_64" ] || [ "$(uname -sm)" = "Darwin arm64" ]; then
     stage "native: the fixtures and the cancho test runs, built by the native backend"
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/gate-native.XXXXXX") || exit 2
     # The compiler under test, asked for the native backend whenever it builds: the walker and the list know nothing of backends.
@@ -276,19 +276,21 @@ if wanted native; then
     # The command tests that use the runtime hardest (tests/native/commands.txt says which, and why not all): each test's own program is built as always, and
     # is given the wrapper, so every program it builds and runs is the native backend's. Each is named before it runs and has twenty minutes: a test that
     # takes the machine down, or never ends, is then known by its name.
+    # macOS has no `timeout`: there each test runs with no limit but the job's (CI's `timeout-minutes`).
+    limit() { if command -v timeout > /dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
     count=0
     for name in $(grep -v '^#' tests/native/commands.txt); do
       source=tests/commands/$name.cho
       [ -e "$source" ] || { echo "gate: tests/native/commands.txt names $name, and there is no $source" >&2; rm -rf "$scratch"; fail native; }
       stage "  $name ($(date -u +%H:%M:%S))"
       "$cancho" build "$source" tests/support/harness.cho --std -o "$scratch/$name" || { rm -rf "$scratch"; fail native; }
-      timeout 1200 "$scratch/$name" "$scratch/cancho" --cache "$scratch/command-cache" || { echo "gate: $name failed or did not end in twenty minutes, its programs built by the native backend" >&2; rm -rf "$scratch"; fail native; }
+      limit 1200 "$scratch/$name" "$scratch/cancho" --cache "$scratch/command-cache" || { echo "gate: $name failed or did not end in twenty minutes, its programs built by the native backend" >&2; rm -rf "$scratch"; fail native; }
       count=$((count + 1))
     done
     stage "  $count command tests"
     rm -rf "$scratch"
   else
-    stage "native: the native backend writes no code for $(uname -sm): not run here (it runs on Linux on AArch64 and on x86-64)"
+    stage "native: the native backend writes no code for $(uname -sm): not run here (it runs on Linux on AArch64 and on x86-64, and on macOS on AArch64)"
   fi
 fi
 
