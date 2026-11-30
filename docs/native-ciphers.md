@@ -1,6 +1,6 @@
 # The hardware ciphers through the native backend
 
-> **Status: built for AArch64 (Linux run under qemu; macOS objects written, not run), measured in QEMU only; x86-64 is the next step** (the first task
+> **Status: built for AArch64 (Linux run under qemu; macOS objects written, not run), measured in QEMU only; x86-64: designed in section 13** (the first task
 > after epic #840, its candidate 1 of [`native-gap.md`](native-gap.md) section 5; [`native-backend.md`](native-backend.md) section 26 points here).
 > Sections 1 to 9 are the design, written before the code, with the numbers it starts from; sections 10 and 11 are what was measured of the code. In one
 > line: the 16 operations LLVM runs with the processor's instructions went from **16.1 to 2.32 times** LLVM's time natively (AES-GCM of 16 KiB 60.6 to
@@ -186,6 +186,9 @@ branches in the code, with registers and without, and 17 conditional `br`s in th
   machine has all of them, so it is the one target where the gain could be measured without an emulator. It is **the next step, not this one**: it needs
   x86-64's own encodings (VEX-free SSE forms with their prefixes), an inline assembly the generator does not have (`cpuid` with four results), and
   `sha256rnds2`'s operand fixed in `xmm0`, which is a register of x86-64's allocation. The reader keeps refusing vectors for it, and `nativert.ciphers()` stays.
+  *Corrected by section 13:* `xmm0` is not a register of x86-64's allocation: it and `xmm1` are the registers x86-64's generator works in, in every
+  function ([`native-x64.md`](native-x64.md) section 14.2), so `sha256rnds2`'s operand clashes with no value. And the file has no `pshufb`: that is LLVM's
+  instruction for its `shufflevector`s and `llvm.bswap.v4i32`, which the file writes.
 
 ## 8. What will say it worked
 
@@ -211,7 +214,7 @@ branches in the code, with registers and without, and 17 conditional `br`s in th
   of 16 or 128 bytes, or once a call of the builtin, so the call is a small part. *Counted:* 30 calls in the file, 13 of them `gh_reduce`'s (once a GHASH
   multiplication or aggregate of up to eight blocks), 2 of `aes8` (once 128 bytes of counter mode), 2 of `sha256_rounds` (once 64 bytes); the exception is
   `ghash_powers`, of section 10.
-- **x86-64** (section 7).
+- **x86-64** (section 7). *Done since:* section 13.
 
 ---
 
@@ -297,3 +300,138 @@ now calls it. At the commit with that change (`6e98e67`, its stamped compiler): 
 `duplication`, `bootstrap`, the fifteen `native_*`, `ct_trace` and `freestanding` command tests and the sixteen `native_*` runs of `tests/cancho-tests.txt`;
 the 300 objects, the compiler's four and cancho-os's two images are again the bytes of section 10 (only `sha256.cho` for `linux-aarch64` differs), and the
 two known-answer scripts pass natively under qemu. The rest of stage `tests` was not run again: the change is one function's body moved to another file.
+
+---
+
+## 13. x86-64
+
+The second half of section 7's next step: `compiler/runtime/crypto_x86_64.ll` given to the native backend for Linux on x86-64 as it is given to LLVM, the
+same way (D1: one text). Written before the code, with the numbers it starts from; section 14 is what was measured of the code.
+
+### 13.1 Where it starts
+
+`scripts/measure-gap.sh --cancho /tmp/cancho-x64c0/cancho --machine x86-64 --only tls --rounds 3 --work /tmp/x64c/mg0` (the compiler of `18388a7`, built by
+`scripts/build-standalone.sh`; 2026-11-30 from 15:40 UTC; Linux on x86-64, 4 cores of an Intel Xeon at 2.3 GHz with `aes`, `pclmulqdq`, `sha_ni`,
+`ssse3` and `sse4_1`, clang 18.1.3), every program run natively, the median of three rounds. The native build answers `hw_aes_gcm()` and `hw_sha256()`
+with "no" (it is given `nativert.ciphers()`), so its rows are the library's software paths against LLVM's instructions:
+
+| operation | LLVM | native | native / LLVM |
+|---|---|---|---|
+| AES-128-GCM seal, 64 B / 1 KiB / 16 KiB | 50 / 197 / 2,792 ns | 9,887 / 93,750 / 1,390,625 ns | 198 / 476 / **498** |
+| AES-128-GCM open, the same | 45 / 201 / 2,784 ns | 9,765 / 96,191 / 1,406,250 ns | 217 / 479 / **505** |
+| `aes128gcm_prepare` | 1,506 ns | 5,203 ns | 3.45 |
+| SHA-256, 64 B / 1 KiB / 16 KiB | 115 / 629 / 8,926 ns | 4,714 / 37,475 / 580,078 ns | 41.0 / 59.6 / **65.0** |
+| HMAC-SHA-256, the same | 289 / 814 / 9,185 ns | 12,512 / 46,264 / 587,890 ns | 43.3 / 56.8 / 64.0 |
+| HKDF over SHA-256 (extract, expand a label, a prepared label) | 290 / 304 / 173 ns | 10,772 / 11,260 / 5,752 ns | 37.1 / 37.0 / 33.3 |
+| **the 16, geometric mean** | | | **86.4** (least 3.45, most 505) |
+| for comparison, the 16 that are software both ways | | | 11.3 (8.2 ChaCha20-Poly1305 to 17.6 SHA-384) |
+
+[`native-x64.md`](native-x64.md) 14.4 had 106 for the 16 on another day. On real hardware the gap is far wider than section 1's under qemu (86 against
+16), as section 1 foresaw: an AES round is a few cycles here, not tens of emulated instructions, so LLVM's build is a hundred times quicker than software.
+
+### 13.2 What the file is
+
+The same 21 functions as AArch64's (section 2), with x86-64's instructions: `llvm.x86.aesni.aesenc` (9 calls), `aesenclast` (9), `llvm.x86.pclmulqdq`
+(96, its third operand a constant of eight bits: 0, 1, 16, 17), `llvm.x86.sha256rnds2` (32), `sha256msg1`, `sha256msg2` (12 each), `llvm.bswap.v4i32` (20),
+and the question asked with `cpuid` as inline assembly of four results, `call { i32, i32, i32, i32 } asm sideeffect "cpuid",
+"={ax},={bx},={cx},={dx},{ax},{cx}"(i32 leaf, i32 0)` (4 calls: leaf 1 for AES-NI, PCLMULQDQ and SSSE3, leaves 0, 1 and 7 for SHA). The other forms are
+section 2's, fewer: no `aese`/`aesmc` pairs (an AES round is one instruction), no `extractelement` before a carry-less product (`pclmulqdq` takes whole
+registers and says which halves), and `shufflevector`s of SHA-256's own: 46 of `<4 x i32>`, `<2, 3, 0, 0>` of one operand (the second pair of round
+constants for `sha256rnds2`) and `<1, 2, 3, 4>` of two (the message schedule), and in `gh_reduce` four of `<2 x i64>` with a zero (`<2, 0>`, `<1, 2>`).
+Like AArch64's, the file has 17 conditional `br`s, which depend on lengths and counters only.
+
+### 13.3 The design
+
+Section 4's, with x86-64's registers and encodings:
+
+- **The driver** writes `runtime.crypto_text(0)` for the native backend too, and `settled` gives the pruned module to `nativert.settle` for every hosted
+  target, so a program that reaches none of the ten functions gets `nativert.ciphers()` back, as on AArch64 (section 4's correction): its object is the
+  bytes it was. **The reader** reads vectors for every target (`llback.through` no longer asks x86-64's reading to be strict); x86-64's generator refuses
+  any vector form it does not lower with its line, as AArch64's does.
+- **A vector lives in its slot** and is worked in `xmm0`, `xmm1`, `xmm2`, loaded and stored with `movdqu`, which asks no alignment of the address (the
+  slots are aligned to sixteen, but a load of the module through a pointer is not). `xmm0` and `xmm1` are the generator's in every function already
+  (`regs.cho`: neither is ever given to a value), so **`sha256rnds2`'s third operand, fixed in `xmm0`, is a register no value is in**: section 7's clash is
+  not there. `sha256rnds2 a, b, k` is `xmm0` = k, `xmm1` = a, `xmm2` = b, `sha256rnds2 xmm1, xmm2`, the result `xmm1`. `xmm2` is taken out of what the
+  allocator may give in a function that has a vector, with another description of the processor, `regs.x86_64_vectors()` (x86-64's, and `xmm2` and
+  `xmm3` the generator's: `xmm3` is where a value of sixteen bytes is joined, 13.4), as `regs.aarch64_vectors()` keeps `d18` on AArch64. Its arguments are
+  where x86-64's are (`regs.argument`). No vector is in a register across anything, so no vector is in a register a call may change.
+- **The integers of 128 bits** are worked in general registers the generator owns: `sub` is `sub` and `sbb` (`rax:rdx` less `rcx:r8`); `shl` by less than 64
+  is `shld` and `shl`, `lshr` `shrd` and `shr`, by 64 or more one move and a shift; `and`, `or`, `xor` are `pand`, `por`, `pxor` in `xmm0`. `zext i96`
+  and `load i96` read eight bytes and four, never past the nonce.
+- **Calls** (System V AMD64 ABI 3.2.3: a vector of sixteen bytes is of class SSE): a vector argument takes the next of `xmm0` to `xmm7`, counted with the
+  floating-point ones (`x64call.registers`, `vector_part`); a vector result is in `xmm0`, a struct of two in `xmm0` and `xmm1`; a struct of more is
+  written where the hidden first argument says, as x86-64's generator already does for a result of more than two floating-point registers (`cancho_aes8`'s
+  eight). LLVM returns up to four vectors in `xmm0` to `xmm3`; the file returns two or eight, and every call of the file is between its own functions, so
+  the difference for three or four is refused nowhere and met nowhere. **The entry** of a function with a vector stores every parameter to its slot
+  before any is loaded into a register (`x64fn.vector_entry`): the allocator knows where a parameter arrives only up to the first vector
+  (`regalloc.passed_in` stops at a type of no class), so a parameter moved straight into its register could write one a later parameter still arrives in.
+- **`cpuid`** (`x64gen.cpuid`) puts the leaf in `eax` and `ecx`, and its four answers at the result's place, `{ i32, i32, i32, i32 }`. It writes `rbx`,
+  which a callee keeps and the allocator gives; `rbx` is kept in `r10` around it (`r10` is never a value's).
+
+| form | code |
+|---|---|
+| `xor`, `and`, `or` of 16 bytes (a vector or `i128`) | `pxor`, `pand`, `por xmm0, xmm1` |
+| `add`, `sub` of a vector of 8, 16, 32 or 64-bit lanes | `padd`/`psub` `b`, `w`, `d`, `q` |
+| `shl`, `lshr` of lanes of 16, 32, 64 bits by a constant the same in every lane | `psll`/`psrl` `w`, `d`, `q` by the immediate (lanes of 8 bits have no such instruction, and the file none: refused) |
+| `sub`, `shl`, `lshr` of `i128` | `sub`/`sbb`; `shld`/`shrd` and a shift |
+| `bitcast` between 16-byte types | `movdqu` in, `movdqu` out |
+| `trunc`, `zext` of a vector | a lane at a time |
+| `extractelement` at a constant index | a load of the lane |
+| `insertelement`, a `shufflevector` of sixteen bytes | the two words of the result in `rax` and `rdx`, a lane at a time, joined (13.4) |
+| `shufflevector` `<a, b, c, d>` of one `<4 x i32>`; `<k, k+1, k+2, k+3>` of two; `<2, 0>`, `<1, 2>` of a `<2 x i64>` and a zero | `pshufd`; `palignr` by `4k`; `pslldq`, `psrldq` by 8 |
+| the bytes of sixteen reversed; `bswap.v4i32` | each word `bswap`ped in a general register (and turned by 32 bits for the lanes), joined (13.4) |
+| `load`, `store` of 16 bytes | `movdqu` through the pointer |
+| `aesenc`, `aesenclast`, `pclmulqdq` (its immediate), `sha256msg1`, `sha256msg2`, `sha256rnds2` | the instruction on `xmm0`, `xmm1` (`xmm2` and `xmm0` for `sha256rnds2`) |
+| a constant of sixteen bytes (a vector of numbers, an `i128`, the one too large for a cell) | its two words made in `rax`, joined in the register (13.4) |
+| a copy of a value that holds vectors (a `phi`, an `extractvalue` or `insertvalue` of a struct of vectors, a result written where the hidden argument says) | sixteen bytes at a time with `movdqu` (`x64frame.copy_wide`) |
+
+No `pshufb`: its mask would be a constant of sixteen bytes in memory, which the generator has no place for; the two shuffles LLVM writes it for are
+`bswap`s in general registers instead.
+
+### 13.4 Every sixteen bytes one store
+
+A load of sixteen bytes that follows stores of fewer to the same bytes cannot take its value from the stores still in the processor's store buffer
+(Intel's optimization manual, "store forwarding": a load is forwarded from one store that covers it); it waits until they have reached the cache, a dozen
+cycles or more. With every vector in its slot, a vector written a lane or a word at a time and then read whole is that every time. So every value of
+sixteen bytes the lowering writes is one `movdqu` store: what is made of lanes or words (an `insertelement`, a shuffle of lanes, the reversal, a
+constant, the halves of an `i128`) is put together in general registers a word at a time (`x64vec.word_of`: a lane loaded, shifted into place, `or`ed),
+the two words moved to `xmm0` and `xmm3` with `movq` and joined with `punpcklqdq` (`x64vec.build`); and a copy of a value that holds vectors moves sixteen
+bytes at a time. A load of eight bytes of a store of sixteen is forwarded, so reading a word or a lane of a vector needs nothing.
+
+### 13.5 The encoder
+
+Nine forms in a file of their own, `compiler/native/x64simd.cho` (`x64.cho`'s `put`, `regs` and `memory` are public now, and write them), each the legacy SSE
+encoding with no VEX prefix: the mandatory prefix (`66`, `f3`, or none for the SHA instructions) before REX, then `0f`, then `38` or `3a` for the
+three-byte opcodes:
+
+`vector_move` (`movdqu` load and store), `vector_rr` (`pand pandn por pxor`, `padd`/`psub` of four lane sizes, `movdqa`, `punpcklqdq`), `vector_shift`
+(`psll`/`psrl` of `w`, `d`, `q` and `pslldq`/`psrldq`), `crypto` (`aesenc aesenclast aesdec aesdeclast aesimc sha256rnds2 sha256msg1 sha256msg2`), `clmul`
+(`pclmulqdq`), `vector_imm` (`pshufd`, `palignr`), `bswap` (32 and 64 bits), `double_shift` (`shld`, `shrd` by an immediate) and `cpuid`. Each is held to
+LLVM's assembler as the 45 before them are: `tests/native/x64_vectors.py` writes 150 vectors a form (one for `cpuid`) after the existing ones, whose lines
+it leaves as they were, `tests/native/x64_check.cho` checks every one (`tests/commands/native_x64.sh`), and `native_x64` holds each form's edges.
+
+### 13.6 Constant time
+
+As section 6: the AES-NI and `pclmulqdq` instructions are table-free and their time does not depend on their data (Intel lists them among the instructions
+with data-operand-independent timing); `sha256rnds2`, `sha256msg1` and `sha256msg2` are table-free too. The lowering adds no branch and no address that
+depends on a value: every vector form is straight-line code at fixed offsets of the frame (`cmov`, `setcc` and the word-by-word joining of 13.4 are no
+branches), so the conditional jumps of the native code are the file's 17 `br`s. `tests/commands/native_ciphers.sh` counts them in a disassembly of the
+code (`llvm-objdump` or `objdump`, where there is one) with registers and without, against the 17 of the file, as it counts AArch64's.
+
+### 13.7 What will say it worked
+
+- **Known answers**: `tests/commands/crypto_builtins.sh` and `sha256_builtins.sh` built natively for Linux on x86-64 and run on this machine, with registers,
+  with `--no-registers` and with `--inline 0`: the recorded answers, and `hw_aes_gcm()` and `hw_sha256()` answering 1 (the scripts require it of a
+  processor that has the instructions). **TLS**: the eight TLS command tests the same three ways, and `tls_prims_bench`'s checksum LLVM's.
+- **Random modules**: `tests/native/vector_random.py` writes x86-64's intrinsics with `VECTOR_ARCH=x86_64` (its AArch64 modules are the same bytes as before
+  for every seed), and `tests/native/x64_random.sh` builds them by clang `-O0` and by the generator with registers and without, and through the inliner
+  (`INLINE=`), and runs them natively.
+- **The code that ran written again**: `tests/commands/native_ciphers.sh` keeps the objects x86-64's generator writes for the file, with registers and without
+  (`tests/native/gen/ciphers-x64.o.hex`, `ciphers-x64-no-registers.o.hex`), checks that the drivers' objects hold `aesenc` and `sha256rnds2`, and that
+  a byte-lane shift is refused with its line.
+- **Mutants** (`scripts/native_ciphers_mutants.py`, the X mutants): the encoder's against its vectors, the lowering's against six random modules, `cpuid`'s
+  against the known answers.
+- **Byte for byte, everything else**: the 150 programs of `tests/accept` and `examples` for `linux` and `linux-aarch64`, and the compiler's own object for both
+  machines with registers and without, from the same sources by the compiler of `18388a7` and by this one.
+- **The speed**: `scripts/measure-gap.sh --machine x86-64 --only tls`, before (13.1) and after.
+
