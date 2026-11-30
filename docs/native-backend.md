@@ -740,7 +740,7 @@ ciphers' tests pass with no vector and no cipher instruction in the program.
 - **Debug information, and unwinding tables.** A debugger sees symbols and no lines.
 - **Vectors and the cipher instructions** in the generator (section 13.2 goes round them).
 - **The linker.** It is still the system's; N7 writes an image for no system without one.
-- macOS (N15): `--backend native` refuses it by the rule. ~~x86-64 (N14)~~: `native-x64.md` section 11.
+- ~~macOS (N15)~~: [`native-macho.md`](native-macho.md). ~~x86-64 (N14)~~: `native-x64.md` section 11.
 
 ---
 
