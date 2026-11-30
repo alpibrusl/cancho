@@ -1,0 +1,506 @@
+edition 7;
+module selfhost.macho;
+
+// macho.cho -- the code of a module and its data as a Mach-O relocatable object for AArch64 (`docs/native-macho.md`): what the system's linker on macOS
+// takes where it took clang's object. The four sections are ELF's four (`elf.place` lays both out): `__TEXT,__text` the functions, `__TEXT,__const` the
+// constants that hold no address, `__DATA,__data` the other values, `__DATA,__bss` the ones that are zero. Every name is a symbol with Apple's leading
+// underscore (`@main` is `_main`): the ones of this object alone first, then the ones other objects see and then the ones another object defines, each of
+// the last two sorted by name, as the dynamic symbol table's three ranges ask. A relocation names a symbol (`r_extern`), and one that adds to it is
+// preceded by an ARM64_RELOC_ADDEND that holds the number; an address in a value has its addend in the place.
+//
+// No trap on any module the reader read and the code generator made code for: what cannot be written (a value the object has no form for, a relocation
+// of another processor, an addend past 24 bits) is a refusal, the second answer.
+
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.elf;
+
+// The relocations of ARM64 (`<mach-o/arm64/reloc.h>`).
+pub fn unsigned() -> [] int {
+    return 0;
+}
+
+pub fn branch26() -> [] int {
+    return 2;
+}
+
+pub fn page21() -> [] int {
+    return 3;
+}
+
+pub fn pageoff12() -> [] int {
+    return 4;
+}
+
+pub fn got_load_page21() -> [] int {
+    return 5;
+}
+
+pub fn got_load_pageoff12() -> [] int {
+    return 6;
+}
+
+pub fn addend() -> [] int {
+    return 10;
+}
+
+// The Mach-O relocation of a relocation of the generator's (`llout.r_call` and the others), or -1 for one of another processor's.
+pub fn kind_of(which: int) -> [] int {
+    if which == out.r_call() {
+        return branch26();
+    }
+    if which == out.r_page() {
+        return page21();
+    }
+    if which == out.r_lo12() {
+        return pageoff12();
+    }
+    if which == out.r_got_page() {
+        return got_load_page21();
+    }
+    if which == out.r_got_lo12() {
+        return got_load_pageoff12();
+    }
+    return 0 - 1;
+}
+
+// Is the relocation `kind` relative to the place it is in?
+fn pc_relative(kind: int) -> [] bool {
+    return kind == branch26() || kind == page21() || kind == got_load_page21();
+}
+
+// The first version of macOS for AArch64 (11.0, as LC_BUILD_VERSION writes it: `xxxx.yy.zz` in nibbles), so that no linker finds the object newer than
+// what it links for.
+pub fn minimum_os() -> [] int {
+    return 11 << 16;
+}
+
+// One relocation of 8 bytes: where (from the start of its section), the symbol's number (or, for ARM64_RELOC_ADDEND, the number added), relative to the
+// place or not, `1 << length` bytes, and whether it names a symbol.
+fn relocation[&h](heap: &!h Heap, b: buffer.Buffer, address: int, symbol: int, pcrel: bool, length: int, external: bool, kind: int) -> [heap] buffer.Buffer {
+    var word = symbol & 16777215 | length << 25 | kind << 28;
+    if pcrel {
+        word = word | 1 << 24;
+    }
+    if external {
+        word = word | 1 << 27;
+    }
+    return elf.le(heap, elf.le(heap, b, address, 4), word, 4);
+}
+
+// A name of `@` and its text, from the slot of the module's table of names.
+fn name_span[&t, &m](text: &t [byte], m: &m [int], slot: int) -> [] (int, int) {
+    let from = lm.cell(m, slot) + 1;
+    let to = lm.cell(m, slot) + lm.cell(m, slot + 1);
+    if from < 0 || to > len(text) || from > to {
+        return (0, 0);
+    }
+    return (from, to);
+}
+
+// Does the name of slot `a` come before the name of slot `b`, byte by byte (a name before every longer one it begins)?
+fn before[&t, &m](text: &t [byte], m: &m [int], a: int, b: int) -> [] bool {
+    let (af, at) = name_span(text, m, a);
+    let (bf, bt) = name_span(text, m, b);
+    var k = 0;
+    while af + k < at && bf + k < bt {
+        let x = lm.at(text, af + k);
+        let y = lm.at(text, bf + k);
+        if x != y {
+            return x < y;
+        }
+        k = k + 1;
+    }
+    return at - af < bt - bf;
+}
+
+// The slots `keys[from..to]` sorted by name, with as many cells from `keys[spare]` for the merging: a merge sort, the order of two equal names kept.
+fn sort[&t, &m, &k](text: &t [byte], m: &m [int], keys: &!k [int], from: int, to: int, spare: int) -> [] int {
+    let n = to - from;
+    if n < 2 || len(keys) < spare + n || spare < to {
+        return 0;
+    }
+    var width = 1;
+    // The sorted runs go from `keys[from..]` to the spare cells and back, one width a pass.
+    var source = from;
+    var target = spare;
+    while width < n {
+        var lo = 0;
+        while lo < n {
+            var mid = lo + width;
+            if mid > n {
+                mid = n;
+            }
+            var hi = lo + 2 * width;
+            if hi > n {
+                hi = n;
+            }
+            var i = lo;
+            var j = mid;
+            var w = lo;
+            while w < hi {
+                if i < mid && (j >= hi || !before(text, m, keys[source + j], keys[source + i])) {
+                    keys[target + w] = keys[source + i];
+                    i = i + 1;
+                } else {
+                    keys[target + w] = keys[source + j];
+                    j = j + 1;
+                }
+                w = w + 1;
+            }
+            lo = hi;
+        }
+        let swap = source;
+        source = target;
+        target = swap;
+        width = width * 2;
+    }
+    if source != from {
+        var c = 0;
+        while c < n {
+            keys[from + c] = keys[source + c];
+            c = c + 1;
+        }
+    }
+    return 0;
+}
+
+// One entry of the symbol table (16 bytes) and its name, with the underscore, in the table of names. `bound` is `elf.binding`'s: 1 this object's alone,
+// 2 one others see, 3 one another object defines. `addresses` the address of each section, by its number.
+fn symbol[&h, &t, &m, &i](heap: &!h Heap, text: &t [byte], m: &m [int], info: &i [int], symtab: buffer.Buffer, strtab: buffer.Buffer, slot: int, bound: int, addresses: (int, int, int, int)) -> [heap] (buffer.Buffer, buffer.Buffer, int) {
+    let (names, at) = elf.size_of_buffer(strtab);
+    let (from, to) = name_span(text, m, slot);
+    var n = buffer.push(heap, names, byte_of('_'));
+    if from < to {
+        n = buffer.append(heap, n, text[from..to]);
+    }
+    n = buffer.push(heap, n, byte_of(0));
+    let cell = elf.info_of(m, slot);
+    let section = info[cell];
+    let (text_at, const_at, data_at, bss_at) = addresses;
+    var bad = 0;
+    // N_UNDF | N_EXT; N_SECT, with N_EXT for one others see.
+    var kind = 1;
+    var value = 0;
+    var number = 0;
+    if bound != 3 {
+        kind = 14;
+        if bound == 2 {
+            kind = 15;
+        }
+        number = section;
+        if section == elf.s_text() {
+            value = text_at;
+        } else if section == elf.s_rodata() {
+            value = const_at;
+        } else if section == elf.s_data() {
+            value = data_at;
+        } else if section == elf.s_bss() {
+            value = bss_at;
+        } else {
+            bad = 1;
+            number = 0;
+        }
+        value = value + info[cell + 1];
+    }
+    var s = elf.le(heap, symtab, at, 4);
+    s = elf.le(heap, s, kind, 1);
+    s = elf.le(heap, s, number, 1);
+    s = elf.le(heap, s, 0, 2);
+    s = elf.le(heap, s, value, 8);
+    return (s, n, bad);
+}
+
+// One section header (80 bytes): its name and its segment's, padded to sixteen bytes each.
+fn section[&h, &n, &g](heap: &!h Heap, b: buffer.Buffer, name: &n [byte], segment: &g [byte], address: int, size: int, offset: int, align: int, relocs_at: int, relocs: int, flags: int) -> [heap] buffer.Buffer {
+    var o = elf.zeros(heap, buffer.append(heap, b, name), 16 - len(name));
+    o = elf.zeros(heap, buffer.append(heap, o, segment), 16 - len(segment));
+    o = elf.le(heap, o, address, 8);
+    o = elf.le(heap, o, size, 8);
+    o = elf.le(heap, o, offset, 4);
+    o = elf.le(heap, o, align, 4);
+    o = elf.le(heap, o, relocs_at, 4);
+    o = elf.le(heap, o, relocs, 4);
+    o = elf.le(heap, o, flags, 4);
+    return elf.zeros(heap, o, 12);
+}
+
+// The places of the name slots of the module that are symbols with binding `bound`, in the order of the text, from `keys[at]`; each marked in `info` as
+// taken (-1), so that a name two records give is one symbol. How many there were.
+fn gather[&t, &m, &i, &k](text: &t [byte], m: &m [int], info: &!i [int], keys: &!k [int], at: int, bound: int) -> [] int {
+    var n = 0;
+    var r = lm.cell(m, lm.h_rec());
+    let last = lm.cell(m, lm.h_top());
+    while r < last && lm.cell(m, r + 1) >= 2 {
+        let slot = elf.named(m, r);
+        if slot >= 0 && elf.binding(text, m, slot) == bound && info[elf.info_of(m, slot) + 3] == 0 && at + n < len(keys) {
+            info[elf.info_of(m, slot) + 3] = 0 - 1;
+            keys[at + n] = slot;
+            n = n + 1;
+        }
+        r = r + lm.cell(m, r + 1);
+    }
+    return n;
+}
+
+// How many records of the module name a symbol: the most `gather` can find.
+fn names_at_most[&m](m: &m [int]) -> [] int {
+    var n = 0;
+    var r = lm.cell(m, lm.h_rec());
+    let last = lm.cell(m, lm.h_top());
+    while r < last && lm.cell(m, r + 1) >= 2 {
+        if elf.named(m, r) >= 0 {
+            n = n + 1;
+        }
+        r = r + lm.cell(m, r + 1);
+    }
+    return n;
+}
+
+// The object: the module in `m` (read from `text`) and its AArch64 code in `o`, as the bytes of a Mach-O relocatable file for macOS. The second answer is
+// 0, or 1 for a module with a value or a relocation the object has no form for, or with no code, or code of another processor.
+pub fn object[&h, &t, &m, &o](heap: &!h Heap, text: &t [byte], m: &m [int], o: &o [int]) -> [heap] (buffer.Buffer, int) {
+    var file = buffer.empty(heap, 4096);
+    if len(m) < lm.header() || len(o) < out.header() || lm.failed(m) || out.failed(o) || lm.cell(m, lm.h_ready()) == 0 || out.machine(o) != 0 || out.unit(o) != 4 {
+        return (file, 1);
+    }
+    var bad = 0;
+    let slots = lm.cell(m, lm.h_gh_size());
+    let table = box_slice(heap, 4 * slots + 4, 0);
+    let most = names_at_most(m);
+    let keys = box_slice(heap, 2 * most + 2, 0);
+    var rodata = buffer.empty(heap, 0);
+    var data = buffer.empty(heap, 0);
+    var data_relocs = buffer.empty(heap, 0);
+    var text_relocs = buffer.empty(heap, 16 * out.relocations(o) + 16);
+    var symtab = buffer.empty(heap, 4096);
+    var strtab = buffer.push(heap, buffer.empty(heap, 4096), byte_of(0));
+    var bss = 0;
+    var locals = 0;
+    var defined = 0;
+    var undefined = 0;
+    var text_count = 0;
+    let words = out.here(o);
+    let text_size = 4 * words;
+    var const_at = 0;
+    var data_at = 0;
+    var bss_at = 0;
+    borrow mut table as &!tw in {
+        borrow mut keys as &!kw in {
+            let info = contents(tw);
+            let k = contents(kw);
+            // The symbols, numbered from 1 here (0 is none; Mach-O counts from 0): this object's alone in the order of the text, then the others sorted.
+            locals = gather(text, m, info, k, 0, 1);
+            defined = gather(text, m, info, k, locals, 2);
+            undefined = gather(text, m, info, k, locals + defined, 3);
+            let all = locals + defined + undefined;
+            // The spare cells of both sorts are past the three ranges.
+            sort(text, m, k, locals, locals + defined, all);
+            sort(text, m, k, locals + defined, all, all);
+            var s = 0;
+            while s < all {
+                info[elf.info_of(m, k[s]) + 3] = s + 1;
+                s = s + 1;
+            }
+            let (ro0, da0, rd0, bss0, bad0) = elf.place(heap, text, m, o, info, unsigned());
+            buffer.drop(heap, rodata);
+            buffer.drop(heap, data);
+            rodata = ro0;
+            data = da0;
+            bss = bss0;
+            bad = bad | bad0;
+            let (ro1, ro_size) = elf.size_of_buffer(rodata);
+            let (da1, da_size) = elf.size_of_buffer(data);
+            rodata = ro1;
+            data = da1;
+            const_at = ly.up(text_size, 16);
+            data_at = ly.up(const_at + ro_size, 16);
+            bss_at = ly.up(data_at + da_size, 16);
+            // The table of symbols, in the order they were numbered.
+            s = 0;
+            while s < all {
+                var bound = 1;
+                if s >= locals + defined {
+                    bound = 3;
+                } else if s >= locals {
+                    bound = 2;
+                }
+                let (s2, n2, bad2) = symbol(heap, text, m, info, symtab, strtab, k[s], bound, (0, const_at, data_at, bss_at));
+                symtab = s2;
+                strtab = n2;
+                bad = bad | bad2;
+                s = s + 1;
+            }
+            // The relocations of the code, each after the ARM64_RELOC_ADDEND that carries what it adds (none for the table of addresses: the linker's
+            // entry for a name of another object is the name's).
+            var r = 0;
+            while r < out.relocations(o) {
+                let kind = kind_of(out.relocation(o, r, 0));
+                let place = 4 * out.relocation(o, r, 1);
+                let number = info[elf.info_of(m, out.relocation(o, r, 2)) + 3] - 1;
+                let plus = out.relocation(o, r, 3);
+                if kind < 0 || number < 0 {
+                    bad = 1;
+                }
+                if plus != 0 {
+                    if kind == got_load_page21() || kind == got_load_pageoff12() || plus < 0 - (1 << 23) || plus >= 1 << 23 {
+                        bad = 1;
+                    }
+                    text_relocs = relocation(heap, text_relocs, place, plus, false, 2, false, addend());
+                    text_count = text_count + 1;
+                }
+                text_relocs = relocation(heap, text_relocs, place, number, pc_relative(kind), 2, true, kind);
+                text_count = text_count + 1;
+                r = r + 1;
+            }
+            // The addresses in the values: `elf.place` wrote each as the entry of 24 bytes `.rela.data` has, and its addend in the place.
+            borrow rd0 as &rb in {
+                let entries = buffer.bytes(rb);
+                var e = 0;
+                while e + 24 <= len(entries) {
+                    let where_at = word_at(entries, e, 4);
+                    let number = word_at(entries, e + 12, 4) - 1;
+                    if number < 0 {
+                        bad = 1;
+                    }
+                    data_relocs = relocation(heap, data_relocs, where_at, number, false, 3, true, unsigned());
+                    e = e + 24;
+                }
+            }
+            buffer.drop(heap, rd0);
+        }
+    }
+    unbox_slice(heap, table);
+    unbox_slice(heap, keys);
+    let symbols = locals + defined + undefined;
+    let (ro, ro_size) = elf.size_of_buffer(rodata);
+    let (da, da_size) = elf.size_of_buffer(data);
+    let (tr, tr_size) = elf.size_of_buffer(text_relocs);
+    let (dr, dr_size) = elf.size_of_buffer(data_relocs);
+    let (sy, sy_size) = elf.size_of_buffer(symtab);
+    let (st0, st_raw) = elf.size_of_buffer(strtab);
+    let st = elf.pad(heap, st0, 8);
+    let st_size = ly.up(st_raw, 8);
+    // The header (32 bytes) and four load commands: the one segment of an object, with its four sections (392); the platform (24); the symbols (24);
+    // their three ranges (80).
+    let commands = 392 + 24 + 24 + 80;
+    let base = ly.up(32 + commands, 16);
+    let data_end = data_at + da_size;
+    let tr_at = ly.up(base + data_end, 8);
+    let dr_at = tr_at + tr_size;
+    let sy_at = ly.up(dr_at + dr_size, 8);
+    let st_at = sy_at + sy_size;
+    // MH_MAGIC_64, CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, MH_OBJECT; four commands; no flags (no MH_SUBSECTIONS_VIA_SYMBOLS: the code is one block, as
+    // ELF's one `.text` is, so the linker splits nothing).
+    file = elf.le(heap, file, 4277009103, 4);
+    file = elf.le(heap, file, 16777228, 4);
+    file = elf.le(heap, file, 0, 4);
+    file = elf.le(heap, file, 1, 4);
+    file = elf.le(heap, file, 4, 4);
+    file = elf.le(heap, file, commands, 4);
+    file = elf.le(heap, file, 0, 4);
+    file = elf.le(heap, file, 0, 4);
+    // LC_SEGMENT_64: no name, from address 0, read, written and run as an object's is.
+    file = elf.le(heap, file, 25, 4);
+    file = elf.le(heap, file, 392, 4);
+    file = elf.zeros(heap, file, 16);
+    file = elf.le(heap, file, 0, 8);
+    file = elf.le(heap, file, bss_at + bss, 8);
+    file = elf.le(heap, file, base, 8);
+    file = elf.le(heap, file, data_end, 8);
+    file = elf.le(heap, file, 7, 4);
+    file = elf.le(heap, file, 7, 4);
+    file = elf.le(heap, file, 4, 4);
+    file = elf.le(heap, file, 0, 4);
+    var text_relocs_at = 0;
+    if text_count > 0 {
+        text_relocs_at = tr_at;
+    }
+    var data_relocs_at = 0;
+    if dr_size > 0 {
+        data_relocs_at = dr_at;
+    }
+    // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS; S_REGULAR twice; S_ZEROFILL, with no bytes in the file.
+    file = section(heap, file, "__text", "__TEXT", 0, text_size, base, 2, text_relocs_at, text_count, 2147484672);
+    file = section(heap, file, "__const", "__TEXT", const_at, ro_size, base + const_at, 4, 0, 0, 0);
+    file = section(heap, file, "__data", "__DATA", data_at, da_size, base + data_at, 4, data_relocs_at, dr_size / 8, 0);
+    file = section(heap, file, "__bss", "__DATA", bss_at, bss, 0, 4, 0, 0, 1);
+    // LC_BUILD_VERSION: macOS (1), the first version for AArch64, no SDK named, no tool.
+    file = elf.le(heap, file, 50, 4);
+    file = elf.le(heap, file, 24, 4);
+    file = elf.le(heap, file, 1, 4);
+    file = elf.le(heap, file, minimum_os(), 4);
+    file = elf.le(heap, file, 0, 4);
+    file = elf.le(heap, file, 0, 4);
+    // LC_SYMTAB.
+    file = elf.le(heap, file, 2, 4);
+    file = elf.le(heap, file, 24, 4);
+    file = elf.le(heap, file, sy_at, 4);
+    file = elf.le(heap, file, symbols, 4);
+    file = elf.le(heap, file, st_at, 4);
+    file = elf.le(heap, file, st_size, 4);
+    // LC_DYSYMTAB: the three ranges, and nothing of a library's.
+    file = elf.le(heap, file, 11, 4);
+    file = elf.le(heap, file, 80, 4);
+    file = elf.le(heap, file, 0, 4);
+    file = elf.le(heap, file, locals, 4);
+    file = elf.le(heap, file, locals, 4);
+    file = elf.le(heap, file, defined, 4);
+    file = elf.le(heap, file, locals + defined, 4);
+    file = elf.le(heap, file, undefined, 4);
+    file = elf.zeros(heap, file, 48);
+    file = elf.zeros(heap, file, base - 32 - commands);
+    var w = 0;
+    while w < words {
+        file = elf.le(heap, file, out.word(o, w), 4);
+        w = w + 1;
+    }
+    file = elf.zeros(heap, file, const_at - text_size);
+    borrow ro as &b in {
+        file = buffer.append(heap, file, buffer.bytes(b));
+    }
+    file = elf.zeros(heap, file, data_at - const_at - ro_size);
+    borrow da as &b in {
+        file = buffer.append(heap, file, buffer.bytes(b));
+    }
+    file = elf.zeros(heap, file, tr_at - base - data_end);
+    borrow tr as &b in {
+        file = buffer.append(heap, file, buffer.bytes(b));
+    }
+    borrow dr as &b in {
+        file = buffer.append(heap, file, buffer.bytes(b));
+    }
+    file = elf.zeros(heap, file, sy_at - dr_at - dr_size);
+    borrow sy as &b in {
+        file = buffer.append(heap, file, buffer.bytes(b));
+    }
+    borrow st as &b in {
+        file = buffer.append(heap, file, buffer.bytes(b));
+    }
+    buffer.drop(heap, ro);
+    buffer.drop(heap, da);
+    buffer.drop(heap, tr);
+    buffer.drop(heap, dr);
+    buffer.drop(heap, sy);
+    buffer.drop(heap, st);
+    if symbols > 16777215 {
+        bad = 1;
+    }
+    return (file, bad);
+}
+
+// The number of `n` bytes at `at` of `b`, the low one first (0 past the end).
+fn word_at[&b](b: &b [byte], at: int, n: int) -> [] int {
+    var v = 0;
+    var k = n - 1;
+    while k >= 0 {
+        v = v << 8;
+        if at + k >= 0 && at + k < len(b) {
+            v = v | lm.at(b, at + k);
+        }
+        k = k - 1;
+    }
+    return v;
+}

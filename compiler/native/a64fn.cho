@@ -920,30 +920,37 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
 // value has its slot as in section 12 (`--no-registers`, section 17.5).
 pub fn generate[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] int {
     // A conditional branch reaches a mebibyte: 2^18 words either way.
-    return written(text, m, s, o, (1 << 18) - 1, false, 0);
+    return written(text, m, s, o, (1 << 18) - 1, false, 0, 0);
 }
 
 // `generate`, with the checks proven never to fail removed when `ranges` (and the side table is not empty: `docs/native-backend.md` section 21.4).
 pub fn generate_checked[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool) -> [] int {
-    return written(text, m, s, o, (1 << 18) - 1, ranges, 0);
+    return written(text, m, s, o, (1 << 18) - 1, ranges, 0, 0);
 }
 
 // `generate_checked`, with the clean-ups `passes` run (`opt.p_fold` and the others, `docs/native-backend.md` section 22), which rewrite operands of the
 // function being written in `m` to what they found.
 pub fn generate_cleaned[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool, passes: int) -> [] int {
-    return written(text, m, s, o, (1 << 18) - 1, ranges, passes);
+    return written(text, m, s, o, (1 << 18) - 1, ranges, passes, 0);
+}
+
+// `generate_cleaned` for the system `system` (`llout.h_system`: 0 Linux and no system, `llout.apple()` macOS, whose calls are Apple's variant of the
+// convention, `docs/native-macho.md` section 2).
+pub fn generate_for[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool, passes: int, system: int) -> [] int {
+    return written(text, m, s, o, (1 << 18) - 1, ranges, passes, system);
 }
 
 // `generate`, with conditional branches taken to reach `reach` words: a test makes it short, to see a function written again in the long form.
 pub fn generate_reaching[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], reach: int) -> [] int {
-    return written(text, m, s, o, reach, false, 0);
+    return written(text, m, s, o, reach, false, 0, 0);
 }
 
-fn written[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], reach: int, ranges: bool, passes: int) -> [] int {
+fn written[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], reach: int, ranges: bool, passes: int, system: int) -> [] int {
     out.layout(m, o);
     if len(o) < out.header() {
         return 1;
     }
+    o[out.h_system()] = system;
     if len(m) < lm.header() || lm.failed(m) || lm.cell(m, lm.h_ready()) == 0 {
         out.fail(o, out.why_room());
         return 1;

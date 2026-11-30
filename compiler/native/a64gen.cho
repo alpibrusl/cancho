@@ -921,9 +921,9 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
     }
     if is(text, from, to, "memset.p0.i64") {
         // Byte by byte: the place, the byte, how many.
-        fr.operand(m, o, opnd(m, rec, 1), 13, false);
-        fr.operand(m, o, opnd(m, rec, 2), 10, false);
-        fr.operand(m, o, opnd(m, rec, 3), 12, false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 1), 13, false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 2), 10, false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 3), 12, false);
         out.emit(o, a64.compare_branch(1, 0, 12, 4));
         out.emit(o, a64.load_store_offset(0, 0, 0, 1, 10, 13, 1));
         out.emit(o, a64.addsub_imm(1, 1, 1, 12, 12, 1, 0));
@@ -1218,9 +1218,12 @@ fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
     }
     cc.reset(o);
     var k = 1;
+    var j = 0;
     while k < n && !out.failed(o) {
         let a = opnd(m, rec, k);
         if lm.cell(m, a + 1) != lr.o_align() {
+            cc.argument_begins(m, o, lm.cell(m, callee), j);
+            j = j + 1;
             let of = lm.cell(m, a);
             let r = fr.register_of(m, o, a);
             let constant = lm.cell(m, a + 1) == lr.o_int() || lm.cell(m, a + 1) == lr.o_word();
@@ -1275,9 +1278,12 @@ pub fn call_stack[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     }
     cc.reset(o);
     var k = 1;
+    var j = 0;
     while k < count_of(m, rec) {
         let a = opnd(m, rec, k);
         if lm.cell(m, a + 1) != lr.o_align() {
+            cc.argument_begins(m, o, lm.cell(m, callee), j);
+            j = j + 1;
             cc.walk(m, o, lm.cell(m, a), 0, cc.w_count(), 0);
         }
         k = k + 1;

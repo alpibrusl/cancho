@@ -1,6 +1,6 @@
 # A backend of cancho's own
 
-> **Status: it builds programs for AArch64 on Linux and (N14, [`native-x64.md`](native-x64.md)) for x86-64 on Linux, and objects for AArch64 with no system; it is not the default, and writes no image** (epic #840; N0 in #858, N1 in #860, N2 in #863. What exists: `scripts/ll-census.cho` and `tests/native/subset.txt` (what the compiler may write, by name), the reader
+> **Status: it builds programs for AArch64 on Linux and (N14, [`native-x64.md`](native-x64.md)) for x86-64 on Linux, and (N15, [`native-macho.md`](native-macho.md), not yet run on a Mac) Mach-O objects for macOS on AArch64, and objects for AArch64 with no system; it is not the default, and writes no image** (epic #840; N0 in #858, N1 in #860, N2 in #863. What exists: `scripts/ll-census.cho` and `tests/native/subset.txt` (what the compiler may write, by name), the reader
 > and its printer (`compiler/native/`, section 10), `--backend roundtrip` (every program a test of the reader) and `--backend native`,
 > which reads the module with vectors refused and, for a machine it has no code for, refuses the program by `unsupported-by-backend`. The AArch64 encoder (section 11, N2) is held to clang's assembler, and the first code generator (section 12, N3) makes code that was
 > run under qemu, the compiler's own included; N4 writes ELF objects, and `--backend native` builds programs for AArch64 on Linux and objects for no system (section 13). Images, and the other machines, are N5 to N15. Every number below was produced by the command next to it
@@ -232,19 +232,20 @@ covers both and is run by hand; it is cheap to make a nightly job of, and N1's r
 
 ```sh
 cancho build x.cho --backend llvm     # the default; the module and the program are byte for byte what they were
-cancho build x.cho --backend native   # for AArch64 on Linux or with no system, and x86-64 on Linux: the program, with no clang and no LLVM (section 13)
-cancho build x.cho --backend native --host darwin   # another machine: status 1, `unsupported-by-backend`, nothing written
-cancho check x.cho --backend native --host darwin --output json   # the same refusal, as data
+cancho build x.cho --backend native   # for AArch64 on Linux, on macOS or with no system, and x86-64 on Linux: the program, with no clang and no LLVM (section 13)
 ```
 
-(Until N4 the second line was true of every machine, and this section said so. Until N14 the third and fourth said `--host linux`.)
+(Until N4 the second line was true of every machine, and this section said so. Until N15 two more lines said that `--host darwin`, and before N14
+`--host linux`, was refused by `unsupported-by-backend` with nothing written; since N15 every machine the compiler builds for has the backend's code,
+`native-macho.md` section 8.)
 
 `--backend` is taken by `build`, `check`, `run` and `test` (`compiler/cliprog.cho`, `clitest.cho`, `clibase.backend_of`); a
 command that builds nothing (`ids`, `layout`, `authority`) refuses it as a usage error, and so is a value that is neither.
 All four check the program first. (`test --backend native` refused before it read the files until N1, when there was nothing
-to read a module with.) `tests/reject/backend_native_not_built.cho` is the rule's fixture, with a new header line,
-`//~ BACKEND native --host linux` (`--host darwin` since N14, when Linux on x86-64 became a machine the backend has), that the fixture walker passes to `check` as it passes `//~ TARGET` (the words after the
-backend's name are passed too, since N4: the fixture must be refused on a machine the backend does write code for).
+to read a module with.) `tests/reject/backend_native_not_built.cho` was the rule's fixture until N15, with a new header line,
+`//~ BACKEND native --host linux` (`--host darwin` from N14, when Linux on x86-64 became a machine the backend has), that the fixture walker passes to `check` as it passes `//~ TARGET` (the words after the
+backend's name are passed too, since N4: the fixture must be refused on a machine the backend does write code for). N15 left no machine to refuse, and the
+fixture was removed: `native-macho.md` section 8 says where the rule is reached now.
 
 ---
 
@@ -740,7 +741,7 @@ ciphers' tests pass with no vector and no cipher instruction in the program.
 - **Debug information, and unwinding tables.** A debugger sees symbols and no lines.
 - **Vectors and the cipher instructions** in the generator (section 13.2 goes round them).
 - **The linker.** It is still the system's; N7 writes an image for no system without one.
-- macOS (N15): `--backend native` refuses it by the rule. ~~x86-64 (N14)~~: `native-x64.md` section 11.
+- ~~macOS (N15)~~: [`native-macho.md`](native-macho.md). ~~x86-64 (N14)~~: `native-x64.md` section 11.
 
 ---
 

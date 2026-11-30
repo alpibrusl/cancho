@@ -88,19 +88,17 @@ fn main(world: World) -> [] int {
 }
 EOF
 mkdir "$work/out"
-# `--host darwin` is macOS, which the native backend has no code for (native_elf.sh has what it writes for the machines it has).
-"$cancho" build "$work/small.cho" --backend native --host darwin -o "$work/out/small" > "$work/native.txt" 2>&1
-same "$?" 1 "the status of build"
-same "$(head -1 "$work/native.txt" | sed 's/^.*small\.cho: error: \(The backend that was asked for cannot build this program\).*/\1/')" "The backend that was asked for cannot build this program" "what build says"
-same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what build wrote"
+# Since N15 every machine the compiler builds for has the native backend's code (macOS is native_macho.sh's): `--host darwin` builds. What it refuses is
+# what it has no form for, and a layout of an image it cannot read is one such (docs/native-backend.md section 16): the rule, and nothing written.
 "$cancho" build "$work/small.cho" --backend native --host darwin --emit obj -o "$work/out/small.o" > /dev/null 2>&1
-same "$?" 1 "the status of build --emit obj"
-same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what it wrote"
-"$cancho" check "$work/small.cho" --backend native --host darwin --output json > "$work/native.json" 2> /dev/null
-same "$?" 1 "the status of check"
-same "$(grep -c '"rule": "unsupported-by-backend"' "$work/native.json")" 1 "check says it with the rule's tag"
-same "$(grep -c '"rule":' "$work/native.json")" 1 "and with no other"
-python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$work/native.json" 2> /dev/null || fail "the answer of check is not JSON"
+same "$?" 0 "the status of build --emit obj for macOS"
+rm -f "$work/out/small.o"
+printf 'nonsense here\n' > "$work/bad.layout"
+"$cancho" build tests/probes/freestanding.cho --std --target aarch64-none-elf --backend native --layout "$work/bad.layout" -o "$work/out/kernel.img" > "$work/native.txt" 2>&1
+same "$?" 1 "the status of build"
+same "$(head -1 "$work/native.txt" | sed 's/^.*freestanding\.cho: error: \(The backend that was asked for cannot build this program\).*/\1/')" "The backend that was asked for cannot build this program" "what build says"
+same "$(sed -n 2p "$work/native.txt")" "    line 1 of the layout: a line that does not start with one of: base at boot text rodata data bss align skip symbol limit entry" "and why"
+same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what build wrote"
 # A program the front end refuses is refused for its own reason: the backend is not reached.
 printf 'fn main() -> [] int { return true; }\n' > "$work/wrong.cho"
 "$cancho" check "$work/wrong.cho" --backend native --output json 2> /dev/null | grep -c '"rule": "type-mismatch"' > "$work/wrong.txt"

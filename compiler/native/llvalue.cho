@@ -335,3 +335,23 @@ pub fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
     }
     return false;
 }
+
+// The operand of the call at `rec` that is its `k`-th argument (from 1; 0 is the callee), an `align N` not counted: where its four cells are, or of the
+// last operand when there are fewer. `call void @llvm.memset.p0.i64(ptr align 8 %p, ...)` is how macOS's runtime writes one (`docs/native-macho.md`
+// section 6), and an intrinsic reads its arguments by their number.
+pub fn argument_operand[&m](m: &m [int], rec: int, k: int) -> [] int {
+    let n = lm.cell(m, rec + 9);
+    var i = 0;
+    var seen = 0;
+    while i < n {
+        let at = rec + lb.instr_head() + 4 * i;
+        if i == 0 || lm.cell(m, at + 1) != lr.o_align() {
+            if seen == k {
+                return at;
+            }
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    return rec + lb.instr_head() + 4 * (n - 1);
+}

@@ -380,8 +380,31 @@ pub fn for_x64[&o](o: &!o [int]) -> [] int {
     return 0;
 }
 
-pub fn header() -> [] int {
+// The system the code is for, which says the calling convention's variant and the object's format (`docs/native-macho.md`): 0 AAPCS64 and ELF (Linux, and
+// no system), 1 Apple's AArch64 convention and Mach-O (macOS). Set by the driver after `layout` (`a64fn.generate_for`); a call's walk reads it, and so
+// does nothing else. And while a call's arguments are walked, 1 from its first argument that is past the named ones of a function of `...` on Apple's
+// convention (`a64call.argument_begins`).
+pub fn h_system() -> [] int {
     return 65;
+}
+
+pub fn h_call_variadic() -> [] int {
+    return 66;
+}
+
+pub fn apple() -> [] int {
+    return 1;
+}
+
+pub fn system[&o](o: &o [int]) -> [] int {
+    if len(o) < header() {
+        return 0;
+    }
+    return o[h_system()];
+}
+
+pub fn header() -> [] int {
+    return 67;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----
@@ -432,7 +455,7 @@ pub fn why_constant_time() -> [] int {
 
 pub fn why_text(why: int) -> [] &static [byte] {
     if why == 30 {
-        return "a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system, and x86-64 on Linux (macOS is later)";
+        return "a machine the native backend writes no code for: it has AArch64 on Linux, on macOS and with no system, and x86-64 on Linux";
     }
     if why == 21 {
         return "more code than the room the code generator was given";

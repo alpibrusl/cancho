@@ -68,6 +68,9 @@ jobs:
           # docs/native-x64.md section 12: x86-64's generator, every value in memory.
           - target: linux-x86_64
             os: ubuntu-latest
+          # docs/native-macho.md: Mach-O and Apple's variant of the convention. This job is the first place its code runs.
+          - target: darwin-aarch64
+            os: macos-latest
     # Unoptimised code is slow, and a run that lost its machine once left no log: past this the job is stopped, and says so.
     timeout-minutes: 90
     steps:
@@ -94,6 +97,8 @@ jobs:
             os: ubuntu-24.04-arm
           - target: linux-x86_64
             os: ubuntu-latest
+          - target: darwin-aarch64
+            os: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: scripts/build-standalone.sh --backend native

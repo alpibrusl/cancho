@@ -81,14 +81,13 @@ done
 [ "$n" -ge 1 ] || fail "none of the fixtures named here exists"
 end
 
-# For a machine the native backend writes no code for, it says so, and writes nothing.
-begin another_machine_is_refused_by_the_rule
+# Every machine the compiler builds for has the native backend's code since N15 (docs/native-macho.md section 8): macOS's is a Mach-O object, which
+# native_macho.sh reads; this machine's linker cannot link it.
+begin every_machine_has_code
 printf 'fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world);\n    release(io);\n    release(ffi);\n    release(fs);\n    release(heap);\n    release(args);\n    return 0;\n}\n' > "$work/plain.cho"
 mkdir "$work/out"
-for host in darwin; do
-    "$cancho" build "$work/plain.cho" --backend native --host $host -o "$work/out/plain" > "$work/$host.txt" 2>&1
-    same "$?" 1 "the status for $host"
-    same "$(sed -n 2p "$work/$host.txt")" "    a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system, and x86-64 on Linux (macOS is later)" "what is said for $host"
-done
-same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what was written"
+"$cancho" build "$work/plain.cho" --backend native --host darwin --emit obj -o "$work/out/plain.o" > "$work/darwin.txt" 2>&1
+same "$?" 0 "the status for darwin"
+same "$(od -An -tx1 -N4 "$work/out/plain.o" 2> /dev/null | tr -d ' \n')" "cffaedfe" "the magic of its object"
+same "$(ls "$work/out" | wc -l | tr -d ' ')" 1 "what was written"
 end

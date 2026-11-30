@@ -58,6 +58,13 @@ fn of_x86_64() -> [] Target {
     return Target { callee_gp: callee, callee_fp: 0, caller_gp: 1 << 7, caller_fp: bits(34, 48), free_gp: 0, free_fp: bits(40, 48), args_gp: 6, args_fp: 8, result_gp: 1, result_fp: 1 << 32, scratch: scratch };
 }
 
+// `x18`, the platform's register on Apple's convention (`docs/native-macho.md` section 2), which a program must not write. It is in no set above for either
+// system, AArch64's included: the generator works in `x9` to `x17`, and the allocator gives from the sets, so no code of this backend names it on Linux or
+// on macOS. A test holds every set to that.
+pub fn platform() -> [] int {
+    return 1 << 18;
+}
+
 // The description of processor `machine` (an unknown one is AArch64's, which is what every caller before x86-64 was).
 pub fn of(machine: int) -> [] Target {
     if machine == x86_64() {

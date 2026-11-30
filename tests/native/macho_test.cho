@@ -1,0 +1,276 @@
+// macho_test.cho -- the Mach-O object writer and Apple's variant of the AArch64 convention (`docs/native-macho.md`) on what needs no Mac: a call of the C
+// library with arguments past the named ones puts them on the stack, eight bytes each, and a ninth `i32` and a tenth `i8` at `[sp]` and `[sp, #4]`, as
+// clang's object for macOS does; Linux's code for the same module does neither; the object's header, its symbols (each with the underscore, the three
+// ranges, the last two sorted), its pairs of relocations (an ARM64_RELOC_ADDEND before the one it adds to) and the addend of an address in the place;
+// no register set names `x18`; refusals for a module that was not read and for code of another processor; and no truncation of the module reaches a trap.
+//
+//     cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct,elf,macho}.cho tests/native/macho_test.cho
+
+import std.test;
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.regs;
+import selfhost.macho;
+
+fn sample() -> [] &static [byte] {
+    return "@fmt = private constant [4 x i8] c\"%d\\0A\\00\"\n@ext = external global ptr\n@tab = global [2 x ptr] [ptr @fmt, ptr getelementptr (i8, ptr @fmt, i64 2)]\n@zero = internal global i64 0\ndeclare i32 @printf(ptr, ...)\ndeclare i32 @many(i64, i64, i64, i64, i64, i64, i64, i64, i32, i8, i64)\ndefine i32 @main() {\nentry:\n  %e = load ptr, ptr @ext\n  %r = call i32 (ptr, ...) @printf(ptr @fmt, i64 7, double 0x3FF8000000000000)\n  %m = call i32 @many(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7, i64 8, i32 9, i8 10, i64 11)\n  %v = load i8, ptr getelementptr (i8, ptr @fmt, i64 2)\n  store i64 1, ptr @zero\n  ret i32 0\n}\n";
+}
+
+// What `text` comes to for the system `system` (0 Linux, `llout.apple()` macOS): its code's words, the object's bytes, and the object's refusal (-1: the
+// module was not read or the generator refused it). `x64` marks the code another processor's before the object is written.
+struct Made {
+    status: int,
+    bad: int,
+    has_stores: (bool, bool, bool, bool),
+}
+
+// The four stores of the sample's arguments on the stack that Apple's convention writes: `str w15, [sp]`, `strb w15, [sp, #4]`, `str x15, [sp, #8]`
+// (the ninth to eleventh of `many`) and `str d17, [sp, #8]` (the `double` past `printf`'s named one).
+fn stores[&o](o: &o [int]) -> [] (bool, bool, bool, bool) {
+    var a = false;
+    var b = false;
+    var c = false;
+    var d = false;
+    var k = 0;
+    while k < out.here(o) {
+        let w = out.word(o, k);
+        a = a || w == 0xb90003ef;
+        b = b || w == 0x390013ef;
+        c = c || w == 0xf90007ef;
+        d = d || w == 0xfd0007f1;
+        k = k + 1;
+    }
+    return (a, b, c, d);
+}
+
+fn object_of[&h, &t](heap: &!h Heap, text: &t [byte], system: int, x64: bool) -> [heap] (Made, buffer.Buffer) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var made = Made { status: 0 - 1, bad: 0, has_stores: (false, false, false, false) };
+    var file = buffer.empty(heap, 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            let code = box_slice(heap, out.room(m), 0);
+            let none = box_slice(heap, 0, 0);
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                var status = 0;
+                borrow mut none as &!nw in {
+                    status = a64fn.generate_for(text, m, contents(nw), o, false, 0, system);
+                }
+                if status == 0 {
+                    if x64 {
+                        out.for_x64(o);
+                    }
+                    let (bytes, bad) = macho.object(heap, text, m, o);
+                    buffer.drop(heap, file);
+                    file = bytes;
+                    made = Made { status: 0, bad: bad, has_stores: stores(o) };
+                }
+            }
+            unbox_slice(heap, code);
+            unbox_slice(heap, none);
+        }
+    }
+    unbox_slice(heap, table);
+    return (made, file);
+}
+
+// The number of `n` bytes at `at`, the low one first (0 past the end).
+fn number[&b](b: &b [byte], at: int, n: int) -> [] int {
+    var v = 0;
+    var k = n - 1;
+    while k >= 0 {
+        v = v << 8;
+        if at + k >= 0 && at + k < len(b) {
+            v = v | lm.at(b, at + k);
+        }
+        k = k - 1;
+    }
+    return v;
+}
+
+// Where the load command `cmd` of the object `f` begins, or -1.
+fn command[&b](f: &b [byte], cmd: int) -> [] int {
+    var at = 32;
+    var k = 0;
+    while k < number(f, 16, 4) && at + 8 <= len(f) {
+        if number(f, at, 4) == cmd {
+            return at;
+        }
+        at = at + number(f, at + 4, 4);
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// The `k`-th symbol's name in `f`: where its bytes begin in `f` and the first two of them.
+fn name_of[&b](f: &b [byte], k: int) -> [] (int, int, int) {
+    let symtab = command(f, 2);
+    let entry = number(f, symtab + 8, 4) + 16 * k;
+    let at = number(f, symtab + 16, 4) + number(f, entry, 4);
+    return (at, lm.at(f, at), lm.at(f, at + 1));
+}
+
+fn test_apples_convention_puts_what_clang_puts_on_the_stack[&h](heap: &!h Heap) -> [heap] int {
+    let (apple, f1) = object_of(heap, sample(), out.apple(), false);
+    test.assert_eq(apple.status, 0);
+    test.assert_eq(apple.bad, 0);
+    let (a, b, c, d) = apple.has_stores;
+    test.assert(a && b && c && d);
+    // Linux's code for the same module: the `double` is in `d0`, and every argument on the stack has eight bytes.
+    let (linux, f2) = object_of(heap, sample(), 0, false);
+    test.assert_eq(linux.status, 0);
+    let (la, lb, lc, ld) = linux.has_stores;
+    test.assert(!la && !lb && !ld);
+    test.assert(lc);
+    buffer.drop(heap, f1);
+    buffer.drop(heap, f2);
+    return 0;
+}
+
+fn test_the_object_is_one_the_linker_reads[&h](heap: &!h Heap) -> [heap] int {
+    let (made, file) = object_of(heap, sample(), out.apple(), false);
+    test.assert_eq(made.bad, 0);
+    borrow file as &fb in {
+        let f = buffer.bytes(fb);
+        // MH_MAGIC_64, CPU_TYPE_ARM64, MH_OBJECT, four commands, no flags.
+        test.assert_eq(number(f, 0, 4), 0xfeedfacf);
+        test.assert_eq(number(f, 4, 4), 0x0100000c);
+        test.assert_eq(number(f, 12, 4), 1);
+        test.assert_eq(number(f, 16, 4), 4);
+        test.assert_eq(number(f, 24, 4), 0);
+        // LC_BUILD_VERSION: macOS 11.0.
+        let build = command(f, 50);
+        test.assert(build > 0);
+        test.assert_eq(number(f, build + 8, 4), 1);
+        test.assert_eq(number(f, build + 12, 4), 0x000b0000);
+        // Seven symbols: `_fmt` and `_zero` this object's, `_main` and `_tab` seen by others, `_ext`, `_many`, `_printf` another's, in that order.
+        let symtab = command(f, 2);
+        test.assert_eq(number(f, symtab + 12, 4), 7);
+        let dysymtab = command(f, 11);
+        test.assert_eq(number(f, dysymtab + 12, 4), 2);
+        test.assert_eq(number(f, dysymtab + 20, 4), 2);
+        test.assert_eq(number(f, dysymtab + 28, 4), 3);
+        var k = 0;
+        while k < 7 {
+            let (at, first, second) = name_of(f, k);
+            test.assert_eq(first, '_');
+            k = k + 1;
+        }
+        let (a4, f4, s4) = name_of(f, 4);
+        let (a5, f5, s5) = name_of(f, 5);
+        let (a6, f6, s6) = name_of(f, 6);
+        test.assert_eq(s4, 'e');
+        test.assert_eq(s5, 'm');
+        test.assert_eq(s6, 'p');
+        // The relocations of the code: every ARM64_RELOC_ADDEND (10) is right before a relocation of the same word that names a symbol, and adds 2 here.
+        let text_section = 32 + 72;
+        let at = number(f, text_section + 56, 4);
+        let count = number(f, text_section + 60, 4);
+        test.assert_eq(count, 12);
+        var addends = 0;
+        var r = 0;
+        while r < count {
+            let word = number(f, at + 8 * r + 4, 4);
+            if word >> 28 == 10 {
+                addends = addends + 1;
+                test.assert(r + 1 < count);
+                test.assert_eq(number(f, at + 8 * r, 4), number(f, at + 8 * r + 8, 4));
+                test.assert_eq(word & 16777215, 2);
+                let next = number(f, at + 8 * r + 12, 4);
+                test.assert(next >> 27 & 1 == 1);
+                test.assert(next >> 28 == 3 || next >> 28 == 4);
+            }
+            r = r + 1;
+        }
+        test.assert_eq(addends, 2);
+        // `@tab`'s second address is `@fmt` and 2: an ARM64_RELOC_UNSIGNED of 8 bytes, and the 2 in the place.
+        let data_section = 32 + 72 + 2 * 80;
+        let data_at = number(f, data_section + 48, 4);
+        test.assert_eq(number(f, data_section + 60, 4), 2);
+        let relocs = number(f, data_section + 56, 4);
+        let second = number(f, relocs + 12, 4);
+        test.assert_eq(second >> 28, 0);
+        test.assert_eq(second >> 25 & 3, 3);
+        test.assert_eq(number(f, data_at + number(f, relocs + 8, 4), 8), 2);
+    }
+    buffer.drop(heap, file);
+    return 0;
+}
+
+// `x18` is the platform's on Apple's convention: no set of the description the allocator reads has it, for either processor, and no argument is passed in it.
+fn test_no_register_set_has_x18() -> [] int {
+    var machine = 0;
+    while machine <= 1 {
+        let t = regs.of(machine);
+        let all = t.callee_gp | t.callee_fp | t.caller_gp | t.caller_fp | t.free_gp | t.free_fp | t.result_gp | t.result_fp | t.scratch;
+        test.assert_eq(all & 1 << 18, 0);
+        var k = 0;
+        while k < 8 {
+            test.assert(regs.argument(machine, 1, k) != 1 << 18);
+            k = k + 1;
+        }
+        machine = machine + 1;
+    }
+    test.assert_eq(regs.platform() & regs.of(0).scratch, 0);
+    return 0;
+}
+
+fn test_the_relocations_are_aarch64s() -> [] int {
+    test.assert_eq(macho.kind_of(out.r_call()), 2);
+    test.assert_eq(macho.kind_of(out.r_page()), 3);
+    test.assert_eq(macho.kind_of(out.r_lo12()), 4);
+    test.assert_eq(macho.kind_of(out.r_got_page()), 5);
+    test.assert_eq(macho.kind_of(out.r_got_lo12()), 6);
+    test.assert_eq(macho.kind_of(out.r_pc32()), 0 - 1);
+    test.assert_eq(macho.kind_of(out.r_plt32()), 0 - 1);
+    test.assert_eq(macho.kind_of(out.r_gotpcrel()), 0 - 1);
+    return 0;
+}
+
+// Code of another processor, and a module that was not read, are refusals; so is a `float` past the named arguments, which LLVM would make a `double`.
+fn test_refusals[&h](heap: &!h Heap) -> [heap] int {
+    let (x64, f1) = object_of(heap, sample(), out.apple(), true);
+    test.assert_eq(x64.status, 0);
+    test.assert_eq(x64.bad, 1);
+    buffer.drop(heap, f1);
+    let table = box_slice(heap, 64, 0);
+    let code = box_slice(heap, 128, 0);
+    borrow mut table as &!tw in {
+        borrow mut code as &!cw in {
+            let (file, bad) = macho.object(heap, sample(), contents(tw), contents(cw));
+            test.assert_eq(bad, 1);
+            buffer.drop(heap, file);
+        }
+    }
+    unbox_slice(heap, table);
+    unbox_slice(heap, code);
+    let (single, f2) = object_of(heap, "declare i32 @printf(ptr, ...)\ndefine void @f(ptr %p) {\nentry:\n  %r = call i32 (ptr, ...) @printf(ptr %p, float 0x3FF8000000000000)\n  ret void\n}\n", out.apple(), false);
+    test.assert_eq(single.status, 0 - 1);
+    buffer.drop(heap, f2);
+    let (on_linux, f3) = object_of(heap, "declare i32 @printf(ptr, ...)\ndefine void @f(ptr %p) {\nentry:\n  %r = call i32 (ptr, ...) @printf(ptr %p, float 0x3FF8000000000000)\n  ret void\n}\n", 0, false);
+    test.assert_eq(on_linux.status, 0);
+    buffer.drop(heap, f3);
+    return 0;
+}
+
+// Every truncation of the sample, read or refused, is an object or a refusal of one: none reaches a trap.
+fn test_no_truncation_reaches_a_trap[&h](heap: &!h Heap) -> [heap] int {
+    let text = sample();
+    var n = 0;
+    var cut = 0;
+    while cut <= len(text) {
+        let (made, file) = object_of(heap, text[0..cut], out.apple(), false);
+        if made.status == 0 {
+            n = n + 1;
+        }
+        buffer.drop(heap, file);
+        cut = cut + 1;
+    }
+    test.assert(n > 0);
+    return 0;
+}

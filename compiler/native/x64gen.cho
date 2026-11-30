@@ -1022,9 +1022,9 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
     }
     if is(text, from, to, "memset.p0.i64") {
         // Byte by byte: the place in `r11`, the byte in `al`, how many in `rcx`.
-        fr.operand(m, o, opnd(m, rec, 1), fr.dst(), false);
-        fr.operand(m, o, opnd(m, rec, 2), fr.ra(), false);
-        fr.operand(m, o, opnd(m, rec, 3), fr.rc(), false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 1), fr.dst(), false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 2), fr.ra(), false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 3), fr.rc(), false);
         e.tst_rr(o, 8, fr.rc(), fr.rc());
         let over = jump_placeholder(o, 4);
         let top = out.here(o);
