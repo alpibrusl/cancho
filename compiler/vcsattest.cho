@@ -570,11 +570,42 @@ pub res struct Chain {
     links: int,
     vouched: bool,
     broken: buffer.Buffer,
+    // The id of the attestation that is broken, when the first problem is one (empty for a problem of the ref).
+    link: buffer.Buffer,
 }
 
-pub fn chain_parts(c: Chain) -> [] (buffer.Buffer, int, bool, buffer.Buffer) {
-    let Chain { items, links, vouched, broken } = c;
-    return (items, links, vouched, broken);
+// The fields of a chain; the id of its broken link is the fifth (empty when there is none), for the caller to drop or name.
+pub fn chain_parts(c: Chain) -> [] (buffer.Buffer, int, bool, buffer.Buffer, buffer.Buffer) {
+    let Chain { items, links, vouched, broken, link } = c;
+    return (items, links, vouched, broken, link);
+}
+
+// The answer of `list_command` when a link is broken: the id of the link, a NUL, the text of what is wrong (`broken_link` and `broken_text` read them).
+pub fn broken_pack[&h, &l, &t](heap: &!h Heap, id_text: &l [byte], text: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, len(id_text) + len(text) + 1), id_text);
+    b = buffer.push(heap, b, byte_of(0));
+    return buffer.append(heap, b, text);
+}
+
+// The id of the broken link of a packed answer (`broken_pack`), or empty when the problem is not a link.
+pub fn broken_link[&p](packed: &p [byte]) -> [] &p [byte] {
+    var end = 0;
+    while end < len(packed) && packed[end] != byte_of(0) {
+        end = end + 1;
+    }
+    return packed[0..end];
+}
+
+// The text of what is wrong with a packed answer (`broken_pack`).
+pub fn broken_text[&p](packed: &p [byte]) -> [] &p [byte] {
+    var start = 0;
+    while start < len(packed) && packed[start] != byte_of(0) {
+        start = start + 1;
+    }
+    if start < len(packed) {
+        start = start + 1;
+    }
+    return packed[start..len(packed)];
 }
 
 // `A B C D`: the four pieces as one text.
@@ -618,6 +649,7 @@ fn link[&h, &j, &x, &i](heap: &!h Heap, out: buffer.Buffer, levels: int, first: 
 pub fn chain[&h, &d, &s, &c, &t](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], change: &c [byte], trusted: &t [byte], levels: int) -> [heap, dir_read, dir_write, file_read] Chain {
     var items = buffer.empty(heap, 0);
     var broken = buffer.empty(heap, 0);
+    var broken_at = buffer.empty(heap, 0);
     var links = 0;
     var vouched = false;
     var id = buffer.empty(heap, 64);
@@ -649,6 +681,8 @@ pub fn chain[&h, &d, &s, &c, &t](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]
                 let (data, gs, ge) = vcsstore.parts(got);
                 if gs != 0 {
                     going = false;
+                    buffer.drop(heap, broken_at);
+                    broken_at = buffer.append(heap, buffer.empty(heap, 66), at);
                     buffer.drop(heap, broken);
                     if gs == 11 {
                         broken = join4(heap, "attestation ", at, " (of change ", change);
@@ -666,14 +700,20 @@ pub fn chain[&h, &d, &s, &c, &t](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]
                             let state = read(m, src);
                             if state == 2 {
                                 going = false;
+                                buffer.drop(heap, broken_at);
+                                broken_at = buffer.append(heap, buffer.empty(heap, 66), at);
                                 buffer.drop(heap, broken);
                                 broken = join4(heap, "attestation ", at, " is not an attestation", "");
                             } else if state == 3 {
                                 going = false;
+                                buffer.drop(heap, broken_at);
+                                broken_at = buffer.append(heap, buffer.empty(heap, 66), at);
                                 buffer.drop(heap, broken);
                                 broken = join4(heap, "attestation ", at, ": the signature is not its key's", "");
                             } else if !bytes.equal(part(m, src, "change"), change) {
                                 going = false;
+                                buffer.drop(heap, broken_at);
+                                broken_at = buffer.append(heap, buffer.empty(heap, 66), at);
                                 buffer.drop(heap, broken);
                                 broken = join4(heap, "attestation ", at, " is of another change than ", change);
                             } else {
@@ -699,7 +739,7 @@ pub fn chain[&h, &d, &s, &c, &t](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]
         id = next;
     }
     buffer.drop(heap, id);
-    return Chain { items: items, links: links, vouched: vouched, broken: broken };
+    return Chain { items: items, links: links, vouched: vouched, broken: broken, link: broken_at };
 }
 
 // Whether `change` has an attestation signed by a trusted key in a chain with no broken link.
@@ -707,7 +747,8 @@ pub fn vouched_for[&h, &d, &s, &c](heap: &!h Heap, vcs: &d Dir, scratch: &!s [in
     let trusted = policy(heap, vcs, "trusted");
     var ok = false;
     borrow trusted as &tb in {
-        let (items, links, vouched, broken) = chain_parts(chain(heap, vcs, scratch, change, buffer.bytes(tb), 0));
+        let (items, links, vouched, broken, unnamed) = chain_parts(chain(heap, vcs, scratch, change, buffer.bytes(tb), 0));
+        buffer.drop(heap, unnamed);
         borrow broken as &bb in {
             ok = vouched && len(buffer.bytes(bb)) == 0;
         }
@@ -751,7 +792,8 @@ pub fn check_all[&h, &d, &s](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]) ->
                     }
                     let sp = bytes.find(text[at..end], " ");
                     if sp > 7 {
-                        let (items, links, vouched, broken) = chain_parts(chain(heap, vcs, scratch, text[at + 7..at + sp], buffer.bytes(tb), 0));
+                        let (items, links, vouched, broken, unnamed) = chain_parts(chain(heap, vcs, scratch, text[at + 7..at + sp], buffer.bytes(tb), 0));
+                        buffer.drop(heap, unnamed);
                         total = total + links;
                         borrow broken as &bb in {
                             if len(buffer.bytes(bb)) > 0 {
@@ -804,7 +846,7 @@ pub fn list_command[&h, &d, &s, &c](heap: &!h Heap, vcs: &d Dir, scratch: &!s [i
     let trusted = policy(heap, vcs, "trusted");
     var answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
     borrow trusted as &tb in {
-        let (items, links, vouched, broken) = chain_parts(chain(heap, vcs, scratch, change, buffer.bytes(tb), 1));
+        let Chain { items, links, vouched, broken, link } = chain(heap, vcs, scratch, change, buffer.bytes(tb), 1);
         var bad = false;
         borrow broken as &bb in {
             bad = len(buffer.bytes(bb)) > 0;
@@ -813,8 +855,18 @@ pub fn list_command[&h, &d, &s, &c](heap: &!h Heap, vcs: &d Dir, scratch: &!s [i
         buffer.drop(heap, old);
         if bad {
             buffer.drop(heap, items);
-            answer = vcsstore.Object { bytes: broken, status: 60, errno: 0 };
+            var packed = buffer.empty(heap, 0);
+            borrow link as &lb in {
+                borrow broken as &bb in {
+                    buffer.drop(heap, packed);
+                    packed = broken_pack(heap, buffer.bytes(lb), buffer.bytes(bb));
+                }
+            }
+            buffer.drop(heap, link);
+            buffer.drop(heap, broken);
+            answer = vcsstore.Object { bytes: packed, status: 60, errno: 0 };
         } else {
+            buffer.drop(heap, link);
             buffer.drop(heap, broken);
             var b = vcsrepo.member(heap, buffer.push(heap, buffer.empty(heap, 512), byte_of(123)), 1, true, "attestations");
             if links == 0 {

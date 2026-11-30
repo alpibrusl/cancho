@@ -113,6 +113,7 @@ cp "$work/head.txt" ".cancho/vcs/refs/attest/$c1"; rm -f "$(object attestation "
 # 3. a link that is not in the store
 mv "$(object attestation "$a1")" "$work/gone"
 rv verify; said chain-broken "a link that is missing"; shown
+rv attestations; said chain-broken "attestations of a chain with a link missing"; same "$(jf link)" "$a1" "the refusal names the missing link"
 mv "$work/gone" "$(object attestation "$a1")"
 # 4. a chain that holds the attestation of another change
 printf 'module a;\npub fn twice(n: int) -> [] int { return n * 2; }\n' > a.cho

@@ -314,7 +314,14 @@ pub fn attestations_in[&h, &i, &a, &d](heap: &!h Heap, io: &!i Io, args: &a Args
                 let (doc, ls, le) = vcsstore.parts(listed);
                 if ls == 60 {
                     borrow doc as &db in {
-                        code = clivcsout.refused(heap, io, "attestations", buffer.bytes(db), "chain-broken");
+                        // The answer packs the broken link's id and the text of the problem (`vcsattest.broken_pack`).
+                        let text = vcsattest.broken_text(buffer.bytes(db));
+                        let broken = vcsattest.broken_link(buffer.bytes(db));
+                        if len(broken) > 0 {
+                            code = clivcsout.refused_with(heap, io, "attestations", text, "chain-broken", "link", broken);
+                        } else {
+                            code = clivcsout.refused(heap, io, "attestations", text, "chain-broken");
+                        }
                     }
                     buffer.drop(heap, doc);
                 } else {
