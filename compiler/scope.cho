@@ -34,6 +34,10 @@ pub fn bind[&s](st: &!s [int], name: int, ty: int, mutable: bool, from: int, to:
             emit.alloca(st, ty, st[39]);
         }
     }
+    if st[20] + 5 * st[21] + 4 >= st[25] || st[39] >= st[134] {
+        // the bindings or their log are full (`ast.out_of_room`): nothing is kept
+        return ast.out_of_room(st);
+    }
     let at = st[20] + 5 * st[21];
     st[at] = name;
     st[at + 1] = ty;
@@ -139,7 +143,8 @@ pub fn note[&s](st: &!s [int], rule: int, from: int, to: int) -> [] int {
 // many arms went on, the states before, the states the arms that went on agreed on, and its size.
 
 fn lin_head[&s](st: &!s [int]) -> [] int {
-    return st[38] + 6 * ((st[19] - 64) / 3 + 16);
+    // (after the log of `st[134]` entries, and the 144 words it was always given more, when the room was the tokens)
+    return st[38] + 6 * (st[134] + 24);
 }
 
 // ------------------------------------------------------------------ leases ---
@@ -635,6 +640,11 @@ pub fn thaw[&s](st: &!s [int], i: int, unique: bool) -> [] int {
 // A block opens, named by the token `name`, inside the one open now: its number.
 pub fn open_block[&s](st: &!s [int], name: int) -> [] int {
     let id = st[35];
+    if st[36] + 2 * id + 1 >= st[38] {
+        // the scopes are full (`ast.out_of_room`): the block open now stands for it
+        ast.out_of_room(st);
+        return st[37];
+    }
     st[st[36] + 2 * id] = st[37];
     st[st[36] + 2 * id + 1] = name;
     st[35] = id + 1;
