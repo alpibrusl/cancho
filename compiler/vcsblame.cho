@@ -69,6 +69,19 @@ fn refused[&h, &m, &t, &n](heap: &!h Heap, message: &m [byte], tag: &t [byte], l
     return vcsstore.Object { bytes: refusal_doc(heap, message, tag, listed, names), status: 50, errno: 0 };
 }
 
+// A refusal about the file `path`: its document names the path (`path-not-found`, `binary-file`), with status 50.
+fn refused_at[&h, &m, &t, &p](heap: &!h Heap, message: &m [byte], tag: &t [byte], path: &p [byte]) -> [heap] vcsstore.Object {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "blame");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return vcsstore.Object { bytes: buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n"), status: 50, errno: 0 };
+}
+
 // ``P` SUFFIX` as a message.
 fn quoted_path[&h, &p, &x](heap: &!h Heap, path: &p [byte], suffix: &x [byte]) -> [heap] buffer.Buffer {
     var m = buffer.push(heap, buffer.empty(heap, 64), byte_of(96));
@@ -541,7 +554,7 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
         } else if kind == 0 {
             let msg = buffer.append(heap, quoted_path(heap, path, " is not in "), buffer.bytes(sb)[0..12]);
             borrow msg as &mb in {
-                let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "path-not-found", false, ""));
+                let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "path-not-found", path));
                 doc = d2;
                 st = s2;
                 er = e2;
@@ -550,7 +563,7 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
         } else if kind == 2 {
             let msg = quoted_path(heap, path, " is not text");
             borrow msg as &mb in {
-                let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "binary-file", false, ""));
+                let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "binary-file", path));
                 doc = d2;
                 st = s2;
                 er = e2;
@@ -562,7 +575,7 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                 if !ok {
                     let msg = quoted_path(heap, path, " does not parse as cancho");
                     borrow msg as &mb in {
-                        let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "binary-file", false, ""));
+                        let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "binary-file", path));
                         doc = d2;
                         st = s2;
                         er = e2;
@@ -609,7 +622,7 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                 if os == 23 {
                     let msg = quoted_path(heap, path, " is not text");
                     borrow msg as &mb in {
-                        let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "binary-file", false, ""));
+                        let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "binary-file", path));
                         doc = d2;
                         st = s2;
                         er = e2;

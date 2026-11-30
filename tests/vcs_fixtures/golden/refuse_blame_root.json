@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`` is not in 304052356270",
+    "path": "",
     "tag": "path-not-found"
   }
 }

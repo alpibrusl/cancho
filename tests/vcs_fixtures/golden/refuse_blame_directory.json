@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`sub` is not in d27ccf50506d",
+    "path": "sub",
     "tag": "path-not-found"
   }
 }

@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`bad.txt` is not in 304052356270",
+    "path": "bad.txt",
     "tag": "path-not-found"
   }
 }

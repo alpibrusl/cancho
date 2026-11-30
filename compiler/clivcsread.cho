@@ -58,7 +58,7 @@ pub fn cat_in[&h, &i, &a, &d](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d
             message = buffer.append(heap, buffer.push(heap, buffer.append(heap, message, path), byte_of(96)), " is not a file at ");
             message = buffer.push(heap, buffer.append(heap, buffer.push(heap, message, byte_of(96)), spec), byte_of(96));
             borrow message as &mb in {
-                code = clivcsout.refused(heap, io, "cat", buffer.bytes(mb), "path-not-found");
+                code = clivcsout.refused_with(heap, io, "cat", buffer.bytes(mb), "path-not-found", "path", path);
             }
             buffer.drop(heap, message);
         } else {

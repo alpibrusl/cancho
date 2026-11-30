@@ -493,7 +493,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `file-too-large` (record, status, diff) | `path`, `size` (bytes), `limit` (bytes) (measured by `tests/commands/vcs_cycle.sh`) | use a smaller file, or exclude it with `.canchoignore` | none |
 | `path-unsupported` (scans: a link whose target is not UTF-8, or a name `check_path` refuses) | `path` (the file, relative to the repository), on `status`, `record` and `diff` (measured by `tests/commands/vcs_read.sh` for the link case) | use a path inside the root, rename, or exclude the file | `path-escapes` from a scan is not measured yet: no name on disk was found that reaches it |
 
-| `path-not-found` (cat, blame), `binary-file` (blame) | none | check the path with `tree`, or use `cat` | **open**: `path` |
+| `path-not-found` (cat, blame), `binary-file` (blame) | `path` (the path given, relative to the repository), on `cat` (measured by `tests/commands/vcs_read.sh`) and on `blame` (measured by the goldens `refuse_blame_*` in `tests/commands/vcs_repo.sh`) | check the path with `tree`, or use `cat` | none |
 | `bad-ref-name` (switch, init, branch, keys) | `name` (the name given) | choose a valid name | none |
 | `bad-id` | not reached by any command: a name that is not an id is `bad-revision`, and a store that holds a mismatched object is `object-corrupt` (measured by `tests/commands/vcs_read.sh`) | none | the tag stays in the table of the store (`vcsstore.tag` 17) for a future caller that takes an id directly |
 | `key-not-found`, `key-exists` | `key` (the name given) | `keys new NAME`, or choose another name | none |
