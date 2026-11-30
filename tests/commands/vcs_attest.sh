@@ -162,5 +162,7 @@ rv attestations HEAD HEAD; said bad-argument "attestations of two changes"
 printf 'module a;\npub fn twice(n: int) -> [] int { return nope; }\n' > a.cho
 rv record --all --no-gate --time 700; ok "record --no-gate"
 rv attest --time 701; said gate-failed "the built-in gate on a change that does not check"; shown
+same "$(jf path)" a.cho "the gate refusal of attest names the file"
+[ -n "$(jf rule)" ] || fail "the gate refusal of attest names the rule"
 rv attestations; ok "attestations of a change with none"; shown
 end

@@ -756,40 +756,6 @@ fn verify_in[&h, &i, &d, &p, &k](heap: &!h Heap, io: &!i Io, vcs: &d Dir, found:
     return code;
 }
 
-// The `gate-failed` refusal: `detail` is the path, a NUL, the rule's tag, a NUL, its sentence.
-fn gate_refusal[&h, &d](heap: &!h Heap, detail: &d [byte]) -> [heap] buffer.Buffer {
-    let first = bytes.find(detail, "\0");
-    let path = detail[0..first];
-    let rest = detail[first + 1..len(detail)];
-    let second = bytes.find(rest, "\0");
-    let rule = rest[0..second];
-    let said = rest[second + 1..len(rest)];
-    var message = buffer.append(heap, buffer.empty(heap, 96), path);
-    message = buffer.append(heap, message, ": ");
-    message = buffer.append(heap, message, rule);
-    message = buffer.append(heap, message, ": ");
-    message = buffer.append(heap, message, said);
-    var b = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "record");
-    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
-    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
-    b = buffer.push(heap, vcsrepo.member(heap, b, 2, true, "diagnostics"), byte_of(91));
-    b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(123));
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, true, "message"), said);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, false, "rule"), rule);
-    b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(125));
-    b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(93));
-    borrow message as &mb in {
-        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), buffer.bytes(mb));
-    }
-    buffer.drop(heap, message);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "rule"), rule);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "gate-failed");
-    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
-    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
-}
-
 // `record PATH... | --all [--dry-run] [--no-gate] [--author A] [--time T] [--intent-prompt P [--intent-model M] [--intent-session S] [--intent-issue I]] [--expect REV]` (R8,
 // `vcsrecord.record_command`). The paths are made relative to the root as `restore`'s are. A difference from Rust: `CANCHO_AUTHOR` is not read (the default author is the Rust one).
 fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, found: &p [byte], cwd: &c [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
@@ -911,7 +877,7 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
                                                 buffer.drop(heap, doc);
                                             } else if status == 51 {
                                                 borrow doc as &db in {
-                                                    let said = gate_refusal(heap, buffer.bytes(db));
+                                                    let said = clivcsout.gate_document(heap, "record", buffer.bytes(db));
                                                     borrow said as &sd in {
                                                         buffer.write(io, sd);
                                                     }
@@ -1036,7 +1002,7 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                                             buffer.drop(heap, doc);
                                         } else if status == 51 {
                                             borrow doc as &db in {
-                                                let said = gate_refusal(heap, buffer.bytes(db));
+                                                let said = clivcsout.gate_document(heap, "revert", buffer.bytes(db));
                                                 borrow said as &sd in {
                                                     buffer.write(io, sd);
                                                 }

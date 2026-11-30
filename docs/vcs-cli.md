@@ -485,7 +485,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `replay-conflict`, `anchor-not-found`, `anchor-ambiguous` (replay) | `base`, `change`, `declaration`, `intent`, `onto`, `path` | rebase or merge by hand, then replay | none |
 | `anchor-not-found`, `anchor-ambiguous` (apply) | `path` (the file, relative to the repository), and `matches` for `anchor-ambiguous` (the occurrences, not overlapping) | re-read the file and add context to the anchor | none |
 | `gate-failed` (record, revert) | `path`, `rule`, `diagnostics` | fix the file, then record again | none |
-| `gate-failed` (replay, attest) | none | fix the file, then replay or attest again | **open**: `path`, `rule`, `diagnostics` |
+| `gate-failed` (replay, attest) | `path`, `rule`, `diagnostics` (as for record) | fix the file, then replay or attest again | none |
 | `decl-not-found` (blame) | `declarations` | pick a listed declaration key | none |
 | `lock-held` | `age_seconds`, `lock`, `pid` (each null when unknown) | `unlock` if the process is gone, else wait | none |
 | `object-corrupt`, `object-missing` | `objects`, `problems` (verify only) | run `verify` | **open**: the object id on the other commands |
@@ -505,5 +505,5 @@ built commands; they are kept for the commands not yet built.
 The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
 
 The built rows are measured: `tests/commands/vcs_replay.sh` prints their documents, so its transcript is the reading.
-The record and revert `ref-moved` rows are measured by `tests/commands/vcs_cycle.sh` (a stale `--expect`) and by the goldens `record_expect_wrong.json` and `revert_expect_wrong.json` in `tests/commands/vcs_repo.sh`. The apply anchor rows are measured by `tests/commands/vcs_cycle.sh` (the `anchor-ambiguous` case checks `path` and `matches`). They also add `path` (and `matches`) to the golden documents of `apply` in `tests/vcs_fixtures/golden/`, which were recorded from the Rust command; the Rust command did not write these fields, so this is a known difference from it.
+The replay and attest `gate-failed` rows are measured by `tests/commands/vcs_replay.sh` and `tests/commands/vcs_attest.sh` (they read `path` and `rule`). The record and revert `ref-moved` rows are measured by `tests/commands/vcs_cycle.sh` (a stale `--expect`) and by the goldens `record_expect_wrong.json` and `revert_expect_wrong.json` in `tests/commands/vcs_repo.sh`. The apply anchor rows are measured by `tests/commands/vcs_cycle.sh` (the `anchor-ambiguous` case checks `path` and `matches`). They also add `path` (and `matches`) to the golden documents of `apply` in `tests/vcs_fixtures/golden/`, which were recorded from the Rust command; the Rust command did not write these fields, so this is a known difference from it.
 The open rows are the rest of #906.

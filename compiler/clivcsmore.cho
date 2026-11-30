@@ -37,21 +37,6 @@ fn refuse[&h, &i, &c, &w, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], be
     return code;
 }
 
-// `detail` (fields ended by NULs: a path, a rule, its sentence; or paths ended by newlines) as one message, a NUL made `: `.
-fn joined[&h, &t](heap: &!h Heap, detail: &t [byte]) -> [heap] buffer.Buffer {
-    var message = buffer.empty(heap, len(detail) + 8);
-    var at = 0;
-    while at < len(detail) {
-        if detail[at] == byte_of(0) {
-            message = buffer.append(heap, message, ": ");
-        } else {
-            message = buffer.push(heap, message, detail[at]);
-        }
-        at = at + 1;
-    }
-    return message;
-}
-
 // The seed of the key `--key NAME` names: 32 bytes, or nothing when the option is not given (status 0); or the refusal said (status 1, the exit status in `errno`).
 pub fn signer[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, command: &c [byte]) -> [heap, io_write, args, dir_read, dir_write, file_read] vcsstore.Object {
     let (at, off) = opts.named(args, "--key");
@@ -145,11 +130,12 @@ fn attest_check[&h, &i, &r, &d, &s, &c, &k](heap: &!h Heap, io: &!i Io, root: &r
                     let (text, gs, ge) = vcsstore.parts(ran);
                     borrow text as &xb in {
                         if gs != 0 {
-                            let message = joined(heap, buffer.bytes(xb));
-                            borrow message as &mb in {
-                                code = clivcsout.refused(heap, io, "attest", buffer.bytes(mb), "gate-failed");
+                            let said = clivcsout.gate_document(heap, "attest", buffer.bytes(xb));
+                            borrow said as &sd in {
+                                buffer.write(io, sd);
                             }
-                            buffer.drop(heap, message);
+                            buffer.drop(heap, said);
+                            code = 1;
                         } else {
                             code = attested(heap, io, "attest", vcsattest.checked(heap, vcs, scratch, id, buffer.bytes(xb), true, time, seed, now), id, "check", 0, len(seed) == 32);
                         }
@@ -628,12 +614,13 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                         let (doc, status, errno) = vcsstore.parts(answer);
                         if status == 51 {
                             borrow doc as &db in {
-                                let message = joined(heap, buffer.bytes(db));
-                                borrow message as &mb in {
-                                    code = clivcsout.refused(heap, io, "replay", buffer.bytes(mb), "gate-failed");
+                                let said = clivcsout.gate_document(heap, "replay", buffer.bytes(db));
+                                borrow said as &sd in {
+                                    buffer.write(io, sd);
                                 }
-                                buffer.drop(heap, message);
+                                buffer.drop(heap, said);
                             }
+                            code = 1;
                             buffer.drop(heap, doc);
                         } else if status == 52 {
                             code = clivcsout.refused(heap, io, "replay", "`--time` is unix seconds", "bad-argument");

@@ -182,3 +182,37 @@ pub fn paths_refusal[&h, &c, &m, &p, &t](heap: &!h Heap, command: &c [byte], mes
     b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
     return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
 }
+
+// The `gate-failed` refusal of `command` (record, revert, replay, attest): `detail` is the path, a NUL, the rule's tag, a NUL, its sentence.
+pub fn gate_document[&h, &c, &d](heap: &!h Heap, command: &c [byte], detail: &d [byte]) -> [heap] buffer.Buffer {
+    let first = bytes.find(detail, "\0");
+    let path = detail[0..first];
+    let rest = detail[first + 1..len(detail)];
+    let second = bytes.find(rest, "\0");
+    let rule = rest[0..second];
+    let said = rest[second + 1..len(rest)];
+    var message = buffer.append(heap, buffer.empty(heap, 96), path);
+    message = buffer.append(heap, message, ": ");
+    message = buffer.append(heap, message, rule);
+    message = buffer.append(heap, message, ": ");
+    message = buffer.append(heap, message, said);
+    var b = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = buffer.push(heap, vcsrepo.member(heap, b, 2, true, "diagnostics"), byte_of(91));
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, true, "message"), said);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, false, "rule"), rule);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(125));
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(93));
+    borrow message as &mb in {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), buffer.bytes(mb));
+    }
+    buffer.drop(heap, message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "rule"), rule);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "gate-failed");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}

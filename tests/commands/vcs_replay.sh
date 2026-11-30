@@ -157,6 +157,7 @@ change 'thrice through the helper' 201; y=$last
 on main
 file 'n * 2' 'n + n + n'; change 'twice by multiplying' 300; m1=$last
 rv replay "$y" --onto main --time 400; said gate-failed "a change that needs a declaration the branch does not have"; shown
+[ -n "$(jf path)" ] && [ -n "$(jf rule)" ] || fail "the gate refusal names the file and the rule"
 same "$(cat .cancho/vcs/refs/heads/main)" "$m1" "main did not move"
 end
 
