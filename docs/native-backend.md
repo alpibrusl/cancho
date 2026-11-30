@@ -2569,3 +2569,13 @@ Kept in its own document, [`native-ciphers.md`](native-ciphers.md): section 3.3'
 reader takes the vectors there, the generator lowers the 57 forms of the file with every vector in its slot and `v16` to `v18` its own (`a64vec.cho`),
 a function with a vector is allocated with a description of the processor that keeps `d18` for the generator, and the twelve instruction forms of
 the Cryptographic Extension and of Advanced SIMD it needs are held to clang's assembler (`a64simd.cho`).
+
+---
+
+## 27. Wide arithmetic and the field code (after the epic)
+
+Kept in its own document, [`native-wide.md`](native-wide.md): candidate 2 of [`native-gap.md`](native-gap.md), the cryptography done in software, counted
+by instructions per primitive against clang's on both machines. Most of the native code of X25519, P-256 and Poly1305 is one small function, `mac`, and in
+it the 128-bit product of two words, kept in memory, and the pairs of words made and taken apart through slots; SHA-384 and ChaCha20 are mostly their
+rotations by a constant, which are calls the inliner does not copy. Folding is given the pair taken apart and the overflow check with an identity
+operand (both machines), and AArch64's generator the product as two words, `mul` and `umulh`.
