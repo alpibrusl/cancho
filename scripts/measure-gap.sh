@@ -252,7 +252,7 @@ if wanted tls; then
   done
   # (aes128gcm_prepare adds the first byte of the hardware path's table, which a build without the instructions does not make: 28 for 4 calls
   # with them, 0 without. So each checksum is compared less its own build's part of it: since docs/native-ciphers.md the native build for AArch64
-  # has the instructions too and the two parts are the same; for x86-64 the native one has none.)
+  # has the instructions too and the two parts are the same, and since its section 13 so does the native build for x86-64.)
   hw=$($emu "$work/tls-llvm" 1 1 17 4 0 | sed -n 's/^checksum //p')
   hwn=$($emu "$work/tls-native" 1 1 17 4 0 | sed -n 's/^checksum //p')
   want=$(($(sed -n 's/^checksum //p' "$work/tls-llvm.sum") - hw))

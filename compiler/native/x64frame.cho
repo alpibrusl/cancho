@@ -197,6 +197,46 @@ pub fn copy[&o](o: &!o [int], size: int, unit: int, to: int) -> [] int {
     return 0;
 }
 
+// Does a value of type `ty` hold a vector (one, or a part of a struct or an array)? Only the hardware ciphers' values do (`docs/native-ciphers.md`).
+pub fn holds_vector[&m](m: &m [int], ty: int, depth: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    if kind == lm.k_vector() {
+        return true;
+    }
+    if depth > lm.deepest() || kind != lm.k_struct() && kind != lm.k_array() {
+        return false;
+    }
+    if kind == lm.k_array() {
+        return holds_vector(m, lm.type_part(m, t, 0), depth + 1);
+    }
+    var k = 0;
+    while k < lm.type_count(m, t) {
+        if holds_vector(m, lm.type_part(m, t, k), depth + 1) {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// Is a copy of a value of type `ty` made sixteen bytes at a time (`copy_wide`): one that holds a vector and is a multiple of sixteen bytes. Its vectors are
+// read by loads of sixteen, which a store of sixteen is forwarded to and two of eight are not (`docs/native-ciphers.md` section 13.4).
+pub fn wide_copy[&m](m: &m [int], ty: int) -> [] bool {
+    return holds_vector(m, ty, 0) && ly.size_of(m, ty) > 0 && ly.size_of(m, ty) % 16 == 0;
+}
+
+// `size` bytes (a multiple of sixteen) from `[r10]` to `[r11 + to]`, sixteen at a time through `xmm0` (`movdqu`).
+pub fn copy_wide[&o](o: &!o [int], size: int, to: int) -> [] int {
+    var k = 0;
+    while k < size {
+        e.vector_move(o, 1, 0, place_at(o, src(), k));
+        e.vector_move(o, 0, 0, place_at(o, dst(), to + k));
+        k = k + 16;
+    }
+    return 0;
+}
+
 // `size` bytes at `[r11 + to]` made zero, in pieces of at most `unit` bytes: an immediate store each, no register (`r11` is moved by a long one, counted in
 // `r8`).
 pub fn zero[&o](o: &!o [int], size: int, unit: int, to: int) -> [] int {
@@ -423,6 +463,17 @@ pub fn settle[&m, &o](m: &m [int], o: &!o [int], id: int, ty: int) -> [] int {
     return 0;
 }
 
+// The register an address is in for a load or a store, `[r]` (with registers, `docs/native-x64.md` section 14; and the hardware ciphers' vectors): the
+// pointer's own when it has one, else `r11` with the pointer in it.
+pub fn base_of[&m, &o](m: &m [int], o: &!o [int], at: int) -> [] int {
+    let r = register_of(m, o, at);
+    if r >= 0 {
+        return r;
+    }
+    operand(m, o, at, dst(), false);
+    return dst();
+}
+
 // The register of the operand at `at` when it is a local that has one, else -1.
 pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
     return lv.register_of(m, o, at);
@@ -430,16 +481,14 @@ pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
 
 // ---- values into memory ----
 
-// The operand at `at`, of type `ty`, written at `[r11 + offset]`: whatever it is, a number, an address, a local, or a constant with parts. `r11` is kept.
+// The operand at `at`, of type `ty`, written at `[r11 + offset]`: whatever it is, a number, an address, a local, or a constant with parts (a vector is its
+// bytes, as an array is). `r11` is kept.
 pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, offset: int, depth: int) -> [] int {
     let kind = lm.cell(m, at + 1);
     let a = lm.cell(m, at + 2);
     let size = ly.size_of(m, ty);
     if size == 0 || depth > lm.deepest() {
         return 0;
-    }
-    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-        return out.fail(o, out.why_vector());
     }
     let w = width(m, ty);
     if w > 0 {
@@ -457,6 +506,9 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
             return out.fail(o, out.why_operand());
         }
         add_offset(o, src(), sp(), slot);
+        if wide_copy(m, ty) {
+            return copy_wide(o, size, offset);
+        }
         if size > 128 {
             mov(o, keeper(), dst());
             copy(o, size, 8, offset);
@@ -494,7 +546,8 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
     let n = lm.cell(m, a + 4);
     let parts = a + lr.const_head();
     let t = lm.resolved(m, ty);
-    if which == lr.c_struct() || which == lr.c_array() {
+    if which == lr.c_struct() || which == lr.c_array() || which == lr.c_vector() {
+        // A vector's lanes as an array's elements (the hardware ciphers' constants, `docs/native-ciphers.md` section 13).
         var k = 0;
         while k < n && !out.failed(o) {
             let part = ly.offset_of(m, t, k);

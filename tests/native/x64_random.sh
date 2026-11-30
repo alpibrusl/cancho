@@ -7,7 +7,8 @@
 #   tests/native/x64_random.sh X64_OBJECT SEED [FUNCTIONS [WORK]]
 #   seq 1 100 | xargs -P 3 -I{} sh tests/native/x64_random.sh X64_OBJECT {} 50 /tmp/x64-random
 #
-# X64_OBJECT is tests/native/x64_object.cho built with compiler/native/*.cho (the command is at its head). With INLINE=EXE (tests/native/inline_dump.cho
+# X64_OBJECT is tests/native/x64_object.cho built with compiler/native/*.cho (the command is at its head). With GEN=vector the module is one of
+# tests/native/vector_random.py's for x86-64 (the hardware ciphers' forms, docs/native-ciphers.md section 13). With INLINE=EXE (tests/native/inline_dump.cho
 # built) the module is also written with its functions of at most LIMIT (default 64) instructions copied into their callers, and that text is built by
 # clang and by the generator with registers: five builds that must print the same.
 object=$1; seed=$2; count=${3:-50}; top=${4:-${TMPDIR:-/tmp}/x64-random}
@@ -15,7 +16,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$top/$seed
 mkdir -p "$work"
 cd "$work" || exit 1
-python3 "$here/${GEN:-regalloc}_random.py" "$seed" "$count" module.ll
+VECTOR_ARCH=x86_64 python3 "$here/${GEN:-regalloc}_random.py" "$seed" "$count" module.ll
 clang -O0 -Wno-override-module module.ll -o clang.prog -lm 2> clang.err || { echo "$seed DIFF clang: $(head -c 200 clang.err)"; exit 0; }
 "$object" module.ll registers > registers.o 2> registers.txt || { echo "$seed DIFF registers: $(cat registers.txt)"; exit 0; }
 "$object" module.ll > none.o 2> none.txt || { echo "$seed DIFF none: $(cat none.txt)"; exit 0; }

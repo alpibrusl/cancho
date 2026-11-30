@@ -17,6 +17,7 @@ import selfhost.llout as out;
 import selfhost.llvalue as lv;
 import selfhost.x64frame as fr;
 import selfhost.x64emit as e;
+import selfhost.llvector as vf;
 
 // How many values of a kind have been given a register, how many bytes of the stack are taken, where the scratch bytes are and the number of the block
 // being written: the cells of the output's header every generator's call walk has (`llout.h_call_gp` and the others).
@@ -115,7 +116,8 @@ pub fn registers[&m](m: &m [int], ty: int, floating: bool, depth: int) -> [] int
         }
         return each * lm.type_count(m, t);
     }
-    if lv.float_kind(m, t) >= 0 {
+    if lv.float_kind(m, t) >= 0 || vf.is_q(m, t) && vf.is_vector(m, t) {
+        // A vector of sixteen bytes is in one `xmm` register, counted with the floating-point values (System V AMD64 ABI 3.2.3: class SSE).
         if floating {
             return 1;
         }
@@ -216,6 +218,28 @@ fn scalar[&o](o: &!o [int], w: int, floating: bool, double: int, bit: bool, offs
     return 0;
 }
 
+// A vector of sixteen bytes at `r11 + offset`, in the way `way`: the next `xmm` register, counted with the floating-point values (`movdqu`), which an
+// argument or a result of the cipher module's always has (`docs/native-ciphers.md` section 13). Any other vector, or one past the registers of its way, is
+// refused.
+fn vector_part[&m, &o](m: &m [int], o: &!o [int], t: int, offset: int, way: int) -> [] int {
+    let x = o[h_fp()];
+    var room = 8;
+    if way == w_result_out() || way == w_result_in() {
+        room = 2;
+    }
+    if !vf.is_q(m, t) || x >= room {
+        return out.fail(o, out.why_vector());
+    }
+    o[h_fp()] = x + 1;
+    if way == w_argument() || way == w_result_out() {
+        return e.vector_move(o, 1, x, fr.place_at(o, fr.dst(), offset));
+    }
+    if way == w_parameter() || way == w_result_in() {
+        return e.vector_move(o, 0, x, fr.place_at(o, fr.dst(), offset));
+    }
+    return 0;
+}
+
 // The parts of a value of type `ty` at `r11 + offset`, in the way `way`.
 pub fn walk[&m, &o](m: &m [int], o: &!o [int], ty: int, offset: int, way: int, depth: int) -> [] int {
     let t = lm.resolved(m, ty);
@@ -242,7 +266,7 @@ pub fn walk[&m, &o](m: &m [int], o: &!o [int], ty: int, offset: int, way: int, d
         return 0;
     }
     if kind == lm.k_vector() {
-        return out.fail(o, out.why_vector());
+        return vector_part(m, o, t, offset, way);
     }
     let double = lv.float_kind(m, t);
     if double >= 0 {

@@ -10628,3 +10628,1204 @@ setcc 15 12 410f9fc4 ; setg %r12b
 setcc 15 13 410f9fc5 ; setg %r13b
 setcc 15 14 410f9fc6 ; setg %r14b
 setcc 15 15 410f9fc7 ; setg %r15b
+vector_move 0 9 10 9 2 -963328842 f3470f7f8c4ab6c494c6 ; movdqu %xmm9, -963328842(%r10,%r9,2)
+vector_rr 10 9 8 66450ffac8 ; psubd %xmm8, %xmm9
+vector_shift 0 3 9 38 66410f73f126 ; psllq $38, %xmm9
+crypto 5 9 8 450f38cbc8 ; sha256rnds2 %xmm8, %xmm9
+clmul 9 8 104 66450f3a44c868 ; pclmulqdq $104, %xmm8, %xmm9
+bswap 8 9 490fc9 ; bswap %r9
+double_shift 1 4 12 7 2 410facfc02 ; shrdl $2, %edi, %r12d
+vector_move 1 14 15 -1 1 0 f3450f6f37 ; movdqu 0(%r15), %xmm14
+vector_rr 12 14 4 66440f6ff4 ; movdqa %xmm4, %xmm14
+vector_shift 0 3 14 31 66410f73f61f ; psllq $31, %xmm14
+crypto 3 14 4 66440f38dff4 ; aesdeclast %xmm4, %xmm14
+clmul 14 4 255 66440f3a44f4ff ; pclmulqdq $255, %xmm4, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 0 8 14 1 38 490fa4ce26 ; shldq $38, %rcx, %r14
+vector_move 1 15 5 3 2 -35 f3440f6f7c5ddd ; movdqu -35(%rbp,%rbx,2), %xmm15
+vector_rr 2 15 8 66450febf8 ; por %xmm8, %xmm15
+vector_shift 1 3 15 42 66410f73d72a ; psrlq $42, %xmm15
+crypto 6 15 8 450f38ccf8 ; sha256msg1 %xmm8, %xmm15
+clmul 15 8 163 66450f3a44f8a3 ; pclmulqdq $163, %xmm8, %xmm15
+bswap 8 15 490fcf ; bswap %r15
+double_shift 0 2 5 2 5 660fa4d505 ; shldw $5, %dx, %bp
+vector_move 1 1 2 -1 1 -652668079 f30f6f8a511319d9 ; movdqu -652668079(%rdx), %xmm1
+vector_rr 4 1 14 66410ffcce ; paddb %xmm14, %xmm1
+vector_shift 0 1 1 11 660f71f10b ; psllw $11, %xmm1
+crypto 0 1 14 66410f38dcce ; aesenc %xmm14, %xmm1
+clmul 1 14 30 66410f3a44ce1e ; pclmulqdq $30, %xmm14, %xmm1
+bswap 8 1 480fc9 ; bswap %rcx
+double_shift 1 8 10 4 8 490face208 ; shrdq $8, %rsp, %r10
+vector_move 0 0 4 6 4 -132410699 f30f7f84b4b5921bf8 ; movdqu %xmm0, -132410699(%rsp,%rsi,4)
+vector_rr 0 0 11 66410fdbc3 ; pand %xmm11, %xmm0
+vector_shift 0 4 0 11 660f73f80b ; pslldq $11, %xmm0
+crypto 1 0 11 66410f38ddc3 ; aesenclast %xmm11, %xmm0
+clmul 0 11 152 66410f3a44c398 ; pclmulqdq $152, %xmm11, %xmm0
+bswap 4 0 0fc8 ; bswap %eax
+double_shift 0 2 10 11 1 66450fa4da01 ; shldw $1, %r11w, %r10w
+vector_move 1 15 -1 10 2 1 f3460f6f3c5501000000 ; movdqu 1(,%r10,2), %xmm15
+vector_rr 7 15 13 66450fd4fd ; paddq %xmm13, %xmm15
+vector_shift 0 2 15 26 66410f72f71a ; pslld $26, %xmm15
+crypto 3 15 13 66450f38dffd ; aesdeclast %xmm13, %xmm15
+clmul 15 13 197 66450f3a44fdc5 ; pclmulqdq $197, %xmm13, %xmm15
+bswap 4 15 410fcf ; bswap %r15d
+double_shift 0 2 7 5 0 660fa4ef00 ; shldw $0, %bp, %di
+vector_move 1 9 -1 -1 1 -1 f3440f6f0c25ffffffff ; movdqu -1, %xmm9
+vector_rr 8 9 5 66440ff8cd ; psubb %xmm5, %xmm9
+vector_shift 1 3 9 56 66410f73d138 ; psrlq $56, %xmm9
+crypto 7 9 5 440f38cdcd ; sha256msg2 %xmm5, %xmm9
+clmul 9 5 244 66440f3a44cdf4 ; pclmulqdq $244, %xmm5, %xmm9
+bswap 4 9 410fc9 ; bswap %r9d
+double_shift 1 4 15 4 7 410face707 ; shrdl $7, %esp, %r15d
+vector_move 1 3 12 5 8 -286287234 f3410f6f9cec7e9aefee ; movdqu -286287234(%r12,%rbp,8), %xmm3
+vector_rr 5 3 12 66410ffddc ; paddw %xmm12, %xmm3
+vector_shift 0 1 3 12 660f71f30c ; psllw $12, %xmm3
+crypto 7 3 12 410f38cddc ; sha256msg2 %xmm12, %xmm3
+clmul 3 12 214 66410f3a44dcd6 ; pclmulqdq $214, %xmm12, %xmm3
+bswap 4 3 0fcb ; bswap %ebx
+double_shift 1 2 7 2 14 660facd70e ; shrdw $14, %dx, %di
+vector_move 1 7 -1 -1 1 -255196750 f30f6f3c25b201caf0 ; movdqu -255196750, %xmm7
+vector_rr 10 7 6 660ffafe ; psubd %xmm6, %xmm7
+vector_shift 1 1 7 3 660f71d703 ; psrlw $3, %xmm7
+crypto 0 7 6 660f38dcfe ; aesenc %xmm6, %xmm7
+clmul 7 6 64 660f3a44fe40 ; pclmulqdq $64, %xmm6, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 0 4 3 0 30 0fa4c31e ; shldl $30, %eax, %ebx
+vector_move 0 5 6 1 2 -888281956 f30f7fac4e9ce40dcb ; movdqu %xmm5, -888281956(%rsi,%rcx,2)
+vector_rr 10 5 15 66410ffaef ; psubd %xmm15, %xmm5
+vector_shift 0 4 5 6 660f73fd06 ; pslldq $6, %xmm5
+crypto 1 5 15 66410f38ddef ; aesenclast %xmm15, %xmm5
+clmul 5 15 233 66410f3a44efe9 ; pclmulqdq $233, %xmm15, %xmm5
+bswap 4 5 0fcd ; bswap %ebp
+double_shift 1 8 0 2 31 480facd01f ; shrdq $31, %rdx, %rax
+vector_move 1 7 13 -1 1 -73 f3410f6f7db7 ; movdqu -73(%r13), %xmm7
+vector_rr 0 7 6 660fdbfe ; pand %xmm6, %xmm7
+vector_shift 1 4 7 0 660f73df00 ; psrldq $0, %xmm7
+crypto 3 7 6 660f38dffe ; aesdeclast %xmm6, %xmm7
+clmul 7 6 81 660f3a44fe51 ; pclmulqdq $81, %xmm6, %xmm7
+bswap 8 7 480fcf ; bswap %rdi
+double_shift 0 4 4 11 20 440fa4dc14 ; shldl $20, %r11d, %esp
+vector_move 1 14 16 -1 1 -66629121 f3440f6f35ff5107fc ; movdqu -66629121(%rip), %xmm14
+vector_rr 8 14 6 66440ff8f6 ; psubb %xmm6, %xmm14
+vector_shift 0 2 14 26 66410f72f61a ; pslld $26, %xmm14
+crypto 4 14 6 66440f38dbf6 ; aesimc %xmm6, %xmm14
+clmul 14 6 154 66440f3a44f69a ; pclmulqdq $154, %xmm6, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 0 8 11 1 44 490fa4cb2c ; shldq $44, %rcx, %r11
+vector_move 0 4 -1 13 4 -90220301 f3420f7f24adf3589ffa ; movdqu %xmm4, -90220301(,%r13,4)
+vector_rr 0 4 9 66410fdbe1 ; pand %xmm9, %xmm4
+vector_shift 1 2 4 3 660f72d403 ; psrld $3, %xmm4
+crypto 3 4 9 66410f38dfe1 ; aesdeclast %xmm9, %xmm4
+clmul 4 9 228 66410f3a44e1e4 ; pclmulqdq $228, %xmm9, %xmm4
+bswap 4 4 0fcc ; bswap %esp
+double_shift 1 4 7 13 6 440facef06 ; shrdl $6, %r13d, %edi
+vector_move 1 9 -1 -1 1 -1228443306 f3440f6f0c255671c7b6 ; movdqu -1228443306, %xmm9
+vector_rr 7 9 9 66450fd4c9 ; paddq %xmm9, %xmm9
+vector_shift 0 3 9 2 66410f73f102 ; psllq $2, %xmm9
+crypto 4 9 9 66450f38dbc9 ; aesimc %xmm9, %xmm9
+clmul 9 9 181 66450f3a44c9b5 ; pclmulqdq $181, %xmm9, %xmm9
+bswap 4 9 410fc9 ; bswap %r9d
+double_shift 1 2 11 5 4 66410faceb04 ; shrdw $4, %bp, %r11w
+vector_move 1 7 0 6 1 2147483647 f30f6fbc30ffffff7f ; movdqu 2147483647(%rax,%rsi,1), %xmm7
+vector_rr 0 7 15 66410fdbff ; pand %xmm15, %xmm7
+vector_shift 0 2 7 3 660f72f703 ; pslld $3, %xmm7
+crypto 5 7 15 410f38cbff ; sha256rnds2 %xmm15, %xmm7
+clmul 7 15 226 66410f3a44ffe2 ; pclmulqdq $226, %xmm15, %xmm7
+bswap 8 7 480fcf ; bswap %rdi
+double_shift 1 8 0 10 34 4c0facd022 ; shrdq $34, %r10, %rax
+vector_move 0 2 15 15 4 -2147483648 f3430f7f94bf00000080 ; movdqu %xmm2, -2147483648(%r15,%r15,4)
+vector_rr 3 2 3 660fefd3 ; pxor %xmm3, %xmm2
+vector_shift 1 1 2 9 660f71d209 ; psrlw $9, %xmm2
+crypto 3 2 3 660f38dfd3 ; aesdeclast %xmm3, %xmm2
+clmul 2 3 0 660f3a44d300 ; pclmulqdq $0, %xmm3, %xmm2
+bswap 8 2 480fca ; bswap %rdx
+double_shift 0 4 2 15 26 440fa4fa1a ; shldl $26, %r15d, %edx
+vector_move 1 7 1 3 1 8 f30f6f7c1908 ; movdqu 8(%rcx,%rbx,1), %xmm7
+vector_rr 1 7 13 66410fdffd ; pandn %xmm13, %xmm7
+vector_shift 0 2 7 25 660f72f719 ; pslld $25, %xmm7
+crypto 2 7 13 66410f38defd ; aesdec %xmm13, %xmm7
+clmul 7 13 200 66410f3a44fdc8 ; pclmulqdq $200, %xmm13, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 1 8 3 8 63 4c0facc33f ; shrdq $63, %r8, %rbx
+vector_move 1 10 15 11 4 0 f3470f6f149f ; movdqu 0(%r15,%r11,4), %xmm10
+vector_rr 2 10 6 66440febd6 ; por %xmm6, %xmm10
+vector_shift 1 3 10 54 66410f73d236 ; psrlq $54, %xmm10
+crypto 1 10 6 66440f38ddd6 ; aesenclast %xmm6, %xmm10
+clmul 10 6 79 66440f3a44d64f ; pclmulqdq $79, %xmm6, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 1 8 3 3 12 480facdb0c ; shrdq $12, %rbx, %rbx
+vector_move 1 4 7 8 8 70 f3420f6f64c746 ; movdqu 70(%rdi,%r8,8), %xmm4
+vector_rr 8 4 7 660ff8e7 ; psubb %xmm7, %xmm4
+vector_shift 0 2 4 31 660f72f41f ; pslld $31, %xmm4
+crypto 2 4 7 660f38dee7 ; aesdec %xmm7, %xmm4
+clmul 4 7 248 660f3a44e7f8 ; pclmulqdq $248, %xmm7, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 1 2 13 14 12 66450facf50c ; shrdw $12, %r14w, %r13w
+vector_move 0 11 2 14 4 0 f3460f7f1cb2 ; movdqu %xmm11, 0(%rdx,%r14,4)
+vector_rr 1 11 13 66450fdfdd ; pandn %xmm13, %xmm11
+vector_shift 1 4 11 3 66410f73db03 ; psrldq $3, %xmm11
+crypto 3 11 13 66450f38dfdd ; aesdeclast %xmm13, %xmm11
+clmul 11 13 135 66450f3a44dd87 ; pclmulqdq $135, %xmm13, %xmm11
+bswap 4 11 410fcb ; bswap %r11d
+double_shift 1 8 1 10 31 4c0facd11f ; shrdq $31, %r10, %rcx
+vector_move 1 10 13 13 8 -1 f3470f6f54edff ; movdqu -1(%r13,%r13,8), %xmm10
+vector_rr 1 10 1 66440fdfd1 ; pandn %xmm1, %xmm10
+vector_shift 0 3 10 12 66410f73f20c ; psllq $12, %xmm10
+crypto 6 10 1 440f38ccd1 ; sha256msg1 %xmm1, %xmm10
+clmul 10 1 4 66440f3a44d104 ; pclmulqdq $4, %xmm1, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 0 4 11 1 22 410fa4cb16 ; shldl $22, %ecx, %r11d
+vector_move 0 14 16 -1 1 -974232901 f3440f7f35bb62eec5 ; movdqu %xmm14, -974232901(%rip)
+vector_rr 0 14 11 66450fdbf3 ; pand %xmm11, %xmm14
+vector_shift 1 2 14 22 66410f72d616 ; psrld $22, %xmm14
+crypto 5 14 11 450f38cbf3 ; sha256rnds2 %xmm11, %xmm14
+clmul 14 11 183 66450f3a44f3b7 ; pclmulqdq $183, %xmm11, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 0 4 15 5 2 410fa4ef02 ; shldl $2, %ebp, %r15d
+vector_move 0 1 2 11 4 -1507577627 f3420f7f8c9ae53024a6 ; movdqu %xmm1, -1507577627(%rdx,%r11,4)
+vector_rr 13 1 15 66410f6ccf ; punpcklqdq %xmm15, %xmm1
+vector_shift 1 2 1 12 660f72d10c ; psrld $12, %xmm1
+crypto 7 1 15 410f38cdcf ; sha256msg2 %xmm15, %xmm1
+clmul 1 15 224 66410f3a44cfe0 ; pclmulqdq $224, %xmm15, %xmm1
+bswap 8 1 480fc9 ; bswap %rcx
+double_shift 0 4 7 6 9 0fa4f709 ; shldl $9, %esi, %edi
+vector_move 1 0 8 12 8 29 f3430f6f44e01d ; movdqu 29(%r8,%r12,8), %xmm0
+vector_rr 3 0 2 660fefc2 ; pxor %xmm2, %xmm0
+vector_shift 1 4 0 5 660f73d805 ; psrldq $5, %xmm0
+crypto 5 0 2 0f38cbc2 ; sha256rnds2 %xmm2, %xmm0
+clmul 0 2 77 660f3a44c24d ; pclmulqdq $77, %xmm2, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 0 2 11 4 9 66410fa4e309 ; shldw $9, %sp, %r11w
+vector_move 1 12 -1 0 4 -851667185 f3440f6f24850f973ccd ; movdqu -851667185(,%rax,4), %xmm12
+vector_rr 10 12 10 66450ffae2 ; psubd %xmm10, %xmm12
+vector_shift 1 3 12 46 66410f73d42e ; psrlq $46, %xmm12
+crypto 7 12 10 450f38cde2 ; sha256msg2 %xmm10, %xmm12
+clmul 12 10 245 66450f3a44e2f5 ; pclmulqdq $245, %xmm10, %xmm12
+bswap 4 12 410fcc ; bswap %r12d
+double_shift 0 4 15 9 9 450fa4cf09 ; shldl $9, %r9d, %r15d
+vector_move 0 7 -1 -1 1 -2147483648 f30f7f3c2500000080 ; movdqu %xmm7, -2147483648
+vector_rr 13 7 4 660f6cfc ; punpcklqdq %xmm4, %xmm7
+vector_shift 1 1 7 4 660f71d704 ; psrlw $4, %xmm7
+crypto 5 7 4 0f38cbfc ; sha256rnds2 %xmm4, %xmm7
+clmul 7 4 121 660f3a44fc79 ; pclmulqdq $121, %xmm4, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 1 8 12 6 39 490facf427 ; shrdq $39, %rsi, %r12
+vector_move 0 11 0 8 4 -51 f3460f7f5c80cd ; movdqu %xmm11, -51(%rax,%r8,4)
+vector_rr 12 11 9 66450f6fd9 ; movdqa %xmm9, %xmm11
+vector_shift 0 4 11 14 66410f73fb0e ; pslldq $14, %xmm11
+crypto 3 11 9 66450f38dfd9 ; aesdeclast %xmm9, %xmm11
+clmul 11 9 125 66450f3a44d97d ; pclmulqdq $125, %xmm9, %xmm11
+bswap 8 11 490fcb ; bswap %r11
+double_shift 1 4 10 4 21 410face215 ; shrdl $21, %esp, %r10d
+vector_move 1 4 10 -1 1 0 f3410f6f22 ; movdqu 0(%r10), %xmm4
+vector_rr 1 4 3 660fdfe3 ; pandn %xmm3, %xmm4
+vector_shift 0 1 4 4 660f71f404 ; psllw $4, %xmm4
+crypto 0 4 3 660f38dce3 ; aesenc %xmm3, %xmm4
+clmul 4 3 198 660f3a44e3c6 ; pclmulqdq $198, %xmm3, %xmm4
+bswap 4 4 0fcc ; bswap %esp
+double_shift 0 8 1 15 47 4c0fa4f92f ; shldq $47, %r15, %rcx
+vector_move 0 1 8 10 2 0 f3430f7f0c50 ; movdqu %xmm1, 0(%r8,%r10,2)
+vector_rr 2 1 3 660febcb ; por %xmm3, %xmm1
+vector_shift 0 3 1 28 660f73f11c ; psllq $28, %xmm1
+crypto 7 1 3 0f38cdcb ; sha256msg2 %xmm3, %xmm1
+clmul 1 3 9 660f3a44cb09 ; pclmulqdq $9, %xmm3, %xmm1
+bswap 4 1 0fc9 ; bswap %ecx
+double_shift 0 2 8 7 9 66410fa4f809 ; shldw $9, %di, %r8w
+vector_move 0 15 8 -1 1 -957178722 f3450f7fb89e9cf2c6 ; movdqu %xmm15, -957178722(%r8)
+vector_rr 3 15 2 66440feffa ; pxor %xmm2, %xmm15
+vector_shift 0 4 15 4 66410f73ff04 ; pslldq $4, %xmm15
+crypto 5 15 2 440f38cbfa ; sha256rnds2 %xmm2, %xmm15
+clmul 15 2 64 66440f3a44fa40 ; pclmulqdq $64, %xmm2, %xmm15
+bswap 8 15 490fcf ; bswap %r15
+double_shift 1 4 15 6 26 410facf71a ; shrdl $26, %esi, %r15d
+vector_move 1 4 11 -1 1 2147483647 f3410f6fa3ffffff7f ; movdqu 2147483647(%r11), %xmm4
+vector_rr 2 4 0 660febe0 ; por %xmm0, %xmm4
+vector_shift 0 1 4 6 660f71f406 ; psllw $6, %xmm4
+crypto 2 4 0 660f38dee0 ; aesdec %xmm0, %xmm4
+clmul 4 0 67 660f3a44e043 ; pclmulqdq $67, %xmm0, %xmm4
+bswap 4 4 0fcc ; bswap %esp
+double_shift 1 4 13 7 0 410facfd00 ; shrdl $0, %edi, %r13d
+vector_move 0 9 16 -1 1 0 f3440f7f0d00000000 ; movdqu %xmm9, 0(%rip)
+vector_rr 3 9 13 66450fefcd ; pxor %xmm13, %xmm9
+vector_shift 0 4 9 3 66410f73f903 ; pslldq $3, %xmm9
+crypto 3 9 13 66450f38dfcd ; aesdeclast %xmm13, %xmm9
+clmul 9 13 23 66450f3a44cd17 ; pclmulqdq $23, %xmm13, %xmm9
+bswap 4 9 410fc9 ; bswap %r9d
+double_shift 1 4 9 6 30 410facf11e ; shrdl $30, %esi, %r9d
+vector_move 0 10 10 0 2 56 f3450f7f544238 ; movdqu %xmm10, 56(%r10,%rax,2)
+vector_rr 9 10 15 66450ff9d7 ; psubw %xmm15, %xmm10
+vector_shift 0 2 10 4 66410f72f204 ; pslld $4, %xmm10
+crypto 1 10 15 66450f38ddd7 ; aesenclast %xmm15, %xmm10
+clmul 10 15 254 66450f3a44d7fe ; pclmulqdq $254, %xmm15, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 1 4 9 5 14 410face90e ; shrdl $14, %ebp, %r9d
+vector_move 1 8 1 15 8 -1 f3460f6f44f9ff ; movdqu -1(%rcx,%r15,8), %xmm8
+vector_rr 1 8 0 66440fdfc0 ; pandn %xmm0, %xmm8
+vector_shift 0 4 8 5 66410f73f805 ; pslldq $5, %xmm8
+crypto 3 8 0 66440f38dfc0 ; aesdeclast %xmm0, %xmm8
+clmul 8 0 220 66440f3a44c0dc ; pclmulqdq $220, %xmm0, %xmm8
+bswap 4 8 410fc8 ; bswap %r8d
+double_shift 0 4 2 11 9 440fa4da09 ; shldl $9, %r11d, %edx
+vector_move 0 11 9 9 2 93 f3470f7f5c495d ; movdqu %xmm11, 93(%r9,%r9,2)
+vector_rr 10 11 9 66450ffad9 ; psubd %xmm9, %xmm11
+vector_shift 1 3 11 59 66410f73d33b ; psrlq $59, %xmm11
+crypto 5 11 9 450f38cbd9 ; sha256rnds2 %xmm9, %xmm11
+clmul 11 9 173 66450f3a44d9ad ; pclmulqdq $173, %xmm9, %xmm11
+bswap 4 11 410fcb ; bswap %r11d
+double_shift 1 4 10 2 26 410facd21a ; shrdl $26, %edx, %r10d
+vector_move 0 8 13 -1 1 -916932572 f3450f7f8524b858c9 ; movdqu %xmm8, -916932572(%r13)
+vector_rr 12 8 13 66450f6fc5 ; movdqa %xmm13, %xmm8
+vector_shift 0 4 8 11 66410f73f80b ; pslldq $11, %xmm8
+crypto 7 8 13 450f38cdc5 ; sha256msg2 %xmm13, %xmm8
+clmul 8 13 125 66450f3a44c57d ; pclmulqdq $125, %xmm13, %xmm8
+bswap 8 8 490fc8 ; bswap %r8
+double_shift 1 8 10 15 6 4d0facfa06 ; shrdq $6, %r15, %r10
+vector_move 1 4 16 -1 1 -1835389298 f30f6f258e2e9a92 ; movdqu -1835389298(%rip), %xmm4
+vector_rr 9 4 1 660ff9e1 ; psubw %xmm1, %xmm4
+vector_shift 0 4 4 11 660f73fc0b ; pslldq $11, %xmm4
+crypto 4 4 1 660f38dbe1 ; aesimc %xmm1, %xmm4
+clmul 4 1 232 660f3a44e1e8 ; pclmulqdq $232, %xmm1, %xmm4
+bswap 4 4 0fcc ; bswap %esp
+double_shift 1 8 12 14 49 4d0facf431 ; shrdq $49, %r14, %r12
+vector_move 1 8 10 -1 1 -52 f3450f6f42cc ; movdqu -52(%r10), %xmm8
+vector_rr 2 8 15 66450febc7 ; por %xmm15, %xmm8
+vector_shift 1 1 8 0 66410f71d000 ; psrlw $0, %xmm8
+crypto 2 8 15 66450f38dec7 ; aesdec %xmm15, %xmm8
+clmul 8 15 96 66450f3a44c760 ; pclmulqdq $96, %xmm15, %xmm8
+bswap 8 8 490fc8 ; bswap %r8
+double_shift 0 2 5 7 0 660fa4fd00 ; shldw $0, %di, %bp
+vector_move 0 14 -1 15 1 1 f3460f7f343d01000000 ; movdqu %xmm14, 1(,%r15,1)
+vector_rr 3 14 4 66440feff4 ; pxor %xmm4, %xmm14
+vector_shift 1 4 14 4 66410f73de04 ; psrldq $4, %xmm14
+crypto 6 14 4 440f38ccf4 ; sha256msg1 %xmm4, %xmm14
+clmul 14 4 166 66440f3a44f4a6 ; pclmulqdq $166, %xmm4, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 0 4 11 7 13 410fa4fb0d ; shldl $13, %edi, %r11d
+vector_move 0 3 10 -1 1 -423360443 f3410f7f9a4508c4e6 ; movdqu %xmm3, -423360443(%r10)
+vector_rr 8 3 6 660ff8de ; psubb %xmm6, %xmm3
+vector_shift 1 1 3 5 660f71d305 ; psrlw $5, %xmm3
+crypto 0 3 6 660f38dcde ; aesenc %xmm6, %xmm3
+clmul 3 6 10 660f3a44de0a ; pclmulqdq $10, %xmm6, %xmm3
+bswap 4 3 0fcb ; bswap %ebx
+double_shift 1 4 2 3 22 0facda16 ; shrdl $22, %ebx, %edx
+vector_move 1 5 -1 8 8 0 f3420f6f2cc500000000 ; movdqu 0(,%r8,8), %xmm5
+vector_rr 3 5 4 660fefec ; pxor %xmm4, %xmm5
+vector_shift 0 3 5 43 660f73f52b ; psllq $43, %xmm5
+crypto 4 5 4 660f38dbec ; aesimc %xmm4, %xmm5
+clmul 5 4 66 660f3a44ec42 ; pclmulqdq $66, %xmm4, %xmm5
+bswap 4 5 0fcd ; bswap %ebp
+double_shift 0 2 7 10 4 66440fa4d704 ; shldw $4, %r10w, %di
+vector_move 1 2 3 1 2 -1027695610 f30f6f944b069cbec2 ; movdqu -1027695610(%rbx,%rcx,2), %xmm2
+vector_rr 8 2 6 660ff8d6 ; psubb %xmm6, %xmm2
+vector_shift 1 2 2 26 660f72d21a ; psrld $26, %xmm2
+crypto 1 2 6 660f38ddd6 ; aesenclast %xmm6, %xmm2
+clmul 2 6 100 660f3a44d664 ; pclmulqdq $100, %xmm6, %xmm2
+bswap 8 2 480fca ; bswap %rdx
+double_shift 0 8 7 2 25 480fa4d719 ; shldq $25, %rdx, %rdi
+vector_move 1 14 13 2 1 2147483647 f3450f6fb415ffffff7f ; movdqu 2147483647(%r13,%rdx,1), %xmm14
+vector_rr 0 14 1 66440fdbf1 ; pand %xmm1, %xmm14
+vector_shift 1 4 14 7 66410f73de07 ; psrldq $7, %xmm14
+crypto 4 14 1 66440f38dbf1 ; aesimc %xmm1, %xmm14
+clmul 14 1 45 66440f3a44f12d ; pclmulqdq $45, %xmm1, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 1 8 5 8 60 4c0facc53c ; shrdq $60, %r8, %rbp
+vector_move 1 8 12 13 4 -2144305824 f3470f6f84ac607d3080 ; movdqu -2144305824(%r12,%r13,4), %xmm8
+vector_rr 2 8 9 66450febc1 ; por %xmm9, %xmm8
+vector_shift 0 2 8 29 66410f72f01d ; pslld $29, %xmm8
+crypto 2 8 9 66450f38dec1 ; aesdec %xmm9, %xmm8
+clmul 8 9 22 66450f3a44c116 ; pclmulqdq $22, %xmm9, %xmm8
+bswap 8 8 490fc8 ; bswap %r8
+double_shift 0 2 0 6 9 660fa4f009 ; shldw $9, %si, %ax
+vector_move 1 4 2 -1 1 -800413278 f30f6fa2a2a94ad0 ; movdqu -800413278(%rdx), %xmm4
+vector_rr 11 4 3 660ffbe3 ; psubq %xmm3, %xmm4
+vector_shift 0 4 4 15 660f73fc0f ; pslldq $15, %xmm4
+crypto 2 4 3 660f38dee3 ; aesdec %xmm3, %xmm4
+clmul 4 3 142 660f3a44e38e ; pclmulqdq $142, %xmm3, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 0 4 4 5 10 0fa4ec0a ; shldl $10, %ebp, %esp
+vector_move 0 8 -1 14 1 0 f3460f7f043500000000 ; movdqu %xmm8, 0(,%r14,1)
+vector_rr 13 8 5 66440f6cc5 ; punpcklqdq %xmm5, %xmm8
+vector_shift 0 4 8 6 66410f73f806 ; pslldq $6, %xmm8
+crypto 5 8 5 440f38cbc5 ; sha256rnds2 %xmm5, %xmm8
+clmul 8 5 191 66440f3a44c5bf ; pclmulqdq $191, %xmm5, %xmm8
+bswap 8 8 490fc8 ; bswap %r8
+double_shift 1 8 10 11 9 4d0facda09 ; shrdq $9, %r11, %r10
+vector_move 1 2 6 14 4 -1637511375 f3420f6f94b6318f659e ; movdqu -1637511375(%rsi,%r14,4), %xmm2
+vector_rr 7 2 12 66410fd4d4 ; paddq %xmm12, %xmm2
+vector_shift 0 1 2 5 660f71f205 ; psllw $5, %xmm2
+crypto 7 2 12 410f38cdd4 ; sha256msg2 %xmm12, %xmm2
+clmul 2 12 143 66410f3a44d48f ; pclmulqdq $143, %xmm12, %xmm2
+bswap 4 2 0fca ; bswap %edx
+double_shift 0 2 10 10 0 66450fa4d200 ; shldw $0, %r10w, %r10w
+vector_move 0 6 -1 2 4 0 f30f7f349500000000 ; movdqu %xmm6, 0(,%rdx,4)
+vector_rr 12 6 5 660f6ff5 ; movdqa %xmm5, %xmm6
+vector_shift 0 3 6 28 660f73f61c ; psllq $28, %xmm6
+crypto 5 6 5 0f38cbf5 ; sha256rnds2 %xmm5, %xmm6
+clmul 6 5 4 660f3a44f504 ; pclmulqdq $4, %xmm5, %xmm6
+bswap 4 6 0fce ; bswap %esi
+double_shift 1 2 4 13 15 66440facec0f ; shrdw $15, %r13w, %sp
+vector_move 1 0 -1 -1 1 -2147483648 f30f6f042500000080 ; movdqu -2147483648, %xmm0
+vector_rr 4 0 7 660ffcc7 ; paddb %xmm7, %xmm0
+vector_shift 0 4 0 6 660f73f806 ; pslldq $6, %xmm0
+crypto 7 0 7 0f38cdc7 ; sha256msg2 %xmm7, %xmm0
+clmul 0 7 108 660f3a44c76c ; pclmulqdq $108, %xmm7, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 1 4 12 14 13 450facf40d ; shrdl $13, %r14d, %r12d
+vector_move 0 12 16 -1 1 -1200037907 f3440f7f25eddf78b8 ; movdqu %xmm12, -1200037907(%rip)
+vector_rr 0 12 7 66440fdbe7 ; pand %xmm7, %xmm12
+vector_shift 0 4 12 11 66410f73fc0b ; pslldq $11, %xmm12
+crypto 1 12 7 66440f38dde7 ; aesenclast %xmm7, %xmm12
+clmul 12 7 101 66440f3a44e765 ; pclmulqdq $101, %xmm7, %xmm12
+bswap 4 12 410fcc ; bswap %r12d
+double_shift 1 4 3 10 6 440facd306 ; shrdl $6, %r10d, %ebx
+vector_move 1 4 -1 -1 1 2147483647 f30f6f2425ffffff7f ; movdqu 2147483647, %xmm4
+vector_rr 10 4 11 66410ffae3 ; psubd %xmm11, %xmm4
+vector_shift 1 1 4 1 660f71d401 ; psrlw $1, %xmm4
+crypto 5 4 11 410f38cbe3 ; sha256rnds2 %xmm11, %xmm4
+clmul 4 11 149 66410f3a44e395 ; pclmulqdq $149, %xmm11, %xmm4
+bswap 4 4 0fcc ; bswap %esp
+double_shift 0 4 0 0 23 0fa4c017 ; shldl $23, %eax, %eax
+vector_move 0 0 6 9 2 0 f3420f7f044e ; movdqu %xmm0, 0(%rsi,%r9,2)
+vector_rr 2 0 5 660febc5 ; por %xmm5, %xmm0
+vector_shift 1 2 0 21 660f72d015 ; psrld $21, %xmm0
+crypto 3 0 5 660f38dfc5 ; aesdeclast %xmm5, %xmm0
+clmul 0 5 125 660f3a44c57d ; pclmulqdq $125, %xmm5, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 1 8 9 14 58 4d0facf13a ; shrdq $58, %r14, %r9
+vector_move 1 5 12 12 1 -1 f3430f6f6c24ff ; movdqu -1(%r12,%r12,1), %xmm5
+vector_rr 7 5 6 660fd4ee ; paddq %xmm6, %xmm5
+vector_shift 0 3 5 16 660f73f510 ; psllq $16, %xmm5
+crypto 4 5 6 660f38dbee ; aesimc %xmm6, %xmm5
+clmul 5 6 249 660f3a44eef9 ; pclmulqdq $249, %xmm6, %xmm5
+bswap 8 5 480fcd ; bswap %rbp
+double_shift 0 4 6 7 11 0fa4fe0b ; shldl $11, %edi, %esi
+vector_move 0 2 12 3 8 -705620144 f3410f7f94dc5017f1d5 ; movdqu %xmm2, -705620144(%r12,%rbx,8)
+vector_rr 1 2 10 66410fdfd2 ; pandn %xmm10, %xmm2
+vector_shift 1 3 2 62 660f73d23e ; psrlq $62, %xmm2
+crypto 5 2 10 410f38cbd2 ; sha256rnds2 %xmm10, %xmm2
+clmul 2 10 56 66410f3a44d238 ; pclmulqdq $56, %xmm10, %xmm2
+bswap 8 2 480fca ; bswap %rdx
+double_shift 0 8 11 14 61 4d0fa4f33d ; shldq $61, %r14, %r11
+vector_move 1 1 -1 -1 1 0 f30f6f0c2500000000 ; movdqu 0, %xmm1
+vector_rr 2 1 11 66410febcb ; por %xmm11, %xmm1
+vector_shift 1 3 1 38 660f73d126 ; psrlq $38, %xmm1
+crypto 4 1 11 66410f38dbcb ; aesimc %xmm11, %xmm1
+clmul 1 11 230 66410f3a44cbe6 ; pclmulqdq $230, %xmm11, %xmm1
+bswap 8 1 480fc9 ; bswap %rcx
+double_shift 0 4 2 15 15 440fa4fa0f ; shldl $15, %r15d, %edx
+vector_move 1 9 7 8 1 50 f3460f6f4c0732 ; movdqu 50(%rdi,%r8,1), %xmm9
+vector_rr 11 9 6 66440ffbce ; psubq %xmm6, %xmm9
+vector_shift 0 4 9 13 66410f73f90d ; pslldq $13, %xmm9
+crypto 7 9 6 440f38cdce ; sha256msg2 %xmm6, %xmm9
+clmul 9 6 99 66440f3a44ce63 ; pclmulqdq $99, %xmm6, %xmm9
+bswap 4 9 410fc9 ; bswap %r9d
+double_shift 0 4 0 11 28 440fa4d81c ; shldl $28, %r11d, %eax
+vector_move 1 11 -1 14 2 -115839358 f3460f6f1c75826e18f9 ; movdqu -115839358(,%r14,2), %xmm11
+vector_rr 10 11 3 66440ffadb ; psubd %xmm3, %xmm11
+vector_shift 1 1 11 5 66410f71d305 ; psrlw $5, %xmm11
+crypto 2 11 3 66440f38dedb ; aesdec %xmm3, %xmm11
+clmul 11 3 44 66440f3a44db2c ; pclmulqdq $44, %xmm3, %xmm11
+bswap 8 11 490fcb ; bswap %r11
+double_shift 0 2 10 15 13 66450fa4fa0d ; shldw $13, %r15w, %r10w
+vector_move 0 13 -1 -1 1 -951345183 f3440f7f2c25e19f4bc7 ; movdqu %xmm13, -951345183
+vector_rr 7 13 10 66450fd4ea ; paddq %xmm10, %xmm13
+vector_shift 0 4 13 15 66410f73fd0f ; pslldq $15, %xmm13
+crypto 4 13 10 66450f38dbea ; aesimc %xmm10, %xmm13
+clmul 13 10 196 66450f3a44eac4 ; pclmulqdq $196, %xmm10, %xmm13
+bswap 8 13 490fcd ; bswap %r13
+double_shift 0 2 3 6 2 660fa4f302 ; shldw $2, %si, %bx
+vector_move 0 3 14 14 2 0 f3430f7f1c76 ; movdqu %xmm3, 0(%r14,%r14,2)
+vector_rr 0 3 6 660fdbde ; pand %xmm6, %xmm3
+vector_shift 1 1 3 0 660f71d300 ; psrlw $0, %xmm3
+crypto 3 3 6 660f38dfde ; aesdeclast %xmm6, %xmm3
+clmul 3 6 207 660f3a44decf ; pclmulqdq $207, %xmm6, %xmm3
+bswap 8 3 480fcb ; bswap %rbx
+double_shift 1 8 1 11 24 4c0facd918 ; shrdq $24, %r11, %rcx
+vector_move 0 4 6 -1 1 127 f30f7f667f ; movdqu %xmm4, 127(%rsi)
+vector_rr 11 4 11 66410ffbe3 ; psubq %xmm11, %xmm4
+vector_shift 1 3 4 30 660f73d41e ; psrlq $30, %xmm4
+crypto 1 4 11 66410f38dde3 ; aesenclast %xmm11, %xmm4
+clmul 4 11 51 66410f3a44e333 ; pclmulqdq $51, %xmm11, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 1 2 5 5 5 660faced05 ; shrdw $5, %bp, %bp
+vector_move 0 2 12 -1 1 0 f3410f7f1424 ; movdqu %xmm2, 0(%r12)
+vector_rr 4 2 0 660ffcd0 ; paddb %xmm0, %xmm2
+vector_shift 0 4 2 3 660f73fa03 ; pslldq $3, %xmm2
+crypto 7 2 0 0f38cdd0 ; sha256msg2 %xmm0, %xmm2
+clmul 2 0 90 660f3a44d05a ; pclmulqdq $90, %xmm0, %xmm2
+bswap 4 2 0fca ; bswap %edx
+double_shift 1 4 4 0 1 0facc401 ; shrdl $1, %eax, %esp
+vector_move 0 10 16 -1 1 -1912634964 f3440f7f15ac81ff8d ; movdqu %xmm10, -1912634964(%rip)
+vector_rr 9 10 1 66440ff9d1 ; psubw %xmm1, %xmm10
+vector_shift 0 4 10 3 66410f73fa03 ; pslldq $3, %xmm10
+crypto 2 10 1 66440f38ded1 ; aesdec %xmm1, %xmm10
+clmul 10 1 113 66440f3a44d171 ; pclmulqdq $113, %xmm1, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 0 8 6 5 32 480fa4ee20 ; shldq $32, %rbp, %rsi
+vector_move 1 7 15 9 4 -2051007355 f3430f6fbc8f851cc085 ; movdqu -2051007355(%r15,%r9,4), %xmm7
+vector_rr 13 7 4 660f6cfc ; punpcklqdq %xmm4, %xmm7
+vector_shift 1 3 7 0 660f73d700 ; psrlq $0, %xmm7
+crypto 6 7 4 0f38ccfc ; sha256msg1 %xmm4, %xmm7
+clmul 7 4 159 660f3a44fc9f ; pclmulqdq $159, %xmm4, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 0 8 2 7 38 480fa4fa26 ; shldq $38, %rdi, %rdx
+vector_move 0 7 15 11 2 44 f3430f7f7c5f2c ; movdqu %xmm7, 44(%r15,%r11,2)
+vector_rr 5 7 11 66410ffdfb ; paddw %xmm11, %xmm7
+vector_shift 0 1 7 4 660f71f704 ; psllw $4, %xmm7
+crypto 5 7 11 410f38cbfb ; sha256rnds2 %xmm11, %xmm7
+clmul 7 11 141 66410f3a44fb8d ; pclmulqdq $141, %xmm11, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 0 8 13 15 24 4d0fa4fd18 ; shldq $24, %r15, %r13
+vector_move 1 14 -1 -1 1 -1837031101 f3440f6f342543218192 ; movdqu -1837031101, %xmm14
+vector_rr 13 14 5 66440f6cf5 ; punpcklqdq %xmm5, %xmm14
+vector_shift 1 1 14 0 66410f71d600 ; psrlw $0, %xmm14
+crypto 2 14 5 66440f38def5 ; aesdec %xmm5, %xmm14
+clmul 14 5 242 66440f3a44f5f2 ; pclmulqdq $242, %xmm5, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 0 4 9 9 5 450fa4c905 ; shldl $5, %r9d, %r9d
+vector_move 0 11 -1 5 8 -998182961 f3440f7f1cedcfef80c4 ; movdqu %xmm11, -998182961(,%rbp,8)
+vector_rr 12 11 1 66440f6fd9 ; movdqa %xmm1, %xmm11
+vector_shift 1 4 11 7 66410f73db07 ; psrldq $7, %xmm11
+crypto 5 11 1 440f38cbd9 ; sha256rnds2 %xmm1, %xmm11
+clmul 11 1 61 66440f3a44d93d ; pclmulqdq $61, %xmm1, %xmm11
+bswap 8 11 490fcb ; bswap %r11
+double_shift 1 4 5 15 23 440facfd17 ; shrdl $23, %r15d, %ebp
+vector_move 0 14 -1 10 1 -2035023572 f3460f7f34152c01b486 ; movdqu %xmm14, -2035023572(,%r10,1)
+vector_rr 5 14 3 66440ffdf3 ; paddw %xmm3, %xmm14
+vector_shift 1 4 14 7 66410f73de07 ; psrldq $7, %xmm14
+crypto 1 14 3 66440f38ddf3 ; aesenclast %xmm3, %xmm14
+clmul 14 3 118 66440f3a44f376 ; pclmulqdq $118, %xmm3, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 1 8 13 15 52 4d0facfd34 ; shrdq $52, %r15, %r13
+vector_move 0 7 -1 2 8 -128 f30f7f3cd580ffffff ; movdqu %xmm7, -128(,%rdx,8)
+vector_rr 11 7 11 66410ffbfb ; psubq %xmm11, %xmm7
+vector_shift 0 3 7 50 660f73f732 ; psllq $50, %xmm7
+crypto 6 7 11 410f38ccfb ; sha256msg1 %xmm11, %xmm7
+clmul 7 11 73 66410f3a44fb49 ; pclmulqdq $73, %xmm11, %xmm7
+bswap 8 7 480fcf ; bswap %rdi
+double_shift 1 4 7 11 27 440facdf1b ; shrdl $27, %r11d, %edi
+vector_move 1 5 3 -1 1 -1043388540 f30f6fab8427cfc1 ; movdqu -1043388540(%rbx), %xmm5
+vector_rr 4 5 2 660ffcea ; paddb %xmm2, %xmm5
+vector_shift 0 2 5 23 660f72f517 ; pslld $23, %xmm5
+crypto 3 5 2 660f38dfea ; aesdeclast %xmm2, %xmm5
+clmul 5 2 212 660f3a44ead4 ; pclmulqdq $212, %xmm2, %xmm5
+bswap 8 5 480fcd ; bswap %rbp
+double_shift 0 2 9 6 13 66410fa4f10d ; shldw $13, %si, %r9w
+vector_move 0 11 15 15 1 -1950368082 f3470f7f9c3faebebf8b ; movdqu %xmm11, -1950368082(%r15,%r15,1)
+vector_rr 5 11 10 66450ffdda ; paddw %xmm10, %xmm11
+vector_shift 0 2 11 28 66410f72f31c ; pslld $28, %xmm11
+crypto 3 11 10 66450f38dfda ; aesdeclast %xmm10, %xmm11
+clmul 11 10 150 66450f3a44da96 ; pclmulqdq $150, %xmm10, %xmm11
+bswap 8 11 490fcb ; bswap %r11
+double_shift 0 8 2 6 60 480fa4f23c ; shldq $60, %rsi, %rdx
+vector_move 0 9 11 3 2 0 f3450f7f0c5b ; movdqu %xmm9, 0(%r11,%rbx,2)
+vector_rr 9 9 12 66450ff9cc ; psubw %xmm12, %xmm9
+vector_shift 1 3 9 3 66410f73d103 ; psrlq $3, %xmm9
+crypto 1 9 12 66450f38ddcc ; aesenclast %xmm12, %xmm9
+clmul 9 12 38 66450f3a44cc26 ; pclmulqdq $38, %xmm12, %xmm9
+bswap 8 9 490fc9 ; bswap %r9
+double_shift 1 2 12 0 0 66410facc400 ; shrdw $0, %ax, %r12w
+vector_move 1 13 4 -1 1 0 f3440f6f2c24 ; movdqu 0(%rsp), %xmm13
+vector_rr 7 13 7 66440fd4ef ; paddq %xmm7, %xmm13
+vector_shift 0 1 13 3 66410f71f503 ; psllw $3, %xmm13
+crypto 2 13 7 66440f38deef ; aesdec %xmm7, %xmm13
+clmul 13 7 242 66440f3a44eff2 ; pclmulqdq $242, %xmm7, %xmm13
+bswap 8 13 490fcd ; bswap %r13
+double_shift 1 8 11 12 54 4d0face336 ; shrdq $54, %r12, %r11
+vector_move 0 8 6 6 4 -361131940 f3440f7f84b65c9079ea ; movdqu %xmm8, -361131940(%rsi,%rsi,4)
+vector_rr 6 8 13 66450ffec5 ; paddd %xmm13, %xmm8
+vector_shift 0 2 8 6 66410f72f006 ; pslld $6, %xmm8
+crypto 2 8 13 66450f38dec5 ; aesdec %xmm13, %xmm8
+clmul 8 13 194 66450f3a44c5c2 ; pclmulqdq $194, %xmm13, %xmm8
+bswap 4 8 410fc8 ; bswap %r8d
+double_shift 0 8 12 7 27 490fa4fc1b ; shldq $27, %rdi, %r12
+vector_move 1 4 13 -1 1 53 f3410f6f6535 ; movdqu 53(%r13), %xmm4
+vector_rr 10 4 1 660ffae1 ; psubd %xmm1, %xmm4
+vector_shift 0 3 4 41 660f73f429 ; psllq $41, %xmm4
+crypto 7 4 1 0f38cde1 ; sha256msg2 %xmm1, %xmm4
+clmul 4 1 87 660f3a44e157 ; pclmulqdq $87, %xmm1, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 1 2 13 12 6 66450face506 ; shrdw $6, %r12w, %r13w
+vector_move 0 5 8 5 8 0 f3410f7f2ce8 ; movdqu %xmm5, 0(%r8,%rbp,8)
+vector_rr 6 5 1 660ffee9 ; paddd %xmm1, %xmm5
+vector_shift 0 4 5 10 660f73fd0a ; pslldq $10, %xmm5
+crypto 0 5 1 660f38dce9 ; aesenc %xmm1, %xmm5
+clmul 5 1 70 660f3a44e946 ; pclmulqdq $70, %xmm1, %xmm5
+bswap 8 5 480fcd ; bswap %rbp
+double_shift 1 4 10 11 17 450facda11 ; shrdl $17, %r11d, %r10d
+vector_move 1 2 3 5 4 0 f30f6f14ab ; movdqu 0(%rbx,%rbp,4), %xmm2
+vector_rr 11 2 5 660ffbd5 ; psubq %xmm5, %xmm2
+vector_shift 0 1 2 12 660f71f20c ; psllw $12, %xmm2
+crypto 7 2 5 0f38cdd5 ; sha256msg2 %xmm5, %xmm2
+clmul 2 5 111 660f3a44d56f ; pclmulqdq $111, %xmm5, %xmm2
+bswap 4 2 0fca ; bswap %edx
+double_shift 1 2 14 2 12 66410facd60c ; shrdw $12, %dx, %r14w
+vector_move 0 3 16 -1 1 -252584770 f30f7f1dbedcf1f0 ; movdqu %xmm3, -252584770(%rip)
+vector_rr 12 3 12 66410f6fdc ; movdqa %xmm12, %xmm3
+vector_shift 0 4 3 14 660f73fb0e ; pslldq $14, %xmm3
+crypto 7 3 12 410f38cddc ; sha256msg2 %xmm12, %xmm3
+clmul 3 12 72 66410f3a44dc48 ; pclmulqdq $72, %xmm12, %xmm3
+bswap 4 3 0fcb ; bswap %ebx
+double_shift 1 4 3 9 2 440faccb02 ; shrdl $2, %r9d, %ebx
+vector_move 0 14 -1 9 2 80 f3460f7f344d50000000 ; movdqu %xmm14, 80(,%r9,2)
+vector_rr 6 14 12 66450ffef4 ; paddd %xmm12, %xmm14
+vector_shift 1 1 14 10 66410f71d60a ; psrlw $10, %xmm14
+crypto 7 14 12 450f38cdf4 ; sha256msg2 %xmm12, %xmm14
+clmul 14 12 102 66450f3a44f466 ; pclmulqdq $102, %xmm12, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 1 4 13 6 19 410facf513 ; shrdl $19, %esi, %r13d
+vector_move 0 0 14 -1 1 -2147483648 f3410f7f8600000080 ; movdqu %xmm0, -2147483648(%r14)
+vector_rr 9 0 2 660ff9c2 ; psubw %xmm2, %xmm0
+vector_shift 0 3 0 11 660f73f00b ; psllq $11, %xmm0
+crypto 7 0 2 0f38cdc2 ; sha256msg2 %xmm2, %xmm0
+clmul 0 2 148 660f3a44c294 ; pclmulqdq $148, %xmm2, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 0 2 10 11 6 66450fa4da06 ; shldw $6, %r11w, %r10w
+vector_move 0 3 15 -1 1 -1028917311 f3410f7f9fc1f7abc2 ; movdqu %xmm3, -1028917311(%r15)
+vector_rr 6 3 11 66410ffedb ; paddd %xmm11, %xmm3
+vector_shift 0 1 3 8 660f71f308 ; psllw $8, %xmm3
+crypto 7 3 11 410f38cddb ; sha256msg2 %xmm11, %xmm3
+clmul 3 11 216 66410f3a44dbd8 ; pclmulqdq $216, %xmm11, %xmm3
+bswap 4 3 0fcb ; bswap %ebx
+double_shift 0 4 7 12 26 440fa4e71a ; shldl $26, %r12d, %edi
+vector_move 1 12 -1 7 2 -2044733629 f3440f6f247d43d71f86 ; movdqu -2044733629(,%rdi,2), %xmm12
+vector_rr 3 12 2 66440fefe2 ; pxor %xmm2, %xmm12
+vector_shift 1 1 12 0 66410f71d400 ; psrlw $0, %xmm12
+crypto 6 12 2 440f38cce2 ; sha256msg1 %xmm2, %xmm12
+clmul 12 2 1 66440f3a44e201 ; pclmulqdq $1, %xmm2, %xmm12
+bswap 8 12 490fcc ; bswap %r12
+double_shift 1 4 11 8 23 450facc317 ; shrdl $23, %r8d, %r11d
+vector_move 1 3 3 7 1 1 f30f6f5c3b01 ; movdqu 1(%rbx,%rdi,1), %xmm3
+vector_rr 5 3 12 66410ffddc ; paddw %xmm12, %xmm3
+vector_shift 1 2 3 16 660f72d310 ; psrld $16, %xmm3
+crypto 5 3 12 410f38cbdc ; sha256rnds2 %xmm12, %xmm3
+clmul 3 12 56 66410f3a44dc38 ; pclmulqdq $56, %xmm12, %xmm3
+bswap 4 3 0fcb ; bswap %ebx
+double_shift 1 8 11 2 5 490facd305 ; shrdq $5, %rdx, %r11
+vector_move 0 5 9 -1 1 -519366346 f3410f7fa936190be1 ; movdqu %xmm5, -519366346(%r9)
+vector_rr 0 5 12 66410fdbec ; pand %xmm12, %xmm5
+vector_shift 1 4 5 12 660f73dd0c ; psrldq $12, %xmm5
+crypto 7 5 12 410f38cdec ; sha256msg2 %xmm12, %xmm5
+clmul 5 12 92 66410f3a44ec5c ; pclmulqdq $92, %xmm12, %xmm5
+bswap 4 5 0fcd ; bswap %ebp
+double_shift 0 2 5 9 6 66440fa4cd06 ; shldw $6, %r9w, %bp
+vector_move 1 14 -1 6 4 -336440697 f3440f6f34b58752f2eb ; movdqu -336440697(,%rsi,4), %xmm14
+vector_rr 13 14 15 66450f6cf7 ; punpcklqdq %xmm15, %xmm14
+vector_shift 0 1 14 12 66410f71f60c ; psllw $12, %xmm14
+crypto 2 14 15 66450f38def7 ; aesdec %xmm15, %xmm14
+clmul 14 15 232 66450f3a44f7e8 ; pclmulqdq $232, %xmm15, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 1 2 10 9 4 66450facca04 ; shrdw $4, %r9w, %r10w
+vector_move 0 2 10 3 8 -80 f3410f7f54dab0 ; movdqu %xmm2, -80(%r10,%rbx,8)
+vector_rr 3 2 1 660fefd1 ; pxor %xmm1, %xmm2
+vector_shift 0 1 2 8 660f71f208 ; psllw $8, %xmm2
+crypto 6 2 1 0f38ccd1 ; sha256msg1 %xmm1, %xmm2
+clmul 2 1 199 660f3a44d1c7 ; pclmulqdq $199, %xmm1, %xmm2
+bswap 8 2 480fca ; bswap %rdx
+double_shift 0 2 13 13 5 66450fa4ed05 ; shldw $5, %r13w, %r13w
+vector_move 0 0 1 -1 1 -366675475 f30f7f81edf924ea ; movdqu %xmm0, -366675475(%rcx)
+vector_rr 12 0 3 660f6fc3 ; movdqa %xmm3, %xmm0
+vector_shift 0 4 0 2 660f73f802 ; pslldq $2, %xmm0
+crypto 0 0 3 660f38dcc3 ; aesenc %xmm3, %xmm0
+clmul 0 3 116 660f3a44c374 ; pclmulqdq $116, %xmm3, %xmm0
+bswap 4 0 0fc8 ; bswap %eax
+double_shift 1 2 10 3 6 66410facda06 ; shrdw $6, %bx, %r10w
+vector_move 1 11 16 -1 1 -585208649 f3440f6f1db76c1edd ; movdqu -585208649(%rip), %xmm11
+vector_rr 9 11 13 66450ff9dd ; psubw %xmm13, %xmm11
+vector_shift 0 2 11 6 66410f72f306 ; pslld $6, %xmm11
+crypto 7 11 13 450f38cddd ; sha256msg2 %xmm13, %xmm11
+clmul 11 13 50 66450f3a44dd32 ; pclmulqdq $50, %xmm13, %xmm11
+bswap 8 11 490fcb ; bswap %r11
+double_shift 0 4 1 11 8 440fa4d908 ; shldl $8, %r11d, %ecx
+vector_move 1 6 2 -1 1 0 f30f6f32 ; movdqu 0(%rdx), %xmm6
+vector_rr 1 6 13 66410fdff5 ; pandn %xmm13, %xmm6
+vector_shift 0 4 6 11 660f73fe0b ; pslldq $11, %xmm6
+crypto 4 6 13 66410f38dbf5 ; aesimc %xmm13, %xmm6
+clmul 6 13 146 66410f3a44f592 ; pclmulqdq $146, %xmm13, %xmm6
+bswap 4 6 0fce ; bswap %esi
+double_shift 1 8 9 11 5 4d0facd905 ; shrdq $5, %r11, %r9
+vector_move 1 5 16 -1 1 -1619886339 f30f6f2dfd7e729f ; movdqu -1619886339(%rip), %xmm5
+vector_rr 0 5 8 66410fdbe8 ; pand %xmm8, %xmm5
+vector_shift 1 3 5 59 660f73d53b ; psrlq $59, %xmm5
+crypto 3 5 8 66410f38dfe8 ; aesdeclast %xmm8, %xmm5
+clmul 5 8 178 66410f3a44e8b2 ; pclmulqdq $178, %xmm8, %xmm5
+bswap 4 5 0fcd ; bswap %ebp
+double_shift 1 2 10 14 7 66450facf207 ; shrdw $7, %r14w, %r10w
+vector_move 0 1 11 -1 1 -1075357674 f3410f7f8b1658e7bf ; movdqu %xmm1, -1075357674(%r11)
+vector_rr 12 1 5 660f6fcd ; movdqa %xmm5, %xmm1
+vector_shift 0 1 1 5 660f71f105 ; psllw $5, %xmm1
+crypto 6 1 5 0f38cccd ; sha256msg1 %xmm5, %xmm1
+clmul 1 5 244 660f3a44cdf4 ; pclmulqdq $244, %xmm5, %xmm1
+bswap 4 1 0fc9 ; bswap %ecx
+double_shift 1 8 13 6 37 490facf525 ; shrdq $37, %rsi, %r13
+vector_move 1 12 12 -1 1 -1195862982 f3450f6fa4243a94b8b8 ; movdqu -1195862982(%r12), %xmm12
+vector_rr 13 12 13 66450f6ce5 ; punpcklqdq %xmm13, %xmm12
+vector_shift 0 1 12 13 66410f71f40d ; psllw $13, %xmm12
+crypto 7 12 13 450f38cde5 ; sha256msg2 %xmm13, %xmm12
+clmul 12 13 114 66450f3a44e572 ; pclmulqdq $114, %xmm13, %xmm12
+bswap 4 12 410fcc ; bswap %r12d
+double_shift 1 4 2 4 18 0face212 ; shrdl $18, %esp, %edx
+vector_move 1 2 0 -1 1 1 f30f6f5001 ; movdqu 1(%rax), %xmm2
+vector_rr 11 2 12 66410ffbd4 ; psubq %xmm12, %xmm2
+vector_shift 0 2 2 13 660f72f20d ; pslld $13, %xmm2
+crypto 4 2 12 66410f38dbd4 ; aesimc %xmm12, %xmm2
+clmul 2 12 59 66410f3a44d43b ; pclmulqdq $59, %xmm12, %xmm2
+bswap 8 2 480fca ; bswap %rdx
+double_shift 0 4 6 4 26 0fa4e61a ; shldl $26, %esp, %esi
+vector_move 1 9 13 7 8 -1605830767 f3450f6f8cfd91f748a0 ; movdqu -1605830767(%r13,%rdi,8), %xmm9
+vector_rr 6 9 2 66440ffeca ; paddd %xmm2, %xmm9
+vector_shift 0 4 9 6 66410f73f906 ; pslldq $6, %xmm9
+crypto 3 9 2 66440f38dfca ; aesdeclast %xmm2, %xmm9
+clmul 9 2 238 66440f3a44caee ; pclmulqdq $238, %xmm2, %xmm9
+bswap 4 9 410fc9 ; bswap %r9d
+double_shift 1 8 15 10 47 4d0facd72f ; shrdq $47, %r10, %r15
+vector_move 1 4 -1 -1 1 -1 f30f6f2425ffffffff ; movdqu -1, %xmm4
+vector_rr 6 4 4 660ffee4 ; paddd %xmm4, %xmm4
+vector_shift 0 3 4 19 660f73f413 ; psllq $19, %xmm4
+crypto 1 4 4 660f38dde4 ; aesenclast %xmm4, %xmm4
+clmul 4 4 46 660f3a44e42e ; pclmulqdq $46, %xmm4, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 0 4 6 13 7 440fa4ee07 ; shldl $7, %r13d, %esi
+vector_move 0 14 10 -1 1 0 f3450f7f32 ; movdqu %xmm14, 0(%r10)
+vector_rr 3 14 13 66450feff5 ; pxor %xmm13, %xmm14
+vector_shift 1 3 14 51 66410f73d633 ; psrlq $51, %xmm14
+crypto 4 14 13 66450f38dbf5 ; aesimc %xmm13, %xmm14
+clmul 14 13 125 66450f3a44f57d ; pclmulqdq $125, %xmm13, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 0 8 10 1 20 490fa4ca14 ; shldq $20, %rcx, %r10
+vector_move 0 12 -1 8 4 -128 f3460f7f248580ffffff ; movdqu %xmm12, -128(,%r8,4)
+vector_rr 11 12 10 66450ffbe2 ; psubq %xmm10, %xmm12
+vector_shift 1 4 12 6 66410f73dc06 ; psrldq $6, %xmm12
+crypto 1 12 10 66450f38dde2 ; aesenclast %xmm10, %xmm12
+clmul 12 10 175 66450f3a44e2af ; pclmulqdq $175, %xmm10, %xmm12
+bswap 4 12 410fcc ; bswap %r12d
+double_shift 0 4 6 14 28 440fa4f61c ; shldl $28, %r14d, %esi
+vector_move 1 0 11 2 4 0 f3410f6f0493 ; movdqu 0(%r11,%rdx,4), %xmm0
+vector_rr 0 0 6 660fdbc6 ; pand %xmm6, %xmm0
+vector_shift 0 2 0 24 660f72f018 ; pslld $24, %xmm0
+crypto 0 0 6 660f38dcc6 ; aesenc %xmm6, %xmm0
+clmul 0 6 166 660f3a44c6a6 ; pclmulqdq $166, %xmm6, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 1 2 2 8 12 66440facc20c ; shrdw $12, %r8w, %dx
+vector_move 1 14 10 13 2 0 f3470f6f346a ; movdqu 0(%r10,%r13,2), %xmm14
+vector_rr 8 14 4 66440ff8f4 ; psubb %xmm4, %xmm14
+vector_shift 0 3 14 18 66410f73f612 ; psllq $18, %xmm14
+crypto 0 14 4 66440f38dcf4 ; aesenc %xmm4, %xmm14
+clmul 14 4 210 66440f3a44f4d2 ; pclmulqdq $210, %xmm4, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 0 8 12 0 13 490fa4c40d ; shldq $13, %rax, %r12
+vector_move 0 1 5 13 4 -135118491 f3420f7f8cad6541f2f7 ; movdqu %xmm1, -135118491(%rbp,%r13,4)
+vector_rr 9 1 12 66410ff9cc ; psubw %xmm12, %xmm1
+vector_shift 0 2 1 2 660f72f102 ; pslld $2, %xmm1
+crypto 7 1 12 410f38cdcc ; sha256msg2 %xmm12, %xmm1
+clmul 1 12 160 66410f3a44cca0 ; pclmulqdq $160, %xmm12, %xmm1
+bswap 4 1 0fc9 ; bswap %ecx
+double_shift 0 2 1 0 0 660fa4c100 ; shldw $0, %ax, %cx
+vector_move 1 6 6 -1 1 -766186413 f30f6fb653ec54d2 ; movdqu -766186413(%rsi), %xmm6
+vector_rr 4 6 4 660ffcf4 ; paddb %xmm4, %xmm6
+vector_shift 0 4 6 6 660f73fe06 ; pslldq $6, %xmm6
+crypto 4 6 4 660f38dbf4 ; aesimc %xmm4, %xmm6
+clmul 6 4 26 660f3a44f41a ; pclmulqdq $26, %xmm4, %xmm6
+bswap 4 6 0fce ; bswap %esi
+double_shift 0 2 13 7 7 66410fa4fd07 ; shldw $7, %di, %r13w
+vector_move 1 15 6 -1 1 -1943088257 f3440f6fbe7fd32e8c ; movdqu -1943088257(%rsi), %xmm15
+vector_rr 10 15 10 66450ffafa ; psubd %xmm10, %xmm15
+vector_shift 0 1 15 8 66410f71f708 ; psllw $8, %xmm15
+crypto 5 15 10 450f38cbfa ; sha256rnds2 %xmm10, %xmm15
+clmul 15 10 89 66450f3a44fa59 ; pclmulqdq $89, %xmm10, %xmm15
+bswap 4 15 410fcf ; bswap %r15d
+double_shift 1 2 14 2 2 66410facd602 ; shrdw $2, %dx, %r14w
+vector_move 1 7 16 -1 1 0 f30f6f3d00000000 ; movdqu 0(%rip), %xmm7
+vector_rr 12 7 14 66410f6ffe ; movdqa %xmm14, %xmm7
+vector_shift 1 3 7 62 660f73d73e ; psrlq $62, %xmm7
+crypto 2 7 14 66410f38defe ; aesdec %xmm14, %xmm7
+clmul 7 14 173 66410f3a44fead ; pclmulqdq $173, %xmm14, %xmm7
+bswap 8 7 480fcf ; bswap %rdi
+double_shift 0 4 12 3 16 410fa4dc10 ; shldl $16, %ebx, %r12d
+vector_move 1 9 15 0 4 -22 f3450f6f4c87ea ; movdqu -22(%r15,%rax,4), %xmm9
+vector_rr 3 9 4 66440fefcc ; pxor %xmm4, %xmm9
+vector_shift 1 3 9 9 66410f73d109 ; psrlq $9, %xmm9
+crypto 4 9 4 66440f38dbcc ; aesimc %xmm4, %xmm9
+clmul 9 4 206 66440f3a44ccce ; pclmulqdq $206, %xmm4, %xmm9
+bswap 8 9 490fc9 ; bswap %r9
+double_shift 0 8 6 11 37 4c0fa4de25 ; shldq $37, %r11, %rsi
+vector_move 0 7 10 -1 1 -88 f3410f7f7aa8 ; movdqu %xmm7, -88(%r10)
+vector_rr 4 7 8 66410ffcf8 ; paddb %xmm8, %xmm7
+vector_shift 0 4 7 15 660f73ff0f ; pslldq $15, %xmm7
+crypto 3 7 8 66410f38dff8 ; aesdeclast %xmm8, %xmm7
+clmul 7 8 126 66410f3a44f87e ; pclmulqdq $126, %xmm8, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 1 2 10 7 12 66410facfa0c ; shrdw $12, %di, %r10w
+vector_move 1 15 15 3 1 -1 f3450f6f7c1fff ; movdqu -1(%r15,%rbx,1), %xmm15
+vector_rr 13 15 10 66450f6cfa ; punpcklqdq %xmm10, %xmm15
+vector_shift 0 2 15 19 66410f72f713 ; pslld $19, %xmm15
+crypto 3 15 10 66450f38dffa ; aesdeclast %xmm10, %xmm15
+clmul 15 10 130 66450f3a44fa82 ; pclmulqdq $130, %xmm10, %xmm15
+bswap 4 15 410fcf ; bswap %r15d
+double_shift 1 2 3 11 10 66440facdb0a ; shrdw $10, %r11w, %bx
+vector_move 1 5 11 13 8 -1306687412 f3430f6faceb4c881db2 ; movdqu -1306687412(%r11,%r13,8), %xmm5
+vector_rr 4 5 14 66410ffcee ; paddb %xmm14, %xmm5
+vector_shift 0 4 5 8 660f73fd08 ; pslldq $8, %xmm5
+crypto 3 5 14 66410f38dfee ; aesdeclast %xmm14, %xmm5
+clmul 5 14 174 66410f3a44eeae ; pclmulqdq $174, %xmm14, %xmm5
+bswap 4 5 0fcd ; bswap %ebp
+double_shift 1 8 13 10 50 4d0facd532 ; shrdq $50, %r10, %r13
+vector_move 1 13 6 -1 1 0 f3440f6f2e ; movdqu 0(%rsi), %xmm13
+vector_rr 5 13 10 66450ffdea ; paddw %xmm10, %xmm13
+vector_shift 0 3 13 38 66410f73f526 ; psllq $38, %xmm13
+crypto 4 13 10 66450f38dbea ; aesimc %xmm10, %xmm13
+clmul 13 10 208 66450f3a44ead0 ; pclmulqdq $208, %xmm10, %xmm13
+bswap 8 13 490fcd ; bswap %r13
+double_shift 1 4 6 1 8 0facce08 ; shrdl $8, %ecx, %esi
+vector_move 1 1 1 15 1 -2105790085 f3420f6f8c397b317c82 ; movdqu -2105790085(%rcx,%r15,1), %xmm1
+vector_rr 0 1 11 66410fdbcb ; pand %xmm11, %xmm1
+vector_shift 1 1 1 9 660f71d109 ; psrlw $9, %xmm1
+crypto 1 1 11 66410f38ddcb ; aesenclast %xmm11, %xmm1
+clmul 1 11 92 66410f3a44cb5c ; pclmulqdq $92, %xmm11, %xmm1
+bswap 8 1 480fc9 ; bswap %rcx
+double_shift 1 8 1 5 22 480face916 ; shrdq $22, %rbp, %rcx
+vector_move 0 4 5 6 2 0 f30f7f647500 ; movdqu %xmm4, 0(%rbp,%rsi,2)
+vector_rr 8 4 7 660ff8e7 ; psubb %xmm7, %xmm4
+vector_shift 1 3 4 55 660f73d437 ; psrlq $55, %xmm4
+crypto 7 4 7 0f38cde7 ; sha256msg2 %xmm7, %xmm4
+clmul 4 7 161 660f3a44e7a1 ; pclmulqdq $161, %xmm7, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 1 8 13 13 45 4d0faced2d ; shrdq $45, %r13, %r13
+vector_move 1 1 16 -1 1 -1140526902 f30f6f0dcaf004bc ; movdqu -1140526902(%rip), %xmm1
+vector_rr 11 1 12 66410ffbcc ; psubq %xmm12, %xmm1
+vector_shift 0 3 1 13 660f73f10d ; psllq $13, %xmm1
+crypto 4 1 12 66410f38dbcc ; aesimc %xmm12, %xmm1
+clmul 1 12 212 66410f3a44ccd4 ; pclmulqdq $212, %xmm12, %xmm1
+bswap 8 1 480fc9 ; bswap %rcx
+double_shift 0 4 14 6 27 410fa4f61b ; shldl $27, %esi, %r14d
+vector_move 0 10 -1 11 8 88 f3460f7f14dd58000000 ; movdqu %xmm10, 88(,%r11,8)
+vector_rr 3 10 10 66450fefd2 ; pxor %xmm10, %xmm10
+vector_shift 1 2 10 1 66410f72d201 ; psrld $1, %xmm10
+crypto 6 10 10 450f38ccd2 ; sha256msg1 %xmm10, %xmm10
+clmul 10 10 78 66450f3a44d24e ; pclmulqdq $78, %xmm10, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 0 2 11 4 4 66410fa4e304 ; shldw $4, %sp, %r11w
+vector_move 0 6 8 15 8 -67 f3430f7f74f8bd ; movdqu %xmm6, -67(%r8,%r15,8)
+vector_rr 13 6 8 66410f6cf0 ; punpcklqdq %xmm8, %xmm6
+vector_shift 0 4 6 3 660f73fe03 ; pslldq $3, %xmm6
+crypto 7 6 8 410f38cdf0 ; sha256msg2 %xmm8, %xmm6
+clmul 6 8 235 66410f3a44f0eb ; pclmulqdq $235, %xmm8, %xmm6
+bswap 8 6 480fce ; bswap %rsi
+double_shift 1 4 12 5 21 410facec15 ; shrdl $21, %ebp, %r12d
+vector_move 0 7 -1 -1 1 1 f30f7f3c2501000000 ; movdqu %xmm7, 1
+vector_rr 10 7 4 660ffafc ; psubd %xmm4, %xmm7
+vector_shift 0 2 7 27 660f72f71b ; pslld $27, %xmm7
+crypto 4 7 4 660f38dbfc ; aesimc %xmm4, %xmm7
+clmul 7 4 113 660f3a44fc71 ; pclmulqdq $113, %xmm4, %xmm7
+bswap 8 7 480fcf ; bswap %rdi
+double_shift 0 2 8 0 6 66410fa4c006 ; shldw $6, %ax, %r8w
+vector_move 0 0 -1 3 1 -378324734 f30f7f041d023973e9 ; movdqu %xmm0, -378324734(,%rbx,1)
+vector_rr 10 0 8 66410ffac0 ; psubd %xmm8, %xmm0
+vector_shift 1 3 0 26 660f73d01a ; psrlq $26, %xmm0
+crypto 0 0 8 66410f38dcc0 ; aesenc %xmm8, %xmm0
+clmul 0 8 15 66410f3a44c00f ; pclmulqdq $15, %xmm8, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 1 2 5 10 3 66440facd503 ; shrdw $3, %r10w, %bp
+vector_move 0 13 -1 12 2 -1954258031 f3460f7f2c659163848b ; movdqu %xmm13, -1954258031(,%r12,2)
+vector_rr 3 13 0 66440fefe8 ; pxor %xmm0, %xmm13
+vector_shift 0 3 13 18 66410f73f512 ; psllq $18, %xmm13
+crypto 6 13 0 440f38cce8 ; sha256msg1 %xmm0, %xmm13
+clmul 13 0 127 66440f3a44e87f ; pclmulqdq $127, %xmm0, %xmm13
+bswap 4 13 410fcd ; bswap %r13d
+double_shift 1 4 10 0 2 410facc202 ; shrdl $2, %eax, %r10d
+vector_move 1 0 10 13 8 -1597614244 f3430f6f84ea5c57c6a0 ; movdqu -1597614244(%r10,%r13,8), %xmm0
+vector_rr 9 0 6 660ff9c6 ; psubw %xmm6, %xmm0
+vector_shift 1 2 0 18 660f72d012 ; psrld $18, %xmm0
+crypto 1 0 6 660f38ddc6 ; aesenclast %xmm6, %xmm0
+clmul 0 6 110 660f3a44c66e ; pclmulqdq $110, %xmm6, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 0 4 14 0 18 410fa4c612 ; shldl $18, %eax, %r14d
+vector_move 0 6 1 11 2 11 f3420f7f74590b ; movdqu %xmm6, 11(%rcx,%r11,2)
+vector_rr 2 6 1 660febf1 ; por %xmm1, %xmm6
+vector_shift 1 3 6 43 660f73d62b ; psrlq $43, %xmm6
+crypto 1 6 1 660f38ddf1 ; aesenclast %xmm1, %xmm6
+clmul 6 1 246 660f3a44f1f6 ; pclmulqdq $246, %xmm1, %xmm6
+bswap 8 6 480fce ; bswap %rsi
+double_shift 0 2 5 10 3 66440fa4d503 ; shldw $3, %r10w, %bp
+vector_move 1 1 2 -1 1 0 f30f6f0a ; movdqu 0(%rdx), %xmm1
+vector_rr 10 1 12 66410ffacc ; psubd %xmm12, %xmm1
+vector_shift 0 4 1 1 660f73f901 ; pslldq $1, %xmm1
+crypto 6 1 12 410f38cccc ; sha256msg1 %xmm12, %xmm1
+clmul 1 12 0 66410f3a44cc00 ; pclmulqdq $0, %xmm12, %xmm1
+bswap 8 1 480fc9 ; bswap %rcx
+double_shift 0 4 3 8 11 440fa4c30b ; shldl $11, %r8d, %ebx
+vector_move 1 14 -1 2 4 -1423162540 f3440f6f349554432cab ; movdqu -1423162540(,%rdx,4), %xmm14
+vector_rr 3 14 15 66450feff7 ; pxor %xmm15, %xmm14
+vector_shift 1 3 14 54 66410f73d636 ; psrlq $54, %xmm14
+crypto 4 14 15 66450f38dbf7 ; aesimc %xmm15, %xmm14
+clmul 14 15 85 66450f3a44f755 ; pclmulqdq $85, %xmm15, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 1 2 6 3 0 660facde00 ; shrdw $0, %bx, %si
+vector_move 1 0 -1 -1 1 -1082579253 f30f6f0425cb2679bf ; movdqu -1082579253, %xmm0
+vector_rr 12 0 7 660f6fc7 ; movdqa %xmm7, %xmm0
+vector_shift 0 3 0 23 660f73f017 ; psllq $23, %xmm0
+crypto 6 0 7 0f38ccc7 ; sha256msg1 %xmm7, %xmm0
+clmul 0 7 70 660f3a44c746 ; pclmulqdq $70, %xmm7, %xmm0
+bswap 4 0 0fc8 ; bswap %eax
+double_shift 0 8 12 14 45 4d0fa4f42d ; shldq $45, %r14, %r12
+vector_move 0 6 14 -1 1 101 f3410f7f7665 ; movdqu %xmm6, 101(%r14)
+vector_rr 0 6 10 66410fdbf2 ; pand %xmm10, %xmm6
+vector_shift 0 2 6 13 660f72f60d ; pslld $13, %xmm6
+crypto 4 6 10 66410f38dbf2 ; aesimc %xmm10, %xmm6
+clmul 6 10 198 66410f3a44f2c6 ; pclmulqdq $198, %xmm10, %xmm6
+bswap 4 6 0fce ; bswap %esi
+double_shift 0 2 10 6 12 66410fa4f20c ; shldw $12, %si, %r10w
+vector_move 1 13 0 -1 1 -66 f3440f6f68be ; movdqu -66(%rax), %xmm13
+vector_rr 2 13 11 66450febeb ; por %xmm11, %xmm13
+vector_shift 1 2 13 13 66410f72d50d ; psrld $13, %xmm13
+crypto 4 13 11 66450f38dbeb ; aesimc %xmm11, %xmm13
+clmul 13 11 170 66450f3a44ebaa ; pclmulqdq $170, %xmm11, %xmm13
+bswap 4 13 410fcd ; bswap %r13d
+double_shift 1 2 4 10 10 66440facd40a ; shrdw $10, %r10w, %sp
+vector_move 0 3 16 -1 1 1 f30f7f1d01000000 ; movdqu %xmm3, 1(%rip)
+vector_rr 12 3 4 660f6fdc ; movdqa %xmm4, %xmm3
+vector_shift 0 3 3 18 660f73f312 ; psllq $18, %xmm3
+crypto 3 3 4 660f38dfdc ; aesdeclast %xmm4, %xmm3
+clmul 3 4 93 660f3a44dc5d ; pclmulqdq $93, %xmm4, %xmm3
+bswap 8 3 480fcb ; bswap %rbx
+double_shift 1 2 0 7 7 660facf807 ; shrdw $7, %di, %ax
+vector_move 1 10 1 14 4 -65 f3460f6f54b1bf ; movdqu -65(%rcx,%r14,4), %xmm10
+vector_rr 7 10 2 66440fd4d2 ; paddq %xmm2, %xmm10
+vector_shift 0 2 10 21 66410f72f215 ; pslld $21, %xmm10
+crypto 4 10 2 66440f38dbd2 ; aesimc %xmm2, %xmm10
+clmul 10 2 186 66440f3a44d2ba ; pclmulqdq $186, %xmm2, %xmm10
+bswap 8 10 490fca ; bswap %r10
+double_shift 0 2 6 14 7 66440fa4f607 ; shldw $7, %r14w, %si
+vector_move 1 14 -1 -1 1 -2028359851 f3440f6f342555af1987 ; movdqu -2028359851, %xmm14
+vector_rr 4 14 11 66450ffcf3 ; paddb %xmm11, %xmm14
+vector_shift 0 1 14 15 66410f71f60f ; psllw $15, %xmm14
+crypto 6 14 11 450f38ccf3 ; sha256msg1 %xmm11, %xmm14
+clmul 14 11 142 66450f3a44f38e ; pclmulqdq $142, %xmm11, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 0 4 9 7 1 410fa4f901 ; shldl $1, %edi, %r9d
+vector_move 0 3 -1 1 8 -1972516622 f30f7f1ccdf2c86d8a ; movdqu %xmm3, -1972516622(,%rcx,8)
+vector_rr 4 3 6 660ffcde ; paddb %xmm6, %xmm3
+vector_shift 1 3 3 32 660f73d320 ; psrlq $32, %xmm3
+crypto 7 3 6 0f38cdde ; sha256msg2 %xmm6, %xmm3
+clmul 3 6 9 660f3a44de09 ; pclmulqdq $9, %xmm6, %xmm3
+bswap 8 3 480fcb ; bswap %rbx
+double_shift 0 8 5 11 31 4c0fa4dd1f ; shldq $31, %r11, %rbp
+vector_move 0 8 16 -1 1 0 f3440f7f0500000000 ; movdqu %xmm8, 0(%rip)
+vector_rr 4 8 15 66450ffcc7 ; paddb %xmm15, %xmm8
+vector_shift 1 3 8 52 66410f73d034 ; psrlq $52, %xmm8
+crypto 5 8 15 450f38cbc7 ; sha256rnds2 %xmm15, %xmm8
+clmul 8 15 15 66450f3a44c70f ; pclmulqdq $15, %xmm15, %xmm8
+bswap 4 8 410fc8 ; bswap %r8d
+double_shift 0 2 11 0 15 66410fa4c30f ; shldw $15, %ax, %r11w
+vector_move 0 14 4 9 2 0 f3460f7f344c ; movdqu %xmm14, 0(%rsp,%r9,2)
+vector_rr 6 14 12 66450ffef4 ; paddd %xmm12, %xmm14
+vector_shift 1 2 14 26 66410f72d61a ; psrld $26, %xmm14
+crypto 7 14 12 450f38cdf4 ; sha256msg2 %xmm12, %xmm14
+clmul 14 12 105 66450f3a44f469 ; pclmulqdq $105, %xmm12, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 0 2 4 15 14 66440fa4fc0e ; shldw $14, %r15w, %sp
+vector_move 1 6 13 8 4 -1 f3430f6f7485ff ; movdqu -1(%r13,%r8,4), %xmm6
+vector_rr 1 6 11 66410fdff3 ; pandn %xmm11, %xmm6
+vector_shift 1 3 6 60 660f73d63c ; psrlq $60, %xmm6
+crypto 6 6 11 410f38ccf3 ; sha256msg1 %xmm11, %xmm6
+clmul 6 11 66 66410f3a44f342 ; pclmulqdq $66, %xmm11, %xmm6
+bswap 4 6 0fce ; bswap %esi
+double_shift 1 4 5 2 5 0facd505 ; shrdl $5, %edx, %ebp
+vector_move 0 3 12 8 1 -1996662832 f3430f7f9c04d057fd88 ; movdqu %xmm3, -1996662832(%r12,%r8,1)
+vector_rr 0 3 4 660fdbdc ; pand %xmm4, %xmm3
+vector_shift 1 3 3 46 660f73d32e ; psrlq $46, %xmm3
+crypto 6 3 4 0f38ccdc ; sha256msg1 %xmm4, %xmm3
+clmul 3 4 132 660f3a44dc84 ; pclmulqdq $132, %xmm4, %xmm3
+bswap 8 3 480fcb ; bswap %rbx
+double_shift 0 8 4 6 6 480fa4f406 ; shldq $6, %rsi, %rsp
+vector_move 1 4 -1 11 4 -499320769 f3420f6f249d3ff83ce2 ; movdqu -499320769(,%r11,4), %xmm4
+vector_rr 10 4 12 66410ffae4 ; psubd %xmm12, %xmm4
+vector_shift 0 1 4 0 660f71f400 ; psllw $0, %xmm4
+crypto 3 4 12 66410f38dfe4 ; aesdeclast %xmm12, %xmm4
+clmul 4 12 10 66410f3a44e40a ; pclmulqdq $10, %xmm12, %xmm4
+bswap 8 4 480fcc ; bswap %rsp
+double_shift 1 4 3 4 29 0face31d ; shrdl $29, %esp, %ebx
+vector_move 0 1 16 -1 1 -1060114281 f30f7f0d97f0cfc0 ; movdqu %xmm1, -1060114281(%rip)
+vector_rr 13 1 13 66410f6ccd ; punpcklqdq %xmm13, %xmm1
+vector_shift 0 1 1 7 660f71f107 ; psllw $7, %xmm1
+crypto 0 1 13 66410f38dccd ; aesenc %xmm13, %xmm1
+clmul 1 13 83 66410f3a44cd53 ; pclmulqdq $83, %xmm13, %xmm1
+bswap 4 1 0fc9 ; bswap %ecx
+double_shift 1 2 9 10 11 66450facd10b ; shrdw $11, %r10w, %r9w
+vector_move 1 10 3 13 8 0 f3460f6f14eb ; movdqu 0(%rbx,%r13,8), %xmm10
+vector_rr 3 10 13 66450fefd5 ; pxor %xmm13, %xmm10
+vector_shift 0 3 10 54 66410f73f236 ; psllq $54, %xmm10
+crypto 4 10 13 66450f38dbd5 ; aesimc %xmm13, %xmm10
+clmul 10 13 190 66450f3a44d5be ; pclmulqdq $190, %xmm13, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 0 2 14 12 5 66450fa4e605 ; shldw $5, %r12w, %r14w
+vector_move 1 9 11 14 8 -128 f3470f6f4cf380 ; movdqu -128(%r11,%r14,8), %xmm9
+vector_rr 8 9 7 66440ff8cf ; psubb %xmm7, %xmm9
+vector_shift 1 4 9 9 66410f73d909 ; psrldq $9, %xmm9
+crypto 1 9 7 66440f38ddcf ; aesenclast %xmm7, %xmm9
+clmul 9 7 138 66440f3a44cf8a ; pclmulqdq $138, %xmm7, %xmm9
+bswap 4 9 410fc9 ; bswap %r9d
+double_shift 1 4 3 7 0 0facfb00 ; shrdl $0, %edi, %ebx
+vector_move 1 12 8 -1 1 7 f3450f6f6007 ; movdqu 7(%r8), %xmm12
+vector_rr 2 12 3 66440febe3 ; por %xmm3, %xmm12
+vector_shift 1 2 12 19 66410f72d413 ; psrld $19, %xmm12
+crypto 5 12 3 440f38cbe3 ; sha256rnds2 %xmm3, %xmm12
+clmul 12 3 234 66440f3a44e3ea ; pclmulqdq $234, %xmm3, %xmm12
+bswap 8 12 490fcc ; bswap %r12
+double_shift 1 4 15 8 1 450facc701 ; shrdl $1, %r8d, %r15d
+vector_move 1 6 1 5 8 0 f30f6f34e9 ; movdqu 0(%rcx,%rbp,8), %xmm6
+vector_rr 6 6 12 66410ffef4 ; paddd %xmm12, %xmm6
+vector_shift 1 2 6 27 660f72d61b ; psrld $27, %xmm6
+crypto 3 6 12 66410f38dff4 ; aesdeclast %xmm12, %xmm6
+clmul 6 12 15 66410f3a44f40f ; pclmulqdq $15, %xmm12, %xmm6
+bswap 4 6 0fce ; bswap %esi
+double_shift 1 2 11 6 5 66410facf305 ; shrdw $5, %si, %r11w
+vector_move 1 8 14 3 1 0 f3450f6f041e ; movdqu 0(%r14,%rbx,1), %xmm8
+vector_rr 8 8 14 66450ff8c6 ; psubb %xmm14, %xmm8
+vector_shift 1 3 8 6 66410f73d006 ; psrlq $6, %xmm8
+crypto 2 8 14 66450f38dec6 ; aesdec %xmm14, %xmm8
+clmul 8 14 198 66450f3a44c6c6 ; pclmulqdq $198, %xmm14, %xmm8
+bswap 8 8 490fc8 ; bswap %r8
+double_shift 0 2 13 4 9 66410fa4e509 ; shldw $9, %sp, %r13w
+vector_move 0 7 9 10 2 -203460931 f3430f7fbc51bd6edff3 ; movdqu %xmm7, -203460931(%r9,%r10,2)
+vector_rr 2 7 12 66410febfc ; por %xmm12, %xmm7
+vector_shift 1 2 7 8 660f72d708 ; psrld $8, %xmm7
+crypto 5 7 12 410f38cbfc ; sha256rnds2 %xmm12, %xmm7
+clmul 7 12 114 66410f3a44fc72 ; pclmulqdq $114, %xmm12, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 1 4 8 9 30 450facc81e ; shrdl $30, %r9d, %r8d
+vector_move 1 7 9 15 4 -20 f3430f6f7cb9ec ; movdqu -20(%r9,%r15,4), %xmm7
+vector_rr 5 7 10 66410ffdfa ; paddw %xmm10, %xmm7
+vector_shift 0 2 7 22 660f72f716 ; pslld $22, %xmm7
+crypto 4 7 10 66410f38dbfa ; aesimc %xmm10, %xmm7
+clmul 7 10 20 66410f3a44fa14 ; pclmulqdq $20, %xmm10, %xmm7
+bswap 4 7 0fcf ; bswap %edi
+double_shift 0 4 7 8 25 440fa4c719 ; shldl $25, %r8d, %edi
+vector_move 0 10 5 -1 1 -389321750 f3440f7f95ea6bcbe8 ; movdqu %xmm10, -389321750(%rbp)
+vector_rr 6 10 0 66440ffed0 ; paddd %xmm0, %xmm10
+vector_shift 0 2 10 17 66410f72f211 ; pslld $17, %xmm10
+crypto 3 10 0 66440f38dfd0 ; aesdeclast %xmm0, %xmm10
+clmul 10 0 168 66440f3a44d0a8 ; pclmulqdq $168, %xmm0, %xmm10
+bswap 8 10 490fca ; bswap %r10
+double_shift 0 2 3 0 12 660fa4c30c ; shldw $12, %ax, %bx
+vector_move 1 5 8 -1 1 109 f3410f6f686d ; movdqu 109(%r8), %xmm5
+vector_rr 1 5 5 660fdfed ; pandn %xmm5, %xmm5
+vector_shift 0 4 5 1 660f73fd01 ; pslldq $1, %xmm5
+crypto 7 5 5 0f38cded ; sha256msg2 %xmm5, %xmm5
+clmul 5 5 244 660f3a44edf4 ; pclmulqdq $244, %xmm5, %xmm5
+bswap 8 5 480fcd ; bswap %rbp
+double_shift 1 4 10 12 13 450face20d ; shrdl $13, %r12d, %r10d
+vector_move 1 1 6 6 4 17 f30f6f4cb611 ; movdqu 17(%rsi,%rsi,4), %xmm1
+vector_rr 10 1 11 66410ffacb ; psubd %xmm11, %xmm1
+vector_shift 0 1 1 8 660f71f108 ; psllw $8, %xmm1
+crypto 3 1 11 66410f38dfcb ; aesdeclast %xmm11, %xmm1
+clmul 1 11 48 66410f3a44cb30 ; pclmulqdq $48, %xmm11, %xmm1
+bswap 4 1 0fc9 ; bswap %ecx
+double_shift 1 4 2 15 16 440facfa10 ; shrdl $16, %r15d, %edx
+vector_move 0 7 15 -1 1 -1431956178 f3410f7fbf2e15a6aa ; movdqu %xmm7, -1431956178(%r15)
+vector_rr 1 7 10 66410fdffa ; pandn %xmm10, %xmm7
+vector_shift 0 1 7 0 660f71f700 ; psllw $0, %xmm7
+crypto 6 7 10 410f38ccfa ; sha256msg1 %xmm10, %xmm7
+clmul 7 10 112 66410f3a44fa70 ; pclmulqdq $112, %xmm10, %xmm7
+bswap 8 7 480fcf ; bswap %rdi
+double_shift 0 2 5 15 5 66440fa4fd05 ; shldw $5, %r15w, %bp
+vector_move 0 4 13 -1 1 -957800279 f3410f7fa5a920e9c6 ; movdqu %xmm4, -957800279(%r13)
+vector_rr 11 4 5 660ffbe5 ; psubq %xmm5, %xmm4
+vector_shift 1 2 4 10 660f72d40a ; psrld $10, %xmm4
+crypto 3 4 5 660f38dfe5 ; aesdeclast %xmm5, %xmm4
+clmul 4 5 0 660f3a44e500 ; pclmulqdq $0, %xmm5, %xmm4
+bswap 4 4 0fcc ; bswap %esp
+double_shift 0 2 14 3 0 66410fa4de00 ; shldw $0, %bx, %r14w
+vector_move 1 14 2 1 8 -1 f3440f6f74caff ; movdqu -1(%rdx,%rcx,8), %xmm14
+vector_rr 5 14 2 66440ffdf2 ; paddw %xmm2, %xmm14
+vector_shift 0 1 14 14 66410f71f60e ; psllw $14, %xmm14
+crypto 0 14 2 66440f38dcf2 ; aesenc %xmm2, %xmm14
+clmul 14 2 223 66440f3a44f2df ; pclmulqdq $223, %xmm2, %xmm14
+bswap 8 14 490fce ; bswap %r14
+double_shift 0 4 4 4 9 0fa4e409 ; shldl $9, %esp, %esp
+vector_move 0 14 5 3 8 -1410654620 f3440f7fb4dd641eebab ; movdqu %xmm14, -1410654620(%rbp,%rbx,8)
+vector_rr 3 14 0 66440feff0 ; pxor %xmm0, %xmm14
+vector_shift 0 2 14 3 66410f72f603 ; pslld $3, %xmm14
+crypto 5 14 0 440f38cbf0 ; sha256rnds2 %xmm0, %xmm14
+clmul 14 0 106 66440f3a44f06a ; pclmulqdq $106, %xmm0, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 1 4 7 1 28 0faccf1c ; shrdl $28, %ecx, %edi
+vector_move 1 14 7 -1 1 0 f3440f6f37 ; movdqu 0(%rdi), %xmm14
+vector_rr 9 14 0 66440ff9f0 ; psubw %xmm0, %xmm14
+vector_shift 1 2 14 4 66410f72d604 ; psrld $4, %xmm14
+crypto 7 14 0 440f38cdf0 ; sha256msg2 %xmm0, %xmm14
+clmul 14 0 214 66440f3a44f0d6 ; pclmulqdq $214, %xmm0, %xmm14
+bswap 4 14 410fce ; bswap %r14d
+double_shift 1 8 14 7 9 490facfe09 ; shrdq $9, %rdi, %r14
+vector_move 1 10 4 12 8 2 f3460f6f54e402 ; movdqu 2(%rsp,%r12,8), %xmm10
+vector_rr 11 10 0 66440ffbd0 ; psubq %xmm0, %xmm10
+vector_shift 1 3 10 3 66410f73d203 ; psrlq $3, %xmm10
+crypto 1 10 0 66440f38ddd0 ; aesenclast %xmm0, %xmm10
+clmul 10 0 192 66440f3a44d0c0 ; pclmulqdq $192, %xmm0, %xmm10
+bswap 4 10 410fca ; bswap %r10d
+double_shift 1 2 2 14 3 66440facf203 ; shrdw $3, %r14w, %dx
+vector_move 0 0 14 7 4 -1342603821 f3410f7f84bed37df9af ; movdqu %xmm0, -1342603821(%r14,%rdi,4)
+vector_rr 10 0 9 66410ffac1 ; psubd %xmm9, %xmm0
+vector_shift 1 3 0 2 660f73d002 ; psrlq $2, %xmm0
+crypto 7 0 9 410f38cdc1 ; sha256msg2 %xmm9, %xmm0
+clmul 0 9 141 66410f3a44c18d ; pclmulqdq $141, %xmm9, %xmm0
+bswap 8 0 480fc8 ; bswap %rax
+double_shift 1 4 11 9 28 450faccb1c ; shrdl $28, %r9d, %r11d
+vector_move 0 6 14 5 2 -717652883 f3410f7fb46e6d7c39d5 ; movdqu %xmm6, -717652883(%r14,%rbp,2)
+vector_rr 5 6 15 66410ffdf7 ; paddw %xmm15, %xmm6
+vector_shift 0 2 6 19 660f72f613 ; pslld $19, %xmm6
+crypto 1 6 15 66410f38ddf7 ; aesenclast %xmm15, %xmm6
+clmul 6 15 249 66410f3a44f7f9 ; pclmulqdq $249, %xmm15, %xmm6
+bswap 8 6 480fce ; bswap %rsi
+double_shift 1 8 5 9 49 4c0faccd31 ; shrdq $49, %r9, %rbp
+cpuid 0fa2 ; cpuid
+vector_imm 0 0 4 126 660f70c47e ; pshufd $126, %xmm4, %xmm0
+vector_imm 0 6 7 88 660f70f758 ; pshufd $88, %xmm7, %xmm6
+vector_imm 0 4 10 168 66410f70e2a8 ; pshufd $168, %xmm10, %xmm4
+vector_imm 1 15 9 124 66450f3a0ff97c ; palignr $124, %xmm9, %xmm15
+vector_imm 0 11 7 148 66440f70df94 ; pshufd $148, %xmm7, %xmm11
+vector_imm 0 5 8 104 66410f70e868 ; pshufd $104, %xmm8, %xmm5
+vector_imm 0 7 9 76 66410f70f94c ; pshufd $76, %xmm9, %xmm7
+vector_imm 1 0 11 165 66410f3a0fc3a5 ; palignr $165, %xmm11, %xmm0
+vector_imm 0 11 9 56 66450f70d938 ; pshufd $56, %xmm9, %xmm11
+vector_imm 0 10 2 144 66440f70d290 ; pshufd $144, %xmm2, %xmm10
+vector_imm 1 14 7 162 66440f3a0ff7a2 ; palignr $162, %xmm7, %xmm14
+vector_imm 0 14 4 220 66440f70f4dc ; pshufd $220, %xmm4, %xmm14
+vector_imm 1 9 8 73 66450f3a0fc849 ; palignr $73, %xmm8, %xmm9
+vector_imm 0 15 11 55 66450f70fb37 ; pshufd $55, %xmm11, %xmm15
+vector_imm 0 1 3 44 660f70cb2c ; pshufd $44, %xmm3, %xmm1
+vector_imm 1 7 5 194 660f3a0ffdc2 ; palignr $194, %xmm5, %xmm7
+vector_imm 1 4 7 226 660f3a0fe7e2 ; palignr $226, %xmm7, %xmm4
+vector_imm 1 5 14 71 66410f3a0fee47 ; palignr $71, %xmm14, %xmm5
+vector_imm 1 0 11 216 66410f3a0fc3d8 ; palignr $216, %xmm11, %xmm0
+vector_imm 0 5 1 26 660f70e91a ; pshufd $26, %xmm1, %xmm5
+vector_imm 1 3 10 4 66410f3a0fda04 ; palignr $4, %xmm10, %xmm3
+vector_imm 1 9 5 187 66440f3a0fcdbb ; palignr $187, %xmm5, %xmm9
+vector_imm 1 5 7 191 660f3a0fefbf ; palignr $191, %xmm7, %xmm5
+vector_imm 0 7 2 125 660f70fa7d ; pshufd $125, %xmm2, %xmm7
+vector_imm 1 7 4 124 660f3a0ffc7c ; palignr $124, %xmm4, %xmm7
+vector_imm 1 3 15 136 66410f3a0fdf88 ; palignr $136, %xmm15, %xmm3
+vector_imm 1 8 3 92 66440f3a0fc35c ; palignr $92, %xmm3, %xmm8
+vector_imm 0 15 9 162 66450f70f9a2 ; pshufd $162, %xmm9, %xmm15
+vector_imm 1 0 10 144 66410f3a0fc290 ; palignr $144, %xmm10, %xmm0
+vector_imm 0 1 5 113 660f70cd71 ; pshufd $113, %xmm5, %xmm1
+vector_imm 1 6 0 201 660f3a0ff0c9 ; palignr $201, %xmm0, %xmm6
+vector_imm 1 10 4 211 66440f3a0fd4d3 ; palignr $211, %xmm4, %xmm10
+vector_imm 1 15 6 235 66440f3a0ffeeb ; palignr $235, %xmm6, %xmm15
+vector_imm 1 4 4 57 660f3a0fe439 ; palignr $57, %xmm4, %xmm4
+vector_imm 0 2 4 125 660f70d47d ; pshufd $125, %xmm4, %xmm2
+vector_imm 1 10 7 251 66440f3a0fd7fb ; palignr $251, %xmm7, %xmm10
+vector_imm 1 5 12 79 66410f3a0fec4f ; palignr $79, %xmm12, %xmm5
+vector_imm 1 3 14 178 66410f3a0fdeb2 ; palignr $178, %xmm14, %xmm3
+vector_imm 1 5 9 13 66410f3a0fe90d ; palignr $13, %xmm9, %xmm5
+vector_imm 0 9 15 225 66450f70cfe1 ; pshufd $225, %xmm15, %xmm9
+vector_imm 0 5 1 129 660f70e981 ; pshufd $129, %xmm1, %xmm5
+vector_imm 0 11 0 57 66440f70d839 ; pshufd $57, %xmm0, %xmm11
+vector_imm 0 3 8 108 66410f70d86c ; pshufd $108, %xmm8, %xmm3
+vector_imm 0 9 5 251 66440f70cdfb ; pshufd $251, %xmm5, %xmm9
+vector_imm 0 8 7 3 66440f70c703 ; pshufd $3, %xmm7, %xmm8
+vector_imm 1 6 8 9 66410f3a0ff009 ; palignr $9, %xmm8, %xmm6
+vector_imm 0 12 8 52 66450f70e034 ; pshufd $52, %xmm8, %xmm12
+vector_imm 0 4 4 102 660f70e466 ; pshufd $102, %xmm4, %xmm4
+vector_imm 1 2 3 4 660f3a0fd304 ; palignr $4, %xmm3, %xmm2
+vector_imm 1 0 5 247 660f3a0fc5f7 ; palignr $247, %xmm5, %xmm0
+vector_imm 0 10 12 103 66450f70d467 ; pshufd $103, %xmm12, %xmm10
+vector_imm 1 5 12 132 66410f3a0fec84 ; palignr $132, %xmm12, %xmm5
+vector_imm 1 13 3 26 66440f3a0feb1a ; palignr $26, %xmm3, %xmm13
+vector_imm 0 0 11 14 66410f70c30e ; pshufd $14, %xmm11, %xmm0
+vector_imm 0 1 10 57 66410f70ca39 ; pshufd $57, %xmm10, %xmm1
+vector_imm 0 14 0 182 66440f70f0b6 ; pshufd $182, %xmm0, %xmm14
+vector_imm 1 15 3 59 66440f3a0ffb3b ; palignr $59, %xmm3, %xmm15
+vector_imm 0 1 6 139 660f70ce8b ; pshufd $139, %xmm6, %xmm1
+vector_imm 1 5 10 94 66410f3a0fea5e ; palignr $94, %xmm10, %xmm5
+vector_imm 1 10 12 187 66450f3a0fd4bb ; palignr $187, %xmm12, %xmm10
+vector_imm 1 10 7 118 66440f3a0fd776 ; palignr $118, %xmm7, %xmm10
+vector_imm 0 1 9 190 66410f70c9be ; pshufd $190, %xmm9, %xmm1
+vector_imm 1 10 2 81 66440f3a0fd251 ; palignr $81, %xmm2, %xmm10
+vector_imm 1 4 7 52 660f3a0fe734 ; palignr $52, %xmm7, %xmm4
+vector_imm 1 6 10 244 66410f3a0ff2f4 ; palignr $244, %xmm10, %xmm6
+vector_imm 0 0 0 78 660f70c04e ; pshufd $78, %xmm0, %xmm0
+vector_imm 0 0 10 36 66410f70c224 ; pshufd $36, %xmm10, %xmm0
+vector_imm 1 13 13 193 66450f3a0fedc1 ; palignr $193, %xmm13, %xmm13
+vector_imm 0 6 6 180 660f70f6b4 ; pshufd $180, %xmm6, %xmm6
+vector_imm 0 13 1 86 66440f70e956 ; pshufd $86, %xmm1, %xmm13
+vector_imm 0 8 7 82 66440f70c752 ; pshufd $82, %xmm7, %xmm8
+vector_imm 1 5 3 76 660f3a0feb4c ; palignr $76, %xmm3, %xmm5
+vector_imm 1 5 6 142 660f3a0fee8e ; palignr $142, %xmm6, %xmm5
+vector_imm 1 11 8 244 66450f3a0fd8f4 ; palignr $244, %xmm8, %xmm11
+vector_imm 1 4 11 15 66410f3a0fe30f ; palignr $15, %xmm11, %xmm4
+vector_imm 0 10 9 236 66450f70d1ec ; pshufd $236, %xmm9, %xmm10
+vector_imm 1 14 9 246 66450f3a0ff1f6 ; palignr $246, %xmm9, %xmm14
+vector_imm 1 5 7 168 660f3a0fefa8 ; palignr $168, %xmm7, %xmm5
+vector_imm 1 14 14 158 66450f3a0ff69e ; palignr $158, %xmm14, %xmm14
+vector_imm 1 0 0 238 660f3a0fc0ee ; palignr $238, %xmm0, %xmm0
+vector_imm 0 13 2 1 66440f70ea01 ; pshufd $1, %xmm2, %xmm13
+vector_imm 0 6 9 38 66410f70f126 ; pshufd $38, %xmm9, %xmm6
+vector_imm 1 12 3 39 66440f3a0fe327 ; palignr $39, %xmm3, %xmm12
+vector_imm 0 7 13 128 66410f70fd80 ; pshufd $128, %xmm13, %xmm7
+vector_imm 0 15 0 46 66440f70f82e ; pshufd $46, %xmm0, %xmm15
+vector_imm 1 13 4 250 66440f3a0fecfa ; palignr $250, %xmm4, %xmm13
+vector_imm 1 14 8 142 66450f3a0ff08e ; palignr $142, %xmm8, %xmm14
+vector_imm 1 5 8 129 66410f3a0fe881 ; palignr $129, %xmm8, %xmm5
+vector_imm 1 4 4 106 660f3a0fe46a ; palignr $106, %xmm4, %xmm4
+vector_imm 0 14 0 154 66440f70f09a ; pshufd $154, %xmm0, %xmm14
+vector_imm 1 3 11 205 66410f3a0fdbcd ; palignr $205, %xmm11, %xmm3
+vector_imm 0 2 1 234 660f70d1ea ; pshufd $234, %xmm1, %xmm2
+vector_imm 1 14 12 227 66450f3a0ff4e3 ; palignr $227, %xmm12, %xmm14
+vector_imm 0 10 0 87 66440f70d057 ; pshufd $87, %xmm0, %xmm10
+vector_imm 1 11 1 85 66440f3a0fd955 ; palignr $85, %xmm1, %xmm11
+vector_imm 0 7 2 99 660f70fa63 ; pshufd $99, %xmm2, %xmm7
+vector_imm 0 3 12 16 66410f70dc10 ; pshufd $16, %xmm12, %xmm3
+vector_imm 0 13 10 171 66450f70eaab ; pshufd $171, %xmm10, %xmm13
+vector_imm 0 4 12 229 66410f70e4e5 ; pshufd $229, %xmm12, %xmm4
+vector_imm 0 7 9 117 66410f70f975 ; pshufd $117, %xmm9, %xmm7
+vector_imm 1 6 14 128 66410f3a0ff680 ; palignr $128, %xmm14, %xmm6
+vector_imm 1 4 3 112 660f3a0fe370 ; palignr $112, %xmm3, %xmm4
+vector_imm 0 12 9 111 66450f70e16f ; pshufd $111, %xmm9, %xmm12
+vector_imm 0 11 14 221 66450f70dedd ; pshufd $221, %xmm14, %xmm11
+vector_imm 0 13 15 240 66450f70eff0 ; pshufd $240, %xmm15, %xmm13
+vector_imm 0 8 14 116 66450f70c674 ; pshufd $116, %xmm14, %xmm8
+vector_imm 0 0 10 123 66410f70c27b ; pshufd $123, %xmm10, %xmm0
+vector_imm 0 11 1 135 66440f70d987 ; pshufd $135, %xmm1, %xmm11
+vector_imm 0 7 3 23 660f70fb17 ; pshufd $23, %xmm3, %xmm7
+vector_imm 1 9 13 242 66450f3a0fcdf2 ; palignr $242, %xmm13, %xmm9
+vector_imm 0 8 6 136 66440f70c688 ; pshufd $136, %xmm6, %xmm8
+vector_imm 0 13 2 159 66440f70ea9f ; pshufd $159, %xmm2, %xmm13
+vector_imm 1 11 5 195 66440f3a0fddc3 ; palignr $195, %xmm5, %xmm11
+vector_imm 0 0 15 104 66410f70c768 ; pshufd $104, %xmm15, %xmm0
+vector_imm 0 9 6 243 66440f70cef3 ; pshufd $243, %xmm6, %xmm9
+vector_imm 0 2 7 86 660f70d756 ; pshufd $86, %xmm7, %xmm2
+vector_imm 0 10 0 171 66440f70d0ab ; pshufd $171, %xmm0, %xmm10
+vector_imm 1 10 8 90 66450f3a0fd05a ; palignr $90, %xmm8, %xmm10
+vector_imm 1 15 13 227 66450f3a0ffde3 ; palignr $227, %xmm13, %xmm15
+vector_imm 0 12 7 182 66440f70e7b6 ; pshufd $182, %xmm7, %xmm12
+vector_imm 1 0 4 140 660f3a0fc48c ; palignr $140, %xmm4, %xmm0
+vector_imm 0 3 5 106 660f70dd6a ; pshufd $106, %xmm5, %xmm3
+vector_imm 0 8 6 172 66440f70c6ac ; pshufd $172, %xmm6, %xmm8
+vector_imm 1 13 14 39 66450f3a0fee27 ; palignr $39, %xmm14, %xmm13
+vector_imm 1 3 2 254 660f3a0fdafe ; palignr $254, %xmm2, %xmm3
+vector_imm 1 0 3 89 660f3a0fc359 ; palignr $89, %xmm3, %xmm0
+vector_imm 1 3 1 68 660f3a0fd944 ; palignr $68, %xmm1, %xmm3
+vector_imm 1 14 5 9 66440f3a0ff509 ; palignr $9, %xmm5, %xmm14
+vector_imm 1 5 2 155 660f3a0fea9b ; palignr $155, %xmm2, %xmm5
+vector_imm 1 0 11 104 66410f3a0fc368 ; palignr $104, %xmm11, %xmm0
+vector_imm 0 10 4 43 66440f70d42b ; pshufd $43, %xmm4, %xmm10
+vector_imm 0 11 5 255 66440f70ddff ; pshufd $255, %xmm5, %xmm11
+vector_imm 1 13 8 212 66450f3a0fe8d4 ; palignr $212, %xmm8, %xmm13
+vector_imm 0 11 13 160 66450f70dda0 ; pshufd $160, %xmm13, %xmm11
+vector_imm 0 12 14 93 66450f70e65d ; pshufd $93, %xmm14, %xmm12
+vector_imm 0 3 2 77 660f70da4d ; pshufd $77, %xmm2, %xmm3
+vector_imm 1 1 12 26 66410f3a0fcc1a ; palignr $26, %xmm12, %xmm1
+vector_imm 0 4 13 114 66410f70e572 ; pshufd $114, %xmm13, %xmm4
+vector_imm 1 4 11 197 66410f3a0fe3c5 ; palignr $197, %xmm11, %xmm4
+vector_imm 0 12 7 228 66440f70e7e4 ; pshufd $228, %xmm7, %xmm12
+vector_imm 0 1 1 190 660f70c9be ; pshufd $190, %xmm1, %xmm1
+vector_imm 1 1 5 68 660f3a0fcd44 ; palignr $68, %xmm5, %xmm1
+vector_imm 1 11 10 177 66450f3a0fdab1 ; palignr $177, %xmm10, %xmm11
+vector_imm 0 15 15 132 66450f70ff84 ; pshufd $132, %xmm15, %xmm15
+vector_imm 1 5 6 21 660f3a0fee15 ; palignr $21, %xmm6, %xmm5
+vector_imm 0 13 5 86 66440f70ed56 ; pshufd $86, %xmm5, %xmm13
+vector_imm 1 3 5 199 660f3a0fddc7 ; palignr $199, %xmm5, %xmm3
+vector_imm 1 2 9 143 66410f3a0fd18f ; palignr $143, %xmm9, %xmm2
+vector_imm 1 1 10 100 66410f3a0fca64 ; palignr $100, %xmm10, %xmm1
+vector_imm 1 3 6 145 660f3a0fde91 ; palignr $145, %xmm6, %xmm3

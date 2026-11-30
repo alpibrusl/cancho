@@ -1,0 +1,185 @@
+edition 7;
+module selfhost.llvector;
+
+// llvector.cho -- what a vector of the module, an integer of 96 or 128 bits, and the constants and masks of the hardware ciphers' module are to any code
+// generator (`docs/native-ciphers.md`): the questions `a64vec.cho` and `x64vec.cho` both ask of a type, an operand or a mask, which name no processor.
+// Moved from `a64vec.cho` when x86-64's lowering needed them too (section 13). Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+
+fn result_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 4);
+}
+
+// Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it (`a64gen.result_place` and `x64vec.cho` too).
+pub fn place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
+    let id = result_of(m, rec);
+    if id >= 0 && out.slot(o, id) >= 0 {
+        return out.slot(o, id);
+    }
+    return o[out.h_scratch()];
+}
+
+pub fn is_vector[&m](m: &m [int], ty: int) -> [] bool {
+    return lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector();
+}
+
+// A value of sixteen bytes that one `q` register holds: a vector of that size, or an integer of 128 bits.
+pub fn is_q[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    if lm.type_kind(m, t) == lm.k_int() {
+        return lm.type_count(m, t) == 128;
+    }
+    return lm.type_kind(m, t) == lm.k_vector() && ly.size_of(m, t) == 16;
+}
+
+// The size of an element of the vector `ty`, as the `size` of a load (0 to 3 for 1 to 8 bytes), or -1 for an element that is no integer of those.
+pub fn lane[&m](m: &m [int], ty: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    if lm.type_kind(m, t) != lm.k_vector() {
+        return 0 - 1;
+    }
+    let e = lm.resolved(m, lm.type_part(m, t, 0));
+    if lm.type_kind(m, e) != lm.k_int() {
+        return 0 - 1;
+    }
+    let bits = lm.type_count(m, e);
+    if bits == 8 {
+        return 0;
+    }
+    if bits == 16 {
+        return 1;
+    }
+    if bits == 32 {
+        return 2;
+    }
+    if bits == 64 {
+        return 3;
+    }
+    return 0 - 1;
+}
+
+pub fn lanes[&m](m: &m [int], ty: int) -> [] int {
+    return lm.type_count(m, lm.resolved(m, ty));
+}
+
+// Is the operand at `at` `zeroinitializer`, `undef` or `poison`, which are zero here (as `a64frame.store_value` writes them)?
+pub fn zero_word[&m](m: &m [int], at: int) -> [] bool {
+    let a = lm.cell(m, at + 2);
+    return lm.cell(m, at + 1) == lr.o_word() && (a == 2 || a == 3 || a == 4);
+}
+
+// The integer written in decimal at `from` of the text, as 128 bits (two's complement): its low and its high 64.
+pub fn big_value[&t](text: &t [byte], from: int) -> [] (bool, int, int) {
+    var i = from;
+    var negative = false;
+    if lm.at(text, i) == '-' {
+        negative = true;
+        i = i + 1;
+    }
+    var l0 = 0;
+    var l1 = 0;
+    var l2 = 0;
+    var l3 = 0;
+    var digits = 0;
+    while lm.at(text, i) >= '0' && lm.at(text, i) <= '9' && digits < 60 {
+        var v = l0 * 10 + (lm.at(text, i) - '0');
+        l0 = v & 0xffffffff;
+        v = l1 * 10 + (v >> 32);
+        l1 = v & 0xffffffff;
+        v = l2 * 10 + (v >> 32);
+        l2 = v & 0xffffffff;
+        v = l3 * 10 + (v >> 32);
+        l3 = v & 0xffffffff;
+        digits = digits + 1;
+        i = i + 1;
+    }
+    var low = l0 | wrapping_mul(l1, 4294967296);
+    var high = l2 | wrapping_mul(l3, 4294967296);
+    if negative {
+        low = wrapping_sub(0, low);
+        if low == 0 {
+            high = wrapping_sub(0, high);
+        } else {
+            high = wrapping_sub(0 - 1, high);
+        }
+    }
+    return (digits > 0 && digits < 60, low, high);
+}
+
+// A constant vector whose elements are all the one number: that number, or -1 when it is not so (or not a number at least 0).
+pub fn splat[&m](m: &m [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) == lr.o_int() && lm.cell(m, at + 2) >= 0 {
+        return lm.cell(m, at + 2);
+    }
+    if lm.cell(m, at + 1) != lr.o_const() {
+        return 0 - 1;
+    }
+    let a = lm.cell(m, at + 2);
+    let n = lm.cell(m, a + 4);
+    if lm.cell(m, a + 2) != lr.c_vector() || n < 1 {
+        return 0 - 1;
+    }
+    let parts = a + lr.const_head();
+    var k = 0;
+    var value = 0 - 1;
+    while k < n {
+        let p = parts + 4 * k;
+        if lm.cell(m, p + 1) != lr.o_int() || lm.cell(m, p + 2) < 0 || k > 0 && lm.cell(m, p + 2) != value {
+            return 0 - 1;
+        }
+        value = lm.cell(m, p + 2);
+        k = k + 1;
+    }
+    return value;
+}
+
+// The local at `at`'s slot (a vector the instruction reads as bytes), or -1 for an operand that is not a local.
+pub fn slot_of[&m, &o](m: &m [int], o: &!o [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    return out.slot(o, lm.cell(m, at + 2));
+}
+
+// The size of a load of the bits of an integer of 72, 80 or 96 bits above its first 64 (0 to 2).
+pub fn wide_rest(bits: int) -> [] int {
+    if bits == 72 {
+        return 0;
+    }
+    if bits == 80 {
+        return 1;
+    }
+    return 2;
+}
+
+// The constant index at `at`, or -1.
+pub fn index_of[&m](m: &m [int], at: int, count: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_int() || lm.cell(m, at + 2) < 0 || lm.cell(m, at + 2) >= count {
+        return 0 - 1;
+    }
+    return lm.cell(m, at + 2);
+}
+
+// Is the mask at `at` (`n` lanes) the lanes of a vector of sixteen bytes in the reverse order?
+pub fn reversed[&m](m: &m [int], at: int, n: int) -> [] bool {
+    if n != 16 || lm.cell(m, at + 1) != lr.o_const() {
+        return false;
+    }
+    let a = lm.cell(m, at + 2);
+    if lm.cell(m, a + 2) != lr.c_vector() || lm.cell(m, a + 4) != 16 {
+        return false;
+    }
+    var k = 0;
+    while k < 16 {
+        let p = a + lr.const_head() + 4 * k;
+        if lm.cell(m, p + 1) != lr.o_int() || lm.cell(m, p + 2) != 15 - k {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}

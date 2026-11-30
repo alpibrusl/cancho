@@ -8,6 +8,7 @@ module selfhost.x64emit;
 
 import selfhost.llout as out;
 import selfhost.x64;
+import selfhost.x64simd as simd;
 
 pub fn alu_rr[&o](o: &!o [int], op: int, w: int, rd: int, rs: int) -> [] int {
     region r {
@@ -321,5 +322,70 @@ pub fn movq_xr[&o](o: &!o [int], to_xmm: int, w: int, x: int, r: int) -> [] int 
     region r {
         let b = alloc_slice[r](16, byte_of(0));
         return out.emit_bytes(o, b, x64.movq_xr(b, 0, to_xmm, w, x, r));
+    }
+}
+
+// The forms of `x64simd.cho`, the hardware ciphers' (`docs/native-ciphers.md` section 13).
+
+pub fn vector_move[&o](o: &!o [int], load: int, x: int, m: x64.Mem) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.vector_move(b, 0, load, x, m));
+    }
+}
+
+pub fn vector_rr[&o](o: &!o [int], op: int, xd: int, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.vector_rr(b, 0, op, xd, xs));
+    }
+}
+
+pub fn vector_shift[&o](o: &!o [int], right: int, size: int, x: int, n: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.vector_shift(b, 0, right, size, x, n));
+    }
+}
+
+pub fn crypto[&o](o: &!o [int], op: int, xd: int, xs: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.crypto(b, 0, op, xd, xs));
+    }
+}
+
+pub fn clmul[&o](o: &!o [int], xd: int, xs: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.clmul(b, 0, xd, xs, imm));
+    }
+}
+
+pub fn bswap[&o](o: &!o [int], w: int, r: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.bswap(b, 0, w, r));
+    }
+}
+
+pub fn double_shift[&o](o: &!o [int], right: int, w: int, rd: int, rs: int, n: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.double_shift(b, 0, right, w, rd, rs, n));
+    }
+}
+
+pub fn cpuid[&o](o: &!o [int]) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.cpuid(b, 0));
+    }
+}
+
+pub fn vector_imm[&o](o: &!o [int], op: int, xd: int, xs: int, imm: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        return out.emit_bytes(o, b, simd.vector_imm(b, 0, op, xd, xs, imm));
     }
 }

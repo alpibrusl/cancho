@@ -1,0 +1,679 @@
+edition 7;
+module selfhost.x64vec;
+
+// x64vec.cho -- the vectors, and the integers of 96 and 128 bits, of the hardware ciphers' module (`compiler/runtime/crypto_x86_64.ll`), into x86-64
+// instructions (`docs/native-ciphers.md` section 13), as `a64vec.cho` does for AArch64. A vector lives in its slot of the frame and nowhere else between two
+// instructions of the module: each operation loads its operands into `xmm0`, `xmm1` and `xmm2` with `movdqu` (the first two are the generator's already;
+// `xmm2` and `xmm3` are taken out of what the allocator may give in a function that has a vector, `regs.x86_64_vectors`), works on them, and stores the
+// result. So `sha256rnds2`'s operand fixed in `xmm0` is a register no value is ever in, and no vector is in a register across anything. The integers of 128
+// bits are worked in general registers the generator owns (`rax`, `rcx`, `rdx`, `r8`), and the bytes reversed in a lane by `bswap` there.
+//
+// Every sixteen bytes a vector operation writes are one store of sixteen (section 13.4): a value put together of lanes or of two words is made in general
+// registers, a word at a time, and joined in `xmm0` with `xmm3` (`build`), since a load of sixteen bytes right after smaller stores to them waits for those
+// to reach the cache (a store not forwarded) where one of sixteen is forwarded. What the module has and this file does not lower is refused with its line
+// (`out.why_vector`), never guessed at. Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.llvector as vf;
+import selfhost.x64;
+import selfhost.x64emit as e;
+import selfhost.x64frame as fr;
+
+fn opnd[&m](m: &m [int], rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+pub fn is_vector[&m](m: &m [int], ty: int) -> [] bool {
+    return vf.is_vector(m, ty);
+}
+
+// A value of sixteen bytes that one `xmm` register holds: a vector of that size, or an integer of 128 bits (`llvector.is_q`).
+pub fn is_q[&m](m: &m [int], ty: int) -> [] bool {
+    return vf.is_q(m, ty);
+}
+
+// ---- an `xmm` register and the frame ----
+
+// `movdqu` of sixteen bytes at `rsp + offset` into `xmm<x>` (`load` 1) or from it (0).
+fn slot_access[&o](o: &!o [int], load: int, x: int, offset: int) -> [] int {
+    return e.vector_move(o, load, x, fr.place_at(o, fr.sp(), offset));
+}
+
+// The operand at `at`, a value of sixteen bytes of type `ty`, into `xmm<x>` (0 to 2): from its slot, a zero made in the register, or a constant made of its
+// two words through `rax` and `xmm3` (an integer of 128 bits too large for a cell is read from its text).
+fn fetch[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, x: int) -> [] int {
+    if vf.zero_word(m, at) {
+        return e.vector_rr(o, 3, x, x);
+    }
+    let (known, low, high) = constant_words(text, m, at, ty);
+    if known {
+        fr.mov_imm(o, fr.ra(), low);
+        e.movq_xr(o, 1, 8, x, fr.ra());
+        fr.mov_imm(o, fr.ra(), high);
+        e.movq_xr(o, 1, 8, 3, fr.ra());
+        return e.vector_rr(o, 13, x, 3);
+    }
+    if lm.cell(m, at + 1) == lr.o_big() {
+        return out.fail(o, out.why_constant());
+    }
+    return slot_access(o, 1, x, fr.in_frame(text, m, o, at, ty, o[out.h_scratch()]));
+}
+
+// The operand at `at`, a constant of sixteen bytes of type `ty` (a number of 128 bits, or a vector of numbers), as its two words, the low one first; or not
+// known (`false`) for anything else.
+fn constant_words[&t, &m](text: &t [byte], m: &m [int], at: int, ty: int) -> [] (bool, int, int) {
+    let kind = lm.cell(m, at + 1);
+    if kind == lr.o_int() && lv.is_wide(m, ty) {
+        return (true, lm.cell(m, at + 2), lm.cell(m, at + 2) >> 63);
+    }
+    if kind == lr.o_big() {
+        let (good, low, high) = vf.big_value(text, lm.cell(m, at + 3));
+        return (good && lv.is_wide(m, ty), low, high);
+    }
+    let size = vf.lane(m, ty);
+    if kind != lr.o_const() || size < 0 || !vf.is_q(m, ty) {
+        return (false, 0, 0);
+    }
+    let a = lm.cell(m, at + 2);
+    let n = lm.cell(m, a + 4);
+    let parts = a + lr.const_head();
+    let which = lm.cell(m, a + 2);
+    if n != vf.lanes(m, ty) || which != lr.c_vector() && which != lr.c_ints() {
+        return (false, 0, 0);
+    }
+    let bits = 8 << size;
+    var low = 0;
+    var high = 0;
+    var k = 0;
+    while k < n {
+        var v = 0;
+        if which == lr.c_ints() {
+            v = lm.cell(m, parts + k);
+        } else {
+            let p = parts + 4 * k;
+            if lm.cell(m, p + 1) == lr.o_int() {
+                v = lm.cell(m, p + 2);
+            } else if !vf.zero_word(m, p) {
+                return (false, 0, 0);
+            }
+        }
+        if bits < 64 {
+            v = v & (1 << bits) - 1;
+        }
+        if k * bits < 64 {
+            low = low | v << k * bits % 64;
+        } else {
+            high = high | v << k * bits % 64;
+        }
+        k = k + 1;
+    }
+    return (true, low, high);
+}
+
+// `xmm<x>` to the result of the instruction at `rec`.
+fn keep[&m, &o](m: &m [int], o: &!o [int], rec: int, x: int) -> [] int {
+    return slot_access(o, 0, x, vf.place(m, o, rec));
+}
+
+// ---- the integers of 128 bits in general registers ----
+
+// The operand at `at`, an integer of 128 bits, into `lo` and `hi`.
+fn halves[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, lo: int, hi: int) -> [] int {
+    let kind = lm.cell(m, at + 1);
+    if kind == lr.o_local() {
+        let slot = out.slot(o, lm.cell(m, at + 2));
+        if slot < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        fr.access(o, 8, 1, lo, fr.sp(), slot);
+        return fr.access(o, 8, 1, hi, fr.sp(), slot + 8);
+    }
+    if kind == lr.o_int() {
+        fr.mov_imm(o, lo, lm.cell(m, at + 2));
+        return fr.mov_imm(o, hi, lm.cell(m, at + 2) >> 63);
+    }
+    if vf.zero_word(m, at) {
+        fr.mov_imm(o, lo, 0);
+        return fr.mov_imm(o, hi, 0);
+    }
+    if kind == lr.o_big() {
+        let (good, low, high) = vf.big_value(text, lm.cell(m, at + 3));
+        if !good {
+            return out.fail(o, out.why_constant());
+        }
+        fr.mov_imm(o, lo, low);
+        return fr.mov_imm(o, hi, high);
+    }
+    return out.fail(o, out.why_wide());
+}
+
+// `rax` and `rdx` to the result of the instruction at `rec`, the low word first.
+fn keep_halves[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    return build(o, vf.place(m, o, rec));
+}
+
+// The two words in `rax` (the low one) and `rdx` as sixteen bytes at `rsp + d`, one store: joined in `xmm0` with `xmm3`.
+fn build[&o](o: &!o [int], d: int) -> [] int {
+    e.movq_xr(o, 1, 8, 0, fr.ra());
+    e.movq_xr(o, 1, 8, 3, fr.rd());
+    e.vector_rr(o, 13, 0, 3);
+    return slot_access(o, 0, 0, d);
+}
+
+// The lanes of `w` bytes whose sources are `from[first..first + 8 / w]` (`rsp` + an offset, `zero()`, or `inserted()`: the value in `r8`) as one word in
+// `r`, the first lowest, through `rcx`.
+fn word_of[&o, &f](o: &!o [int], from: &f [int], first: int, w: int, r: int) -> [] int {
+    let n = 8 / w;
+    fr.mov_imm(o, r, 0);
+    var j = 0;
+    while j < n && first + j < len(from) {
+        let s = from[first + j];
+        if s != zero() {
+            if s == inserted() {
+                fr.mov(o, fr.rc(), fr.counter());
+            } else {
+                fr.access(o, w, 1, fr.rc(), fr.sp(), s);
+            }
+            if j > 0 {
+                e.shift_ri(o, 4, 8, fr.rc(), 8 * w * j);
+            }
+            e.alu_rr(o, 1, 8, r, fr.rc());
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// A lane that is zero, and the lane `insertelement` writes, among the sources of `word_of`.
+fn zero() -> [] int {
+    return 0 - 1;
+}
+
+fn inserted() -> [] int {
+    return 0 - 2;
+}
+
+// Sixteen bytes of lanes of `w` bytes, whose sources are `from` (`word_of`), to `rsp + d`.
+fn lanes_to[&o, &f](o: &!o [int], from: &f [int], w: int, d: int) -> [] int {
+    word_of(o, from, 0, w, fr.ra());
+    word_of(o, from, 8 / w, w, fr.rd());
+    return build(o, d);
+}
+
+// `sub`, `shl` and `lshr` of 128 bits (the operations `x64gen.wide` does not have), and `and`, `or`, `xor` in an `xmm` register.
+pub fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = lm.cell(m, rec + 2);
+    let ty = lm.cell(m, rec + 6);
+    if !vf.is_q(m, ty) {
+        return out.fail(o, out.why_wide());
+    }
+    if op >= 7 && op <= 9 {
+        return binary(text, m, o, rec);
+    }
+    if op == 2 {
+        // `sub` and `sbb`: the borrow of the low words taken from the high ones.
+        halves(text, m, o, opnd(m, rec, 0), fr.ra(), fr.rd());
+        halves(text, m, o, opnd(m, rec, 1), fr.rc(), fr.counter());
+        e.alu_rr(o, 5, 8, fr.ra(), fr.rc());
+        e.alu_rr(o, 3, 8, fr.rd(), fr.counter());
+        return keep_halves(m, o, rec);
+    }
+    let b = opnd(m, rec, 1);
+    if (op == 10 || op == 12) && lm.cell(m, b + 1) == lr.o_int() && lm.cell(m, b + 2) > 0 && lm.cell(m, b + 2) < 128 {
+        let c = lm.cell(m, b + 2);
+        halves(text, m, o, opnd(m, rec, 0), fr.ra(), fr.rd());
+        if op == 10 && c < 64 {
+            // high = high << c | low >> (64 - c), which `shld` is; then the low word.
+            e.double_shift(o, 0, 8, fr.rd(), fr.ra(), c);
+            e.shift_ri(o, 4, 8, fr.ra(), c);
+        } else if op == 10 {
+            fr.mov(o, fr.rd(), fr.ra());
+            if c > 64 {
+                e.shift_ri(o, 4, 8, fr.rd(), c - 64);
+            }
+            fr.mov_imm(o, fr.ra(), 0);
+        } else if c < 64 {
+            e.double_shift(o, 1, 8, fr.ra(), fr.rd(), c);
+            e.shift_ri(o, 5, 8, fr.rd(), c);
+        } else {
+            fr.mov(o, fr.ra(), fr.rd());
+            if c > 64 {
+                e.shift_ri(o, 5, 8, fr.ra(), c - 64);
+            }
+            fr.mov_imm(o, fr.rd(), 0);
+        }
+        return keep_halves(m, o, rec);
+    }
+    return out.fail(o, out.why_wide());
+}
+
+// ---- operations ----
+
+// `add`, `sub`, `and`, `or`, `xor` of two vectors of sixteen bytes (the last three of integers of 128 bits too), and `shl`, `lshr` of each lane of 16, 32
+// or 64 bits by a number that is the same for every lane.
+pub fn binary[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = lm.cell(m, rec + 2);
+    let ty = lm.cell(m, rec + 6);
+    if !vf.is_q(m, ty) {
+        return out.fail(o, out.why_vector());
+    }
+    let size = vf.lane(m, ty);
+    if (op == 10 || op == 12) && size >= 0 {
+        let amount = vf.splat(m, opnd(m, rec, 1));
+        if size < 1 || amount < 0 || amount >= 8 << size {
+            return out.fail(o, out.why_vector());
+        }
+        fetch(text, m, o, opnd(m, rec, 0), ty, 0);
+        e.vector_shift(o, op / 12, size, 0, amount);
+        return keep(m, o, rec, 0);
+    }
+    var which = 0 - 1;
+    if op == 7 {
+        which = 0;
+    } else if op == 8 {
+        which = 2;
+    } else if op == 9 {
+        which = 3;
+    } else if op == 1 && size >= 0 {
+        which = 4 + size;
+    } else if op == 2 && size >= 0 {
+        which = 8 + size;
+    }
+    if which < 0 {
+        return out.fail(o, out.why_vector());
+    }
+    fetch(text, m, o, opnd(m, rec, 0), ty, 0);
+    fetch(text, m, o, opnd(m, rec, 1), ty, 1);
+    e.vector_rr(o, which, 0, 1);
+    return keep(m, o, rec, 0);
+}
+
+// `bitcast` between two values of sixteen bytes (a vector, an integer of 128 bits); `trunc` and `zext` of a vector, a lane at a time; `zext` of an integer of
+// 72, 80 or 96 bits (the nonce) to 128.
+pub fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = lm.cell(m, rec + 2);
+    let to = lm.cell(m, rec + 6);
+    let a = opnd(m, rec, 0);
+    let from = lm.cell(m, a);
+    let d = vf.place(m, o, rec);
+    if op == 29 && vf.is_q(m, from) && vf.is_q(m, to) {
+        fetch(text, m, o, a, from, 0);
+        return keep(m, o, rec, 0);
+    }
+    if (op == 22 || op == 23) && vf.is_vector(m, from) && vf.is_vector(m, to) && vf.lanes(m, from) == vf.lanes(m, to) {
+        let fs = vf.lane(m, from);
+        let ts = vf.lane(m, to);
+        let s = vf.slot_of(m, o, a);
+        if fs < 0 || ts < 0 || s < 0 || op == 22 && ts >= fs || op == 23 && ts <= fs {
+            return out.fail(o, out.why_vector());
+        }
+        // A load of the narrower of the two sizes takes the low bytes of a lane (`trunc`) or clears the rest of the register (`zext`).
+        var narrow = fs;
+        if ts < fs {
+            narrow = ts;
+        }
+        var k = 0;
+        while k < vf.lanes(m, to) && !out.failed(o) {
+            fr.access(o, 1 << narrow, 1, fr.ra(), fr.sp(), s + (k << fs));
+            fr.access(o, 1 << ts, 0, fr.ra(), fr.sp(), d + (k << ts));
+            k = k + 1;
+        }
+        return 0;
+    }
+    let bits = lv.int_bits(m, from);
+    if op == 23 && vf.is_q(m, to) && !vf.is_vector(m, to) && (bits == 72 || bits == 80 || bits == 96) {
+        let s = vf.slot_of(m, o, a);
+        if s < 0 {
+            return out.fail(o, out.why_wide());
+        }
+        fr.access(o, 8, 1, fr.ra(), fr.sp(), s);
+        fr.access(o, 1 << vf.wide_rest(bits), 1, fr.rd(), fr.sp(), s + 8);
+        return build(o, d);
+    }
+    return out.fail(o, out.why_vector());
+}
+
+// `load` of a vector of sixteen bytes, or of an integer of 72, 80 or 96 bits (no more bytes read than it has, the rest of its slot made zero): what
+// `x64gen.load` gives here. Anything else is not this file's (`false`, nothing written).
+pub fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
+    let ty = lm.cell(m, rec + 6);
+    let bits = lv.int_bits(m, ty);
+    if vf.is_vector(m, ty) && vf.is_q(m, ty) {
+        let base = fr.base_of(m, o, opnd(m, rec, 0));
+        e.vector_move(o, 1, 0, x64.based(base, 0));
+        keep(m, o, rec, 0);
+        return true;
+    }
+    if bits == 72 || bits == 80 || bits == 96 {
+        let base = fr.base_of(m, o, opnd(m, rec, 0));
+        let d = vf.place(m, o, rec);
+        fr.access(o, 8, 1, fr.ra(), base, 0);
+        fr.access(o, 1 << vf.wide_rest(bits), 1, fr.rd(), base, 8);
+        build(o, d);
+        return true;
+    }
+    return false;
+}
+
+// `store` of a vector of sixteen bytes: one `movdqu`. A larger vector is the bytes of `x64frame.store_value`.
+pub fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] bool {
+    let value = opnd(m, rec, 0);
+    let ty = lm.cell(m, value);
+    if !vf.is_vector(m, ty) || !vf.is_q(m, ty) {
+        return false;
+    }
+    fetch(text, m, o, value, ty, 0);
+    let base = fr.base_of(m, o, opnd(m, rec, 1));
+    e.vector_move(o, 0, 0, x64.based(base, 0));
+    return true;
+}
+
+// `extractelement`, `insertelement` and `shufflevector`, each with indices that are numbers: lanes read and written in the frame, through `rax`.
+pub fn element[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let op = lm.cell(m, rec + 2);
+    let v = opnd(m, rec, 0);
+    let vty = lm.cell(m, v);
+    let size = vf.lane(m, vty);
+    if size < 0 {
+        return out.fail(o, out.why_vector());
+    }
+    if op == lr.op_extractelement() {
+        let i = vf.index_of(m, opnd(m, rec, 1), vf.lanes(m, vty));
+        let id = lm.cell(m, rec + 4);
+        if i < 0 || id < 0 {
+            return out.fail(o, out.why_vector());
+        }
+        let from = fr.in_frame(text, m, o, v, vty, o[out.h_scratch()]);
+        fr.access(o, 1 << size, 1, fr.ra(), fr.sp(), from + (i << size));
+        return fr.set_result(m, o, id, lm.cell(m, rec + 6), fr.ra());
+    }
+    let d = vf.place(m, o, rec);
+    if op == lr.op_insertelement() {
+        let i = vf.index_of(m, opnd(m, rec, 2), vf.lanes(m, vty));
+        if i < 0 {
+            return out.fail(o, out.why_vector());
+        }
+        let sv = vf.slot_of(m, o, v);
+        if vf.is_q(m, vty) && (sv >= 0 || vf.zero_word(m, v)) {
+            // The lanes of the vector and the one put in, as two words in general registers, and one store.
+            fr.operand(m, o, opnd(m, rec, 1), fr.counter(), false);
+            region r {
+                let from = alloc_slice[r](16, zero());
+                var k = 0;
+                while k < vf.lanes(m, vty) {
+                    if k == i {
+                        from[k] = inserted();
+                    } else if sv >= 0 {
+                        from[k] = sv + (k << size);
+                    }
+                    k = k + 1;
+                }
+                return lanes_to(o, from, 1 << size, d);
+            }
+        }
+        fr.add_offset(o, fr.dst(), fr.sp(), d);
+        fr.store_value(text, m, o, v, vty, 0, 0);
+        fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+        return fr.access(o, 1 << size, 0, fr.ra(), fr.sp(), d + (i << size));
+    }
+    return shuffle(text, m, o, rec, size, d);
+}
+
+// The sixteen bytes at `rsp + from` in the reverse order to `rsp + to`: each word's bytes reversed by `bswap`, and the two words swapped.
+fn reverse_bytes[&o](o: &!o [int], from: int, to: int) -> [] int {
+    fr.access(o, 8, 1, fr.rd(), fr.sp(), from);
+    fr.access(o, 8, 1, fr.ra(), fr.sp(), from + 8);
+    e.bswap(o, 8, fr.ra());
+    e.bswap(o, 8, fr.rd());
+    return build(o, to);
+}
+
+// `shufflevector a, b, mask`: each lane of the result the lane of `a` (or of `b`, counted after `a`'s) the mask says; a lane the mask leaves `undef` is left
+// as it is, and a lane of `zeroinitializer`, `undef` or `poison` is zero. The bytes of sixteen in the reverse order (GHASH's) are six instructions.
+fn shuffle[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, size: int, d: int) -> [] int {
+    let a = opnd(m, rec, 0);
+    let b = opnd(m, rec, 1);
+    let mask = opnd(m, rec, 2);
+    let ty = lm.cell(m, rec + 6);
+    let na = vf.lanes(m, lm.cell(m, a));
+    let n = vf.lanes(m, ty);
+    if size == 0 && vf.reversed(m, mask, n) && na == 16 {
+        return reverse_bytes(o, fr.in_frame(text, m, o, a, lm.cell(m, a), o[out.h_scratch()]), d);
+    }
+    let sa = vf.slot_of(m, o, a);
+    let sb = vf.slot_of(m, o, b);
+    if sa < 0 && !vf.zero_word(m, a) || sb < 0 && !vf.zero_word(m, b) {
+        return out.fail(o, out.why_vector());
+    }
+    var parts = 0 - 1;
+    if lm.cell(m, mask + 1) == lr.o_const() {
+        let c = lm.cell(m, mask + 2);
+        if lm.cell(m, c + 2) != lr.c_vector() || lm.cell(m, c + 4) != n {
+            return out.fail(o, out.why_vector());
+        }
+        parts = c + lr.const_head();
+    } else if !vf.zero_word(m, mask) {
+        return out.fail(o, out.why_vector());
+    }
+    if in_register(text, m, o, rec, size, parts, n, na) {
+        return 0;
+    }
+    let w = 1 << size;
+    if n * w == 16 {
+        // Sixteen bytes: each lane from where the mask says, two words in general registers, and one store.
+        region r {
+            let from = alloc_slice[r](16, zero());
+            var k = 0;
+            while k < n {
+                let pick = mask_lane(m, parts, k, na);
+                if pick < 0 - 1 {
+                    return out.fail(o, out.why_vector());
+                }
+                if pick >= 0 && pick < na && sa >= 0 {
+                    from[k] = sa + (pick << size);
+                } else if pick >= na && sb >= 0 {
+                    from[k] = sb + (pick - na << size);
+                }
+                k = k + 1;
+            }
+            return lanes_to(o, from, w, d);
+        }
+    }
+    var k = 0;
+    while k < n && !out.failed(o) {
+        var pick = 0;
+        var defined = true;
+        if parts >= 0 {
+            let p = parts + 4 * k;
+            if lm.cell(m, p + 1) == lr.o_int() && lm.cell(m, p + 2) >= 0 && lm.cell(m, p + 2) < 2 * na {
+                pick = lm.cell(m, p + 2);
+            } else if lm.cell(m, p + 1) == lr.o_word() && (lm.cell(m, p + 2) == 2 || lm.cell(m, p + 2) == 3) {
+                defined = false;
+            } else {
+                return out.fail(o, out.why_vector());
+            }
+        }
+        if defined {
+            var source = sa;
+            if pick >= na {
+                source = sb;
+                pick = pick - na;
+            }
+            if source < 0 {
+                e.mov_mi(o, w, fr.place_at(o, fr.sp(), d + (k << size)), 0);
+            } else {
+                fr.access(o, w, 1, fr.ra(), fr.sp(), source + (pick << size));
+                fr.access(o, w, 0, fr.ra(), fr.sp(), d + (k << size));
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Lane `k` of the mask whose lanes are at `parts` (-1: a `zeroinitializer` mask) as the lane it picks, of `a` (below `na`) or of `b`; -1 for one left
+// `undef`, -2 for one that is neither.
+fn mask_lane[&m](m: &m [int], parts: int, k: int, na: int) -> [] int {
+    if parts < 0 {
+        return 0;
+    }
+    let p = parts + 4 * k;
+    if lm.cell(m, p + 1) == lr.o_int() && lm.cell(m, p + 2) >= 0 && lm.cell(m, p + 2) < 2 * na {
+        return lm.cell(m, p + 2);
+    }
+    if lm.cell(m, p + 1) == lr.o_word() && (lm.cell(m, p + 2) == 2 || lm.cell(m, p + 2) == 3) {
+        return 0 - 1;
+    }
+    return 0 - 2;
+}
+
+// The masks of the module that are one instruction on whole registers: four lanes of 32 bits of `a` in any order (`pshufd`), four that run on from `a`
+// into `b` (`palignr`), and two of 64 bits that put `a`'s low one high or its high one low beside a zero (`pslldq`, `psrldq` by 8). Whether it was one;
+// nothing is written when not.
+fn in_register[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, size: int, parts: int, n: int, na: int) -> [] bool {
+    let a = opnd(m, rec, 0);
+    let b = opnd(m, rec, 1);
+    let ty = lm.cell(m, rec + 6);
+    if parts < 0 || n != na || n << size != 16 || !(size == 2 || size == 3) {
+        return false;
+    }
+    var k = 0;
+    var single = true;
+    var run = true;
+    var imm = 0;
+    let start = mask_lane(m, parts, 0, na);
+    while k < n {
+        let pick = mask_lane(m, parts, k, na);
+        if pick < 0 - 1 || pick >= na {
+            single = false;
+        }
+        if pick >= 0 && pick < na {
+            imm = imm | pick << 2 * k;
+        }
+        if pick != start + k {
+            run = false;
+        }
+        k = k + 1;
+    }
+    if size == 2 && single {
+        fetch(text, m, o, a, ty, 0);
+        e.vector_imm(o, 0, 0, 0, imm);
+        keep(m, o, rec, 0);
+        return true;
+    }
+    if size == 2 && run && start > 0 && start < 4 {
+        fetch(text, m, o, a, ty, 0);
+        fetch(text, m, o, b, ty, 1);
+        e.vector_imm(o, 1, 1, 0, 4 * start);
+        keep(m, o, rec, 1);
+        return true;
+    }
+    if size == 3 && vf.zero_word(m, b) && start == 2 && mask_lane(m, parts, 1, na) == 0 {
+        fetch(text, m, o, a, ty, 0);
+        e.vector_shift(o, 0, 4, 0, 8);
+        keep(m, o, rec, 0);
+        return true;
+    }
+    if size == 3 && vf.zero_word(m, b) && start == 1 && mask_lane(m, parts, 1, na) == 2 {
+        fetch(text, m, o, a, ty, 0);
+        e.vector_shift(o, 1, 4, 0, 8);
+        keep(m, o, rec, 0);
+        return true;
+    }
+    return false;
+}
+
+// ---- the functions of LLVM's own ----
+
+// Is the name of a function of LLVM's (after `@llvm.`, from `from` to `to`) one of this file's?
+pub fn knows[&t](text: &t [byte], from: int, to: int) -> [] bool {
+    return lm.spells(text, from, from + 4, "x86.") || lm.spells(text, from, to, "bswap.v4i32");
+}
+
+fn named[&t, &w](text: &t [byte], from: int, to: int, word: &w [byte]) -> [] bool {
+    return lm.spells(text, from, to, word);
+}
+
+// The bytes of each lane of 32 bits of the operand at `at` reversed, into the result of the instruction at `rec`: each word's eight bytes reversed by
+// `bswap`, which swaps its two lanes too, and turned by 32 bits to swap them back.
+fn swap_lanes[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, at: int) -> [] int {
+    let from = fr.in_frame(text, m, o, at, lm.cell(m, at), o[out.h_scratch()]);
+    fr.access(o, 8, 1, fr.ra(), fr.sp(), from);
+    fr.access(o, 8, 1, fr.rd(), fr.sp(), from + 8);
+    e.bswap(o, 8, fr.ra());
+    e.bswap(o, 8, fr.rd());
+    e.shift_ri(o, 1, 8, fr.ra(), 32);
+    e.shift_ri(o, 1, 8, fr.rd(), 32);
+    return build(o, vf.place(m, o, rec));
+}
+
+// The cipher instructions (`aesenc`, `aesenclast`, `pclmulqdq` with its constant, the three of SHA-256) and the bytes of each lane of 32 bits reversed.
+// `sha256rnds2 a, b, k` takes `k` in `xmm0`: `a` is worked in `xmm1`, `b` in `xmm2`, and the result is `xmm1`.
+pub fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, from: int, to: int) -> [] int {
+    let ty = lm.cell(m, rec + 6);
+    var op = 0 - 1;
+    var args = 2;
+    if named(text, from, to, "x86.aesni.aesenc") {
+        op = 0;
+    } else if named(text, from, to, "x86.aesni.aesenclast") {
+        op = 1;
+    } else if named(text, from, to, "x86.sha256msg1") {
+        op = 6;
+    } else if named(text, from, to, "x86.sha256msg2") {
+        op = 7;
+    } else if named(text, from, to, "x86.sha256rnds2") {
+        op = 5;
+        args = 3;
+    } else if named(text, from, to, "x86.pclmulqdq") {
+        op = 8;
+        args = 3;
+    } else if named(text, from, to, "bswap.v4i32") {
+        op = 9;
+        args = 1;
+    }
+    if op < 0 || !vf.is_q(m, ty) || lm.cell(m, rec + 9) != args + 1 {
+        return out.fail(o, out.why_intrinsic());
+    }
+    var k = 0;
+    while k < args && !out.failed(o) {
+        let at = lv.argument_operand(m, rec, k + 1);
+        if !vf.is_q(m, lm.cell(m, at)) && !(op == 8 && k == 2) {
+            return out.fail(o, out.why_intrinsic());
+        }
+        k = k + 1;
+    }
+    let a = lv.argument_operand(m, rec, 1);
+    if op == 9 {
+        return swap_lanes(text, m, o, rec, a);
+    }
+    let b = lv.argument_operand(m, rec, 2);
+    if op == 5 {
+        let c = lv.argument_operand(m, rec, 3);
+        fetch(text, m, o, c, lm.cell(m, c), 0);
+        fetch(text, m, o, a, lm.cell(m, a), 1);
+        fetch(text, m, o, b, lm.cell(m, b), 2);
+        e.crypto(o, 5, 1, 2);
+        return keep(m, o, rec, 1);
+    }
+    var imm = 0;
+    if op == 8 {
+        // The halves the product takes: a number of eight bits (with its sign or not), as the instruction's immediate.
+        let c = lv.argument_operand(m, rec, 3);
+        if lm.cell(m, c + 1) != lr.o_int() || lm.cell(m, c + 2) < 0 - 128 || lm.cell(m, c + 2) > 255 {
+            return out.fail(o, out.why_intrinsic());
+        }
+        imm = lm.cell(m, c + 2) & 255;
+    }
+    fetch(text, m, o, a, lm.cell(m, a), 0);
+    fetch(text, m, o, b, lm.cell(m, b), 1);
+    if op == 8 {
+        e.clmul(o, 0, 1, imm);
+    } else {
+        e.crypto(o, op, 0, 1);
+    }
+    return keep(m, o, rec, 0);
+}
