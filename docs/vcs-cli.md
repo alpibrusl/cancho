@@ -498,7 +498,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `bad-id` | not reached by any command: a name that is not an id is `bad-revision`, and a store that holds a mismatched object is `object-corrupt` (measured by `tests/commands/vcs_read.sh`) | none | the tag stays in the table of the store (`vcsstore.tag` 17) for a future caller that takes an id directly |
 | `key-not-found`, `key-exists` | `key` (the name given) | `keys new NAME`, or choose another name | none |
 | `unsigned-change` (record, revert, replay) | `ref` (the branch that asks for a signature; no key is named, because none was given) | sign with `--key NAME` | none |
-| `io`, `io-error` | none | check the disk and permissions; exit 3 | **open**: the errno; `io` and `io-error` both exist for the same status and should be one tag |
+| `io-error` (the Rust command's tag, from the golden `refuse_restore_file_became_dir.json`) | none | check the disk and permissions; exit 3 | **open**: the errno. `io` is no longer a tag: the store and the command used two names for status 10, and both now say `io-error` (measured by the golden, and by `tests/commands/vcs_repo.sh`) |
 | `bad-revision`, `bad-argument`, `not-a-repository`, `nothing-selected`, `nothing-to-record`, `revert-unsupported`, `replay-unsupported`, `ref-protected`, `git-unreadable`, `tree-invalid`, `submodule-unsupported`, `mode-unsupported`, `import-git`/`export-git` (command names, not tags) | none, or `candidates` for `bad-revision` | as the message says | none (the message names the one input at fault) |
 
 Tags in the docs that the code does not produce (`conflicts-open`, `merge-gate-failed`, `rename-edit`, `intent-missing`,

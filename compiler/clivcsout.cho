@@ -113,10 +113,7 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
             code = refused_with(heap, io, command, "the store has no such object", "object-missing", "object", buffer.bytes(db));
         }
     } else {
-        var tag = vcsstatus.tag(status);
-        if status == 10 {
-            tag = "io-error";
-        }
+        let tag = vcsstatus.tag(status);
         let said = refusal(heap, command, sentence(status), tag);
         borrow said as &sb in {
             buffer.write(io, sb);

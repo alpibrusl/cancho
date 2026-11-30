@@ -45,7 +45,7 @@ pub fn tag(status: int) -> [] &static [byte] {
         return "object-corrupt";
     }
     if status == 10 {
-        return "io";
+        return "io-error";
     }
     if status == 11 {
         return "object-missing";
