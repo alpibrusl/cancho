@@ -1,0 +1,7 @@
+ok the_writer_builds
+ok the_kept_objects_make_the_same_executables
+ok the_readers_take_the_executables
+ok a_changed_object_is_another_executable
+ok a_damaged_object_is_refused
+ok the_executables_run_as_the_linked_build_does
+ok hello_runs_with_no_linker
