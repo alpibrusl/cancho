@@ -657,7 +657,7 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                         } else if status == 14 {
                             borrow doc as &db in {
                                 borrow expect as &ex in {
-                                    let moved = clivcsout.moved_refusal(heap, "replay", onto, buffer.bytes(db), buffer.bytes(ex), false);
+                                    let moved = clivcsout.moved_refusal(heap, "replay", onto, vcsrecord.moved_field(buffer.bytes(db), 0), buffer.bytes(ex), false);
                                     borrow moved as &mb in {
                                         buffer.write(io, mb);
                                     }

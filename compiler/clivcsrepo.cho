@@ -928,6 +928,11 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
                                             } else if status == 50 {
                                                 code = clivcsout.refused(heap, io, "record", "the repository is empty and so is the working copy", "nothing-to-record");
                                                 buffer.drop(heap, doc);
+                                            } else if status == 14 {
+                                                borrow doc as &db in {
+                                                    code = moved_said(heap, io, "record", buffer.bytes(db));
+                                                }
+                                                buffer.drop(heap, doc);
                                             } else {
                                                 code = clivcsout.answered(heap, io, "record", vcsstore.Object { bytes: doc, status: status, errno: errno }, buffer.bytes(eb));
                                             }
@@ -1063,6 +1068,11 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                                                 buffer.drop(heap, said);
                                             }
                                             code = 1;
+                                            buffer.drop(heap, doc);
+                                        } else if status == 14 {
+                                            borrow doc as &db in {
+                                                code = moved_said(heap, io, "revert", buffer.bytes(db));
+                                            }
                                             buffer.drop(heap, doc);
                                         } else {
                                             code = clivcsout.answered(heap, io, "revert", vcsstore.Object { bytes: doc, status: status, errno: errno }, spec);
@@ -1300,6 +1310,24 @@ fn branch_list_document[&h, &l, &c](heap: &!h Heap, lines: &l [byte], current: &
 }
 
 // A document said, then dropped.
+// The refusal of a ref that moved under `record` or `revert`: `packed` is `vcsrecord.moved_pack`'s parts (the current change, the expected one, the ref).
+fn moved_said[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], packed: &p [byte]) -> [heap, io_write] int {
+    let current = vcsrecord.moved_field(packed, 0);
+    let expected = vcsrecord.moved_field(packed, 1);
+    let refname = vcsrecord.moved_field(packed, 2);
+    if len(expected) == 0 {
+        return refused_said(heap, io, clivcsout.moved_refusal(heap, command, refname, current, "absent", false));
+    }
+    return refused_said(heap, io, clivcsout.moved_refusal(heap, command, refname, current, expected, false));
+}
+
+// Writes a refusal document; the exit status of a refusal, 1.
+fn refused_said[&h, &i](heap: &!h Heap, io: &!i Io, document: buffer.Buffer) -> [heap, io_write] int {
+    var code = said(heap, io, document);
+    code = 1;
+    return code;
+}
+
 fn said[&h, &i](heap: &!h Heap, io: &!i Io, document: buffer.Buffer) -> [heap, io_write] int {
     borrow document as &db in {
         buffer.write(io, db);

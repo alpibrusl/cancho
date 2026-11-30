@@ -479,7 +479,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | tag | fields today | next step | open gap |
 |---|---|---|---|
 | `ref-moved` (branch, switch) | `current`, `expected` (absent for switch), `ref` | as above | none |
-| `ref-moved` (record, revert) | none | re-read the ref and retry | **open**: `current`, `expected`, `ref` |
+| `ref-moved` (record, revert) | `current` (the change the ref is at, or null), `expected` (the `--expect` change; else the change HEAD was on; or `absent`), `ref` (`heads/NAME`, or `HEAD` when detached) | re-read the ref and retry | none |
 | `dirty-working-copy` (switch, revert) | `paths` | record or restore, or switch with `--keep` or `--discard` | none |
 | `revert-conflict` | `paths` | resolve the listed paths, then retry | none |
 | `replay-conflict`, `anchor-not-found`, `anchor-ambiguous` (replay) | `base`, `change`, `declaration`, `intent`, `onto`, `path` | rebase or merge by hand, then replay | none |
@@ -505,5 +505,5 @@ built commands; they are kept for the commands not yet built.
 The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
 
 The built rows are measured: `tests/commands/vcs_replay.sh` prints their documents, so its transcript is the reading.
-The apply anchor rows are measured by `tests/commands/vcs_cycle.sh` (the `anchor-ambiguous` case checks `path` and `matches`). They also add `path` (and `matches`) to the golden documents of `apply` in `tests/vcs_fixtures/golden/`, which were recorded from the Rust command; the Rust command did not write these fields, so this is a known difference from it.
+The record and revert `ref-moved` rows are measured by `tests/commands/vcs_cycle.sh` (a stale `--expect`) and by the goldens `record_expect_wrong.json` and `revert_expect_wrong.json` in `tests/commands/vcs_repo.sh`. The apply anchor rows are measured by `tests/commands/vcs_cycle.sh` (the `anchor-ambiguous` case checks `path` and `matches`). They also add `path` (and `matches`) to the golden documents of `apply` in `tests/vcs_fixtures/golden/`, which were recorded from the Rust command; the Rust command did not write these fields, so this is a known difference from it.
 The open rows are the rest of #906.

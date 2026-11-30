@@ -163,11 +163,9 @@ head_id=$(jf change)
 put notes.md "changed again"
 rv record --all --expect HEAD~1 --time 1004
 same "$(jf tag)" ref-moved "a stale --expect"
-if [ -z "$(jf current)" ]; then
-    gap "ref-moved says where the winner left the ref" "says the tag and a sentence only" "also says the ref, the head it is at and the one expected"
-else
-    same "$(jf current)" "$head_id" "the loser is told where the winner left the ref"
-fi
+same "$(jf current)" "$head_id" "the loser is told where the winner left the ref"
+same "$(jf ref)" heads/main "the loser is told which ref moved"
+[ -n "$(jf expected)" ] || fail "the loser is told the change it expected"
 quiet restore notes.md
 # ref-protected
 refuse - ref-protected branch delete main --expect HEAD

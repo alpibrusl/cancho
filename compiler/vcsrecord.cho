@@ -10,7 +10,7 @@ module selfhost.vcsrecord;
 // (`vcsdecl.cho`), and the change (`vcschange.cho`, byte for byte what the Rust command writes, so the same state, `--time` and `--author` give the same ids) is stored and the branch moved to it.
 //
 // The answer is `vcsstore.Object`: the document in `bytes`, status 0; or a refusal: 50 `nothing-to-record`, 51 `gate-failed` (`bytes` is `PATH`, a NUL, the rule's tag, a NUL, its sentence), 14
-// `ref-moved` (the branch's current change in `bytes`), 52 `bad-argument` (`bad_time`: the `--time` was not a number, which is only refused when there is a change to make, as in Rust), 15 `lock-held` (the lock's text), 18..22 a revision (`--expect`), the scan's statuses, 10 `io` with the errno.
+// `ref-moved` (`moved_pack`'s parts in `bytes`: the current change, the expected one, the ref), 52 `bad-argument` (`bad_time`: the `--time` was not a number, which is only refused when there is a change to make, as in Rust), 15 `lock-held` (the lock's text), 18..22 a revision (`--expect`), the scan's statuses, 10 `io` with the errno.
 //
 // **Known differences** (section 10): a refusal's message by the gate is the native checker's sentence, where the Rust command gives the library's; the lock is stamped `0 NOW` (no `getpid`);
 // two modules of a file declaring one type name keep the last by ids, not by position (`vcsdecl.cho`); the gate does not run on a file the change deletes (as Rust).
@@ -769,7 +769,44 @@ fn store_blob[&h, &r, &d, &s, &l](heap: &!h Heap, root: &r Dir, vcs: &d Dir, scr
     return (status, errno);
 }
 
-// Under the lock: HEAD read again, the blobs, the tree and the change stored, and the branch (or a detached HEAD) moved to the change. 0, or the refusal's status (14 with the current id in `bytes`).
+// A ref that moved (status 14) answers with its three parts packed in `bytes`, each followed by a NUL: the current change (empty when the ref is gone),
+// the change it was expected to be (empty: expected absent), and the ref's name (`heads/NAME`, or `HEAD`). `moved_field` reads one of them (0, 1 or 2).
+pub fn moved_pack[&h, &c, &e, &r](heap: &!h Heap, current: &c [byte], expected: &e [byte], refname: &r [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, len(current) + len(expected) + len(refname) + 3), current);
+    b = buffer.push(heap, b, byte_of(0));
+    b = buffer.append(heap, b, expected);
+    b = buffer.push(heap, b, byte_of(0));
+    return buffer.append(heap, b, refname);
+}
+
+// Field `k` of a packed moved answer (see `moved_pack`), without its NUL.
+pub fn moved_field[&f](packed: &f [byte], k: int) -> [] &f [byte] {
+    var start = 0;
+    var field = 0;
+    var i = 0;
+    while i < len(packed) && field < k {
+        if packed[i] == byte_of(0) {
+            field = field + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    var end = start;
+    while end < len(packed) && packed[end] != byte_of(0) {
+        end = end + 1;
+    }
+    return packed[start..end];
+}
+
+// The name of the ref the branch is on: `heads/NAME`, or `HEAD` when HEAD is detached.
+fn ref_name[&h, &b](heap: &!h Heap, has_branch: bool, branch: &b [byte]) -> [heap] buffer.Buffer {
+    if !has_branch {
+        return buffer.append(heap, buffer.empty(heap, 8), "HEAD");
+    }
+    return buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(branch) + 8), "heads/"), branch);
+}
+
+// Under the lock: HEAD read again, the blobs, the tree and the change stored, and the branch (or a detached HEAD) moved to the change. 0, or the refusal's status (14 with `moved_pack`'s parts in `bytes`).
 fn store[&h, &r, &d, &s, &t, &q, &c, &i, &b, &e, &x, &y, &g, &z](heap: &!h Heap, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], diffs: &q [byte], change: &c [byte], tree_id: &x [byte], change_id: &y [byte], head_id: &i [byte], has_branch: bool, branch: &b [byte], expect: &e [byte], note: &static [byte], now: int, checked: &g [byte], gated: bool, time: int, seed: &z [byte], at_head: bool) -> [heap, dir_read, dir_write, file_read, file_write] vcsstore.Object {
     var answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
     let again = vcsstatus.head_info(heap, vcs);
@@ -785,7 +822,17 @@ fn store[&h, &r, &d, &s, &t, &q, &c, &i, &b, &e, &x, &y, &g, &z](heap: &!h Heap,
     if moved {
         let (old, os, oe) = vcsstore.parts(answer);
         buffer.drop(heap, old);
-        answer = vcsstore.Object { bytes: id2, status: 14, errno: 0 };
+        let refname = ref_name(heap, has_branch, branch);
+        var packed = buffer.empty(heap, 0);
+        borrow id2 as &i2 in {
+            borrow refname as &rn in {
+                buffer.drop(heap, packed);
+                packed = moved_pack(heap, buffer.bytes(i2), head_id, buffer.bytes(rn));
+            }
+        }
+        buffer.drop(heap, refname);
+        buffer.drop(heap, id2);
+        answer = vcsstore.Object { bytes: packed, status: 14, errno: 0 };
         return answer;
     }
     buffer.drop(heap, id2);
@@ -847,7 +894,17 @@ fn store[&h, &r, &d, &s, &t, &q, &c, &i, &b, &e, &x, &y, &g, &z](heap: &!h Heap,
                 borrow want as &wb in {
                     let moved_to = vcsstore.update_ref(heap, vcs, buffer.bytes(nb), kind, buffer.bytes(wb), change_id, note, now);
                     let (cur, us, ue) = vcsstore.parts(moved_to);
-                    if us != 0 {
+                    if us == 14 {
+                        let (old, os, oe) = vcsstore.parts(answer);
+                        buffer.drop(heap, old);
+                        var packed = buffer.empty(heap, 0);
+                        borrow cur as &cb in {
+                            buffer.drop(heap, packed);
+                            packed = moved_pack(heap, buffer.bytes(cb), buffer.bytes(wb), buffer.bytes(nb));
+                        }
+                        buffer.drop(heap, cur);
+                        answer = vcsstore.Object { bytes: packed, status: 14, errno: 0 };
+                    } else if us != 0 {
                         let (old, os, oe) = vcsstore.parts(answer);
                         buffer.drop(heap, old);
                         answer = vcsstore.Object { bytes: cur, status: us, errno: ue };
