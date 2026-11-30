@@ -484,7 +484,7 @@ fn decl_document[&h, &d, &s, &i, &p, &k](heap: &!h Heap, vcs: &d Dir, scratch: &
     buffer.drop(heap, data);
     if code != 0 {
         buffer.drop(heap, doc);
-        return vcsrepo.failed(heap, code);
+        return vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), id), code, 0);
     }
     return vcsstore.Object { bytes: doc, status: 0, errno: 0 };
 }
@@ -528,7 +528,13 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
         }
         buffer.drop(heap, tree);
         if code != 0 {
-            let (d2, s2, e2) = settle(heap, doc, vcsrepo.failed(heap, code));
+            // The change `rev` names is the one that is missing when its links could not be read (`ls`): its id answers the refusal.
+            var named = buffer.empty(heap, 0);
+            if ls != 0 {
+                buffer.drop(heap, named);
+                named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(sb));
+            }
+            let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, code, 0));
             doc = d2;
             st = s2;
             er = e2;

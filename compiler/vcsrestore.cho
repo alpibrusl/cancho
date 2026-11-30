@@ -203,7 +203,8 @@ pub fn tree_of[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     let (tid, ts, te) = vcsstore.parts(ti);
     if ts != 0 {
         buffer.drop(heap, tid);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: ts, errno: te };
+        // The change `from` is the one that failed, when it is missing (11): its id answers the refusal.
+        return vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), from), ts, te);
     }
     var answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
     borrow tid as &tb in {
@@ -235,8 +236,7 @@ pub fn restore_command[&h, &r, &d, &s, &p, &x](heap: &!h Heap, root: &r Dir, vcs
     }
     if code != 0 {
         buffer.drop(heap, from);
-        buffer.drop(heap, want);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: code, errno: errno };
+        return vcsstore.keep_id(heap, want, code, errno);
     }
     var held = false;
     if !dry {

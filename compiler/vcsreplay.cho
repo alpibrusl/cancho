@@ -814,7 +814,8 @@ pub fn replay_command[&h, &i, &r, &d, &s, &p, &g, &a, &u, &z](heap: &!h Heap, io
         let (old, os, oe) = vcsstore.parts(answer);
         buffer.drop(heap, old);
         if gs != 0 {
-            answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: gs, errno: ge };
+            // A missing change answers with its id (11), so the refusal can name it.
+            answer = vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tb)), gs, ge);
         } else {
             borrow data as &db in {
                 answer = prepared(heap, io, root, vcs, scratch, buffer.bytes(db), buffer.bytes(tb), onto, author, expect, dry, no_gate, bad_time, time, now, seed);

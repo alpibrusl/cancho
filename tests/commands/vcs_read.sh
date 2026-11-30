@@ -66,9 +66,12 @@ r tree HEAD; exits 1 "tree of a missing change"; has '"tag": "object-missing"' "
 r cat HEAD a.cho; exits 1 "cat of a missing change"; has '"tag": "object-missing"' "cat of a missing change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "cat names the missing change"
 r status; exits 1 "status with a missing head change"; has '"tag": "object-missing"' "status with a missing head change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "status names the missing change"
 r diff; exits 1 "diff with a missing head change"; has '"tag": "object-missing"' "diff with a missing head change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "diff names the missing change"
-r blame a.cho; exits 1 "blame over a missing change"; has '"tag": "object-missing"' "blame over a missing change is object-missing (it does not name the change yet)"
-r replay main --onto main; exits 1 "replay over a missing change"; has '"tag": "object-missing"' "replay over a missing change is object-missing (it does not name the change yet)"
-r restore main; exits 1 "restore over a missing change"; has '"tag": "object-missing"' "restore over a missing change is object-missing (it does not name the change yet)"
+r blame a.cho; exits 1 "blame over a missing change"; has '"tag": "object-missing"' "blame over a missing change is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "blame names the missing change"
+r replay main --onto main; exits 1 "replay over a missing change"; has '"tag": "object-missing"' "replay over a missing change is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "replay names the missing change"
+r restore main; exits 1 "restore over a missing change"; has '"tag": "object-missing"' "restore over a missing change is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "restore names the missing change"
 end
 
 begin vcs_read_log_names_a_missing_parent
