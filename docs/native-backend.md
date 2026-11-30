@@ -2581,3 +2581,11 @@ the three options measured (a program against the installed `libc.so.6`, a stati
 compiler writes a position-independent executable from its own one object, with a `_start` of its own, reading no other file. That writer is built
 (`compiler/native/dynexe.cho`, not yet in the driver); with it the compiler makes the same compiler, byte for byte, on x86-64 and on AArch64 under qemu,
 with no linker on the path.
+
+## 28. Wide arithmetic and the field code (after the epic)
+
+Kept in its own document, [`native-wide.md`](native-wide.md): candidate 2 of [`native-gap.md`](native-gap.md), the cryptography done in software, counted
+by instructions per primitive against clang's on both machines. Most of the native code of X25519, P-256 and Poly1305 is one small function, `mac`, and in
+it the 128-bit product of two words, kept in memory, and the pairs of words made and taken apart through slots; SHA-384 and ChaCha20 are mostly their
+rotations by a constant, which are calls the inliner does not copy. Folding is given the pair taken apart and the overflow check with an identity
+operand (both machines), the product as two words (`mul` and `umulh` on AArch64, `mul` of `rcx` on x86-64), and AArch64's `ret` a pair in `x0` and `x1`.

@@ -103,6 +103,7 @@ native/reduce.cho
 native/regalloc.cho
 native/regs.cho
 native/share.cho
+native/wide.cho
 native/x64.cho
 native/x64call.cho
 native/x64emit.cho
