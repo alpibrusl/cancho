@@ -108,7 +108,7 @@ in is the number 0, so `icmp ne 0, 0` folds, but `llvm.uadd.with.overflow(x, 0)`
 
 ### 3.2 `mac` is a call because of the size the inliner counts
 
-The inliner (21.2) copies a function of at most 16 instructions, counted in the text as the front end writes it: `mac` there is 49 (8 `alloca`, 4
+The inliner (21.2) copies a function of at most 16 instructions, counted in the text as the front end writes it: `mac` there is 54 (*corrected*: this said 49, and the inliner's own count, `inline_dump`'s `costs` of [`native-backend.md`](native-backend.md) 21.9, is 54; 8 `alloca`, 4
 stores of its parameters, the loads of its variables, the pairs). After `mem2reg` and folding it would be about 16; after the changes of section 5 about
 eight. **Inlining alone buys little while the lowering is as it is**, measured with the inliner's own limit (`--inline N`, 21.2):
 
@@ -364,7 +364,10 @@ objects for both machines byte for byte as the clang-built one does.
 - **The inliner** (P5, P7): the largest item left. `mac` is 14 instructions and a call; SHA-384 (11.6 times) and ChaCha20 are calls of rotations.
   Section 3.2's measurement says what copying alone buys; with F1 to F3 the copy of `mac` is about six instructions, so a size counted after `mem2reg`
   and folding, or a bonus for a call with constant arguments, is what would close them. It changes what 21.7 measured and needs its curve again.
-- **P6, `adc`**, and a rotation as `ror`.
+  *Done* ([`native-backend.md`](native-backend.md) 21.9 and 21.10): a leaf is counted by what its copy leaves, with the parameters every call gives a
+  number; `mac`, the rotations and their callees are copied at the default limit. In instructions on AArch64, SHA-384 went from 11.6 to 5.1 times
+  LLVM's, X25519 from 4.7 to 3.3, the seal from 4.1 to 3.4, P-256 verify from 4.0 to 3.1; the curve was measured again.
+- **P6, `adc`**, and a rotation as `ror` (now the copies' shift, mask, shift and `or`: `native-backend.md` 21.11).
 - **The frame of a leaf**: `mac`'s `stp`, `mov`, `sub`, `mov sp`, `ldp` (5 of 14) are for a function that calls nothing and keeps nothing.
 - **An overflow check written alone** with its flag unused is refused by both generators with the clean-ups on (section 9); found by the new shapes of
   the random differential, present at 3f48eb5.

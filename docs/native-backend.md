@@ -2049,6 +2049,114 @@ callee copied there is larger than its cost said. It is code size only: a copy i
 pure, with no trap on any table (21.2), the stack check is not copied (21.2), and a function with inline assembly, the value barrier's, is still never
 copied, so the constant-time mark of 23.2 is counted as before and a copy in a marked function is code of it, as 23.3's row says.
 
+### 21.10 What was measured of the leaf rule
+
+On the machine of 21.7 (Linux x86-64, four cores other work shared at times), at the commit of 21.9's code (`395c116`, then merged with `main` at
+`ae9e708`); the compiler before is the one of `b7d7d97`. x86-64 programs run natively; AArch64 programs under `qemu-aarch64`. Nothing was run on an
+AArch64 machine or a board.
+
+**The curve, again, on x86-64** (21.7's was AArch64's code under qemu). Each point is the compiler built natively (`--backend native --inline N`, from
+the sources of `395c116`, by the clang-built compiler of the rule it measures), its code (`size`'s text), the time that compiler takes to build the
+compiler natively (every file of `compiler/cancho.files`, run natively, two runs; four runs, alternated, at 16 and 0), and four primitives of the TLS
+bench in instructions one call executes (`scripts/count_prims.py x86`). *All* is 21.9's rule without the leaf: any function by its cost.
+
+| rule | limit | calls copied | the compiler's code | its self-build | SHA-384, 16 KiB | X25519 | ChaCha20-Poly1305 seal, 16 KiB | P-256 verify |
+|---|---|---|---|---|---|---|---|---|
+| | 0 (none) | 0 | 7,671,950 | 52.1 s, 52.3 s, 53.2 s, 54.1 s | 11,896,569 | 5,793,952 | 13,238,378 | 15,229,983 |
+| size (21.2) | 8 | 6,909 | 7,726,770 | 49.4 s, 50.6 s | 11,896,569 | 5,653,113 | 11,856,711 | 14,957,794 |
+| size | **16** (before) | 11,313 | 7,985,113 | 48.8 s, 49.9 s, 49.9 s, 51.1 s | 11,896,512 | 5,652,717 | 11,856,669 | 14,601,716 |
+| size | 32 | 21,988 | 9,586,827 | 48.3 s, 50.7 s | 8,705,556 | 5,464,162 | 11,771,368 | 13,600,731 |
+| size | 64 | 32,270 | 11,325,975 | 44.1 s, 47.0 s | 9,023,391 | 4,835,986 | 9,938,802 | 12,322,885 |
+| size, or a leaf by cost | 8 | 9,484 | 8,093,647 | 50.2 s, 50.5 s | 5,432,121 | 5,439,097 | 10,116,410 | 14,217,852 |
+| size, or a leaf by cost | **16** (now) | 18,616 | 8,896,035 | 47.8 s, 48.1 s, 48.5 s, 48.8 s | **5,432,064** | **4,835,764** | **9,984,086** | **12,508,232** |
+| size, or a leaf by cost | 32 | 33,135 | 10,844,425 | 44.5 s, 44.6 s | 5,432,231 | 4,831,273 | 9,938,799 | 12,327,598 |
+| size, or a leaf by cost | 64 | 48,374 | 12,850,950 | 46.0 s, 46.7 s | 5,433,536 | 4,717,181 | 9,796,619 | 12,367,168 |
+| size, or any function by cost (*all*) | 16 | 31,790 | 11,184,734 | 45.3 s, 46.6 s | 5,432,064 | 4,835,922 | 9,938,823 | 12,342,486 |
+| LLVM (clang -O2) | | | | | 824,475 | 694,512 | 1,630,985 | 2,136,527 |
+
+**16 stays the limit**, with the leaf rule. At 16 it does for the primitives what the old rule did at 64 (SHA-384 better: the size rule at 64 still
+does not copy `rotr64` with its callees, 71), for **11.4 % more code** (8,896,035 against 7,985,113), where 64 is 41.8 % more; and the compiler's own
+self-build is 3 % faster (the medians, 48.3 s against 49.9 s: the compiler's most-called accessors, `buffer.bytes`, `llmod.cell`, a byte of a slice, are
+leaves of cost 12 to 16 that the size rule did not copy). 8 loses X25519 and P-256 (`mac`'s 13 is above it). 32 buys 1 % more of the primitives and
+8 % of time for 22 % more code; *all* buys nothing over the leaf rule at 16 for 26 % more code, which is why the leaf is part of the rule. Two runs a
+point do not tell 2 or 3 % apart (the four runs at 16 span 2.3 s); what is above that is the rule's.
+
+*Corrected here, of 21.7*: nothing it says is contradicted. 21.7's curve is of AArch64 code under qemu and of the size rule; on x86-64, natively, the
+same rule's step from 0 to 16 takes 6 % off (21.7: 16 %) and the step from 32 to 64 is again the larger one.
+
+**The compiler's self-build** (`scripts/build-standalone.sh --backend native`, x86-64, the whole script from a clang-built stage 0): 119 s before, 124 s
+after, a fixed point both times (stage 3 is stage 2); stage 2's code 7,970,796 bytes before, 8,896,091 after (+11.6 %). And the compiler built natively
+by the size rule and by the leaf rule, from the same sources, write the same object for the compiler, byte for byte.
+
+**The primitives, AArch64** (`count_prims.py a64`, the default limit, the compiler before and after):
+
+| one call of | LLVM | native before | native after | ratio before → after |
+|---|---|---|---|---|
+| SHA-384, 16 KiB | 659,180 | 7,678,429 | **3,360,928** | 11.6 → **5.1** |
+| X25519 shared secret | 521,298 | 2,459,113 | **1,694,631** | 4.7 → **3.3** |
+| ChaCha20-Poly1305 seal, 16 KiB | 1,699,354 | 7,011,306 | **5,803,748** | 4.1 → **3.4** |
+| ECDSA P-256 verify | 1,661,146 | 6,694,327 | **5,158,601** | 4.0 → **3.1** |
+| HKDF-Expand-Label, 48 bytes over SHA-384 | 25,763 | 271,561 | **137,590** | 10.5 → **5.3** |
+| HKDF-Expand-Label, 32 bytes over SHA-256 | 3,934 | 23,077 | 22,920 | 5.9 → 5.8 |
+
+and on x86-64 (`count_prims.py x86`): SHA-384 14.4 → **6.6** times LLVM's instructions, X25519 8.1 → **7.0**, the seal 7.3 → **6.1**, P-256 verify 6.8 →
+**5.9**, HKDF over SHA-384 12.1 → **6.2** (415,725 → 214,939 against 34,470), over SHA-256 6.8 → 5.0 (208,241 → 151,850 against 30,587).
+
+What is left in SHA-384 is no longer calls: in the copies each rotation is an arithmetic shift, an `and` with its mask, a shift and an `or` (x86-64 writes
+the shifts' amounts through `cl`, and the blocks the decided branches leave as jumps to the next instruction), against clang's one `ror`. Lowering the
+pattern to `ror` is the second slice the issue names, and is not done (21.11).
+
+**Time** (`scripts/measure-gap.sh --only tls --rounds 3`, each cell native over LLVM, the median of three rounds; the compiler before is `b7d7d97`'s,
+after the merged one; 2026-11-30, 22:53 to 23:20 UTC, one run after the other at a load of about 1; the nanoseconds are in the runs' logs, each
+operation's line `row: tls ...`). The checksums are LLVM's in every run.
+
+| operation | AArch64 (qemu) before | after | x86-64 before | after |
+|---|---|---|---|---|
+| X25519 public key | 7.75 | **3.16** | 7.22 | **6.33** |
+| X25519 shared secret | 8.00 | **3.00** | 6.94 | **6.25** |
+| P-256 public key | 7.92 | **3.36** | 8.29 | **7.81** |
+| P-256 shared secret | 6.94 | **3.04** | 7.48 | **7.25** |
+| ECDSA P-256 verify | 8.22 | **3.47** | 7.38 | **7.67** |
+| the same against the key's table | 7.99 | **3.67** | 7.38 | **7.68** |
+| SHA-384, 64 B / 1 KiB / 16 KiB | 16.59 / 23.74 / 23.97 | **6.40 / 6.17 / 5.90** | 15.19 / 16.47 / 16.27 | **11.43 / 13.26 / 12.97** |
+| ChaCha20-Poly1305 seal, 64 B / 1 KiB / 16 KiB | 3.68 / 3.55 / 3.63 | **2.98 / 2.68 / 2.65** | 8.37 / 7.51 / 7.92 | **7.96 / 6.87 / 6.37** |
+| ChaCha20-Poly1305 open, the same | 3.72 / 3.71 / 3.67 | **2.86 / 2.68 / 2.62** | 8.56 / 7.59 / 7.84 | **7.79 / 6.72 / 6.73** |
+| HKDF-Expand-Label over SHA-384 | 16.64 | **5.56** | 16.31 | **12.06** |
+| **the 16 in software, geometric mean** | 7.42 (3.55 to 23.97) | **3.56** (2.62 to 6.40) | 9.25 (6.94 to 16.47) | **8.16** (6.25 to 13.26) |
+| ECDSA signing (3 operations, with HMAC-SHA-256) | 7.91 | **3.42** | 7.45 | 7.43 |
+| the 16 with the processor's AES and SHA-256 where a build has them (not this work's) | 2.34 | 2.27 | 5.97 | 6.08 |
+
+**Under qemu, time moved more than the count; on x86-64, less.** On AArch64 X25519 went from 8.0 to 3.0 times LLVM's time where its instructions went
+from 4.7 to 3.3 times: what was taken out is calls and returns, which `qemu-aarch64` runs dearly (a return is a jump to an address it looks up), so qemu
+overstates the gain and only an AArch64 machine would say by how much. On x86-64, run on the machine, SHA-384 went from 16.3 to 13.0 where its
+instructions went from 14.4 to 6.6, and P-256 verify moved within the noise (7.38 to 7.67) where its instructions fell 14 %: the calls a processor
+predicts well cost little, and in the copies the values that were a callee's registers are now the caller's, which keeps more of them in its frame
+(`compress512`'s working words are read from slots in every round). What that costs was not measured further; it is the allocator's, not the inliner's.
+
+**Correctness and constant time.**
+
+| what | result |
+|---|---|
+| `native_inline` (9 tests, 4 new), and `scripts/native_inline_mutants.py`: the rule broken 17 ways (a leaf copied whatever its cost, any function by its cost, a call of an undefined function kept in a leaf, a copied non-leaf kept in one, a copy's cost not counted, a slot stored twice taken for a number, a slot lent to a call made a value, a slot's load a number whatever was stored, `true` and `false` not numbers, `extractvalue` never one, the mask's bits one off, a trap counted after a decided branch, a trap never counted, a caller's parameter a number though it is never copied, a call giving no number not narrowing the mask, an uncalled function given every number, the callees walked first) | **17 of 17 killed** |
+| The known answers (`tests/commands/x25519.cho`, `ecdh`, `ecdsa`, `ecdsa_sign`, `p256`, `aead`, `kdf`: SHA-256, -384, -512 and HMAC are `kdf`'s CAVP and Wycheproof files), every program built natively, each machine, with registers, `--no-registers` and `--inline 0`, one at a time, the merged compiler | **42 of 42 `ok`** |
+| The random differentials with `INLINE=` at 16 and at 64 (`regalloc_random.sh`: 60 modules with `WIDE=1 CLEAN=1`, 30 without, 30 of `share_random.py`; `x64_random.sh`: 60 with `WIDE=x64`, 30 without). The leaf rule changes what the modules copy at 16 (seed 1: 18 calls before, 32 after) | **all the same**, but seed 59 of `WIDE=`, the overflow check written alone that `native-wide.md` section 9 found before this |
+| `ct_trace` (`tests/commands/ct_trace.sh`) | its expected output: 11 marked functions, as before (none is copied: each has the barrier's assembly), every section the same for four secrets, the two planted controls seen, the answers of the four secrets the same as before. The sections whose callees are now copied run fewer instructions: X25519's ladder 4,401,026 → 1,955,458, P-256's base multiplication 4,243,546 → 2,124,946, its point multiplication 15,818,651 → 8,273,283, `bigmod` 3,631 → 2,935, Poly1305 5,949 → 4,142 |
+| Stage `native` of the gate, x86-64, the merged compiler | passes (123 s) |
+| The native self-build of the merged code (`build-standalone.sh --backend native`) | a fixed point: stage 3 is stage 2 |
+| `scripts/gate.sh --skip native --jobs 3 --keep-going`, the merged compiler (23 minutes), and stage `reject` alone | `fmt`, `files`, `links`, `seed`, `walk`, `reject` pass; of stage `tests` every test passes but the three that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port). No kept object changed: `tests/native/gen`'s are written by the generator without the inliner, and `native_x64gen` and `native_macho` pass as they are |
+| A `select` made a branch in a copy | no pass makes one (23.3's table: inlining copies the callee's branches only, and folding decides a branch only on a number); the trace above is what would see one in a marked function |
+
+### 21.11 Not done
+
+- **`ror`.** The rotations are now copies whose code is the shift, mask, shift and `or` of the source; recognising that shape after folding and writing
+  `ror` (AArch64) or `ror`/`rol` (x86-64), with encoder tests held to clang's assembler, is the next slice. It is SHA-384's largest share left.
+- **The jumps a decided branch leaves.** x86-64's generator writes a block that is a jump alone as a `jmp` to the next instruction; a copy whose branches
+  folding decided leaves several (four to six a rotation). AArch64's writes none (18.3). Not the inliner's.
+- **A decision per call** ((a) of 21.9): the cost is the worst call's, so a function some calls give numbers and others do not is counted as if none did.
+- **The optimistic mask**: a parameter of a caller that may be copied but is not is counted a number for its callees; how much code that adds was not
+  measured apart (it is within the 11.4 % above).
+- **cancho-os's kernel** with the leaf rule (its instructions, its image, its largest frame: 21.7's measure) was not built; nor anything on a board.
+
 ## 22. The ordinary clean-ups (N11): the design
 
 N11's issue (#852) asks for the small standard set, each only as far as it is cheap: constant folding and propagation, removal of dead
