@@ -2,7 +2,7 @@ edition 7;
 
 // bare_system_write.cho -- a program for no system that replaces a file (`docs/bare-system.md`, step 4): `replace` is
 // written as a tool is, with an `Fs`: it holds a lock, makes a file that must not be there yet, writes to it until all
-// of it is taken, has it kept, renames it over the name, and has the directory kept. What answers is the module
+// of it is taken, changes two bytes where they are and cuts it shorter (`file_pwrite`, `file_truncate`), has it kept, renames it over the name, and has the directory kept. What answers is the module
 // `probe_fs`. tests/commands/freestanding.sh builds it for `aarch64-none-elf`.
 import probe_fs;
 
@@ -68,6 +68,20 @@ fn replace[&f](fs: &f Fs("")) -> [fs_read(""), dir_read, dir_write, file_write] 
                                             }
                                         }
                                     }
+                                    // two bytes changed where they are, and the file cut to nine
+                                    match file_pwrite(w, 2, "EV") {
+                                        Done::Ok(took) => {
+                                            if took != 2 {
+                                                status = 15;
+                                            }
+                                        }
+                                        Done::Failed(e) => {
+                                            status = 16;
+                                        }
+                                    }
+                                    if status == 0 && failed(file_truncate(w, 9)) != 0 {
+                                        status = 17;
+                                    }
                                     if failed(file_sync(w)) != 0 {
                                         status = 9;
                                     }
@@ -122,8 +136,8 @@ fn main(world: World) -> [] int {
                 status = replace(f);
             }
         }
-        // every handle that was opened was closed; all eleven bytes are what `note` now is; two things were kept
-        if status == 0 && (at[1] != 0 || at[5] != 11 || at[4] != 2) {
+        // every handle that was opened was closed; the nine bytes it was cut to are what `note` now is; two things were kept
+        if status == 0 && (at[1] != 0 || at[5] != 9 || at[4] != 2) {
             status = 20;
         }
     }
