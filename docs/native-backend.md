@@ -137,7 +137,8 @@ and SHA-256 that use the processor's own instructions. Their functions hold what
 vector types, `i96`, `llvm.bswap.v4i32`, the `llvm.aarch64.*` and `llvm.x86.*` intrinsics, `cpuid`, the `"target-features"`
 strings. With the native backend they are left out, the `hw_*` builtins answer "not here", and the software paths run (N5). The
 census counts them `apart` so that the test can hold both things at once: today's modules pass, and a vector written anywhere
-else is still named (the test writes one into the probe and sees it refused).
+else is still named (the test writes one into the probe and sees it refused). *Corrected since:* [`native-ciphers.md`](native-ciphers.md) gives the two files for AArch64 to the
+native backend, which reads and lowers them (section 26); the `hw_*` builtins answer "not here" natively on x86-64 only.
 
 ### 3.4 What this means for the tasks
 
@@ -2558,3 +2559,13 @@ what D2 got wrong (its section 9): a cell of the code a unit the target says, an
 `a64gen.cho` that were any processor's, moved to `llvalue.cho`. The form in memory did not change. Then (its section 14) N9 to N11 for
 x86-64: the passes made independent of AArch64's files (section 9's entries 4 to 9: the register sets of sections 17.3 and 20.2 are a description
 of the processor, `regs.cho`, that `regalloc.cho` reads), and x86-64's generator with registers and the clean-ups.
+
+---
+
+## 26. The hardware ciphers (after the epic)
+
+Kept in its own document, [`native-ciphers.md`](native-ciphers.md): section 3.3's three files, which this backend left out, given to it on AArch64
+(Linux and macOS; not x86-64 yet, and never to a program for no system, where the builtins that need them are refused for either backend). The
+reader takes the vectors there, the generator lowers the 57 forms of the file with every vector in its slot and `v16` to `v18` its own (`a64vec.cho`),
+a function with a vector is allocated with a description of the processor that keeps `d18` for the generator, and the twelve instruction forms of
+the Cryptographic Extension and of Advanced SIMD it needs are held to clang's assembler (`a64simd.cho`).

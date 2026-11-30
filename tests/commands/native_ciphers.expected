@@ -1,0 +1,4 @@
+ok the_generator_writes_the_cipher_code_that_was_run
+ok the_lowering_of_the_vectors_adds_no_branch
+ok a_program_has_the_instructions_on_aarch64_only
+ok a_vector_form_the_ciphers_do_not_have_is_refused

@@ -278,14 +278,25 @@ fn escapes[&m, &o](m: &m [int], o: &!o [int], func: int, names: int, n: int) -> 
     return 0;
 }
 
-// Rule 1: `%b = insertvalue %a, ...` with `%a` a value of the function used once. `%a` is marked as the member of a chain before another.
+// Sixteen bytes that are a vector or an integer of 128 bits, which the code generator keeps in memory whatever the allocation (`docs/native-ciphers.md`).
+fn sixteen[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    return (kind == lm.k_vector() || kind == lm.k_int() && lm.type_count(m, t) == 128) && ly.size_of(m, t) == 16;
+}
+
+// Rule 1: `%b = insertvalue %a, ...` with `%a` a value of the function used once. `%a` is marked as the member of a chain before another. The same for
+// `%b = bitcast %a` between two values of sixteen bytes in memory (the hardware ciphers' vectors, `docs/native-ciphers.md` section 11): the bytes are the
+// same, and `%a` is never read after `%b` is.
 fn chains[&m, &o](m: &m [int], o: &!o [int], func: int, n: int) -> [] int {
     var at = m2.next(m, func);
     while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
-        if lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() {
+        let joins = lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() && lv.is_aggregate(m, lm.cell(m, at + 6));
+        let casts = lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_bitcast() && sixteen(m, lm.cell(m, at + 6)) && sixteen(m, lm.cell(m, opnd(m, at, 0)));
+        if joins || casts {
             let b = lm.cell(m, at + 4);
             let a = local_at(m, at, 0, n);
-            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 && lv.is_aggregate(m, lm.cell(m, at + 6)) {
+            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 {
                 put(o, b, c_prev(), a);
                 put(o, a, c_kind(), 2);
             }

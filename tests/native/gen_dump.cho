@@ -6,7 +6,7 @@ module gen_dump;
 // `adrp x16, name`, `add x16, x16, :lo12:name`, and the two that go through the linker's table of addresses). It is how the code generator is read by a
 // person, how its tests compare what it writes with what it wrote, and how its code was run before there was an object writer: the output assembles.
 //
-//     cancho build tests/native/gen_dump.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct}.cho --std -o EXE
+//     cancho build tests/native/gen_dump.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,a64fn,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct}.cho --std -o EXE
 //     EXE MODULE.ll [registers [counts [short]]] > MODULE.s
 //
 // With `registers` the variables are made values first and the values given registers (`mem2reg.cho`, `regalloc.cho`, section 17); without, the code is

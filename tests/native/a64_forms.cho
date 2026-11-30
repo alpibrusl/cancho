@@ -2,18 +2,20 @@ edition 7;
 module a64_forms;
 
 // a64_forms.cho -- the forms of `compiler/native/a64.cho` by name and by number, and one way to call any of them with a list of operands: what the check of the
-// vectors (`a64_check.cho`) and the suite (`a64_test.cho`) share. A form added to the encoder is added here, and the count below with it.
+// vectors (`a64_check.cho`) and the suite (`a64_test.cho`) share. A form added to the encoder is added here, and the count below with it. Forms 41 to 52 are
+// `a64simd.cho`'s (`docs/native-ciphers.md` section 5).
 
 import std.bytes;
 import selfhost.a64;
+import selfhost.a64simd as simd;
 
 pub fn count() -> [] int {
-    return 40;
+    return 52;
 }
 
 // How many operands form `form` takes.
 pub fn arity(form: int) -> [] int {
-    let each = " 5 3 7 8 8 8 5 6 5 5 5 5 4 6 4 7 2 2 4 4 2 1 2 0 1 2 3 5 6 7 8 8 4 6 4 5 4 4 5 5 ";
+    let each = " 5 3 7 8 8 8 5 6 5 5 5 5 4 6 4 7 2 2 4 4 2 1 2 0 1 2 3 5 6 7 8 8 4 6 4 5 4 4 5 5 4 5 3 4 3 4 4 5 5 4 4 6 ";
     if form < 1 || form > count() {
         return 0 - 1;
     }
@@ -22,7 +24,7 @@ pub fn arity(form: int) -> [] int {
 
 // The forms, by number: a space before each and after the last.
 pub fn names() -> [] &static [byte] {
-    return " movw adr addsub_imm addsub_shift addsub_ext logic_shift logic_imm bitfield shift_imm extend extr dp2 dp1 madd mulh csel branch branch_cond compare_branch bit_branch branch_reg udf exception eret hint barrier system_register sys load_store load_store_offset load_store_reg load_store_pair load_literal exclusive ordered fp2 fp1 fcmp fcsel fp_int ";
+    return " movw adr addsub_imm addsub_shift addsub_ext logic_shift logic_imm bitfield shift_imm extend extr dp2 dp1 madd mulh csel branch branch_cond compare_branch bit_branch branch_reg udf exception eret hint barrier system_register sys load_store load_store_offset load_store_reg load_store_pair load_literal exclusive ordered fp2 fp1 fcmp fcsel fp_int q_load_store q_load_store_offset aes sha3 sha2 pmull vector_logic vector_add vector_shift vector_rev vector_ext carry ";
 }
 
 // The number of the form `word` in `forms`, from 1, or 0.
@@ -165,6 +167,42 @@ pub fn encode[&o](form: int, o: &o [int], n: int) -> [] int {
     }
     if form == 40 && n == 5 {
         return a64.fp_int(o[0], o[1], o[2], o[3], o[4]);
+    }
+    if form == 41 && n == 4 {
+        return simd.q_load_store(o[0], o[1], o[2], o[3]);
+    }
+    if form == 42 && n == 5 {
+        return simd.q_load_store_offset(o[0], o[1], o[2], o[3], o[4]);
+    }
+    if form == 43 && n == 3 {
+        return simd.aes(o[0], o[1], o[2]);
+    }
+    if form == 44 && n == 4 {
+        return simd.sha3(o[0], o[1], o[2], o[3]);
+    }
+    if form == 45 && n == 3 {
+        return simd.sha2(o[0], o[1], o[2]);
+    }
+    if form == 46 && n == 4 {
+        return simd.pmull(o[0], o[1], o[2], o[3]);
+    }
+    if form == 47 && n == 4 {
+        return simd.vector_logic(o[0], o[1], o[2], o[3]);
+    }
+    if form == 48 && n == 5 {
+        return simd.vector_add(o[0], o[1], o[2], o[3], o[4]);
+    }
+    if form == 49 && n == 5 {
+        return simd.vector_shift(o[0], o[1], o[2], o[3], o[4]);
+    }
+    if form == 50 && n == 4 {
+        return simd.vector_rev(o[0], o[1], o[2], o[3]);
+    }
+    if form == 51 && n == 4 {
+        return simd.vector_ext(o[0], o[1], o[2], o[3]);
+    }
+    if form == 52 && n == 6 {
+        return simd.carry(o[0], o[1], o[2], o[3], o[4], o[5]);
     }
     return 0 - 2;
 }

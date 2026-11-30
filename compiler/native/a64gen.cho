@@ -17,6 +17,7 @@ import selfhost.llvalue as lv;
 import selfhost.reduce;
 import selfhost.a64call as cc;
 import selfhost.share as sh;
+import selfhost.a64vec as vec;
 
 // The cells of an instruction's record: its number, flags, the local it defines, the type of its result, its number of the instruction's own, how many
 // operands, and operand `k` (four cells).
@@ -69,11 +70,7 @@ fn target[&m, &o](m: &m [int], o: &o [int], rec: int, scratch: int) -> [] int {
 
 // Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it.
 fn result_place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = result_of(m, rec);
-    if id >= 0 && out.slot(o, id) >= 0 {
-        return out.slot(o, id);
-    }
-    return o[cc.h_scratch()];
+    return vec.place(m, o, rec);
 }
 
 // `w<r> = 1` if the condition holds, else 0.
@@ -274,11 +271,14 @@ pub fn compare_with[&m, &o](m: &m [int], o: &!o [int], a: int, at: int, signed: 
 
 // The integer operations 1 to 12, on values of at most 64 bits: both operands extended to 64 bits (by sign for the three that read it), one instruction of
 // 64 bits, and the result stored at its own width, which cuts it.
-fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+fn binary[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     let ty = type_of(m, rec);
+    if vec.is_vector(m, ty) {
+        return vec.binary(text, m, o, rec);
+    }
     if fr.is_wide(m, ty) {
-        return wide(m, o, rec);
+        return wide(text, m, o, rec);
     }
     if fr.word_size(m, ty) < 0 {
         return out.fail(o, out.why_operand());
@@ -325,8 +325,8 @@ fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
 }
 
 // An integer of 128 bits is two words in memory, the low one first. What the compiler writes of them is the multiply of two that were 64 bits, and the shift
-// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. Anything else is refused.
-fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. The hardware ciphers' few others are `a64vec.wide`'s; anything else is refused.
+fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     let ty = type_of(m, rec);
     let a = opnd(m, rec, 0);
@@ -366,7 +366,7 @@ fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     if scratch < 0 || ty < 0 {
         return out.fail(o, out.why_wide());
     }
-    return out.fail(o, out.why_wide());
+    return vec.wide(text, m, o, rec);
 }
 
 // The floating-point operations 13 to 16, and `fneg`.
@@ -529,6 +529,10 @@ fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
     let op = op_of(m, rec);
     let to = type_of(m, rec);
     let from = lm.cell(m, opnd(m, rec, 0));
+    if vec.is_vector(m, from) || vec.is_vector(m, to) || op == 23 && fr.is_wide(m, to) && fr.is_wide(m, from) {
+        // The hardware ciphers' conversions (`a64vec.cho`).
+        return vec.convert(text, m, o, rec);
+    }
     if op == 25 || op == 26 {
         // fptrunc, fpext: to the other precision.
         let a = fr.source_fp(m, o, opnd(m, rec, 0), 16);
@@ -675,8 +679,8 @@ fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         out.emit(o, a64.load_store(2 + fr.float_kind(m, ty), 1, 1, d, a, 0));
         return put_fp(m, o, rec, ty, d);
     }
-    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-        return out.fail(o, out.why_vector());
+    if vec.load(m, o, rec) {
+        return 0;
     }
     if sh.bytes_of(m, o, opnd(m, rec, 0)) == result_place(m, o, rec) {
         // The value has the bytes it is loaded from as its place (section 18.2): nothing to copy.
@@ -693,6 +697,9 @@ fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> []
     let ty = lm.cell(m, value);
     let ordering = flags_of(m, rec) >> lr.ordering_shift() & 7;
     let size = fr.word_size(m, ty);
+    if vec.store(text, m, o, rec) {
+        return 0;
+    }
     if size >= 0 && ordering >= 3 {
         let v = fr.source(m, o, value, 9, false);
         let a = fr.source(m, o, opnd(m, rec, 1), 14, false);
@@ -960,6 +967,9 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
         out.emit(o, a64.madd(1, 0, 9, 9, 10, 31));
         out.emit(o, a64.shift_imm(1, 1, 9, 9, 56));
         return put(m, o, rec, ty, 9);
+    }
+    if vec.knows(text, from, to) {
+        return vec.intrinsic(text, m, o, rec, from, to);
     }
     if is(text, from, to, "trap") {
         out.emit(o, a64.udf(0xc11f));
@@ -1295,7 +1305,7 @@ pub fn call_stack[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
 pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     if op >= 1 && op <= 12 {
-        return binary(m, o, rec);
+        return binary(text, m, o, rec);
     }
     if op >= 13 && op <= 17 {
         return binary_fp(m, o, rec);
@@ -1341,7 +1351,7 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
         return 0;
     }
     if op >= 45 {
-        return out.fail(o, out.why_vector());
+        return vec.element(text, m, o, rec);
     }
     return out.fail(o, out.why_operand());
 }

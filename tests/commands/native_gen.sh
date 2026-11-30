@@ -8,7 +8,7 @@
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho"
 
 begin the_generator_writes_the_code_that_was_run
 # shellcheck disable=SC2086
@@ -72,7 +72,8 @@ refused() {
 }
 
 begin what_the_generator_has_no_code_for_is_refused_with_its_line
-printf 'define i64 @f(i64 %%a) {\nentry:\n  %%v = insertelement <2 x i64> zeroinitializer, i64 %%a, i64 0\n  ret i64 %%a\n}\n' > "$work/vector.ll"
+# (an `insertelement` was the example until the hardware ciphers' forms were lowered, docs/native-ciphers.md; a product of vectors is in no module)
+printf 'define i64 @f(i64 %%a) {\nentry:\n  %%v = mul <2 x i64> zeroinitializer, zeroinitializer\n  ret i64 %%a\n}\n' > "$work/vector.ll"
 refused vector "generate: line 3: a vector, which the native backend has no code for"
 printf 'define ptr @f(i64 %%n) {\nentry:\n  %%p = alloca i8, i64 %%n\n  ret ptr %%p\n}\n' > "$work/alloca.ll"
 refused alloca "generate: line 3: an \`alloca\` whose size is not known when the program is built"

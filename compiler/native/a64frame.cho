@@ -468,16 +468,14 @@ pub fn operand_fp[&m, &o](m: &m [int], o: &!o [int], at: int, rd: int) -> [] int
 
 // ---- values into memory ----
 
-// The operand at `at`, of type `ty`, written at `x14 + offset`: whatever it is, a number, an address, a local, or a constant with parts. `x14` is kept.
+// The operand at `at`, of type `ty`, written at `x14 + offset`: whatever it is, a number, an address, a local, or a constant with parts (a vector is its
+// bytes, as an array is). `x14` is kept.
 pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, offset: int, depth: int) -> [] int {
     let kind = lm.cell(m, at + 1);
     let a = lm.cell(m, at + 2);
     let size = ly.size_of(m, ty);
     if size == 0 || depth > lm.deepest() {
         return 0;
-    }
-    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-        return out.fail(o, out.why_vector());
     }
     if word_size(m, ty) >= 0 {
         let r = source(m, o, at, 9, false);
@@ -533,7 +531,8 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
     let n = lm.cell(m, a + 4);
     let parts = a + lr.const_head();
     let t = lm.resolved(m, ty);
-    if which == lr.c_struct() || which == lr.c_array() {
+    if which == lr.c_struct() || which == lr.c_array() || which == lr.c_vector() {
+        // A vector's lanes as an array's elements (the hardware ciphers' constants, `docs/native-ciphers.md`).
         var k = 0;
         while k < n && !out.failed(o) {
             let part = ly.offset_of(m, t, k);

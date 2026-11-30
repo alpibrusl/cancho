@@ -251,6 +251,46 @@ def generate():
     add("udf", [0xC11F], "udf #0xc11f")
 
 
+def generate_simd():
+    """The forms of compiler/native/a64simd.cho (docs/native-ciphers.md section 5): the instructions of the hardware ciphers. Made after every other
+    vector, so the lines before them are what they were."""
+    for _ in range(PER_FORM):
+        rd, rn, rm = rnd(32), reg(), rnd(32)
+        vn = rnd(32)
+        load, index = rnd(2), unsigned(12)
+        add("q_load_store", [load, rd, rn, index], "%s q%d, [%s, #%d]" % (["str", "ldr"][load], rd, x(rn, sp=True), 16 * index))
+        mode, off = [0, 1, 3][rnd(3)], signed(9)
+        um = ["stur", "ldur"][load] if mode == 0 else ["str", "ldr"][load]
+        where = ["[%s, #%d]", "[%s], #%d", None, "[%s, #%d]!"][mode] % (x(rn, sp=True), off)
+        add("q_load_store_offset", [load, mode, rd, rn, off], "%s q%d, %s" % (um, rd, where))
+        op = 4 + rnd(4)
+        add("aes", [op, rd, vn], "%s v%d.16b, v%d.16b" % ({4: "aese", 5: "aesd", 6: "aesmc", 7: "aesimc"}[op], rd, vn))
+        op = 4 + rnd(3)
+        if op == 6:
+            add("sha3", [6, rd, vn, rm], "sha256su1 v%d.4s, v%d.4s, v%d.4s" % (rd, vn, rm))
+        else:
+            add("sha3", [op, rd, vn, rm], "%s q%d, q%d, v%d.4s" % (["sha256h", "sha256h2"][op - 4], rd, vn, rm))
+        add("sha2", [2, rd, vn], "sha256su0 v%d.4s, v%d.4s" % (rd, vn))
+        upper = rnd(2)
+        add("pmull", [upper, rd, vn, rm], "%s v%d.1q, v%d.%s, v%d.%s" % (["pmull", "pmull2"][upper], rd, vn, ["1d", "2d"][upper], rm, ["1d", "2d"][upper]))
+        op = rnd(5)
+        add("vector_logic", [op, rd, vn, rm], "%s v%d.16b, v%d.16b, v%d.16b" % (["and", "bic", "orr", "orn", "eor"][op], rd, vn, rm))
+        sub, size = rnd(2), rnd(4)
+        lanes = ["16b", "8h", "4s", "2d"]
+        add("vector_add", [sub, size, rd, vn, rm], "%s v%d.%s, v%d.%s, v%d.%s" % (["add", "sub"][sub], rd, lanes[size], vn, lanes[size], rm, lanes[size]))
+        right = rnd(2)
+        amount = 1 + rnd(8 << size) if right else rnd(8 << size)
+        add("vector_shift", [right, size, rd, vn, amount], "%s v%d.%s, v%d.%s, #%d" % (["shl", "ushr"][right], rd, lanes[size], vn, lanes[size], amount))
+        op = rnd(3)
+        rsize = rnd(3 - op)
+        add("vector_rev", [op, rsize, rd, vn], "%s v%d.%s, v%d.%s" % (["rev64", "rev32", "rev16"][op], rd, lanes[rsize], vn, lanes[rsize]))
+        index = rnd(16)
+        add("vector_ext", [rd, vn, rm, index], "ext v%d.16b, v%d.16b, v%d.16b, #%d" % (rd, vn, rm, index))
+        sf, sub, s = rnd(2), rnd(2), rnd(2)
+        gd, gn, gm = reg(), reg(), reg()
+        add("carry", [sf, sub, s, gd, gn, gm], "%s%s %s, %s, %s" % (["adc", "sbc"][sub], "s" if s else "", x(gd, sf), x(gn, sf), x(gm, sf)))
+
+
 def registers():
     """The names `Cpu` accepts, from compiler/bare.cho's three lists: (name, readable, writable)."""
     text = open(os.path.join(ROOT, "compiler", "bare.cho")).read()
@@ -268,7 +308,7 @@ def assemble(lines):
     with tempfile.TemporaryDirectory() as d:
         src, obj, raw = (os.path.join(d, n) for n in ("v.s", "v.o", "v.bin"))
         open(src, "w").write("".join(l + "\n" for l in lines))
-        done = subprocess.run([CLANG, "--target=aarch64-none-elf", "-march=armv8-a", "-c", src, "-o", obj], capture_output=True, text=True)
+        done = subprocess.run([CLANG, "--target=aarch64-none-elf", "-march=armv8-a+aes+sha2", "-c", src, "-o", obj], capture_output=True, text=True)
         if done.returncode != 0:
             bad = sorted({int(m.group(1)) for m in re.finditer(r"v\.s:(\d+):\d+: error", done.stderr)})
             sys.exit("clang refused %d lines; the first: %s\n%s" % (len(bad), lines[bad[0] - 1] if bad else "?", done.stderr[:600]))
@@ -287,6 +327,7 @@ def main():
             add("system_register", [1, 9, -1], "mrs x9, %s" % name)
         if writable:
             add("system_register", [0, 9, -1], "msr %s, x9" % name)
+    generate_simd()
     words = assemble([v[2] for v in vectors])
     lines = []
     for (form, operands, text), word in zip(vectors, words):

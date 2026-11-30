@@ -250,13 +250,16 @@ if wanted tls; then
     [ -f "$work/tls-$b" ] || continue
     if [ $b = x86 ]; then "$work/tls-x86" 1 1 0 4 0; else $emu "$work/tls-$b" 1 1 0 4 0; fi | grep '^checksum' > "$work/tls-$b.sum"
   done
-  # (aes128gcm_prepare adds the first byte of the hardware path's table, which the native build does not make: 28 for 4 calls with the
-  # instructions, 0 without. So the native checksum is compared with LLVM's less those 28.)
+  # (aes128gcm_prepare adds the first byte of the hardware path's table, which a build without the instructions does not make: 28 for 4 calls
+  # with them, 0 without. So each checksum is compared less its own build's part of it: since docs/native-ciphers.md the native build for AArch64
+  # has the instructions too and the two parts are the same; for x86-64 the native one has none.)
   hw=$($emu "$work/tls-llvm" 1 1 17 4 0 | sed -n 's/^checksum //p')
+  hwn=$($emu "$work/tls-native" 1 1 17 4 0 | sed -n 's/^checksum //p')
   want=$(($(sed -n 's/^checksum //p' "$work/tls-llvm.sum") - hw))
-  [ "checksum $want" = "$(cat "$work/tls-native.sum")" ] || { echo "measure-gap: tls: the native checksum is not LLVM's less the hardware table's" >&2; failed="$failed tls"; }
+  got=$(($(sed -n 's/^checksum //p' "$work/tls-native.sum") - hwn))
+  [ "$want" = "$got" ] || { echo "measure-gap: tls: the native checksum is not LLVM's (each less its hardware table's)" >&2; failed="$failed tls"; }
   [ ! -f "$work/tls-x86.sum" ] || cmp -s "$work/tls-llvm.sum" "$work/tls-x86.sum" || { echo "measure-gap: tls: the x86-64 checksum differs" >&2; failed="$failed tls"; }
-  echo "row: tls checksum of 4 calls of each operation: LLVM $(cat "$work/tls-llvm.sum"), native $(cat "$work/tls-native.sum") (the same less $hw)"
+  echo "row: tls checksum of 4 calls of each operation: LLVM $(cat "$work/tls-llvm.sum") (hardware table $hw), native $(cat "$work/tls-native.sum") (hardware table $hwn)"
   # Each operation's median over the rounds, the ratio native / LLVM, and their geometric mean.
   python3 - "$work" "$rounds" <<'EOF' || failed="$failed tls"
 import math, os, statistics, sys
@@ -277,13 +280,13 @@ def rows(name):
 l, ls = rows("tls-llvm")
 n, ns = rows("tls-native")
 x, xs = rows("tls-x86") if os.path.exists(os.path.join(work, "tls-x86.1")) else ({}, set())
-# With LLVM, AES-GCM and SHA-256 are the processor's instructions (compiler/runtime/crypto_aarch64_linux.ll); the native backend leaves
-# that file out and the software paths run (docs/native-backend.md 3.3). So the rows are in three groups, and only the first compares
-# the same code: both backends in software; LLVM with the instructions (AES, GHASH, SHA-256, and HMAC and HKDF over SHA-256); mixed
-# (ECDSA signing, which hashes with HMAC-SHA-256 beside the arithmetic).
+# With LLVM, AES-GCM and SHA-256 are the processor's instructions (compiler/runtime/crypto_aarch64_linux.ll). The native backend left
+# that file out (docs/native-backend.md 3.3) until docs/native-ciphers.md, and still does for x86-64, where the software paths run. So the
+# rows are in three groups: both backends in software; the processor's instructions where the build has them (AES, GHASH, SHA-256, and HMAC
+# and HKDF over SHA-256: both on AArch64, LLVM only on x86-64); mixed (ECDSA signing, which hashes with HMAC-SHA-256 beside the arithmetic).
 def group(k):
     if k.startswith(("aes128gcm", "sha256", "hmac_sha256", "hkdf_extract_32", "hkdf_expand_label_32", "hkdf_expand_label_prepared_32")):
-        return "LLVM with the processor's AES and SHA-256 instructions"
+        return "the processor's AES and SHA-256 instructions where the build has them"
     if k.startswith("ecdsa_p256_sign"):
         return "mixed (ECDSA signing: arithmetic and HMAC-SHA-256)"
     return "both in software"

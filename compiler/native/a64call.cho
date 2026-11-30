@@ -14,6 +14,7 @@ import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.a64;
 import selfhost.a64frame as fr;
+import selfhost.a64vec as vec;
 
 // How many values of a kind have been given a register, how many bytes of the stack are taken: cells of the output's header.
 pub fn h_gp() -> [] int {
@@ -137,7 +138,8 @@ pub fn registers[&m](m: &m [int], ty: int, fp: bool, depth: int) -> [] int {
         }
         return each * count;
     }
-    if fr.float_kind(m, t) >= 0 {
+    if fr.float_kind(m, t) >= 0 || vec.is_q(m, t) && vec.is_vector(m, t) {
+        // A vector of sixteen bytes is in one register `v` (AAPCS64 5.4.2: a short vector), counted with the floating-point ones.
         if fp {
             return 1;
         }
@@ -285,6 +287,23 @@ pub fn from_register[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int, way: in
     return 0;
 }
 
+// A vector of sixteen bytes at `x14 + offset`, in the way `way`: the next register `v` (`q` as it is loaded and stored), which an argument of the cipher
+// module's always has (`docs/native-ciphers.md`). Any other vector, or one past the eighth register, is refused.
+fn vector_part[&m, &o](m: &m [int], o: &!o [int], t: int, offset: int, way: int) -> [] int {
+    let r = o[h_fp()];
+    if !vec.is_q(m, t) || r >= 8 {
+        return out.fail(o, out.why_vector());
+    }
+    o[h_fp()] = r + 1;
+    if way == w_argument() || way == w_result_out() {
+        return vec.q_access(o, 1, r, 14, offset);
+    }
+    if way == w_parameter() || way == w_result_in() {
+        return vec.q_access(o, 0, r, 14, offset);
+    }
+    return 0;
+}
+
 // The parts of a value of type `ty` at `x14 + offset`, in the way `way`.
 pub fn walk[&m, &o](m: &m [int], o: &!o [int], ty: int, offset: int, way: int, depth: int) -> [] int {
     let t = lm.resolved(m, ty);
@@ -318,7 +337,7 @@ pub fn walk[&m, &o](m: &m [int], o: &!o [int], ty: int, offset: int, way: int, d
         return 0;
     }
     if kind == lm.k_vector() {
-        return out.fail(o, out.why_vector());
+        return vector_part(m, o, t, offset, way);
     }
     if fr.float_kind(m, t) >= 0 {
         return scalar(o, 2 + fr.float_kind(m, t), 1, false, offset, way);

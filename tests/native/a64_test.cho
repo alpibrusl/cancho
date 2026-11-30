@@ -2,11 +2,12 @@
 // operands out of range refused; and no operands at all that reach a trap. That each form is the right word is `tests/native/a64.vectors`, checked by
 // `tests/native/a64_check.cho`.
 //
-//     cancho test --std compiler/native/a64.cho compiler/native/a64sys.cho tests/native/a64_forms.cho tests/native/a64_test.cho
+//     cancho test --std compiler/native/a64.cho compiler/native/a64simd.cho compiler/native/a64sys.cho tests/native/a64_forms.cho tests/native/a64_test.cho
 
 import std.test;
 import selfhost.a64;
 import selfhost.a64sys;
+import selfhost.a64simd as simd;
 import a64_forms as forms;
 
 // Every thirteen bits that say a logical immediate say one value, and the encoder's bits for that value say it too. A value has one spelling the assembler
@@ -195,6 +196,40 @@ fn test_a_few_words_everyone_knows() -> [] int {
 
 // A million tuples of operands for each form, of every size and sign: each answer is a word of 32 bits or a refusal, and getting here is the test that none
 // trapped. About one in sixteen operands is small enough to be taken, so that both answers are met.
+// The forms of the hardware ciphers (`a64simd.cho`, `docs/native-ciphers.md` section 5) at the edges of what they take: the last that fits is a word and the
+// first past it a refusal, for each operand with a range of its own; and the words the cipher code is made of.
+fn test_the_cipher_forms_take_their_ranges_and_no_more() -> [] int {
+    test.assert(simd.q_load_store(1, 16, 31, 4095) >= 0);
+    test.assert_eq(simd.q_load_store(1, 16, 31, 4096), 0 - 1);
+    test.assert_eq(simd.q_load_store(2, 16, 31, 0), 0 - 1);
+    test.assert(simd.q_load_store_offset(0, 0, 16, 31, 0 - 256) >= 0);
+    test.assert_eq(simd.q_load_store_offset(0, 0, 16, 31, 256), 0 - 1);
+    test.assert_eq(simd.q_load_store_offset(0, 2, 16, 31, 0), 0 - 1);
+    test.assert_eq(simd.aes(3, 16, 17), 0 - 1);
+    test.assert_eq(simd.aes(8, 16, 17), 0 - 1);
+    test.assert_eq(simd.sha3(3, 16, 17, 18), 0 - 1);
+    test.assert_eq(simd.sha3(7, 16, 17, 18), 0 - 1);
+    test.assert_eq(simd.sha2(1, 16, 17), 0 - 1);
+    test.assert_eq(simd.vector_logic(5, 16, 16, 17), 0 - 1);
+    test.assert_eq(simd.vector_add(0, 4, 16, 16, 17), 0 - 1);
+    test.assert(simd.vector_shift(0, 3, 16, 16, 63) >= 0);
+    test.assert_eq(simd.vector_shift(0, 3, 16, 16, 64), 0 - 1);
+    test.assert(simd.vector_shift(1, 3, 16, 16, 64) >= 0);
+    test.assert_eq(simd.vector_shift(1, 3, 16, 16, 0), 0 - 1);
+    test.assert_eq(simd.vector_shift(1, 0, 16, 16, 9), 0 - 1);
+    test.assert_eq(simd.vector_rev(1, 2, 16, 16), 0 - 1);
+    test.assert_eq(simd.vector_rev(2, 1, 16, 16), 0 - 1);
+    test.assert_eq(simd.vector_ext(16, 16, 16, 16), 0 - 1);
+    test.assert_eq(simd.carry(1, 1, 0, 32, 10, 12), 0 - 1);
+    // aese v16.16b, v17.16b; aesmc v16.16b, v16.16b; pmull v16.1q, v16.1d, v17.1d; rev64 v16.16b, v16.16b; ext v16.16b, v16.16b, v16.16b, #8
+    test.assert_eq(simd.aes(4, 16, 17), 0x4e284a30);
+    test.assert_eq(simd.aes(6, 16, 16), 0x4e286a10);
+    test.assert_eq(simd.pmull(0, 16, 16, 17), 0x0ef1e210);
+    test.assert_eq(simd.vector_rev(0, 0, 16, 16), 0x4e200a10);
+    test.assert_eq(simd.vector_ext(16, 16, 16, 8), 0x6e104210);
+    return 0;
+}
+
 fn test_no_operands_reach_a_trap() -> [] int {
     var state = 0x2545f4914f6cdd1d;
     var words = 0;

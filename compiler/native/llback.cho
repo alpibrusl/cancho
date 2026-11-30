@@ -96,7 +96,8 @@ fn inlined[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int) -> [h
 // (section 21.4). `--backend roundtrip` with a limit writes the module the inliner wrote.
 pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, registers: bool, limit: int, keep: bool, passes: int) -> [heap] Judged {
     var strict = 0;
-    if backend == native() {
+    if backend == native() && target == 0 {
+        // x86-64's generator has no vectors; AArch64's lowers those of the hardware ciphers and refuses any other with its line (`docs/native-ciphers.md`).
         strict = 1;
     }
     var copy = buffer.empty(heap, 0);

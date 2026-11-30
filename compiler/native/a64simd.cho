@@ -1,0 +1,153 @@
+edition 7;
+module selfhost.a64simd;
+
+// a64simd.cho -- the AArch64 instructions of the hardware ciphers (`docs/native-ciphers.md`): the loads and stores of a register of 128 bits, the AES,
+// SHA-256 and carry-less-multiply instructions of the Cryptographic Extension, and the few of Advanced SIMD the cipher module's other vector operations come
+// to, as their 32 bits. As `a64.cho`, of which it is the rest: one function a form, the operands checked, answering the word or -1 for an operand that does
+// not fit. Pure: no capability, and no trap on any operand. Every form is held to words clang's assembler made (`tests/native/a64.vectors`, the forms after the
+// system registers), not to itself.
+//
+// A register is its number, 0 to 31: `v<n>` (`q<n>` where the instruction names the whole of it) or, for `carry`, `x<n>` with 31 the zero register. Every
+// vector form here is of the whole register (`Q` 1: sixteen bytes), as the cipher module's values are. The sections are those of the Arm Architecture Reference
+// Manual for A-profile, chapter C4, named beside each group.
+
+fn reg(r: int) -> [] bool {
+    return r >= 0 && r <= 31;
+}
+
+fn bit(b: int) -> [] bool {
+    return b == 0 || b == 1;
+}
+
+fn fits(v: int, bits: int) -> [] bool {
+    return v >= 0 && v < 1 << bits;
+}
+
+fn fits_signed(v: int, bits: int) -> [] bool {
+    return v >= 0 - (1 << bits - 1) && v < 1 << bits - 1;
+}
+
+fn field(v: int, bits: int) -> [] int {
+    return v & (1 << bits) - 1;
+}
+
+// ---- C4.1.88 loads and stores of a `q` register ----
+
+// `str q` (`load` 0) and `ldr q` (1) at `rn + index * 16`, the index 0 to 4095.
+pub fn q_load_store(load: int, rt: int, rn: int, index: int) -> [] int {
+    if !bit(load) || !reg(rt) || !reg(rn) || !fits(index, 12) {
+        return 0 - 1;
+    }
+    return 0x3d800000 | load << 22 | index << 10 | rn << 5 | rt;
+}
+
+// The same at `rn + offset` bytes, -256 to 255 (`mode` 0: `stur`, `ldur`), or with `rn` moved by `offset` after (1) or before (3).
+pub fn q_load_store_offset(load: int, mode: int, rt: int, rn: int, offset: int) -> [] int {
+    if !bit(load) || mode != 0 && mode != 1 && mode != 3 || !reg(rt) || !reg(rn) || !fits_signed(offset, 9) {
+        return 0 - 1;
+    }
+    return 0x3c800000 | load << 22 | field(offset, 9) << 12 | mode << 10 | rn << 5 | rt;
+}
+
+// ---- C4.1.94 the Cryptographic Extension ----
+
+// The AES instructions of one register: `aese` (`op` 4), `aesd` (5), `aesmc` (6), `aesimc` (7), of `.16b`.
+pub fn aes(op: int, rd: int, rn: int) -> [] int {
+    if op < 4 || op > 7 || !reg(rd) || !reg(rn) {
+        return 0 - 1;
+    }
+    return 0x4e280800 | op << 12 | rn << 5 | rd;
+}
+
+// The SHA-256 instructions of three registers: `sha256h q<rd>, q<rn>, v<rm>.4s` (`op` 4), `sha256h2` (5), `sha256su1 v<rd>.4s, v<rn>.4s, v<rm>.4s` (6).
+pub fn sha3(op: int, rd: int, rn: int, rm: int) -> [] int {
+    if op < 4 || op > 6 || !reg(rd) || !reg(rn) || !reg(rm) {
+        return 0 - 1;
+    }
+    return 0x5e000000 | rm << 16 | op << 12 | rn << 5 | rd;
+}
+
+// The SHA-256 instruction of two: `sha256su0 v<rd>.4s, v<rn>.4s` (`op` 2).
+pub fn sha2(op: int, rd: int, rn: int) -> [] int {
+    if op != 2 || !reg(rd) || !reg(rn) {
+        return 0 - 1;
+    }
+    return 0x5e280800 | op << 12 | rn << 5 | rd;
+}
+
+// ---- C4.1.95 Advanced SIMD ----
+
+// `pmull v<rd>.1q, v<rn>.1d, v<rm>.1d`: the carry-less product of the low halves (`upper` 0), or of the high ones (`pmull2 ... .2d`, 1).
+pub fn pmull(upper: int, rd: int, rn: int, rm: int) -> [] int {
+    if !bit(upper) || !reg(rd) || !reg(rn) || !reg(rm) {
+        return 0 - 1;
+    }
+    return 0x0ee0e000 | upper << 30 | rm << 16 | rn << 5 | rd;
+}
+
+// The bitwise operations of `.16b`: `and` (`op` 0), `bic` (1), `orr` (2), `orn` (3), `eor` (4).
+pub fn vector_logic(op: int, rd: int, rn: int, rm: int) -> [] int {
+    if op < 0 || op > 4 || !reg(rd) || !reg(rn) || !reg(rm) {
+        return 0 - 1;
+    }
+    if op == 4 {
+        return 0x6e201c00 | rm << 16 | rn << 5 | rd;
+    }
+    return 0x4e201c00 | op << 22 | rm << 16 | rn << 5 | rd;
+}
+
+// `add` (`sub` 0) and `sub` (1) of lanes of `8 << size` bits: `.16b` (`size` 0), `.8h` (1), `.4s` (2), `.2d` (3).
+pub fn vector_add(sub: int, size: int, rd: int, rn: int, rm: int) -> [] int {
+    if !bit(sub) || !fits(size, 2) || !reg(rd) || !reg(rn) || !reg(rm) {
+        return 0 - 1;
+    }
+    return 0x4e208400 | sub << 29 | size << 22 | rm << 16 | rn << 5 | rd;
+}
+
+// Each lane of `8 << size` bits shifted by a number: `shl` (`right` 0, 0 to the lane's bits less one) or `ushr` (1, 1 to the lane's bits).
+pub fn vector_shift(right: int, size: int, rd: int, rn: int, amount: int) -> [] int {
+    if !bit(right) || !fits(size, 2) || !reg(rd) || !reg(rn) {
+        return 0 - 1;
+    }
+    let lane = 8 << size;
+    if right == 0 {
+        if amount < 0 || amount >= lane {
+            return 0 - 1;
+        }
+        return 0x4f005400 | lane + amount << 16 | rn << 5 | rd;
+    }
+    if amount < 1 || amount > lane {
+        return 0 - 1;
+    }
+    return 0x6f000400 | 2 * lane - amount << 16 | rn << 5 | rd;
+}
+
+// The bytes of each element reversed: `rev64` (`op` 0: elements of 64 bits, lanes of `8 << size` bits, `size` 0 to 2), `rev32` (1: of 32 bits, `size` 0 or
+// 1), `rev16` (2: of 16, `size` 0).
+pub fn vector_rev(op: int, size: int, rd: int, rn: int) -> [] int {
+    if op < 0 || op > 2 || !fits(size, 2) || size > 2 - op || !reg(rd) || !reg(rn) {
+        return 0 - 1;
+    }
+    if op == 1 {
+        return 0x6e200800 | size << 22 | rn << 5 | rd;
+    }
+    return 0x4e200800 | size << 22 | op / 2 << 12 | rn << 5 | rd;
+}
+
+// `ext v<rd>.16b, v<rn>.16b, v<rm>.16b, #index`: sixteen bytes of the two, from byte `index` of `rn`.
+pub fn vector_ext(rd: int, rn: int, rm: int, index: int) -> [] int {
+    if !reg(rd) || !reg(rn) || !reg(rm) || !fits(index, 4) {
+        return 0 - 1;
+    }
+    return 0x6e000000 | rm << 16 | index << 11 | rn << 5 | rd;
+}
+
+// ---- C4.1.91 data processing, register: with the carry ----
+
+// `adc` (`sub` 0), `sbc` (1), with `s` 1 the flags set too (`adcs`, `sbcs`); `sf` 1 for 64 bits.
+pub fn carry(sf: int, sub: int, s: int, rd: int, rn: int, rm: int) -> [] int {
+    if !bit(sf) || !bit(sub) || !bit(s) || !reg(rd) || !reg(rn) || !reg(rm) {
+        return 0 - 1;
+    }
+    return 0x1a000000 | sf << 31 | sub << 30 | s << 29 | rm << 16 | rn << 5 | rd;
+}

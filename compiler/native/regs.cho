@@ -19,6 +19,11 @@ pub fn x86_64() -> [] int {
     return 1;
 }
 
+// AArch64 in a function that has a vector (`a64vec.cho`, `docs/native-ciphers.md`): the generator works in `v18` as well, so `d18` is given to no value.
+pub fn aarch64_vectors() -> [] int {
+    return 2;
+}
+
 pub struct Target {
     callee_gp: int,
     callee_fp: int,
@@ -69,6 +74,10 @@ pub fn platform() -> [] int {
 pub fn of(machine: int) -> [] Target {
     if machine == x86_64() {
         return of_x86_64();
+    }
+    if machine == aarch64_vectors() {
+        let t = of_aarch64();
+        return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 1 << 50 };
     }
     return of_aarch64();
 }
