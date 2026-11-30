@@ -3,12 +3,14 @@ module selfhost.inline;
 
 // inline.cho -- a small function copied into its callers (`docs/native-backend.md` section 21.2). The module is read as always; `plan` decides, from the
 // reader's table, which functions are copied (defined, with no attribute, not recursive, no inline assembly, no `llvm.returnaddress`, an `alloca` counted
-// only by a constant, and of at most `limit` instructions once what they copy is counted, bottom-up over the call graph); `write` writes the module again
-// with each call of one written as its body, through the printer (`llprint.cho`), and the text it makes is read into a new table, which the rest of the
-// backend is given as any module. The plan is pure, with no trap on any table: a plan too small for the module plans nothing.
+// only by a constant, and of at most `limit` instructions once what they copy is counted, bottom-up over the call graph; or a leaf whose cost, what its
+// copy leaves once `mem2reg` and folding have run with the parameters every call gives a number, is at most `limit`: section 21.9); `write` writes the
+// module again with each call of one written as its body, through the printer (`llprint.cho`), and the text it makes is read into a new table, which the
+// rest of the backend is given as any module. The plan is pure, with no trap on any table: a plan too small for the module plans nothing.
 //
-// The plan is one `[int]` of `room(m)` cells: a header, then eight cells for each function of the module (in the order of the table), then the two stacks
-// of the walk of the call graph (Tarjan's, made a loop).
+// The plan is one `[int]` of `room(m)` cells: a header, then ten cells for each function of the module (in the order of the table), then the two stacks
+// of the walk of the call graph (Tarjan's, made a loop), the order the walk finished the functions in (callees first), and a cell for each local of the
+// largest function (what is known of it while its cost is counted).
 
 import std.buffer;
 import std.math;
@@ -51,14 +53,23 @@ fn h_ready() -> [] int {
     return 6;
 }
 
-fn header() -> [] int {
+// The cells of the scratch of a function's locals (the most locals a function has), and how many functions the walk has finished.
+fn h_scratch() -> [] int {
+    return 7;
+}
+
+fn h_ordered() -> [] int {
     return 8;
+}
+
+fn header() -> [] int {
+    return 10;
 }
 
 // ---- a function's cells ----
 
 fn cells() -> [] int {
-    return 8;
+    return 10;
 }
 
 // Its record, its instructions as written, its size once what it copies is counted, what is known of it, the naming cells its copies need, and Tarjan's
@@ -95,6 +106,16 @@ fn c_on() -> [] int {
     return 7;
 }
 
+// The parameters (bit `j` for the `j`th, of the first 62) that every call of the function in the module gives a number, once the functions that may be
+// copied are; and its cost (section 21.9) with them numbers.
+fn c_mask() -> [] int {
+    return 8;
+}
+
+fn c_cost() -> [] int {
+    return 9;
+}
+
 // What is known of a function: its body may be copied; it is in a cycle of the call graph; it is copied; its size is known.
 fn s_body() -> [] int {
     return 1;
@@ -110,6 +131,11 @@ fn s_copied() -> [] int {
 
 fn s_done() -> [] int {
     return 8;
+}
+
+// It calls nothing once its copies are written, but the trap of a check and the intrinsics (`llvm.`): a leaf.
+fn s_leaf() -> [] int {
+    return 16;
 }
 
 fn fc[&p](p: &p [int], f: int, c: int) -> [] int {
@@ -130,6 +156,14 @@ fn tarjan_base[&p](p: &p [int]) -> [] int {
 
 fn walk_base[&p](p: &p [int]) -> [] int {
     return tarjan_base(p) + p[h_funcs()];
+}
+
+fn order_base[&p](p: &p [int]) -> [] int {
+    return walk_base(p) + 2 * p[h_funcs()];
+}
+
+fn scratch_base[&p](p: &p [int]) -> [] int {
+    return order_base(p) + p[h_funcs()];
 }
 
 // ---- the table ----
@@ -253,14 +287,304 @@ fn body_ok[&t, &m](text: &t [byte], m: &m [int], func: int) -> [] bool {
     return true;
 }
 
+// ---- what a copy leaves (section 21.9) ----
+
+// What is known of a local while a function's cost is counted, a cell each in the plan's scratch: its value is a number once the parameters of the mask
+// are (folding will find it); it is an `alloca` (a slot); the slot is used other than as the address of a plain `load` or `store` (it escapes); the slot's
+// one store stores a number; and, from bit 4, how many stores have it as their address.
+fn t_number() -> [] int {
+    return 1;
+}
+
+fn t_slot() -> [] int {
+    return 2;
+}
+
+fn t_escapes() -> [] int {
+    return 4;
+}
+
+fn t_kept() -> [] int {
+    return 8;
+}
+
+fn t_store() -> [] int {
+    return 16;
+}
+
+fn flags_of[&p](p: &p [int], id: int) -> [] int {
+    if id < 0 || id >= p[h_scratch()] {
+        return 0;
+    }
+    return lm.cell(p, scratch_base(p) + id);
+}
+
+fn add_flags[&p](p: &!p [int], id: int, f: int) -> [] int {
+    let i = scratch_base(p) + id;
+    if id >= 0 && id < p[h_scratch()] && i < len(p) {
+        p[i] = p[i] | f;
+    }
+    return 0;
+}
+
+// The local the operand at `o` is, or -1.
+fn local_at[&m](m: &m [int], o: int) -> [] int {
+    if lm.cell(m, o + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    return lm.cell(m, o + 2);
+}
+
+// Is the operand at `o` a number folding will know: an integer, `true` or `false` (`opt.constant_at`), or a local known to be one?
+fn known[&m, &p](m: &m [int], p: &p [int], o: int) -> [] bool {
+    let kind = lm.cell(m, o + 1);
+    if kind == lr.o_int() || kind == lr.o_word() && (lm.cell(m, o + 2) == 5 || lm.cell(m, o + 2) == 6) {
+        return true;
+    }
+    return kind == lr.o_local() && flags_of(p, lm.cell(m, o + 2)) & t_number() != 0;
+}
+
+// A slot `mem2reg` makes a value: an `alloca` used only as the address of plain `load`s and `store`s.
+fn promoted[&p](p: &p [int], id: int) -> [] bool {
+    let f = flags_of(p, id);
+    return f & t_slot() != 0 && f & t_escapes() == 0;
+}
+
+// Does the call at `rec` call `name` (a prefix of its name when `prefix`)?
+fn calls_named[&t, &m](text: &t [byte], m: &m [int], rec: int, name: &static [byte], prefix: bool) -> [] bool {
+    if op_of(m, rec) != lr.op_call() || lm.cell(m, rec + 9) < 1 || lm.cell(m, opnd(rec, 0) + 1) != lr.o_global() {
+        return false;
+    }
+    let from = lm.cell(m, opnd(rec, 0) + 3);
+    let to = lm.name_end(text, from);
+    if prefix {
+        return to - from >= len(name) && lm.spells(text, from, from + len(name), name);
+    }
+    return lm.spells(text, from, to, name);
+}
+
+// Is the call at `rec` an overflow check (`llvm.{s,u}{add,sub,mul}.with.overflow.i64`, as `llvalue.overflow_name` says), which folding works out of two
+// numbers?
+fn overflow_call[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
+    if !calls_named(text, m, rec, "@llvm.", true) || lm.cell(m, rec + 9) != 3 {
+        return false;
+    }
+    let from = lm.cell(m, opnd(rec, 0) + 3) + 6;
+    let to = lm.name_end(text, from - 6);
+    return to - from == 22 && lm.spells(text, from + 4, to, ".with.overflow.i64");
+}
+
+// Is the value the instruction at `rec` defines a number once what is known is (what `folding.value_of` works out: the integer operations, a comparison,
+// a `select`, `trunc`, `zext`, `sext`, an `extractvalue`, an overflow check), or the load of a slot whose one store stores a number?
+fn known_result[&t, &m, &p](text: &t [byte], m: &m [int], p: &p [int], rec: int) -> [] bool {
+    let op = op_of(m, rec);
+    let n = lm.cell(m, rec + 9);
+    if op >= 1 && op <= 12 && n == 2 || op == lr.op_icmp() && n == 2 {
+        return known(m, p, opnd(rec, 0)) && known(m, p, opnd(rec, 1));
+    }
+    if op == lr.op_select() && n == 3 {
+        return known(m, p, opnd(rec, 0)) && known(m, p, opnd(rec, 1)) && known(m, p, opnd(rec, 2));
+    }
+    if op >= 22 && op <= 24 && n >= 1 || op == lr.op_extractvalue() && n == 2 {
+        return known(m, p, opnd(rec, 0));
+    }
+    if op == lr.op_load() && n >= 1 && lm.cell(m, rec + 3) & (lr.f_volatile() | lr.f_atomic()) == 0 {
+        let s = local_at(m, opnd(rec, 0));
+        return promoted(p, s) && flags_of(p, s) & t_kept() != 0 && flags_of(p, s) / t_store() == 1;
+    }
+    if overflow_call(text, m, rec) {
+        return known(m, p, opnd(rec, 1)) && known(m, p, opnd(rec, 2));
+    }
+    return false;
+}
+
+// What is known of the locals of the function at `func` with the parameters of `mask` numbers, into the plan's scratch: false (and nothing known) when it
+// has more locals than the scratch. Two passes in the order of the text: the slots and their uses, then the values, each from its operands (the front end
+// stores a variable before it loads it, and a slot stored more than once, as a loop's variable is, is not taken for a number).
+fn learn[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], func: int, mask: int) -> [] bool {
+    let n = locals_of(m, func);
+    let base = scratch_base(p);
+    if n > p[h_scratch()] || base + n > len(p) {
+        var c = base;
+        while c < len(p) {
+            p[c] = 0;
+            c = c + 1;
+        }
+        return false;
+    }
+    var c = 0;
+    while c < n {
+        p[base + c] = 0;
+        c = c + 1;
+    }
+    let top = lm.cell(m, lm.h_top());
+    var at = next(m, func);
+    while at < top && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            let op = op_of(m, at);
+            let plain = lm.cell(m, at + 3) & (lr.f_volatile() | lr.f_atomic()) == 0;
+            if op == lr.op_alloca() {
+                add_flags(p, lm.cell(m, at + 4), t_slot());
+            }
+            var k = 0;
+            while k < lm.cell(m, at + 9) {
+                let id = local_at(m, opnd(at, k));
+                if id >= 0 && id < n {
+                    if plain && op == lr.op_store() && k == 1 {
+                        p[base + id] = p[base + id] + t_store();
+                    } else if !(plain && op == lr.op_load() && k == 0) {
+                        add_flags(p, id, t_escapes());
+                    }
+                }
+                k = k + 1;
+            }
+        }
+        at = next(m, at);
+    }
+    var j = 0;
+    while j < lm.cell(m, func + 6) && j < 62 {
+        if mask >> j & 1 == 1 {
+            add_flags(p, lm.cell(m, func + lt.func_head() + 3 * j + 1), t_number());
+        }
+        j = j + 1;
+    }
+    at = next(m, func);
+    while at < top && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() {
+            if op_of(m, at) == lr.op_store() && lm.cell(m, at + 9) == 2 {
+                if known(m, p, opnd(at, 0)) {
+                    add_flags(p, local_at(m, opnd(at, 1)), t_kept());
+                }
+            } else if lm.cell(m, at + 4) >= 0 && known_result(text, m, p, at) {
+                add_flags(p, lm.cell(m, at + 4), t_number());
+            }
+        }
+        at = next(m, at);
+    }
+    return true;
+}
+
+// The parameters of a call that are numbers there (`learn` having been run for the caller): a bit each, of the first 62.
+fn numbers_given[&m, &p](m: &m [int], p: &p [int], rec: int) -> [] int {
+    var given = 0;
+    var j = 0;
+    while j + 1 < lm.cell(m, rec + 9) && j < 62 {
+        if known(m, p, opnd(rec, j + 1)) {
+            given = given | 1 << j;
+        }
+        j = j + 1;
+    }
+    return given;
+}
+
+// May the function `f` be copied, as far as its own shape and the call graph go (whatever its size)?
+fn candidate[&p](p: &p [int], f: int) -> [] bool {
+    let state = fc(p, f, c_state());
+    return state & s_body() != 0 && state & s_recursive() == 0;
+}
+
+// Each function's parameters that every call of it gives a number (`c_mask`): from all of them, a parameter is taken out when a call gives it something
+// else. A caller's own parameters count as numbers only when it may be copied (its calls are then written with its arguments in place of them, which are
+// what its mask says; if it is not copied after all, its own body is larger than counted, and nothing is wrong). The callers are walked before their
+// callees (the walk's order, backwards), so one round settles a graph with no cycle, which is what is left once the recursive ones are not candidates; a
+// second finds nothing changed. Eight rounds that still change something take every mask to nothing, and a function no call names has none.
+fn masks[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int]) -> [] int {
+    let nf = p[h_funcs()];
+    let ob = order_base(p);
+    // -1, every bit, until a call is met: a function no call names has none (`walk_from` gave the callers first, backwards).
+    var f = 0;
+    while f < nf {
+        set_fc(p, f, c_mask(), 0 - 1);
+        f = f + 1;
+    }
+    let top = lm.cell(m, lm.h_top());
+    var changed = true;
+    var rounds = 0;
+    while changed && rounds < 8 {
+        changed = false;
+        var i = p[h_ordered()] - 1;
+        while i >= 0 {
+            let u = lm.cell(p, ob + i);
+            // Its callers came before it: still every bit, no call names it.
+            if fc(p, u, c_mask()) < 0 {
+                set_fc(p, u, c_mask(), 0);
+            }
+            var mask = 0;
+            if candidate(p, u) {
+                mask = fc(p, u, c_mask());
+            }
+            let func = fc(p, u, c_rec());
+            learn(text, m, p, func, mask);
+            var at = next(m, func);
+            while at < top && lm.cell(m, at) != lr.r_end() {
+                let def = callee(m, at);
+                if def != 0 && site_ok(m, at, def) {
+                    let g = index_of(p, def);
+                    if g >= 0 && fc(p, g, c_mask()) & numbers_given(m, p, at) != fc(p, g, c_mask()) {
+                        set_fc(p, g, c_mask(), fc(p, g, c_mask()) & numbers_given(m, p, at));
+                        changed = true;
+                    }
+                }
+                at = next(m, at);
+            }
+            i = i - 1;
+        }
+        rounds = rounds + 1;
+    }
+    f = 0;
+    while f < nf {
+        if changed || fc(p, f, c_mask()) < 0 {
+            set_fc(p, f, c_mask(), 0);
+        }
+        f = f + 1;
+    }
+    return rounds;
+}
+
+// What the instruction at `rec` (not a copied call) costs in a copy, once `learn` has been run for its function: nothing for what `mem2reg` and folding
+// take away (an `alloca`, a `load` or `store` of a promoted slot, a value that is a number, a branch on one, a jump, `unreachable`, the trap of a check,
+// an `extractvalue` or `insertvalue`, which are registers once a pair is taken apart), one for anything else.
+fn cost_of[&t, &m, &p](text: &t [byte], m: &m [int], p: &p [int], rec: int) -> [] int {
+    let op = op_of(m, rec);
+    let n = lm.cell(m, rec + 9);
+    if op == lr.op_alloca() || op == lr.op_unreachable() || op == lr.op_extractvalue() || op == lr.op_insertvalue() || op == lr.op_br() && n == 1 {
+        return 0;
+    }
+    if op == lr.op_br() && n == 3 && known(m, p, opnd(rec, 0)) || lm.cell(m, rec + 4) >= 0 && flags_of(p, lm.cell(m, rec + 4)) & t_number() != 0 {
+        return 0;
+    }
+    let plain = lm.cell(m, rec + 3) & (lr.f_volatile() | lr.f_atomic()) == 0;
+    if plain && (op == lr.op_load() && n >= 1 && promoted(p, local_at(m, opnd(rec, 0))) || op == lr.op_store() && n == 2 && promoted(p, local_at(m, opnd(rec, 1)))) {
+        return 0;
+    }
+    if calls_named(text, m, rec, "@cancho_trap", false) {
+        return 0;
+    }
+    return 1;
+}
+
 // ---- the plan ----
+
+// The most locals a function of the module in `m` has.
+fn most_locals[&m](m: &m [int]) -> [] int {
+    var most = 0;
+    var at = lm.cell(m, lm.h_rec());
+    let top = lm.cell(m, lm.h_top());
+    while at < top {
+        if lm.cell(m, at) == lr.r_func() && locals_of(m, at) > most {
+            most = locals_of(m, at);
+        }
+        at = next(m, at);
+    }
+    return most;
+}
 
 // How many cells the plan of the module in `m` needs.
 pub fn room[&m](m: &m [int]) -> [] int {
-    if len(m) < lm.header() {
+    if len(m) < lm.header() || lm.failed(m) || lm.cell(m, lm.h_ready()) == 0 {
         return header();
     }
-    return header() + (cells() + 3) * lm.cell(m, lm.h_nfuncs()) + 8;
+    return header() + (cells() + 4) * lm.cell(m, lm.h_nfuncs()) + most_locals(m) + 8;
 }
 
 // How many calls the plan copies, and how many functions it lets be copied.
@@ -276,37 +600,79 @@ pub fn written[&p](p: &p [int]) -> [] int {
     return lm.cell(p, h_written());
 }
 
-// The size of the function at `func` once its calls that are copied are counted as what they copy, and the naming cells a copy of it needs: what is known
-// when all it calls is known (its callees come first in the walk).
+// What the plan says of the function whose record is `rec`: its size once its copies are counted, its cost (section 21.9), the parameters every call gives
+// a number (a bit each), and whether it is a leaf (1), is copied (2), or both (3); all -1 when it is not one of the plan's.
+pub fn about[&p](p: &p [int], rec: int) -> [] (int, int, int, int) {
+    let f = index_of(p, rec);
+    if f < 0 || lm.cell(p, h_ready()) != 1 {
+        return (0 - 1, 0 - 1, 0 - 1, 0 - 1);
+    }
+    var what = 0;
+    if fc(p, f, c_state()) & s_leaf() != 0 {
+        what = 1;
+    }
+    if fc(p, f, c_state()) & s_copied() != 0 {
+        what = what + 2;
+    }
+    return (fc(p, f, c_size()), fc(p, f, c_cost()), fc(p, f, c_mask()), what);
+}
+
+// The size of the function at `func` once its calls that are copied are counted as what they copy, its cost (section 21.9), whether it is a leaf, and the
+// naming cells a copy of it needs: what is known when all it calls is known (its callees come first in the walk's order).
 fn finish[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], f: int) -> [] int {
     let func = fc(p, f, c_rec());
+    var mask = 0;
+    if candidate(p, f) {
+        mask = fc(p, f, c_mask());
+    }
+    learn(text, m, p, func, mask);
     var size = 0;
+    var cost = 0;
+    var leaf = true;
     var deepest = 0;
+    // Whether the instruction before is a branch on a value that is not a number: the trap of a check the front end writes right after it is still there.
+    var open = false;
     var at = next(m, func);
     let top = lm.cell(m, lm.h_top());
     while at < top && lm.cell(m, at) != lr.r_end() {
         if lm.cell(m, at) == lr.r_instr() && !stack_check(text, m, at) {
+            if open && calls_named(text, m, at, "@cancho_trap", false) {
+                cost = cost + 1;
+            }
+            open = op_of(m, at) == lr.op_br() && lm.cell(m, at + 9) == 3 && !known(m, p, opnd(at, 0));
             if copied_call(m, p, at) {
                 let g = index_of(p, callee(m, at));
-                // The callee's body, and the `alloca`, the jump and the `load` of its result.
+                // The callee's body, and the `alloca`, the jump and the `load` of its result (which cost nothing: `mem2reg` makes them a value).
                 size = size + fc(p, g, c_size()) + 3;
+                cost = cost + fc(p, g, c_cost());
+                if fc(p, g, c_state()) & s_leaf() == 0 {
+                    leaf = false;
+                }
                 if fc(p, g, c_need()) > deepest {
                     deepest = fc(p, g, c_need());
                 }
                 p[h_sites()] = p[h_sites()] + 1;
             } else {
                 size = size + 1;
+                cost = cost + cost_of(text, m, p, at);
+                if op_of(m, at) == lr.op_call() && !calls_named(text, m, at, "@cancho_trap", false) && !calls_named(text, m, at, "@llvm.", true) {
+                    leaf = false;
+                }
             }
         }
         at = next(m, at);
     }
+    set_fc(p, f, c_cost(), cost);
     set_fc(p, f, c_size(), size);
     set_fc(p, f, c_need(), lp.frame_cells(locals_of(m, func)) + deepest);
     if fc(p, f, c_need()) > p[h_need()] {
         p[h_need()] = fc(p, f, c_need());
     }
     var state = fc(p, f, c_state()) | s_done();
-    if state & s_body() != 0 && state & s_recursive() == 0 && size <= p[h_limit()] && p[h_limit()] > 0 {
+    if leaf {
+        state = state | s_leaf();
+    }
+    if state & s_body() != 0 && state & s_recursive() == 0 && p[h_limit()] > 0 && (size <= p[h_limit()] || leaf && cost <= p[h_limit()]) {
         state = state | s_copied();
         p[h_copied()] = p[h_copied()] + 1;
     }
@@ -315,8 +681,9 @@ fn finish[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], f: int) -> [] 
 }
 
 // The walk from function `v` (Tarjan's, with the stack of the walk in the plan: a function and the record of the next call to look at). Each cycle found
-// (a function that calls itself, or the functions of a component of more than one) is marked recursive; each component is finished when its callees are.
-fn walk_from[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], v: int, counter: int) -> [] int {
+// (a function that calls itself, or the functions of a component of more than one) is marked recursive; each component is put in the order when its
+// callees are.
+fn walk_from[&m, &p](m: &m [int], p: &!p [int], v: int, counter: int) -> [] int {
     let nf = p[h_funcs()];
     let ts = tarjan_base(p);
     let ws = walk_base(p);
@@ -387,9 +754,14 @@ fn walk_from[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], v: int, cou
                     }
                     k = k + 1;
                 }
+                // Each in the order: callees before their callers, and a component's functions together.
+                let ob = order_base(p);
                 k = first;
                 while k < tsp {
-                    finish(text, m, p, p[ts + k]);
+                    if p[h_ordered()] < nf && ob + p[h_ordered()] < len(p) {
+                        p[ob + p[h_ordered()]] = p[ts + k];
+                        p[h_ordered()] = p[h_ordered()] + 1;
+                    }
                     k = k + 1;
                 }
                 tsp = first;
@@ -439,9 +811,17 @@ pub fn plan[&t, &m, &p](text: &t [byte], m: &m [int], p: &!p [int], limit: int) 
     f = 0;
     while f < nf {
         if fc(p, f, c_index()) < 0 {
-            counter = walk_from(text, m, p, f, counter);
+            counter = walk_from(m, p, f, counter);
         }
         f = f + 1;
+    }
+    // The parameters given numbers, then each function in the order: what it copies and costs is known when it comes.
+    p[h_scratch()] = most_locals(m);
+    masks(text, m, p);
+    var i = 0;
+    while i < p[h_ordered()] {
+        finish(text, m, p, lm.cell(p, order_base(p) + i));
+        i = i + 1;
     }
     // A function the walk did not finish (its stacks were full: not with a plan of `room(m)`) is copied nowhere, and nothing is.
     f = 0;
