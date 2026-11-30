@@ -441,7 +441,7 @@ Refusal tags built here, each reached by `tests/commands/vcs_replay.sh`: `replay
 
 `cat REV PATH` writes the bytes of the file PATH in the tree of REV, and `tree REV [PREFIX]` lists the tree of REV as JSON, both
 without a working copy. They are the agent's answer to "the file at the base" that Forge asked git for (`git show REV:path`).
-The reading is `compiler/vcsread.cho`; its command line is `compiler/clivcsread.cho`.
+The reading is the planned module `vcsread.cho`; its command line is the planned `clivcsread.cho` (neither is written yet).
 
 Choices, each in the code's header:
 
