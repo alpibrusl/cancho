@@ -73,6 +73,10 @@ pub fn sentence(status: int) -> [] &static [byte] {
 pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], answer: vcsstore.Object, spec: &p [byte]) -> [heap, io_write] int {
     let (doc, status, errno) = vcsstore.parts(answer);
     var code = 0;
+    var has_id = false;
+    borrow doc as &dq in {
+        has_id = len(buffer.bytes(dq)) > 0;
+    }
     if status == 0 {
         borrow doc as &db in {
             buffer.write(io, db);
@@ -91,6 +95,11 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
             buffer.drop(heap, said);
         }
         code = 1;
+    } else if status == 11 && has_id {
+        // A missing object whose id reached here: it is the bytes of the answer (`vcsstore.get`). Where the id was dropped on the way, the refusal has no `object`.
+        borrow doc as &db in {
+            code = refused_with(heap, io, command, "the store has no such object", "object-missing", "object", buffer.bytes(db));
+        }
     } else {
         var tag = vcsstatus.tag(status);
         if status == 10 {

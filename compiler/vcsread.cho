@@ -67,18 +67,10 @@ pub fn cat_command[&h, &d, &s, &p, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!s
     borrow tree as &tb in {
         let at = vcsobj.tree_find(buffer.bytes(tb), path);
         if at >= 0 {
-            let blob = vcsobj.entry_blob(buffer.bytes(tb), at);
-            let got = vcsstore.get(heap, vcs, scratch, "blob", blob);
-            let (gb, gs, ge) = vcsstore.parts(got);
+            let got = vcsstore.get(heap, vcs, scratch, "blob", vcsobj.entry_blob(buffer.bytes(tb), at));
             let (old, os, oe) = vcsstore.parts(answer);
             buffer.drop(heap, old);
-            if gs == 11 {
-                // A missing blob answers with its id, so the refusal can name it.
-                buffer.drop(heap, gb);
-                answer = vcsstore.Object { bytes: buffer.append(heap, buffer.empty(heap, 66), blob), status: 11, errno: 0 };
-            } else {
-                answer = vcsstore.Object { bytes: gb, status: gs, errno: ge };
-            }
+            answer = got;
         }
     }
     buffer.drop(heap, tree);
