@@ -419,6 +419,11 @@ fn tree_of_change[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int
             code = xs;
         }
     }
+    if ts == 11 {
+        // The change is missing: its id answers (a missing tree answers with its id from `tree_text`).
+        buffer.drop(heap, text);
+        text = buffer.append(heap, buffer.empty(heap, 66), id);
+    }
     buffer.drop(heap, tid);
     return (text, code);
 }
@@ -437,11 +442,6 @@ fn head_tree[&h, &d, &s](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]) -> [he
                 buffer.drop(heap, text);
                 text = t;
                 code = s;
-                if s == 11 {
-                    // A missing HEAD change answers with its id, in the text the caller gets back.
-                    buffer.drop(heap, text);
-                    text = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(hb));
-                }
             }
         }
     }
@@ -474,8 +474,11 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
         old_tree = tx;
         code = s0;
         if s0 == 11 {
+            // The missing object (the change, or its tree) is the text `tree_of_change` answers with.
             buffer.drop(heap, named);
-            named = buffer.append(heap, buffer.empty(heap, 66), from);
+            borrow old_tree as &ot in {
+                named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(ot));
+            }
         }
     }
     if code == 0 {
@@ -499,7 +502,9 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
             code = s1;
             if s1 == 11 {
                 buffer.drop(heap, named);
-                named = buffer.append(heap, buffer.empty(heap, 66), to);
+                borrow new_tree as &nt in {
+                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(nt));
+                }
             }
         }
     }
@@ -574,12 +579,18 @@ pub fn show_patch_command[&h, &i, &r, &d, &s, &p](heap: &!h Heap, io: &!i Io, ro
             }
         }
         buffer.drop(heap, old_tree);
-        buffer.drop(heap, new_tree);
-        if code != 0 {
+        if tc != 0 {
             let (old, os, oe) = vcsstore.parts(answer);
             buffer.drop(heap, old);
+            // The missing object answers with its id (`change_trees`), so the refusal can name it.
+            answer = vcsstore.keep_id(heap, new_tree, tc, 0);
+        } else if code != 0 {
+            let (old, os, oe) = vcsstore.parts(answer);
+            buffer.drop(heap, old);
+            buffer.drop(heap, new_tree);
             answer = vcsrepo.failed(heap, code);
         } else {
+            buffer.drop(heap, new_tree);
             borrow patch as &pb in {
                 let doc = vcsrepo.show_document(heap, vcs, scratch, buffer.bytes(ib), true, buffer.bytes(pb));
                 let (old, os, oe) = vcsstore.parts(answer);

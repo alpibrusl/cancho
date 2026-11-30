@@ -43,9 +43,8 @@ pub fn tree_of[&h, &d, &s, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
         if code == 0 {
             answer = vcsstore.Object { bytes: new, status: 0, errno: 0 };
         } else {
-            buffer.drop(heap, new);
-            // A missing change answers with its id (11), so the refusal can name it.
-            answer = vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(ib)), code, 0);
+            // The missing object (a change, its tree or its parent) answers with its id (`change_trees`), so the refusal can name it.
+            answer = vcsstore.keep_id(heap, new, code, 0);
         }
     }
     buffer.drop(heap, id);

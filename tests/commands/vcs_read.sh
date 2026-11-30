@@ -93,3 +93,13 @@ same "$(sed -n 's/.*"path": "\([^"]*\)".*/\1/p' "$work/vr.out")" badlink "the re
 r record --all --intent-prompt x --time 9; exits 1 "record with that link"; has '"tag": "path-unsupported"' "record with that link is path-unsupported"
 same "$(sed -n 's/.*"path": "\([^"]*\)".*/\1/p' "$work/vr.out")" badlink "record names the link"
 end
+
+begin vcs_read_a_missing_tree_is_named_as_the_tree
+rm -rf "$work/vt"; mkdir -p "$work/vt"; cp -R "$fx/." "$work/vt/"; cd "$work/vt" || exit 1
+r show HEAD; exits 0 "show HEAD"
+tid=$(sed -n 's/.*"tree": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out" | head -1)
+[ ${#tid} = 64 ] || fail "the tree of HEAD is not an id: '$tid'"
+rm -f ".cancho/vcs/objects/tree/$(printf %s "$tid" | cut -c1-2)/$(printf %s "$tid" | cut -c3-)"
+r tree HEAD; exits 1 "tree of a missing tree"; has '"tag": "object-missing"' "tree of a missing tree is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$tid" "tree names the missing tree, not the change"
+r diff; exits 1 "diff with a missing tree"; has '"tag": "object-missing"' "diff with a missing tree is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$tid" "diff names the missing tree, not the change"
+end
