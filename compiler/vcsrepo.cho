@@ -364,14 +364,20 @@ fn remove_record(frontier: buffer.Buffer, at: int) -> [] buffer.Buffer {
 }
 
 // The parents of the change `id` that were not reached yet are added to `seen` and to the frontier; 0, or the status of a change that could not be read.
-fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte], seen: buffer.Buffer, frontier: buffer.Buffer) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer, int) {
+fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte], seen: buffer.Buffer, frontier: buffer.Buffer) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer, int, buffer.Buffer) {
     var reached = seen;
     var edge = frontier;
     var code = 0;
+    // The id of the change that is missing, when one is (11): the change itself, or one of its parents.
+    var missing = buffer.empty(heap, 0);
     let m = change_meta(heap, vcs, scratch, id);
     let (parents, time, status) = meta_parts(m);
     if status != 0 {
         code = status;
+        if status == 11 {
+            buffer.drop(heap, missing);
+            missing = buffer.append(heap, buffer.empty(heap, 66), id);
+        }
     } else {
         borrow parents as &pb in {
             let all = buffer.bytes(pb);
@@ -388,6 +394,10 @@ fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &
                     buffer.drop(heap, grand);
                     if ps != 0 {
                         code = ps;
+                        if ps == 11 {
+                            buffer.drop(heap, missing);
+                            missing = buffer.append(heap, buffer.empty(heap, 66), p);
+                        }
                     } else {
                         reached = buffer.append(heap, reached, p);
                         edge = push_record(heap, edge, pt, p);
@@ -398,7 +408,7 @@ fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &
         }
     }
     buffer.drop(heap, parents);
-    return (reached, edge, code);
+    return (reached, edge, code, missing);
 }
 
 // The changes reachable from `from`, in `bytes` as ids one after the other, the greatest (time, id) first, as `repo.rs`'s `history` makes them: a parent is
@@ -415,6 +425,7 @@ pub fn history[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     var out = buffer.empty(heap, 64);
     var code = 0;
     var going = true;
+    var missing = buffer.empty(heap, 0);
     while going && code == 0 {
         var n = 0;
         var at = 0;
@@ -432,10 +443,12 @@ pub fn history[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
             frontier = remove_record(frontier, at);
             borrow current as &cb in {
                 out = buffer.append(heap, out, buffer.bytes(cb));
-                let (more_seen, more_edge, why) = expand(heap, vcs, scratch, buffer.bytes(cb), seen, frontier);
+                let (more_seen, more_edge, why, gone) = expand(heap, vcs, scratch, buffer.bytes(cb), seen, frontier);
                 seen = more_seen;
                 frontier = more_edge;
                 code = why;
+                buffer.drop(heap, missing);
+                missing = gone;
             }
         }
         buffer.drop(heap, current);
@@ -444,8 +457,10 @@ pub fn history[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     buffer.drop(heap, frontier);
     if code != 0 {
         buffer.drop(heap, out);
-        return failed(heap, code);
+        // `missing` is the id of the change that is not in the store (`expand`), which the refusal names.
+        return vcsstore.keep_id(heap, missing, code, 0);
     }
+    buffer.drop(heap, missing);
     return vcsstore.Object { bytes: out, status: 0, errno: 0 };
 }
 
