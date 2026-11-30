@@ -1,12 +1,12 @@
 # The second processor: x86-64 (N14)
 
-> **Status: `--backend native` builds programs for Linux on x86-64, every value in memory; the compiler builds itself with it to a fixed
-> point** (epic #840, task N14, issue #855). Steps 1 to 5 of the issue: the encoder (sections 1 to 8), the code generator with the System V
-> convention and the relocations of x86-64 (sections 10 and 11), stage `native` of the gate and the self-build on linux-x86_64 (section 12),
-> and the list of what decision D2 got wrong (section 9). Not done: register allocation and the clean-ups on x86-64 (section 13). Every
-> number below was produced by the command next to it on linux-x86_64 with clang and `llvm-mc` 18.1.3, at the commit that adds the section
-> it is in, unless it says otherwise. It is section 25 of [`native-backend.md`](native-backend.md), kept apart because that document
-> is long.
+> **Status: `--backend native` builds programs for Linux on x86-64, with registers and the clean-ups of N9 to N11 (and every value in memory with
+> `--no-registers`); the compiler builds itself with it to a fixed point** (epic #840, task N14, issue #855). Steps 1 to 5 of the issue: the encoder
+> (sections 1 to 8), the code generator with the System V convention and the relocations of x86-64 (sections 10 and 11), stage `native` of the gate
+> and the self-build on linux-x86_64 (section 12), and the list of what decision D2 got wrong (section 9); then the passes made any processor's and
+> x86-64's registers and clean-ups (sections 9 and 14). Every number below was produced by the command next to it on linux-x86_64 with clang and
+> `llvm-mc` 18.1.3, at the commit that adds the section it is in, unless it says otherwise. It is section 25 of
+> [`native-backend.md`](native-backend.md), kept apart because that document is long.
 
 The task is the test of decision D2 of [`native-backend.md`](native-backend.md) section 2: *a target is a table of encodings, a calling
 convention and a list of system instructions, and nothing above selection names a processor*. This first step is the table of encodings,
@@ -391,17 +391,20 @@ registers).
 | an operand that is a register | `mov rax, r` (`movsx`/`movsxd` when it is wanted with its sign); the second operand of `add sub mul and or xor` and of `icmp` taken where it is (`alu rax, r`, `cmp r1, r2`), and a number of 32 bits as the immediate |
 | a result | worked out in its own register when the operation leaves what the register holds (64 bits, or `and or xor` of two registers), else in `rax` and moved, cut to its width |
 | `icmp` whose only use is the `br` after it | `cmp` and one `jcc` (`x64gen.condition`, the header's `h_cond_*`, as section 18.4 of `native-backend.md`) |
+| an overflow check and its two `extractvalue`s | one instruction, its value straight to its register, and its flag a `jo`/`jno` (`jb`/`jae` without a sign) of the `br` after it, or a `setcc` (`x64gen.overflow_into`; `share.overflow_parts`, moved from `a64fn.cho`, says when) |
+| `load`, `store` of a scalar | through the pointer's own register (`[r]`, else `r11`), into or from the value's register, a number stored as the immediate |
+| `getelementptr` | one `lea` of the pointer, at most one index that is not a number times 1, 2, 4 or 8, and the sum of the rest (`x64gen.one_lea`), when that is so |
 | `br` | an edge that gives no `phi` a value is a `jcc` to its block, the edge to the block written next falls through |
 | a `phi` with a register | given its value by a move on the edge; the moves of an edge are one parallel copy (`x64fn.parallel_copy`, a cycle broken through `r10` or `xmm1`), after the `phi`s in memory have been given theirs; the moves' five cells are `llvalue.cho`'s, shared with AArch64 |
 | a parameter that arrives in a register | moved straight to its own (cut to its width, an `i1` masked), with no store: rule 4 of `native-backend.md` section 20.2 is why no move writes a register another parameter is still in |
-| a call whose arguments are scalars in registers, locals or small constants | each put straight in its register (`x64gen.direct_arguments`): the only registers a value may be in that are argument registers are `rdi` and `xmm2` to `xmm7`, and only when it is the very argument that goes there (rule 2); a scalar result straight into its register. Any other call stages its arguments in memory as before. A call with a result in memory is never direct: `rdi` is the hidden pointer then, which rule 2 does not count |
+| a call whose arguments are scalars (locals or small constants; an integer of the stack too) or values in parts in their slots | each put straight in its register, a value in parts by the walk from its slot (`x64gen.direct_arguments`): the only registers a value may be in that are argument registers are `rdi` and `xmm2` to `xmm7`, and only when it is the very argument that goes there (rule 2); a scalar result straight into its register. Any other call stages its arguments in memory as before. A call with a result in memory is never direct: `rdi` is the hidden pointer then, which rule 2 does not count |
 | `ret` of a scalar | straight into `rax` or `xmm0`; the registers a callee keeps restored, `leave`, `ret`; each later `ret` is a `jmp` to the first one's end (`native-backend.md` 20.3) |
 | the entry | `push rbp; mov rbp, rsp; sub rsp, N`, then each register a callee keeps that the allocation used stored at the bottom of the frame (just above the stack arguments); restored before `leave` |
 | strength reduction | `mul` by 2^k a `shl`, `udiv` by it a `shr`, `sdiv` and `srem` by a constant the shifts of a power of two or the multiplication by `reduce.magic`'s number (`imul` of one operand, `rdx:rax`), `x64gen.signed_division` |
 | a `select` of doubles in a function marked as constant-time | the two values' bits chosen by `cmovz` in `rax` and `rcx`, not the short jump over `movsd` of section 10, which is a branch on the condition (`native-backend.md` 23.3); unmarked, and with `--no-registers` unmarked, as before |
 
-Not done for x86-64 of AArch64's slices: aggregates sharing a place (`share.cho` is run only to count each local's uses), the fusion of an overflow
-check with its two parts, and constants as immediates of other instructions than the six above.
+Not done for x86-64 of AArch64's slices: aggregates sharing a place (`share.cho` is run only to count each local's uses), and constants as immediates of
+other instructions than those above.
 
 ### 14.2 The sets
 
@@ -415,10 +418,62 @@ entry; `xmm2` to `xmm7` only by a call's arguments; `xmm8` up by nothing; `r10` 
 
 | what | result |
 |---|---|
-| `tests/native/gen/tricky.ll`, `vars.ll`, `narrow.ll` with registers (`x64_object MODULE registers`), linked and run on linux-x86_64 | each prints what clang's build prints; tricky's object is kept (`tests/native/gen/tricky-x64-registers.o.hex`, 5,607 bytes of code against 7,623 in memory) and written again by `tests/commands/native_x64gen.sh` |
-| `native_x64reg` (7 unit tests, `tests/native/x64reg_test.cho`) | a value across a call in `rbx`..`r15` saved and restored, a parameter passed on in `rdi` not moved, `cmp`/`jge` and no `setcc`, two `phi`s that swap through `r10`, one end for two `ret`s, the variables of `mem2reg` with no slot read in the loop, a `select` of doubles with no branch when marked; and no damaged byte reaches a trap |
+| `tests/native/gen/tricky.ll`, `vars.ll`, `narrow.ll` with registers (`x64_object MODULE registers`), linked and run on linux-x86_64 | each prints what clang's build prints; tricky's object is kept (`tests/native/gen/tricky-x64-registers.o.hex`, 5,555 bytes of code against 7,623 in memory; `vars.ll` 973 against 3,382) and written again by `tests/commands/native_x64gen.sh` |
+| `native_x64reg` (11 unit tests, `tests/native/x64reg_test.cho`) | a value across a call in `rbx`..`r15` saved and restored, a parameter passed on in `rdi` not moved, `cmp`/`jge` and no `setcc`, two `phi`s that swap through `r10`, one end for two `ret`s, the variables of `mem2reg` with no slot read in the loop, a `select` of doubles with no branch when marked, a parameter of 32 bits cut as it arrives, a checked sum an `add` and one `jo`/`jno`, an element one `lea`, a store from a register its type's width; and no damaged byte reaches a trap |
 | `native_regalloc` | the descriptions of section 9 entry 8 |
-| The random differentials, natively (`tests/native/x64_random.sh`, x86-64's `regalloc_random.sh`): 100 modules of `regalloc_random.py` of 50 functions, with their inlined copies (`INLINE=`), and 100 of `share_random.py` of 20, each built by clang `-O0` and by the generator with and without registers, linked and run | **all the same**. The first run of 40 found one mistake, in 7 of them: a number of an `i1` taken with its sign as an immediate (`xor i1 %x, true` became `xor rax, -1`, a byte of 255 where the slot keeps 0 or 1); numbers of widths other than 8, 16, 32, 64 bits are taken without it now (`x64gen.by_sign`) |
-| stage `native` of the gate with the compiler of this commit (`scripts/gate.sh --only native`: the 149 programs of `tests/accept` and the examples, the 27 `cancho test` runs, the 30 command tests, every program built by the native backend with registers) | **passes** |
+| The random differentials, natively (`tests/native/x64_random.sh`, x86-64's `regalloc_random.sh`): 100 modules of `regalloc_random.py` of 50 functions, with their inlined copies (`INLINE=`), and 100 of `share_random.py` of 20, each built by clang `-O0` and by the generator with and without registers, linked and run | **all the same**, at each code commit of the task (at the last, 365,827 values given registers and 20,076 left in their slots). The first run of 40 found one mistake, in 7 of them: a number of an `i1` taken with its sign as an immediate (`xor i1 %x, true` became `xor rax, -1`, a byte of 255 where the slot keeps 0 or 1); numbers of widths other than 8, 16, 32, 64 bits are taken without it now (`x64gen.by_sign`) |
+| The rest of the gate (`scripts/gate.sh --skip native --jobs 3 --keep-going`, the stamped compiler of the last code commit) | every stage passes but the three command tests that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6); `sockets`, which failed once in an earlier run under the load of three jobs, passed alone and in this run |
+| stage `native` of the gate (`scripts/gate.sh --only native`: the 149 programs of `tests/accept` and the examples, the 28 `cancho test` runs of `tests/cancho-tests.txt`, the 30 command tests, every program built by the native backend with registers), with the stamped compiler of each of this task's commits | **passes** (5 min 38 s, at a load of 1 to 3) |
+| The self-build with the native backend (`scripts/build-standalone.sh --backend native`: stages 2 and 3 built by the native backend with registers) | **a fixed point**: stage 3 is stage 2, 8,337,840 bytes (14.8 MB in memory, 4.9 MB by clang); the three stages took 2 min 17 s; the objects the clang-built, the natively built (with registers and without) compilers write for the compiler are the same bytes |
+| The rules broken one at a time (each a change to the generator, run against `native_x64reg` and the three modules) | the registers a callee keeps not restored: 1 unit test and all three modules; a cycle's readers not sent to `r10`: 2 unit tests, `tricky` and `vars`; every `ret` writing the end again: 1 unit test (the code is right, only longer); a marked `select` of doubles a branch: 1 unit test; a fused branch on the inverse condition: all three modules; a parameter not cut to its width: 1 unit test (the three modules' callers are the generator's own, which cut); a call with a result in memory made direct: `tricky`; every result worked out in its register uncut: `tricky`; a register read without its sign: `tricky`, `narrow`; no `lea` for an element: 1 unit test; an overflow check not one with its parts: 1 unit test; a load of a register's value reading 8 bytes: `tricky`; a store from a register writing 8 bytes: 1 unit test (missed by the three modules and by 12 random modules, whose stores of fewer bytes are promoted first, so the unit test was written for it) |
 | AArch64's code, and x86-64's with `--no-registers` | the same bytes as before (section 9's check, and the 150 objects and the compiler's object for x86-64) |
 
+
+### 14.4 What was measured
+
+On this machine (Linux on x86-64, 4 cores of an Intel Xeon at 2.1 GHz, a load of about 1 from other work), every program run natively, no emulator.
+`scripts/measure-gap.sh` takes `--machine x86-64` now (programs built with `--host linux`, run as they are; part `os` is AArch64's only):
+
+```sh
+sh scripts/measure-gap.sh --cancho CANCHO --machine x86-64 --tools ../cancho-tools --rounds 3 --only compilers --only self --only tls --only tools
+```
+
+`CANCHO` is the stamped compiler of the task's last code commit, built by clang `-O2` (`build-standalone.sh`). The column "in memory" is the same work
+by the same compiler's `--no-registers` build, run by hand the same way (two or three runs).
+
+| what | LLVM (`clang -O2`) | native, registers | native, in memory | registers against in memory |
+|---|---|---|---|---|
+| **the self-build**: the compiler, built by each backend, building the compiler to an object with `--backend native` (the same object, byte for byte, from each) | **15.2 s** | **62.9 s** (61.0 to 62.9) | **139.3 s** | 2.2 times as fast |
+| the compiler's code (`size`'s text) | 4,736,028 | 7,838,297 | 14,506,539 | 46 % less |
+| the compiler from its sources to a program (the backend's own time, built by the clang-built compiler) | 65.5 s | 15.7 s | 13.0 s (one run, at the commit before) | |
+| `hash` of cancho-tools over a file of 256 MiB (SHA-256 in software) | 1.57 s | 5.39 s | 17.9 s | 3.3 times as fast |
+| `seek` of a word in every line of it (`gamma`), and of one in none (`omega`) | 1.12 s, 0.54 s | 2.73 s, 0.71 s | | |
+| tls-perf's primitives in software (16 operations: X25519, P-256, ECDSA verification, SHA-384, ChaCha20-Poly1305, HKDF-SHA-384; `tests/programs/tls_prims_bench.cho`) | 1 | geometric mean **13.4** times as long (10.9 to 21.2) | 35.9 | 2.7 times as fast |
+| the same with LLVM's build using the processor's AES and SHA-256 instructions (16 operations; the native backend has no such instructions) | 1 | 106 (4.2 to 585) | | |
+| `hash`'s, `seek`'s and the bench's code | 171,661, 188,993, 304,447 | 626,155, 652,958, 567,759 | 905,654 (`hash`), 1,404,451 (the bench) | |
+
+What the self-build was before this task's last two commits, the same way: 72 to 79 s (the commit with registers alone, section 14.1 without the rows of
+loads, stores, elements, overflow checks and calls of values in parts), so those took about a sixth off. The answers are the same: the self-build's
+objects, `hash`'s digest (which is `sha256sum`'s), and the bench's checksum (LLVM's less the 28 of the hardware path's table, as on AArch64).
+
+Where the time goes is not measured with a profiler (there is none on this machine); a sampled stack (`gdb -batch -ex bt` once a second, 50 samples)
+of the self-build puts half the samples in one small accessor of the native backend's own tables, which LLVM inlines and this backend calls (the
+inliner's limit is 16 instructions, AArch64's measured default; `--inline 64` made the self-build 63 s, so the call is not what costs), whose five
+arguments arrive in registers the generator works in and so are moved to the registers a callee keeps, saved and restored on every call. That is the
+first thing the sets of section 14.2 cost: x86-64 has one register a caller keeps that a value may have (`rdi`), where AArch64 has nine.
+
+### 14.5 Not done
+
+- **More registers a caller keeps.** `rsi`, `r8`, `r9`, `r10` and `r11` are the generator's (a copy's pointers, its piece and its count, a name's large
+  addend); only the instructions that copy or zero bytes use them, so with those instructions described as clobbering them (the shape a call already has
+  for the allocator) they could be given to values that do not live across one, and a parameter could stay where it arrives. Not done: it is the next
+  step, and the one section 14.4 points at.
+- **Aggregates that share a place** (`share.cho`'s rules) and constants as immediates of more instructions are AArch64's only.
+- **A call whose arguments are not all scalars, locals in parts, or small constants** (a constant aggregate, a value of 128 bits, a `double` of the
+  stack, a result in memory) stages every argument in memory first, as in section 10.
+- **The constant-time trace** (section 23.5 of `native-backend.md`) interprets AArch64's code only; for x86-64 the guarantee is kept by the same rule
+  (no rewrite of N9 to N11 turns data into control, and a `select` of doubles in a marked function is `cmovz`, a `select` of an aggregate refused), held
+  by unit tests (`native_x64reg`, `native_ct`), not by a trace of x86-64's code, which needs an interpreter of x86-64 that the test does not have.
+- **A call that never returns** (a check's trap) still counts as a call to the allocator, so a value whose interval passes over one keeps a register a
+  callee keeps; the change was tried (a flag of the description) and moved the self-build by nothing measurable, so it was left out.
+- **macOS** (N15), and x86-64 with no system.
