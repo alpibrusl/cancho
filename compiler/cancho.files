@@ -108,6 +108,7 @@ native/x64emit.cho
 native/x64fn.cho
 native/x64frame.cho
 native/x64gen.cho
+native/wide.cho
 nativert.cho
 netcode.cho
 pass1.cho

@@ -9,10 +9,20 @@ registers), a third loops in SSA form (`phi`s that swap and rotate, a diamond in
 front end writes (every variable an `alloca`, loops, a `switch`, a diamond), which `mem2reg` makes values first. Some call functions of the module that
 take ten arguments or a `double`. Every operation is defined for every input: shifts are by less than the width, a divisor is at least one, and the
 floating-point values stay finite (no `NaN`, whose sign two builds may print apart). tests/native/regalloc_random.sh builds each module three ways and
-compares what they print."""
+compares what they print.
+
+With WIDE=1 (or WIDE=x64, for x86-64's generator: no `lshr` by 63) in the environment, an `i64` is sometimes made by the shapes of the field code (docs/native-wide.md section 5): the product of two words
+taken apart (`zext` to `i128`, `mul`, `trunc`, `lshr` by 64 and `trunc`, as `mul_wide` is written), an unsigned sum or difference with its carry, of a
+word and of 0 or of another (`add_carry`), a pair made with `insertvalue` and taken apart, and a call of a function that returns a pair of words made
+right before its `ret` (`@mac`, as `std.field25519_51.mac`). Without it the module of a seed is what it always was."""
+import os
 import random
 import struct
 import sys
+
+WIDE = os.environ.get("WIDE") in ("1", "x64")
+# x86-64's generator refuses an `lshr` of 128 bits by less than 64 (docs/native-x64.md section 3), which AArch64's writes: WIDE=x64 leaves it out.
+SHIFTS = ["64"] if os.environ.get("WIDE") == "x64" else ["64", "64", "64", "63"]
 
 INTS = ["i64", "i32", "i16", "i8"]
 FPS = ["double", "float"]
@@ -125,6 +135,8 @@ class Fn:
                 dv = self.new()
                 self.emit("%s = or %s %s, 1" % (dv, t, m))
                 self.emit("%s = %s %s %s, %s" % (d, op, t, self.pick(t), dv))
+            elif WIDE and t == "i64" and k < 0.7:
+                self.wide(d)
             elif k < 0.8:
                 ty = r.choice(INTS + ["i1"])
                 if ty == t:
@@ -149,6 +161,51 @@ class Fn:
                 self.emit("%s = %s %s %s, %s" % (d, r.choice(["add", "xor"]), t, self.pick(t), const(r, t)))
         self.pool.append((d, t))
         return d
+
+    def wide(self, d):
+        """`d`, an i64, by one of the shapes of the field code (WIDE=1)."""
+        r = self.r
+        k = r.randrange(4)
+        a, b = self.pick("i64"), self.pick("i64")
+        if k == 0:
+            wa, wb, p, lo, t, hi = (self.new() for _ in range(6))
+            self.emit("%s = zext i64 %s to i128" % (wa, a))
+            self.emit("%s = zext i64 %s to i128" % (wb, b if r.random() < 0.8 else r.choice(["19", "8", "-1", "1"])))
+            self.emit("%s = mul i128 %s, %s" % (p, wa, wb))
+            self.emit("%s = trunc i128 %s to i64" % (lo, p))
+            self.emit("%s = lshr i128 %s, %s" % (t, p, r.choice(SHIFTS)))
+            self.emit("%s = trunc i128 %s to i64" % (hi, t))
+            self.emit("%s = %s i64 %s, %s" % (d, r.choice(["xor", "add", "sub"]), lo, hi))
+        elif k == 1:
+            c1, v1, o1, c2, v2, o2, o, z = (self.new() for _ in range(8))
+            how = r.choice(["uadd", "usub", "sadd", "ssub", "umul", "smul"])
+            second = r.choice(["0", "0", "1", self.pick("i64")])
+            self.emit("%s = call {i64, i1} @llvm.%s.with.overflow.i64(i64 %s, i64 %s)" % (c1, how, a, b))
+            self.emit("%s = extractvalue {i64, i1} %s, 0" % (v1, c1))
+            self.emit("%s = extractvalue {i64, i1} %s, 1" % (o1, c1))
+            if r.random() < 0.5:
+                self.emit("%s = call {i64, i1} @llvm.%s.with.overflow.i64(i64 %s, i64 %s)" % (c2, how, v1, second))
+            else:
+                self.emit("%s = call {i64, i1} @llvm.%s.with.overflow.i64(i64 %s, i64 %s)" % (c2, how, second, v1))
+            self.emit("%s = extractvalue {i64, i1} %s, 0" % (v2, c2))
+            self.emit("%s = extractvalue {i64, i1} %s, 1" % (o2, c2))
+            self.emit("%s = or i1 %s, %s" % (o, o1, o2))
+            self.emit("%s = zext i1 %s to i64" % (z, o))
+            self.emit("%s = add i64 %s, %s" % (d, v2, z))
+        elif k == 2:
+            p, q, x, y = (self.new() for _ in range(4))
+            first = r.randrange(2)
+            self.emit("%s = insertvalue {i64, i64} undef, i64 %s, %d" % (p, a, first))
+            self.emit("%s = insertvalue {i64, i64} %s, i64 %s, %d" % (q, p, b, 1 - first))
+            self.emit("%s = extractvalue {i64, i64} %s, %d" % (x, q, r.randrange(2)))
+            self.emit("%s = extractvalue {i64, i64} %s, 0" % (y, q))
+            self.emit("%s = %s i64 %s, %s" % (d, r.choice(["xor", "add"]), x, y))
+        else:
+            m, h, l = (self.new() for _ in range(3))
+            self.emit("%s = call {i64, i64} @mac(i64 %s, i64 %s, i64 %s, i64 %s)" % (m, self.pick("i64"), self.pick("i64"), a, b))
+            self.emit("%s = extractvalue {i64, i64} %s, 0" % (h, m))
+            self.emit("%s = extractvalue {i64, i64} %s, 1" % (l, m))
+            self.emit("%s = xor i64 %s, %s" % (d, h, l))
 
     def some(self, count, fp_safe=False):
         for _ in range(count):
@@ -364,12 +421,45 @@ entry:
 }
 """
 
+# `mac` as `std.field25519_51` is after the front end and `mem2reg`: `(hi, lo) + a * b`, the pair made right before its `ret`, the parts in either order.
+WIDE_HELPERS = """define {i64, i64} @mac(i64 %hi, i64 %lo, i64 %a, i64 %b) {
+entry:
+  %wa = zext i64 %a to i128
+  %wb = zext i64 %b to i128
+  %p = mul i128 %wa, %wb
+  %l = trunc i128 %p to i64
+  %t = lshr i128 %p, 64
+  %h = trunc i128 %t to i64
+  %s1 = call {i64, i1} @llvm.uadd.with.overflow.i64(i64 %lo, i64 %l)
+  %v1 = extractvalue {i64, i1} %s1, 0
+  %o1 = extractvalue {i64, i1} %s1, 1
+  %s2 = call {i64, i1} @llvm.uadd.with.overflow.i64(i64 %v1, i64 0)
+  %v2 = extractvalue {i64, i1} %s2, 0
+  %o2 = extractvalue {i64, i1} %s2, 1
+  %o = or i1 %o1, %o2
+  %c = zext i1 %o to i64
+  %x = add i64 %hi, %h
+  %y = add i64 %x, %c
+  %r0 = insertvalue {i64, i64} undef, i64 %v2, 1
+  %r1 = insertvalue {i64, i64} %r0, i64 %y, 0
+  ret {i64, i64} %r1
+}
+declare {i64, i1} @llvm.uadd.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.usub.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.umul.with.overflow.i64(i64, i64)
+declare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)
+"""
+
 
 def main():
     seed = int(sys.argv[1])
     count = int(sys.argv[2])
     r = random.Random(seed)
     parts = ['@fmt = private constant [5 x i8] c"%ld\\0A\\00"', "declare i32 @printf(ptr, ...)", HELPERS.rstrip("\n")]
+    if WIDE:
+        parts.append(WIDE_HELPERS.rstrip("\n"))
     names = []
     for k in range(count):
         name = "f%d" % k

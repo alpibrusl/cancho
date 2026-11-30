@@ -5,7 +5,7 @@ module x64_object;
 // x86-64, on the standard output (`docs/native-x64.md` section 12). `gen_object.cho` is the same for AArch64; the compiler does it for a program
 // (`cancho build --backend native --emit obj` on Linux on x86-64). This takes the text, so that a test can hold the generator to modules it keeps.
 //
-//     cancho build tests/native/x64_object.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct,x64,x64emit,x64frame,x64call,x64gen,x64fn,elf}.cho --std -o EXE
+//     cancho build tests/native/x64_object.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct,x64,x64emit,x64frame,x64call,x64gen,x64fn,wide,elf}.cho --std -o EXE
 //     EXE MODULE.ll [registers] > MODULE.o
 //
 // With `registers` the variables are made values, the clean-ups run and the values given registers (`docs/native-x64.md` section 14), as the compiler

@@ -11,6 +11,7 @@ import selfhost.llbody as lb;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.llvalue as lv;
+import selfhost.wide;
 import selfhost.x64;
 import selfhost.x64emit as e;
 import selfhost.x64frame as fr;
@@ -1370,6 +1371,14 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
     }
     if op >= 13 && op <= 17 {
         return binary_fp(m, o, rec);
+    }
+    if op == wide.op_umulh() {
+        // The high word of the product of two words (`docs/native-wide.md` section 5, F2): `mul` leaves it in `rdx`.
+        fr.operand(m, o, opnd(m, rec, 0), fr.ra(), false);
+        fr.operand(m, o, opnd(m, rec, 1), fr.rc(), false);
+        e.unary_r(o, 4, 8, fr.rc());
+        fr.mov(o, fr.ra(), fr.rd());
+        return put(m, o, rec, type_of(m, rec));
     }
     if op == lr.op_icmp() {
         return compare(m, o, rec);
