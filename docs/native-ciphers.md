@@ -479,13 +479,13 @@ reaching the next through memory, is several times the instruction's few cycles.
 
 **The mutants** (`scripts/native_ciphers_mutants.py CANCHO WORK X`, 36 lines changed one at a time): the ten of the encoder (`movdqu`'s, `aesenc`'s and
 `palignr`'s opcodes, `punpcklqdq` as `punpckhqdq`, a shift's `/digit`, a prefix on the SHA instructions, `pclmulqdq`'s and `pshufd`'s and `shld`'s operands
-swapped, `bswap`'s REX.W as REX.R) each fail LLVM's bytes; of the twenty-four of the lowering, twenty-two fail the random modules or `cpuid.ll` and two
-cannot (below); of the two of `cpuid`, `rbx` not kept fails `cpuid.ll` and the answers put in the wrong place fail the known answers. The first run had
+swapped, `bswap`'s REX.W as REX.R) each fail LLVM's bytes; of the twenty-four of the lowering, twenty-one fail the random modules and three survive
+them (below); of the two of `cpuid`, `rbx` not kept fails `cpuid.ll` and the answers put in the wrong place fail the known answers. The first run had
 three more survivors, each now killed, which is what changed the tests: `palignr` by the wrong amount and `pslldq` as `psrldq` (the random masks seldom
 ran on from one operand into the next or put a zero beside a lane: the generator now writes the file's masks and their neighbours too), and `rbx` not
 kept (the known answers' callers kept nothing in `rbx` across the question: `cpuid.ll` was written for it). **Survivors**: an `i96` loaded as eight bytes
 instead of four is equivalent in what it prints, as on AArch64 (section 10); `xmm2` and `xmm3` given to values is not seen by modules that have no
-floating-point values (none of the file's or the random ones do), and `native_regalloc`'s unit test of 13.3's description fails with it; and the
+floating-point values (none of the file's or the random ones do), and `native_regalloc`'s unit test of 13.3's description fails with it (run by hand); and the
 parameters of a function with a vector moved into their registers before all are stored (`x64fn.vector_entry` bypassed) is equivalent with this
 allocator, which gives floating-point registers from `xmm15` down, so the first parameters never take a register a later one arrives in
 (a module of seven doubles after a vector, tried by hand, prints the same either way): `vector_entry` is kept so that this holds
@@ -495,4 +495,19 @@ whatever order the allocator takes.
 and `examples` for `linux` and for `linux-aarch64` (148 of each: `aliasing_in_a_slice_of_references` and `audio_hello` are refused by the front end, by both compilers), but one: `tests/accept/sha256.cho`
 for `linux`, which hashes and now has the instructions. The compiler's own object (the tree of `18388a7`) for both machines, with registers and without.
 The encoder's 1,201 new vectors (150 a form, one for `cpuid`) are all its bytes, and the 10,630 before them are the same lines.
+
+So 33 of the 36 are killed by the script's judges at the last code commit (`/tmp/x64c/mut3`, the stamped compiler of that commit), one more by a unit test,
+and two are equivalent.
+
+## 15. The gate on x86-64's change
+
+With the stamped compiler of the code commit (`/tmp/cancho-x64c3`, at the commit of section 14, whose compiler sources are the code commit's): `scripts/gate.sh
+--only native` **passes** (4 min 16 s). `scripts/gate.sh --skip native --jobs 3 --keep-going` (38 min) passed stages `fmt`, `files`, `links`, `seed`, `walk`
+and 185 of the 188 tests of stage `tests`; the three that failed fail in this container at `18388a7` too (`cli_origin` and `cli_vcs_lock`: no origin for
+git; `conn_peer_sock`: no IPv6); stage `reject`, which that run does not reach after a failed stage, passes alone. An earlier run, at the first code commit,
+found three of this task's own: `native_x64`'s new test still refused the operation `punpcklqdq` had since taken (built by LLVM it had passed only before that
+form was added; built natively stage `native` ran it), `native_x64reg`'s list of files lacked `llvector.cho`, and `duplication` found `x64simd.digit` the same
+body as `x64.digit` and `x64vec.base_of` as `x64gen.base_of`: the first two tests were mended, `digit` is `x64.cho`'s and `base_of` `x64frame.cho`'s now, and
+the code they write is the same bytes (`native_ciphers.sh`'s kept objects). `native_elf`'s check that x86-64's module had no vectors says now that it asks
+the processor as LLVM's does.
 
