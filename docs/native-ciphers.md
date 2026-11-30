@@ -1,11 +1,13 @@
 # The hardware ciphers through the native backend
 
-> **Status: built for AArch64 (Linux run under qemu; macOS objects written, not run), measured in QEMU only; x86-64: designed in section 13** (the first task
+> **Status: built for AArch64 (Linux run under qemu; macOS objects written, not run), measured in QEMU; built for x86-64 and measured natively (sections 13
+> and 14)** (the first task
 > after epic #840, its candidate 1 of [`native-gap.md`](native-gap.md) section 5; [`native-backend.md`](native-backend.md) section 26 points here).
 > Sections 1 to 9 are the design, written before the code, with the numbers it starts from; sections 10 and 11 are what was measured of the code. In one
 > line: the 16 operations LLVM runs with the processor's instructions went from **16.1 to 2.32 times** LLVM's time natively (AES-GCM of 16 KiB 60.6 to
-> 3.07, SHA-256 of 16 KiB 11.8 to 1.37), every answer the same as LLVM's, and every other object the same bytes. Every number was produced on linux-x86_64 (4 cores of an Intel Xeon at
-> 2.1 GHz, clang 18.1.3, `qemu-aarch64` 8.2.2) at the commit that adds the section it is in, by the command next to it.
+> 3.07, SHA-256 of 16 KiB 11.8 to 1.37), every answer the same as LLVM's, and every other object the same bytes. On x86-64, run natively with no emulator, the
+> same 16 went from **86.4 to 6.03 times** (AES-GCM of 16 KiB 498 to 7.49, SHA-256 of 16 KiB 65.0 to 3.19). Every number was produced on linux-x86_64 (4 cores
+> of an Intel Xeon at 2.1 to 2.3 GHz, clang 18.1.3, `qemu-aarch64` 8.2.2) at the commit that adds the section it is in, by the command next to it.
 
 The native backend left `compiler/runtime/crypto_*.ll` out by design ([`native-backend.md`](native-backend.md) 3.3): those files are the only text the
 compiler gives LLVM that holds vectors, and the first code generator had none. A program built natively answered `hw_aes_gcm()` and `hw_sha256()` with
@@ -434,4 +436,63 @@ code (`llvm-objdump` or `objdump`, where there is one) with registers and withou
 - **Byte for byte, everything else**: the 150 programs of `tests/accept` and `examples` for `linux` and `linux-aarch64`, and the compiler's own object for both
   machines with registers and without, from the same sources by the compiler of `18388a7` and by this one.
 - **The speed**: `scripts/measure-gap.sh --machine x86-64 --only tls`, before (13.1) and after.
+
+## 14. What was measured on x86-64
+
+On the machine of 13.1, with the compiler of the code commit built by `scripts/build-standalone.sh` (`/tmp/cancho-x64c1`, then `/tmp/cancho-x64c2` at
+the same sources once two test lists were mended), every program run natively.
+
+**The speed.** `scripts/measure-gap.sh --cancho /tmp/cancho-x64c1/cancho --machine x86-64 --only tls --rounds 3 --work /tmp/x64c/mg1` (2026-11-30, from 16:31
+UTC), against 13.1's run of the commit before:
+
+| operation | LLVM | native, before | native, after | native / LLVM, before → after |
+|---|---|---|---|---|
+| AES-128-GCM seal, 64 B / 1 KiB / 16 KiB | 49 / 195 / 2,738 ns | 9,887 / 93,750 / 1,390,625 ns | 372 / 1,480 / 20,507 ns | 198 / 476 / 498 → **7.59 / 7.59 / 7.49** |
+| AES-128-GCM open, the same | 43 / 195 / 2,700 ns | 9,765 / 96,191 / 1,406,250 ns | 373 / 1,529 / 21,118 ns | 217 / 479 / 505 → **8.67 / 7.84 / 7.82** |
+| `aes128gcm_prepare` | 1,537 ns | 5,203 ns | 7,965 ns | 3.45 → **5.18** (slower, as on AArch64: section 10) |
+| SHA-256, 64 B / 1 KiB / 16 KiB | 112 / 610 / 8,834 ns | 4,714 / 37,475 / 580,078 ns | 713 / 2,311 / 28,137 ns | 41.0 / 59.6 / 65.0 → **6.37 / 3.79 / 3.19** |
+| HMAC-SHA-256, the same | 274 / 776 / 8,850 ns | 12,512 / 46,264 / 587,890 ns | 1,724 / 3,356 / 28,930 ns | 43.3 / 56.8 / 64.0 → **6.29 / 4.32 / 3.27** |
+| HKDF over SHA-256 (extract, expand a label, a prepared label) | 275 / 304 / 174 ns | 10,772 / 11,260 / 5,752 ns | 1,819 / 2,220 / 1,358 ns | 37.1 / 37.0 / 33.3 → **6.61 / 7.30 / 7.80** |
+| **the 16, geometric mean** | | | | **86.4 → 6.03** (least 3.19, most 8.67) |
+| ECDSA signing (3 operations; its HMAC-SHA-256 now the instructions too) | | | | 11.83 → 11.37 |
+| the 16 in software both ways (unchanged code; the spread of two runs) | | | | 11.34 → 11.02 |
+
+The checksum of the bench's answers is LLVM's exactly (3,697,382,124, the hardware table's 28 in both builds now). The bench is 647,912 bytes natively
+(603,368 of code), 33,288 more than before: the 21 functions. Without 13.4 (every vector write one store), on a build of the code before that change, AES-GCM
+of 16 KiB took about 57 µs (20 times LLVM's) and SHA-256 of 16 KiB 95 µs (11 times): a vector written a lane or a word at a time and read whole stalled each
+time, which is what 13.4 found and changed (one run each of the bench, `tls_prims_bench 300 3`, not `measure-gap.sh`).
+
+What is left is the cost of every vector in its slot (section 9): the native code of the file is **5,589 instructions with registers, 6,391 without, against
+clang's 2,956** (`-O2`, every function kept), and on a real processor an AES round that is a load, the instruction and a store, with the round's value
+reaching the next through memory, is several times the instruction's few cycles. Section 9's next step, vectors in registers, is where the rest is.
+
+**The answers**:
+
+| what | result |
+|---|---|
+| `tests/commands/crypto_builtins.sh` and `sha256_builtins.sh` (section 10's cases), every program built by `--backend native` for Linux on x86-64 (a wrapper of the compiler, as stage `native` of the gate makes) and run here | **pass**, with registers, with `--no-registers` and with `--inline 0`; `hw_aes_gcm()` answers 1 and `hw_sha256()` what `/proc/cpuinfo` says (1); the drivers' objects hold `aesenc` and `sha256rnds2` |
+| the TLS command tests, the same three ways: `tls`, `tls_auth`, `tls_client_auth`, `tls_echo`, `tls_echo_fixed`, `tls_fuzz`, `tls_pool`, `tls_server` | **pass** (each against its recorded output) |
+| random modules for x86-64 (`GEN=vector tests/native/x64_random.sh`, `VECTOR_ARCH=x86_64 tests/native/vector_random.py`): 120 of 20 functions each (seeds 1 to 120), each built by clang `-O0` and by the generator with registers, without, and through the inliner (`INLINE=`) with registers, run natively on three inputs; then 40 more (1 to 40) once the file's own masks were added to the generator | **all the same** (60 lines printed each, five builds) |
+| `tests/native/gen/cpuid.ll` (values in `rbx` across calls of functions that ask `cpuid`), with registers and without | prints what clang's build prints on this processor |
+| `tests/commands/native_ciphers.sh` (stage `tests`) | the objects of the file written again, with registers and without; 17 conditional jumps in each, for the file's 17 `br`s; the refusals |
+| the gate's stage `native` (13.7, section 15) | **passes**: the fixtures, the 28 `cancho test` runs and the 30 command tests (`gcm`, `aead`, `kdf` among them) built natively with the ciphers in |
+
+**The mutants** (`scripts/native_ciphers_mutants.py CANCHO WORK X`, 36 lines changed one at a time): the ten of the encoder (`movdqu`'s, `aesenc`'s and
+`palignr`'s opcodes, `punpcklqdq` as `punpckhqdq`, a shift's `/digit`, a prefix on the SHA instructions, `pclmulqdq`'s and `pshufd`'s and `shld`'s operands
+swapped, `bswap`'s REX.W as REX.R) each fail LLVM's bytes; of the twenty-four of the lowering, twenty-two fail the random modules or `cpuid.ll` and two
+cannot (below); of the two of `cpuid`, `rbx` not kept fails `cpuid.ll` and the answers put in the wrong place fail the known answers. The first run had
+three more survivors, each now killed, which is what changed the tests: `palignr` by the wrong amount and `pslldq` as `psrldq` (the random masks seldom
+ran on from one operand into the next or put a zero beside a lane: the generator now writes the file's masks and their neighbours too), and `rbx` not
+kept (the known answers' callers kept nothing in `rbx` across the question: `cpuid.ll` was written for it). **Survivors**: an `i96` loaded as eight bytes
+instead of four is equivalent in what it prints, as on AArch64 (section 10); `xmm2` and `xmm3` given to values is not seen by modules that have no
+floating-point values (none of the file's or the random ones do), and `native_regalloc`'s unit test of 13.3's description fails with it; and the
+parameters of a function with a vector moved into their registers before all are stored (`x64fn.vector_entry` bypassed) is equivalent with this
+allocator, which gives floating-point registers from `xmm15` down, so the first parameters never take a register a later one arrives in
+(a module of seven doubles after a vector, tried by hand, prints the same either way): `vector_entry` is kept so that this holds
+whatever order the allocator takes.
+
+**Everything else is the same bytes** (`md5sum`, built by the compiler of `18388a7` and by this one): the native objects of the 150 programs of `tests/accept`
+and `examples` for `linux` and for `linux-aarch64` (148 of each: `aliasing_in_a_slice_of_references` and `audio_hello` are refused by the front end, by both compilers), but one: `tests/accept/sha256.cho`
+for `linux`, which hashes and now has the instructions. The compiler's own object (the tree of `18388a7`) for both machines, with registers and without.
+The encoder's 1,201 new vectors (150 a form, one for `cpuid`) are all its bytes, and the 10,630 before them are the same lines.
 
