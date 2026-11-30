@@ -170,8 +170,7 @@ fn walk_changes[&h, &r, &d, &s, &o, &w, &x](heap: &!h Heap, root: &r Dir, vcs: &
         }
     }
     if status != 0 {
-        buffer.drop(heap, items);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, items, status, errno);
     }
     return vcsstore.Object { bytes: items, status: 0, errno: 0 };
 }

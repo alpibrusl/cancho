@@ -246,6 +246,15 @@ fn make_temp[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, base: &n [byte], text:
 
 // ---- objects -----------------------------------------------------------------------------------------------------------------
 
+// A failed object answers with its bytes only when it is missing (11, the id `get` names); any other failure answers with none. `bytes` is consumed.
+pub fn keep_id[&h](heap: &!h Heap, bytes: buffer.Buffer, status: int, errno: int) -> [heap] Object {
+    if status == 11 {
+        return Object { bytes: bytes, status: status, errno: errno };
+    }
+    buffer.drop(heap, bytes);
+    return Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+}
+
 // What `put` and `get` answer: the id (put) or the bytes (get), a status, and the errno of an `io`.
 pub res struct Object {
     bytes: buffer.Buffer,

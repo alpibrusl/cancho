@@ -44,7 +44,8 @@ pub fn tree_of[&h, &d, &s, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
             answer = vcsstore.Object { bytes: new, status: 0, errno: 0 };
         } else {
             buffer.drop(heap, new);
-            answer = vcsrepo.failed(heap, code);
+            // A missing change answers with its id (11), so the refusal can name it.
+            answer = vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(ib)), code, 0);
         }
     }
     buffer.drop(heap, id);
@@ -60,8 +61,7 @@ pub fn cat_command[&h, &d, &s, &p, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!s
     let t = tree_of(heap, vcs, scratch, spec);
     let (tree, ts, te) = vcsstore.parts(t);
     if ts != 0 {
-        buffer.drop(heap, tree);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: ts, errno: te };
+        return vcsstore.keep_id(heap, tree, ts, te);
     }
     var answer = vcsrepo.failed(heap, status_path_not_found());
     borrow tree as &tb in {
@@ -135,8 +135,7 @@ pub fn tree_command[&h, &d, &s, &p, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!
     let t = tree_of(heap, vcs, scratch, spec);
     let (tree, ts, te) = vcsstore.parts(t);
     if ts != 0 {
-        buffer.drop(heap, tree);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: ts, errno: te };
+        return vcsstore.keep_id(heap, tree, ts, te);
     }
     var doc = buffer.empty(heap, 0);
     borrow tree as &tb in {

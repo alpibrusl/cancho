@@ -714,8 +714,7 @@ fn unchanged_answer[&h, &d, &s, &i, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!
     let got = vcsstore.get(heap, vcs, scratch, "change", head_id);
     let (data, status, errno) = vcsstore.parts(got);
     if status != 0 {
-        buffer.drop(heap, data);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, data, status, errno);
     }
     var doc = buffer.empty(heap, 0);
     borrow data as &db in {

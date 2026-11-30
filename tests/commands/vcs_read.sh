@@ -54,3 +54,16 @@ r tree nosuchrev; exits 1 "tree of a revision that names nothing"; has '"tag": "
 r tree HEAD ../x; exits 1 "tree of a prefix that escapes"; has '"ok": false' "tree of a prefix that escapes is refused"
 r tree; exits 1 "tree with no revision"; has '"tag": "bad-argument"' "tree with no revision is bad-argument"
 end
+
+begin vcs_read_every_reading_command_names_a_missing_change
+rm -rf "$work/vx"; mkdir -p "$work/vx"; cp -R "$fx/." "$work/vx/"; cd "$work/vx" || exit 1
+hid=$(cat .cancho/vcs/refs/heads/main)
+[ ${#hid} = 64 ] || fail "the head of main is not an id: '$hid'"
+rm -f ".cancho/vcs/objects/change/$(printf %s "$hid" | cut -c1-2)/$(printf %s "$hid" | cut -c3-)"
+r show HEAD; exits 1 "show of a missing change"; has '"tag": "object-missing"' "show of a missing change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "show names the missing change"
+r log; exits 1 "log of a missing change"; has '"tag": "object-missing"' "log of a missing change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "log names the missing change"
+r tree HEAD; exits 1 "tree of a missing change"; has '"tag": "object-missing"' "tree of a missing change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "tree names the missing change"
+r cat HEAD a.cho; exits 1 "cat of a missing change"; has '"tag": "object-missing"' "cat of a missing change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "cat names the missing change"
+r status; exits 1 "status with a missing head change"; has '"tag": "object-missing"' "status with a missing head change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "status names the missing change"
+r diff; exits 1 "diff with a missing head change"; has '"tag": "object-missing"' "diff with a missing head change is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$hid" "diff names the missing change"
+end

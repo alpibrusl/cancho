@@ -437,6 +437,11 @@ fn head_tree[&h, &d, &s](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]) -> [he
                 buffer.drop(heap, text);
                 text = t;
                 code = s;
+                if s == 11 {
+                    // A missing HEAD change answers with its id, in the text the caller gets back.
+                    buffer.drop(heap, text);
+                    text = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(hb));
+                }
             }
         }
     }
@@ -450,16 +455,28 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
     var old_tree = buffer.empty(heap, 0);
     var new_tree = buffer.empty(heap, 0);
     var code = 0;
+    // The id of the change that is missing, when one of the two is (it answers the refusal).
+    var named = buffer.empty(heap, 0);
     if len(from) == 0 {
         let (tx, s0) = head_tree(heap, vcs, scratch);
         buffer.drop(heap, old_tree);
         old_tree = tx;
         code = s0;
+        if s0 == 11 {
+            buffer.drop(heap, named);
+            borrow old_tree as &ob in {
+                named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(ob));
+            }
+        }
     } else {
         let (tx, s0) = tree_of_change(heap, vcs, scratch, from);
         buffer.drop(heap, old_tree);
         old_tree = tx;
         code = s0;
+        if s0 == 11 {
+            buffer.drop(heap, named);
+            named = buffer.append(heap, buffer.empty(heap, 66), from);
+        }
     }
     if code == 0 {
         if len(to) == 0 {
@@ -473,6 +490,10 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
             buffer.drop(heap, new_tree);
             new_tree = tx;
             code = s1;
+            if s1 == 11 {
+                buffer.drop(heap, named);
+                named = buffer.append(heap, buffer.empty(heap, 66), to);
+            }
         }
     }
     var doc = buffer.empty(heap, 0);
@@ -513,8 +534,9 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
     buffer.drop(heap, new_tree);
     if code != 0 {
         buffer.drop(heap, doc);
-        return vcsrepo.failed(heap, code);
+        return vcsstore.keep_id(heap, named, code, 0);
     }
+    buffer.drop(heap, named);
     return vcsstore.Object { bytes: doc, status: 0, errno: 0 };
 }
 

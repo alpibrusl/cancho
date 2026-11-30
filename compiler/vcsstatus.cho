@@ -91,6 +91,8 @@ pub fn status_command[&h, &r, &d, &s](heap: &!h Heap, root: &r Dir, vcs: &d Dir,
     }
     var old_tree = buffer.empty(heap, 0);
     var code = 0;
+    // The id of the object that is missing, when a read finds one (it answers the refusal).
+    var named = buffer.empty(heap, 0);
     var has_head = false;
     borrow head as &hb in {
         has_head = len(buffer.bytes(hb)) > 0;
@@ -99,6 +101,10 @@ pub fn status_command[&h, &r, &d, &s](heap: &!h Heap, root: &r Dir, vcs: &d Dir,
             let (tid, ts, te) = vcsstore.parts(ti);
             if ts != 0 {
                 code = ts;
+                if ts == 11 {
+                    buffer.drop(heap, named);
+                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(hb));
+                }
             } else {
                 borrow tid as &tb in {
                     let tt = vcsrepo.tree_text(heap, vcs, scratch, buffer.bytes(tb));
@@ -106,6 +112,10 @@ pub fn status_command[&h, &r, &d, &s](heap: &!h Heap, root: &r Dir, vcs: &d Dir,
                     buffer.drop(heap, old_tree);
                     old_tree = text;
                     code = xs;
+                    if xs == 11 {
+                        buffer.drop(heap, named);
+                        named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tb));
+                    }
                 }
             }
             buffer.drop(heap, tid);
@@ -165,7 +175,8 @@ pub fn status_command[&h, &r, &d, &s](heap: &!h Heap, root: &r Dir, vcs: &d Dir,
     buffer.drop(heap, old_tree);
     if code != 0 {
         buffer.drop(heap, doc);
-        return vcsrepo.failed(heap, code);
+        return vcsstore.keep_id(heap, named, code, 0);
     }
+    buffer.drop(heap, named);
     return vcsstore.Object { bytes: doc, status: 0, errno: 0 };
 }

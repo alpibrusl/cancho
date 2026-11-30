@@ -41,8 +41,7 @@ pub fn head_change[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, dir_
     let read = vcsstore.read_text(heap, vcs, "HEAD");
     let vcsstore.Object { bytes, status, errno } = read;
     if status != 0 {
-        buffer.drop(heap, bytes);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, bytes, status, errno);
     }
     var held = buffer.empty(heap, 0);
     var code = 3;
@@ -71,8 +70,7 @@ pub fn head_ref[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, file_re
     let read = vcsstore.read_text(heap, vcs, "HEAD");
     let vcsstore.Object { bytes, status, errno } = read;
     if status != 0 {
-        buffer.drop(heap, bytes);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, bytes, status, errno);
     }
     var held = buffer.empty(heap, 0);
     var code = 3;
@@ -190,8 +188,7 @@ fn first_parent[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int],
     let got = vcsstore.get(heap, vcs, scratch, "change", id);
     let vcsstore.Object { bytes, status, errno } = got;
     if status != 0 {
-        buffer.drop(heap, bytes);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, bytes, status, errno);
     }
     var out = buffer.empty(heap, 0);
     var code = 0;
@@ -411,7 +408,7 @@ pub fn history[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     let (parents, time, status) = meta_parts(first);
     buffer.drop(heap, parents);
     if status != 0 {
-        return failed(heap, status);
+        return vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), from), status, 0);
     }
     var seen = buffer.append(heap, buffer.empty(heap, 64), from);
     var frontier = push_record(heap, buffer.empty(heap, 72), time, from);
@@ -721,8 +718,7 @@ pub fn tree_text[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]
     let got = vcsstore.get(heap, vcs, scratch, "tree", tree_id);
     let (text, status, errno) = vcsstore.parts(got);
     if status != 0 {
-        buffer.drop(heap, text);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, text, status, errno);
     }
     var bad = false;
     borrow text as &tb in {
@@ -896,8 +892,7 @@ pub fn show_document[&h, &d, &s, &i, &p](heap: &!h Heap, vcs: &d Dir, scratch: &
     let got = vcsstore.get(heap, vcs, scratch, "change", id);
     let (data, status, errno) = vcsstore.parts(got);
     if status != 0 {
-        buffer.drop(heap, data);
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+        return vcsstore.keep_id(heap, data, status, errno);
     }
     // What the document needs besides the change itself: the tree, and the first parent's.
     var tree_id = buffer.empty(heap, 0);
@@ -1101,8 +1096,8 @@ pub fn log_command[&h, &d, &s, &p, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d D
     }
     buffer.drop(heap, start);
     if code != 0 {
-        buffer.drop(heap, ids);
-        return failed(heap, code);
+        // `ids` is the id of the change that is missing, when the walk found one at its start (`history`).
+        return vcsstore.keep_id(heap, ids, code, 0);
     }
     var answer = failed(heap, 3);
     borrow ids as &ib in {
