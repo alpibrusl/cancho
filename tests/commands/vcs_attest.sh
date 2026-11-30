@@ -72,13 +72,13 @@ printf '%s\n' "$SEED" > "$work/seed.txt"
 rv keys new agent --seed-file "$work/seed.txt"; ok "keys new"; shown
 same "$(jf key)" "$PUBLIC" "the public key of the seed of RFC 8032 test 1"
 same "$(ls -l .cancho/vcs/keys/agent.key | cut -c1-10)" "-rw-------" "the seed's file is its owner's only"
-rv keys new agent --seed-file "$work/seed.txt"; said key-exists "a second key of the same name"
+rv keys new agent --seed-file "$work/seed.txt"; said key-exists "a second key of the same name"; same "$(jf key)" agent "the refusal names the key"
 rv keys new 'bad name' --seed-file "$work/seed.txt"; said bad-argument "a name with a space"
 rv keys new fresh; ok "keys new from the system's randomness"
 [ "$(wc -c < .cancho/vcs/keys/fresh.key | tr -d ' ')" = 65 ] || fail "a fresh seed is not 64 digits and a newline"
 [ "$(cat .cancho/vcs/keys/fresh.key)" != "$SEED" ] || fail "a fresh seed is the test's"
 rv attest --key agent --time 400; ok "attest --key"; shown
-rv attest --key nobody --time 400; said key-not-found "a key that is not there"
+rv attest --key nobody --time 400; said key-not-found "a key that is not there"; same "$(jf key)" nobody "the refusal names the key that is not there"
 rv keys sign --key agent --time 401; ok "keys sign"; shown
 rv keys sign --time 401; said bad-argument "keys sign with no key"
 rv attestations; ok attestations; shown
