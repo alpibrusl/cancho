@@ -66,7 +66,7 @@ program_won=0
 rival_won=0
 bad=0
 round=0
-while [ $round -lt 20 ] && { [ $rival_won -eq 0 ] || [ $program_won -eq 0 ]; }; do
+while [ $round -lt 100 ] && { [ $rival_won -eq 0 ] || [ $program_won -eq 0 ]; }; do
   r=$dir/race$round
   mkdir "$r"
   pairs=
@@ -119,5 +119,5 @@ while [ $round -lt 20 ] && { [ $rival_won -eq 0 ] || [ $program_won -eq 0 ]; }; 
   round=$((round + 1))
 done
 echo "trials that broke the rule: $bad"
-if [ $rival_won -gt 0 ]; then echo "the rival won some names"; else echo "the rival never created a name first in 20 rounds"; fi
+if [ $rival_won -gt 0 ]; then echo "the rival won some names"; else echo "the rival never created a name first in 100 rounds"; fi
 if [ $program_won -gt 0 ]; then echo "the program won some names"; else echo "the program never won a name"; fi

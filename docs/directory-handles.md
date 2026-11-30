@@ -222,8 +222,12 @@ Slice 4 (`tests/conformance/directory_rename_new.rs`, **both backends**, the sam
   slice failed on exactly that), and on x86-64 Linux with the test pinned to two cores the rival wins about one
   trial in 300 per backend (the first contested one): which side wins is scheduling, and the head start is weak
   where the program is faster than the rival. So the safety checks (no replaced file, one winner per name) hold
-  in every trial, and the power check is retried: a round is 300 fresh pairs, up to 20 rounds until the rival has
-  won a name, and the test fails only if it never does.
+  in every trial, and the power check is retried: a round is 300 fresh pairs, up to 100 rounds until the rival has
+  won a name, and the test fails only if it never does. **Corrected again** (N14, `docs/native-x64.md` section 14):
+  20 rounds were too few on a 4-core x86-64 Linux machine. There the rival won a name in about one round in five, so
+  all 20 rounds went to the program in 1 to 2 runs of 12 with the LLVM-built probe, and the same with the native
+  backend's, with registers or without; every trial of every run kept the rule. At 100 rounds the loop still ends
+  at the first round in which both sides have won, so a passing run costs what it did.
 * **A filesystem without the flag**, when `CANCHO_RENAME_UNSUPPORTED_DIR` names a directory on one. CI's
   filesystems all support the flag, so without the variable that test prints that it has nothing to run on and
   passes **vacuously**; it was run, with the answers in §5, on NFS v3 and ntfs-3g (Linux) and ExFAT (macOS), both
