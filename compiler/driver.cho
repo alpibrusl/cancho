@@ -905,159 +905,181 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
             // counted by the token, so it is raised by the length of the text.
             tokens = tokens + len(text) / 50;
         }
-        var size = ast.size_for(tokens, files);
-        if mode == 9 || mode == 13 || mode == 14 || mode == 15 || mode == 16 || mode == 20 || mode == 21 {
-            // The identities only need the room the printer works floats out in.
-            size = size + ast.const_region() + ast.inst_region();
-        } else if mode >= 3 && mode != 11 {
-            size = size + ast.emit_size(tokens);
+        // The room the code is written in grows with what is written (alpibrusl/cancho#916): it starts at `ast.emit_first()` words a token and, if the
+        // code outgrows it, the program is written again with twice as much. Only in the modes that print nothing before they know the code fitted.
+        let growable = mode == 3 || mode == 5 || mode == 10 || mode == 12 || mode == 17 || mode == 18 || mode == 19;
+        var per = ast.emit_per();
+        if growable {
+            per = ast.emit_first();
         }
-        let state = box_slice(heap, size, 0);
-        borrow mut state as &!b in {
-            let st = contents(b);
+        var again = true;
+        while again {
+            again = false;
+            var size = ast.size_for(tokens, files);
             if mode == 9 || mode == 13 || mode == 14 || mode == 15 || mode == 16 || mode == 20 || mode == 21 {
-                ast.layout(st, tokens, files);
-                st[62] = ast.size_for(tokens, files);
+                // The identities only need the room the printer works floats out in.
+                size = size + ast.const_region() + ast.inst_region();
             } else if mode >= 3 && mode != 11 {
-                ast.layout_emit(st, tokens, files);
-                st[61] = target % 8;
-                if target / 64 % 2 == 1 {
-                    // For the native backend (`nativert.cho`): no vectors, and none of the processor's cipher instructions.
-                    st[55] = st[55] | nativert.bit();
-                }
-                if target / 128 % 2 == 1 {
-                    // A program whose calls of a system are `svc`s (`docs/program-target.md`).
-                    st[55] = st[55] | syscode.program_bit();
-                }
-            } else {
-                ast.layout(st, tokens, files);
+                size = size + ast.emit_size_per(tokens, per);
             }
-            base = 0;
-            f = 0;
-            at = 0;
-            while f < files {
-                let n = header_length(raw, at);
-                ast.set_file(st, f, base, n);
-                base = base + n + 1;
-                at = header_end(raw, at) + n;
-                f = f + 1;
-            }
-            if mode == 3 {
-                // The module is built and kept, as in mode 5, so that the functions nothing calls can be left out of it
-                // (`prune.cho`); then it is printed, or the refusal is.
-                status = answer(io, st, text, 5);
-                if status == 0 {
-                    let whole = settled(heap, st, prune.run(heap, module_bytes(heap, st)));
-                    borrow whole as &w in {
-                        // A machine with no system: a builtin that needs one, still reached, is the refusal (`bare.cho`).
-                        status = bare.refuse(st, buffer.bytes(w));
-                        if status == 0 {
-                            buffer.write(io, w);
-                        }
+            let state = box_slice(heap, size, 0);
+            borrow mut state as &!b in {
+                let st = contents(b);
+                if mode == 9 || mode == 13 || mode == 14 || mode == 15 || mode == 16 || mode == 20 || mode == 21 {
+                    ast.layout(st, tokens, files);
+                    st[62] = ast.size_for(tokens, files);
+                } else if mode >= 3 && mode != 11 {
+                    ast.layout_emit_per(st, tokens, files, per);
+                    st[61] = target % 8;
+                    if target / 64 % 2 == 1 {
+                        // For the native backend (`nativert.cho`): no vectors, and none of the processor's cipher instructions.
+                        st[55] = st[55] | nativert.bit();
                     }
-                    buffer.drop(heap, whole);
-                }
-                if status != 0 {
-                    status = refusal(io, st);
-                }
-            } else if mode == 9 {
-                if ast.parse(st, text) != 0 {
-                    status = refusal_line(io, st);
-                } else {
-                    status = identities(heap, io, st, text, tokens);
-                }
-            } else if mode == 16 {
-                // The modules the file declares and what each imports (`identity.modules`), for `vcs publish --dir`; with 8 added to the target (as mode 19 reads its flag), the root module too, for the gate of `vcs record`.
-                if ast.parse(st, text) != 0 {
-                    status = 1;
-                } else {
-                    buffer.drop(heap, written);
-                    written = identity.modules(heap, st, text, target / 8 == 1);
-                    status = 0;
-                }
-            } else if mode == 13 || mode == 14 || mode == 15 || mode == 20 || mode == 21 {
-                // The functions of the program with the identity of each signature (`identity.listing`), for `satisfy`; or, for a store being checked, the signature and the body of each.
-                if ast.parse(st, text) != 0 {
-                    status = 1;
-                } else {
-                    buffer.drop(heap, written);
-                    written = identity_list(heap, st, text, tokens, mode - 13);
-                    status = st[63];
-                }
-            } else if mode == 10 {
-                status = check_quiet(st, text);
-            } else if mode == 12 {
-                // The layout of the types of the program, when it is built as the build builds it, so that a program with no `main` is refused as it is (`layoutrep.cho`).
-                status = answer(io, st, text, 5);
-                if status == 0 {
-                    buffer.drop(heap, written);
-                    written = layoutrep.report(heap, st, text);
-                    status = st[63];
-                }
-            } else if mode == 18 || mode == 19 {
-                // The report of `authority`, as prose (18) or data (19), when the program is built as the build builds it (`authority.cho`); a program some label of which is not followed is `skip`.
-                status = answer(io, st, text, 5);
-                if status == 0 {
-                    let whole = prune.run(heap, module_bytes(heap, st));
-                    buffer.drop(heap, written);
-                    borrow whole as &w in {
-                        if authority.unfollowed(st, buffer.bytes(w)) {
-                            written = buffer.empty(heap, 0);
-                            ast.fail(st, rules.r_skip(), 0, 0);
-                            status = 1;
-                        } else {
-                            written = authority.report(heap, st, text, buffer.bytes(w), mode == 19, target / 8);
-                        }
+                    if target / 128 % 2 == 1 {
+                        // A program whose calls of a system are `svc`s (`docs/program-target.md`).
+                        st[55] = st[55] | syscode.program_bit();
                     }
-                    buffer.drop(heap, whole);
+                } else {
+                    ast.layout(st, tokens, files);
+                }
+                base = 0;
+                f = 0;
+                at = 0;
+                while f < files {
+                    let n = header_length(raw, at);
+                    ast.set_file(st, f, base, n);
+                    base = base + n + 1;
+                    at = header_end(raw, at) + n;
+                    f = f + 1;
+                }
+                if mode == 3 {
+                    // The module is built and kept, as in mode 5, so that the functions nothing calls can be left out of it
+                    // (`prune.cho`); then it is printed, or the refusal is.
+                    status = answer(io, st, text, 5);
                     if status == 0 {
+                        let whole = settled(heap, st, prune.run(heap, module_bytes(heap, st)));
+                        borrow whole as &w in {
+                            // A machine with no system: a builtin that needs one, still reached, is the refusal (`bare.cho`).
+                            status = bare.refuse(st, buffer.bytes(w));
+                            if status == 0 {
+                                buffer.write(io, w);
+                            }
+                        }
+                        buffer.drop(heap, whole);
+                    }
+                    if status != 0 && !(per < ast.emit_most() && emit.overflowed(st)) {
+                        status = refusal(io, st);
+                    }
+                } else if mode == 9 {
+                    if ast.parse(st, text) != 0 {
+                        status = refusal_line(io, st);
+                    } else {
+                        status = identities(heap, io, st, text, tokens);
+                    }
+                } else if mode == 16 {
+                    // The modules the file declares and what each imports (`identity.modules`), for `vcs publish --dir`; with 8 added to the target (as mode 19 reads its flag), the root module too, for the gate of `vcs record`.
+                    if ast.parse(st, text) != 0 {
+                        status = 1;
+                    } else {
+                        buffer.drop(heap, written);
+                        written = identity.modules(heap, st, text, target / 8 == 1);
+                        status = 0;
+                    }
+                } else if mode == 13 || mode == 14 || mode == 15 || mode == 20 || mode == 21 {
+                    // The functions of the program with the identity of each signature (`identity.listing`), for `satisfy`; or, for a store being checked, the signature and the body of each.
+                    if ast.parse(st, text) != 0 {
+                        status = 1;
+                    } else {
+                        buffer.drop(heap, written);
+                        written = identity_list(heap, st, text, tokens, mode - 13);
                         status = st[63];
                     }
-                }
-            } else if mode == 17 {
-                // The functions the program reaches, with their rows and whether each is pure (`authority.cho`), when it is built as the build builds it.
-                status = answer(io, st, text, 5);
-                if status == 0 {
-                    let whole = prune.run(heap, module_bytes(heap, st));
-                    buffer.drop(heap, written);
-                    borrow whole as &w in {
-                        written = authority.reached(heap, st, text, buffer.bytes(w));
+                } else if mode == 10 {
+                    status = check_quiet(st, text);
+                } else if mode == 12 {
+                    // The layout of the types of the program, when it is built as the build builds it, so that a program with no `main` is refused as it is (`layoutrep.cho`).
+                    status = answer(io, st, text, 5);
+                    if status == 0 {
+                        buffer.drop(heap, written);
+                        written = layoutrep.report(heap, st, text);
+                        status = st[63];
                     }
-                    buffer.drop(heap, whole);
+                } else if mode == 18 || mode == 19 {
+                    // The report of `authority`, as prose (18) or data (19), when the program is built as the build builds it (`authority.cho`); a program some label of which is not followed is `skip`.
+                    status = answer(io, st, text, 5);
+                    if status == 0 {
+                        let whole = prune.run(heap, module_bytes(heap, st));
+                        buffer.drop(heap, written);
+                        borrow whole as &w in {
+                            if authority.unfollowed(st, buffer.bytes(w)) {
+                                written = buffer.empty(heap, 0);
+                                ast.fail(st, rules.r_skip(), 0, 0);
+                                status = 1;
+                            } else {
+                                written = authority.report(heap, st, text, buffer.bytes(w), mode == 19, target / 8);
+                            }
+                        }
+                        buffer.drop(heap, whole);
+                        if status == 0 {
+                            status = st[63];
+                        }
+                    }
+                } else if mode == 17 {
+                    // The functions the program reaches, with their rows and whether each is pure (`authority.cho`), when it is built as the build builds it.
+                    status = answer(io, st, text, 5);
+                    if status == 0 {
+                        let whole = prune.run(heap, module_bytes(heap, st));
+                        buffer.drop(heap, written);
+                        borrow whole as &w in {
+                            written = authority.reached(heap, st, text, buffer.bytes(w));
+                        }
+                        buffer.drop(heap, whole);
+                        status = st[63];
+                    }
+                } else if mode == 11 {
+                    buffer.drop(heap, written);
+                    written = scanned(heap, st, text);
                     status = st[63];
+                } else {
+                    status = answer(io, st, text, mode);
                 }
-            } else if mode == 11 {
-                buffer.drop(heap, written);
-                written = scanned(heap, st, text);
-                status = st[63];
-            } else {
-                status = answer(io, st, text, mode);
-            }
-            if mode >= 10 && status != 0 {
-                rule = st[3];
-                from = st[4];
-                to = st[5];
-            }
-            if mode == 5 {
-                if status == 0 {
-                    buffer.drop(heap, written);
-                    written = settled(heap, st, prune.run(heap, module_bytes(heap, st)));
-                    borrow written as &w in {
-                        status = bare.refuse(st, buffer.bytes(w));
-                    }
-                }
-                if status != 0 {
+                if mode >= 10 && status != 0 {
                     rule = st[3];
                     from = st[4];
                     to = st[5];
-                    if rule != rules.r_skip() {
-                        buffer.drop(heap, more);
-                        more = later_refusals(heap, st, text, from);
+                }
+                if mode == 5 {
+                    if status == 0 {
+                        buffer.drop(heap, written);
+                        written = settled(heap, st, prune.run(heap, module_bytes(heap, st)));
+                        borrow written as &w in {
+                            status = bare.refuse(st, buffer.bytes(w));
+                        }
+                    }
+                    if status != 0 {
+                        rule = st[3];
+                        from = st[4];
+                        to = st[5];
+                        if rule != rules.r_skip() {
+                            buffer.drop(heap, more);
+                            more = later_refusals(heap, st, text, from);
+                        }
                     }
                 }
+                if growable && per < ast.emit_most() && emit.overflowed(st) {
+                    // the code outgrew its room: written again, with twice as much (what was written is thrown away, and nothing was printed)
+                    again = true;
+                }
+            }
+            unbox_slice(heap, state);
+            if again {
+                per = per * 2;
+                status = 0;
+                rule = 0;
+                from = 0;
+                to = 0;
             }
         }
-        unbox_slice(heap, state);
     }
     buffer.drop(heap, laid);
     return Built { ir: written, status: status, rule: rule, from: from, to: to, more: more };
