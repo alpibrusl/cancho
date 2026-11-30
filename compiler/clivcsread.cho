@@ -61,6 +61,12 @@ pub fn cat_in[&h, &i, &a, &d](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d
                 code = clivcsout.refused(heap, io, "cat", buffer.bytes(mb), "path-not-found");
             }
             buffer.drop(heap, message);
+        } else if status == 11 {
+            // The blob of the file is not in the store: its id is the document's bytes (`vcsread.cat_command`).
+            borrow doc as &db in {
+                code = clivcsout.refused_with(heap, io, "cat", "the store has no blob for this file", "object-missing", "object", buffer.bytes(db));
+            }
+            buffer.drop(heap, doc);
         } else {
             code = clivcsout.answered(heap, io, "cat", vcsstore.Object { bytes: doc, status: status, errno: errno }, spec);
         }

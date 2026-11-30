@@ -34,6 +34,16 @@ r cat HEAD /a.cho; exits 1 "cat of an absolute path"; has '"tag": "path-escapes"
 r cat HEAD; exits 1 "cat with no path"; has '"tag": "bad-argument"' "cat with no path is bad-argument"
 end
 
+begin vcs_read_cat_names_the_blob_that_is_missing
+rm -rf "$work/vm"; mkdir -p "$work/vm"; cp -R "$fx/." "$work/vm/"; cd "$work/vm" || exit 1
+r tree HEAD a.cho; exits 0 "tree HEAD a.cho"
+blob=$(sed -n 's/.*"blob": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out" | head -1)
+[ ${#blob} = 64 ] || fail "the blob of a.cho is not an id: '$blob'"
+rm -f "$work/vm/.cancho/vcs/objects/blob/$(printf %s "$blob" | cut -c1-2)/$(printf %s "$blob" | cut -c3-)"
+r cat HEAD a.cho; exits 1 "cat of a file whose blob is gone"; has '"tag": "object-missing"' "cat of a file whose blob is gone is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$blob" "the refusal names the blob that is missing"
+end
+
 begin vcs_read_tree_lists_the_entries_at_and_below_a_prefix
 r tree HEAD; exits 0 "tree HEAD"; has '"command": "tree"' "tree names its command"
 has '"path": "a.cho"' "tree HEAD lists a.cho"; has '"path": "notes.md"' "tree HEAD lists notes.md"

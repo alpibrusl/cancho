@@ -488,7 +488,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `gate-failed` (replay, attest) | `path`, `rule`, `diagnostics` (as for record) | fix the file, then replay or attest again | none |
 | `decl-not-found` (blame) | `declarations` | pick a listed declaration key | none |
 | `lock-held` | `age_seconds`, `lock`, `pid` (each null when unknown) | `unlock` if the process is gone, else wait | none |
-| `object-corrupt`, `object-missing` | `objects`, `problems` (verify only) | run `verify` | **open**: the object id on the other commands |
+| `object-corrupt`, `object-missing` | `objects`, `problems` (verify only); `object` (the blob's id) for `object-missing` on `cat` (measured by `tests/commands/vcs_read.sh`) | run `verify` | **open**: the object id on the other commands (tree, log, show, and the rest) |
 | `chain-broken` | `problems` (verify only) | run `verify`, re-attest the link | **open**: the link or change id on `attestations` |
 | `path-escapes`, `path-unsupported`, `file-too-large` (scans) | none | use a path inside the root, rename, or exclude the file | **open**: `path`, and the size and the limit for `file-too-large` |
 | `path-not-found` (cat, blame), `binary-file` (blame) | none | check the path with `tree`, or use `cat` | **open**: `path` |
