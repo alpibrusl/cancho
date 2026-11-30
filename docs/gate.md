@@ -292,3 +292,13 @@ pipeline uses only POSIX forms and `FILENAME`/`ARGV` (no `NR == FNR` with a file
 
 **A decision left to the owner:** branch protection names `gate (linux-x86_64)` and `gate (darwin-aarch64)`; they keep existing, as the jobs that
 pass only when every part did. The parts' own names (`gate-linux-parts / linux-x86_64, tests 1/4`, ...) are new and need not be required.
+
+### 6.5 Packages from Ubuntu's mirror (2026-11-30)
+
+Each job that installs packages does it with [`scripts/apt-install.sh`](../scripts/apt-install.sh): `apt-get update` and `apt-get install`,
+the pair tried again after 20, 40, 60 and 80 seconds, five tries at most. On #914, `tls-assurance` failed twice before any of the PR's code ran,
+because security.ubuntu.com answered `503 Service Unavailable` for some packages. apt does not try a 503 again by itself, with `Acquire::Retries`
+or without. Measured with apt 2.8 against a local repository whose `.deb` answered 503 twice: one request, then failure, both ways. Against the
+same server, the script with three tries got the package on its third request, and with two tries it gave up after two. That test is not
+in the gate; it needs root and a free port, and is in the PR that added the script. A mirror that is down for longer than the 3 minutes 20
+seconds the pauses add up to still fails the job.
