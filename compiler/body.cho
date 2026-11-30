@@ -1841,6 +1841,7 @@ fn check_item[&s, &x](st: &!s [int], text: &x [byte], fn_item: int) -> [] int {
         ast.fail(st, rules.r_missing_return(), from, to);
     }
     if ast.ok(st) && emit.on(st) && emit.overflowed(st) {
+        emit.mark_ran_out(st);
         ast.fail(st, rules.r_skip(), from, to);
     }
     if ast.ok(st) {
@@ -1902,6 +1903,7 @@ pub fn check_static[&s, &x](st: &!s [int], text: &x [byte], item: int) -> [] int
     }
     st[60] = 0;
     if ast.ok(st) && emit.overflowed(st) {
+        emit.mark_ran_out(st);
         ast.fail(st, rules.r_skip(), from, to);
     }
     if ast.ok(st) {
