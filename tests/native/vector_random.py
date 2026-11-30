@@ -10,9 +10,16 @@ compiler/runtime/crypto_aarch64_linux.ll has (and a few neighbours of them: othe
 module that take and give vectors (one in a register, a struct of two, a struct of eight) and loops with a vector `phi`, stores some of what it made,
 and answers every value folded into one number, the bytes it stored too. Every operation is defined for every input: shifts are by less than the
 lane, no lane of a mask is `undef`. tests/native/regalloc_random.sh builds a module three ways (clang -O0; the native code generator with and without
-registers) and compares what they print: `GEN=vector sh tests/native/regalloc_random.sh GEN_DUMP SEED 20 WORK`."""
+registers) and compares what they print: `GEN=vector sh tests/native/regalloc_random.sh GEN_DUMP SEED 20 WORK`.
+
+With VECTOR_ARCH=x86_64 in the environment the module is x86-64's instead (docs/native-ciphers.md section 13): the intrinsics of
+compiler/runtime/crypto_x86_64.ll (AES-NI, `pclmulqdq` with every immediate the file uses and others, the three of SHA-256, `bswap.v4i32`) in place of
+AArch64's, and no shift of lanes of 8 bits (x86-64 has none, and the file none): `GEN=vector sh tests/native/x64_random.sh X64_OBJECT SEED 20 WORK`."""
+import os
 import random
 import sys
+
+X86 = os.environ.get("VECTOR_ARCH") == "x86_64"
 
 Q = ["<2 x i64>", "<4 x i32>", "<16 x i8>", "<8 x i16>"]
 LANES = {"<2 x i64>": (2, 64), "<4 x i32>": (4, 32), "<16 x i8>": (16, 8), "<8 x i16>": (8, 16)}
@@ -64,6 +71,36 @@ declare <4 x i32> @llvm.aarch64.crypto.sha256su1(<4 x i32>, <4 x i32>, <4 x i32>
 declare <16 x i8> @llvm.aarch64.neon.pmull64(i64, i64)
 declare <4 x i32> @llvm.bswap.v4i32(<4 x i32>)
 """
+
+HELPERS_X86 = """define internal <2 x i64> @hv1(<2 x i64> %a, <4 x i32> %b, i64 %n, <16 x i8> %c) noinline "target-features"="+aes,+pclmul,+sha,+sse4.1,+ssse3" {
+entry:
+  %bb = bitcast <4 x i32> %b to <2 x i64>
+  %x = xor <2 x i64> %a, %bb
+  %cv = bitcast <16 x i8> %c to <2 x i64>
+  %e = call <2 x i64> @llvm.x86.aesni.aesenc(<2 x i64> %cv, <2 x i64> %cv)
+  %y = add <2 x i64> %x, %e
+  %i = insertelement <2 x i64> %y, i64 %n, i32 1
+  ret <2 x i64> %i
+}
+define internal { <4 x i32>, <4 x i32> } @hv2(<4 x i32> %a, <4 x i32> %b) noinline "target-features"="+aes,+pclmul,+sha,+sse4.1,+ssse3" {
+entry:
+  %s = call <4 x i32> @llvm.x86.sha256msg1(<4 x i32> %a, <4 x i32> %b)
+  %t = add <4 x i32> %a, <i32 1, i32 2, i32 3, i32 -4>
+  %r0 = insertvalue { <4 x i32>, <4 x i32> } undef, <4 x i32> %s, 0
+  %r1 = insertvalue { <4 x i32>, <4 x i32> } %r0, <4 x i32> %t, 1
+  ret { <4 x i32>, <4 x i32> } %r1
+}
+""" + HELPERS[HELPERS.index("define internal { <2 x i64>, <2 x i64>, <2 x i64>, <2 x i64>, <2 x i64>, <2 x i64>, <2 x i64>, <2 x i64> } @hv8"):HELPERS.index("declare")].replace(
+    '"+aes,+sha2,+neon"', '"+aes,+pclmul,+sha,+sse4.1,+ssse3"') + """declare <2 x i64> @llvm.x86.aesni.aesenc(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.aesni.aesenclast(<2 x i64>, <2 x i64>)
+declare <2 x i64> @llvm.x86.pclmulqdq(<2 x i64>, <2 x i64>, i8)
+declare <4 x i32> @llvm.x86.sha256rnds2(<4 x i32>, <4 x i32>, <4 x i32>)
+declare <4 x i32> @llvm.x86.sha256msg1(<4 x i32>, <4 x i32>)
+declare <4 x i32> @llvm.x86.sha256msg2(<4 x i32>, <4 x i32>)
+declare <4 x i32> @llvm.bswap.v4i32(<4 x i32>)
+"""
+if X86:
+    FEATURES = '"target-features"="+aes,+pclmul,+sha,+sse4.1,+ssse3"'
 
 
 def vconst(r, t):
@@ -133,7 +170,7 @@ class Fn:
             self.emit("%s = %s %s %s, %s" % (d, r.choice(["add", "sub"]), t, a, b))
             self.put(t, d)
         elif k == 3:
-            t = r.choice(Q)
+            t = r.choice([q for q in Q if not (X86 and q == "<16 x i8>")])
             n, bits = LANES[t]
             s = r.randrange(1, bits)
             elem = "i%d" % bits
@@ -158,6 +195,15 @@ class Fn:
             two = r.randrange(2)
             if t == "<16 x i8>" and r.randrange(2):
                 mask = list(range(15, -1, -1))
+            elif X86 and t in ("<4 x i32>", "<2 x i64>") and r.randrange(2):
+                # The masks of crypto_x86_64.ll and their neighbours: one instruction each on x86-64 (pshufd, palignr, pslldq, psrldq).
+                if t == "<4 x i32>":
+                    k0 = r.randrange(4)
+                    mask = [[2, 3, 0, 0], [k0, k0 + 1, k0 + 2, k0 + 3], [r.randrange(4) for _ in range(4)]][r.randrange(3)]
+                    two = 1 if max(mask) >= 4 else two
+                else:
+                    mask = r.choice([[2, 0], [1, 2], [0, 2], [3, 1]])
+                    two = 1
             else:
                 mask = [r.randrange(2 * n if two else n) for _ in range(n)]
             b = self.cast(t) if two == 1 and r.randrange(2) else "zeroinitializer"
@@ -193,6 +239,9 @@ class Fn:
                 return
             self.emit("%s = insertelement %s %s, i%d %s, i32 %d" % (d, t, base, bits, s, r.randrange(n)))
             self.put(t, d)
+        elif X86 and k in (8, 9, 10, 11, 12):
+            self.x86(k, d)
+            return
         elif k == 8:
             a, b = self.cast("<16 x i8>"), self.cast("<16 x i8>")
             self.emit("%s = call <16 x i8> @llvm.aarch64.crypto.aese(<16 x i8> %s, <16 x i8> %s)" % (d, a, b))
@@ -288,6 +337,25 @@ class Fn:
             self.load()
             return
 
+    def x86(self, k, d):
+        """x86-64's intrinsics in place of steps 8 to 12."""
+        r = self.r
+        if k in (8, 9):
+            f = ["aesenc", "aesenclast"][k - 8]
+            self.emit("%s = call <2 x i64> @llvm.x86.aesni.%s(<2 x i64> %s, <2 x i64> %s)" % (d, f, self.cast("<2 x i64>"), self.cast("<2 x i64>")))
+            self.put("<2 x i64>", d)
+        elif k == 10:
+            self.emit("%s = call <4 x i32> @llvm.x86.sha256rnds2(<4 x i32> %s, <4 x i32> %s, <4 x i32> %s)" % (d, self.cast("<4 x i32>"), self.cast("<4 x i32>"), self.cast("<4 x i32>")))
+            self.put("<4 x i32>", d)
+        elif k == 11:
+            f = r.choice(["sha256msg1", "sha256msg2"])
+            self.emit("%s = call <4 x i32> @llvm.x86.%s(<4 x i32> %s, <4 x i32> %s)" % (d, f, self.cast("<4 x i32>"), self.cast("<4 x i32>")))
+            self.put("<4 x i32>", d)
+        else:
+            imm = r.choice([0, 1, 16, 17, r.randrange(256)])
+            self.emit("%s = call <2 x i64> @llvm.x86.pclmulqdq(<2 x i64> %s, <2 x i64> %s, i8 %d)" % (d, self.cast("<2 x i64>"), self.cast("<2 x i64>"), imm - 256 if imm > 127 else imm))
+            self.put("<2 x i64>", d)
+
     def fold(self):
         """Every value into one number: each 16 bytes as two lanes of 64 bits, the scalars as they are, and the bytes stored."""
         acc = "0"
@@ -339,7 +407,7 @@ def main():
     count = int(sys.argv[2])
     r = random.Random(seed)
     parts = ['@fmt = private constant [5 x i8] c"%ld\\0A\\00"', "declare i32 @printf(ptr, ...)", "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)",
-             HELPERS.rstrip("\n")]
+             (HELPERS_X86 if X86 else HELPERS).rstrip("\n")]
     for k in range(3):
         parts.append("@in%d = private constant [128 x i8] c\"%s\"" % (k, "".join("\\%02X" % r.randrange(256) for _ in range(128))))
     parts.append("@out = internal global [256 x i8] zeroinitializer, align 16")

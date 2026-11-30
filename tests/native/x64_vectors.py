@@ -275,6 +275,44 @@ def generate():
             add("setcc", [cc, r], "set%s %s" % (CC[cc], g(r, 1)))
 
 
+def generate_simd():
+    """The forms of compiler/native/x64simd.cho (docs/native-ciphers.md section 13): the instructions of the hardware ciphers. Made after every other
+    vector, so the lines before them are what they were."""
+    WHOLE = "pand pandn por pxor paddb paddw paddd paddq psubb psubw psubd psubq movdqa punpcklqdq".split()
+    CRYPTO = "aesenc aesenclast aesdec aesdeclast aesimc sha256rnds2 sha256msg1 sha256msg2".split()
+    for _ in range(PER_FORM):
+        load, x, xs = rnd(2), reg(), reg()
+        m = address()
+        if load:
+            add("vector_move", [1, x] + m, "movdqu %s, %s" % (mem(*m), xmm(x)))
+        else:
+            add("vector_move", [0, x] + m, "movdqu %s, %s" % (xmm(x), mem(*m)))
+        op = rnd(14)
+        add("vector_rr", [op, x, xs], "%s %s, %s" % (WHOLE[op], xmm(xs), xmm(x)))
+        right, size = rnd(2), 1 + rnd(4)
+        if size == 4:
+            n = rnd(16)
+            name = ["pslldq", "psrldq"][right]
+        else:
+            n = rnd(8 << size)
+            name = ["psll", "psrl"][right] + "wdq"[size - 1]
+        add("vector_shift", [right, size, x, n], "%s $%d, %s" % (name, n, xmm(x)))
+        op = rnd(8)
+        add("crypto", [op, x, xs], "%s %s, %s" % (CRYPTO[op], xmm(xs), xmm(x)))
+        i = rnd(256)
+        add("clmul", [x, xs, i], "pclmulqdq $%d, %s, %s" % (i, xmm(xs), xmm(x)))
+        bw = [4, 8][rnd(2)]
+        add("bswap", [bw, x], "bswap %s" % g(x, bw))
+        right, dw = rnd(2), wide()
+        n = rnd(8 * dw)
+        rd, rs = reg(), reg()
+        add("double_shift", [right, dw, rd, rs, n], "%s%s $%d, %s, %s" % (["shld", "shrd"][right], SUFFIX[dw], n, g(rs, dw), g(rd, dw)))
+    add("cpuid", [], "cpuid")
+    for _ in range(PER_FORM):
+        op, x, xs, i = rnd(2), reg(), reg(), rnd(256)
+        add("vector_imm", [op, x, xs, i], "%s $%d, %s, %s" % (["pshufd", "palignr"][op], i, xmm(xs), xmm(x)))
+
+
 def encodings(lines):
     """The bytes llvm-mc -show-encoding says for each line."""
     with tempfile.TemporaryDirectory() as d:
@@ -304,6 +342,7 @@ def objects(lines):
 
 def main():
     generate()
+    generate_simd()
     enc = [v for v in vectors if v[3] == "enc"]
     obj = [v for v in vectors if v[3] == "obj"]
     made = dict(zip((id(v) for v in enc), encodings([v[2] for v in enc])))

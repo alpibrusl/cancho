@@ -6,7 +6,7 @@ module macho_object;
 // does it for a program (`cancho build --backend native --host darwin --emit obj`). This takes the text, so that a test can hold the writer to modules it
 // keeps and to clang's object of the same module.
 //
-//     cancho build tests/native/macho_object.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,a64fn,elf,macho}.cho --std -o EXE
+//     cancho build tests/native/macho_object.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,llvector,a64fn,elf,macho}.cho --std -o EXE
 //     EXE MODULE.ll [registers] > MODULE.o
 //
 // With `registers` the variables are made values, the clean-ups run and the values given registers, as the compiler does by default; without, every

@@ -5,7 +5,7 @@ module x64_check;
 // `compiler/native/x64.cho`, its operands, and the bytes LLVM's assembler made of the same instruction (`tests/native/x64_vectors.py` wrote the file);
 // here the form is called with the operands and must write those bytes, no more and no fewer, and say how many.
 //
-//     cancho build tests/native/x64_check.cho tests/native/x64_forms.cho compiler/native/x64.cho --std -o EXE && EXE tests/native/x64.vectors
+//     cancho build tests/native/x64_check.cho tests/native/x64_forms.cho compiler/native/x64.cho compiler/native/x64simd.cho --std -o EXE && EXE tests/native/x64.vectors
 //
 // Prints `vectors N forms F bytes B wrong W` and, for the first ten that are wrong, the line and what the encoder wrote. Exit 1 if any is wrong, or if a
 // form of the file is not one this program knows, 2 if the file cannot be read.
