@@ -30,7 +30,15 @@ std/buffer.cho push
 examples/lines.cho append
 examples/ocpp_ws/ocpp.cho put
 packages/net-sockets/sockets.cho put
+compiler/native/dynexe.cho le
+compiler/native/dynexe.cho zeros
+compiler/native/dynexe.cho size_of
+compiler/native/a64asm.cho value
+compiler/native/elf.cho zeros
+compiler/native/elf.cho size_of_buffer
 EOF
+# (The last six: compiler/native/dynexe.cho, the executable writer of docs/native-link.md, is built on its own from std.buffer alone, as
+# tests/native/dynexe_link.cho builds it; taking these three byte helpers from elf.cho would bring in the generator through llvalue and mem2reg.)
 sort "$work/allowed.txt" > "$work/allowed.sorted"
 
 # statements FILE: `NAME COUNT` for each function and static of a file in canonical form (see the head of this file).

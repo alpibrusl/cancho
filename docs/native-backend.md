@@ -43,7 +43,7 @@ it changes what D1 costs but not D1.
 |---|---|---|---|
 | **D1** | Read the LLVM text; do not emit a second form | One front end, one text, two consumers. Every existing test becomes a test of the reader by a round trip (N1), and the two backends are compared on the same input (D4). A second emitter would be a second `emit.cho` and its eleven companions (section 3.1), to be kept in step by hand | The subset turning out too wide to read cheaply, or the text losing something a backend needs. Measured: 171 forms (section 3.2), and one thing lost, which D6 names (the constant-time mark is in the text only as a value barrier). Neither overturns it |
 | **D2** | AArch64 first; a target is a table of encodings, a calling convention and a list of system instructions. Nothing above selection names a processor | The first user is a Raspberry Pi; and the reader, the form in memory and the object writer are then shared by x86-64 (N14) | A second target that needs the form in memory changed. N14 is where that is found out. *Measured at N14:* x86-64 needed no change to the form in memory; what changed is listed in `native-x64.md` section 9 |
-| **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs |
+| **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs. *At N16:* a hosted program needs no linker either; the design and its first step are [`native-link.md`](native-link.md) |
 | **D4** | Differential testing is the definition of correct: a program built by both backends prints the same bytes and exits with the same status | There is an oracle, and it is the backend every release has shipped with. `docs/differential.md` is how the compiler in cancho was held to the Rust one | A difference where LLVM is the one that is wrong; then it is recorded, with the program, in this document |
 | **D5** | Every value in memory first; no register allocation until the whole suite passes without it | The first code generator has one way to be wrong per instruction, not two | Nothing: it is an order of work |
 | **D6** | A function that must run in constant time is marked, and the mark survives every optimisation; until N12 the native backend optimises nothing. *Corrected at N12:* N9 to N11 optimised before N12 landed; the mark is the barrier itself, and section 23 is what keeps it | Today the mark reaches the text as `call i64 asm "", "=r,0"(i64 x)`, a value barrier for LLVM's optimiser (section 3.2). A backend that does nothing clever keeps constant time by construction; one that does needs the mark on the function | N12 designs the mark. If it cannot be carried in the text, D1 gains a comment line the reader keeps, which is still one text |
@@ -742,7 +742,7 @@ ciphers' tests pass with no vector and no cipher instruction in the program.
 - **A section for each function**, and so a link that drops what is not reached: N7.
 - **Debug information, and unwinding tables.** A debugger sees symbols and no lines.
 - **Vectors and the cipher instructions** in the generator (section 13.2 goes round them).
-- **The linker.** It is still the system's; N7 writes an image for no system without one.
+- **The linker.** It is still the system's; N7 writes an image for no system without one, and N16 ([`native-link.md`](native-link.md)) a hosted program.
 - ~~macOS (N15)~~: [`native-macho.md`](native-macho.md). ~~x86-64 (N14)~~: `native-x64.md` section 11.
 
 ---
@@ -2570,3 +2570,14 @@ Kept in its own document, [`native-ciphers.md`](native-ciphers.md): section 3.3'
 reader takes the vectors there, the generator lowers the 57 forms of the file with every vector in its slot and `v16` to `v18` its own (`a64vec.cho`),
 a function with a vector is allocated with a description of the processor that keeps `d18` for the generator, and the twelve instruction forms of
 the Cryptographic Extension and of Advanced SIMD it needs are held to clang's assembler (`a64simd.cho`).
+
+---
+
+## 27. The self-build with no linker installed (N16)
+
+Kept in its own document, [`native-link.md`](native-link.md): what the system's linker does today for a hosted program (it adds `crt1.o`'s `_start`, the
+name `libc.so.6` and the loader's path, and nothing else a program of ours uses), the 103 functions of the C library the compiler and the 158 programs call,
+the three options measured (a program against the installed `libc.so.6`, a static link against `libc.a`, no C library), and the choice, the first: the
+compiler writes a position-independent executable from its own one object, with a `_start` of its own, reading no other file. That writer is built
+(`compiler/native/dynexe.cho`, not yet in the driver); with it the compiler makes the same compiler, byte for byte, on x86-64 and on AArch64 under qemu,
+with no linker on the path.

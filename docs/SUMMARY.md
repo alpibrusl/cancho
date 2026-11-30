@@ -157,6 +157,7 @@
 - [A backend of cancho's own](native-backend.md)
 - [The x86-64 encoder](native-x64.md)
 - [Mach-O for macOS](native-macho.md)
+- [No linker](native-link.md)
 - [WebAssembly target](wasm.md)
 - [No system: a bare-metal target](freestanding.md)
 - [The memory of the machine, by address: `Mmio`](mmio.md)
