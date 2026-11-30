@@ -12,12 +12,12 @@ module selfhost.a64vec;
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.llbody as lb;
-import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.a64;
 import selfhost.a64simd as simd;
 import selfhost.a64frame as fr;
 import selfhost.llvalue as lv;
+import selfhost.llvector as vf;
 
 fn opnd[&m](m: &m [int], rec: int, k: int) -> [] int {
     return rec + lb.instr_head() + 4 * k;
@@ -27,58 +27,20 @@ fn result_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 4);
 }
 
-// Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it (`a64gen.result_place` too).
-pub fn place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = result_of(m, rec);
-    if id >= 0 && out.slot(o, id) >= 0 {
-        return out.slot(o, id);
-    }
-    return o[out.h_scratch()];
-}
-
 // ---- types ----
 
+// Where the result of the instruction at `rec` lives (`llvector.place`), for `a64gen.result_place`.
+pub fn place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
+    return vf.place(m, o, rec);
+}
+
 pub fn is_vector[&m](m: &m [int], ty: int) -> [] bool {
-    return lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector();
+    return vf.is_vector(m, ty);
 }
 
-// A value of sixteen bytes that one `q` register holds: a vector of that size, or an integer of 128 bits.
+// A value of sixteen bytes that one `q` register holds (`llvector.is_q`).
 pub fn is_q[&m](m: &m [int], ty: int) -> [] bool {
-    let t = lm.resolved(m, ty);
-    if lm.type_kind(m, t) == lm.k_int() {
-        return lm.type_count(m, t) == 128;
-    }
-    return lm.type_kind(m, t) == lm.k_vector() && ly.size_of(m, t) == 16;
-}
-
-// The size of an element of the vector `ty`, as the `size` of a load (0 to 3 for 1 to 8 bytes), or -1 for an element that is no integer of those.
-fn lane[&m](m: &m [int], ty: int) -> [] int {
-    let t = lm.resolved(m, ty);
-    if lm.type_kind(m, t) != lm.k_vector() {
-        return 0 - 1;
-    }
-    let e = lm.resolved(m, lm.type_part(m, t, 0));
-    if lm.type_kind(m, e) != lm.k_int() {
-        return 0 - 1;
-    }
-    let bits = lm.type_count(m, e);
-    if bits == 8 {
-        return 0;
-    }
-    if bits == 16 {
-        return 1;
-    }
-    if bits == 32 {
-        return 2;
-    }
-    if bits == 64 {
-        return 3;
-    }
-    return 0 - 1;
-}
-
-fn lanes[&m](m: &m [int], ty: int) -> [] int {
-    return lm.type_count(m, lm.resolved(m, ty));
+    return vf.is_q(m, ty);
 }
 
 // ---- a `q` register and the frame ----
@@ -98,21 +60,15 @@ pub fn q_access[&o](o: &!o [int], load: int, rt: int, base: int, offset: int) ->
     return 0;
 }
 
-// Is the operand at `at` `zeroinitializer`, `undef` or `poison`, which are zero here (as `a64frame.store_value` writes them)?
-fn zero_word[&m](m: &m [int], at: int) -> [] bool {
-    let a = lm.cell(m, at + 2);
-    return lm.cell(m, at + 1) == lr.o_word() && (a == 2 || a == 3 || a == 4);
-}
-
 // The operand at `at`, a value of sixteen bytes of type `ty`, into `v<q>`: from its slot, a zero made in the register, or a constant written to the scratch
 // bytes first (an integer of 128 bits too large for a cell is read from its text).
 fn fetch[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, q: int) -> [] int {
-    if zero_word(m, at) {
+    if vf.zero_word(m, at) {
         out.emit(o, simd.vector_logic(4, q, q, q));
         return 0;
     }
     if lm.cell(m, at + 1) == lr.o_big() {
-        let (good, low, high) = big_value(text, lm.cell(m, at + 3));
+        let (good, low, high) = vf.big_value(text, lm.cell(m, at + 3));
         if !good || !fr.is_wide(m, ty) {
             return out.fail(o, out.why_constant());
         }
@@ -129,72 +85,7 @@ fn fetch[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: in
 
 // `v<q>` to the result of the instruction at `rec`.
 fn keep[&m, &o](m: &m [int], o: &!o [int], rec: int, q: int) -> [] int {
-    return q_access(o, 0, q, fr.sp(), place(m, o, rec));
-}
-
-// The integer written in decimal at `from` of the text, as 128 bits (two's complement): its low and its high 64.
-fn big_value[&t](text: &t [byte], from: int) -> [] (bool, int, int) {
-    var i = from;
-    var negative = false;
-    if lm.at(text, i) == '-' {
-        negative = true;
-        i = i + 1;
-    }
-    var l0 = 0;
-    var l1 = 0;
-    var l2 = 0;
-    var l3 = 0;
-    var digits = 0;
-    while lm.at(text, i) >= '0' && lm.at(text, i) <= '9' && digits < 60 {
-        var v = l0 * 10 + (lm.at(text, i) - '0');
-        l0 = v & 0xffffffff;
-        v = l1 * 10 + (v >> 32);
-        l1 = v & 0xffffffff;
-        v = l2 * 10 + (v >> 32);
-        l2 = v & 0xffffffff;
-        v = l3 * 10 + (v >> 32);
-        l3 = v & 0xffffffff;
-        digits = digits + 1;
-        i = i + 1;
-    }
-    var low = l0 | wrapping_mul(l1, 4294967296);
-    var high = l2 | wrapping_mul(l3, 4294967296);
-    if negative {
-        low = wrapping_sub(0, low);
-        if low == 0 {
-            high = wrapping_sub(0, high);
-        } else {
-            high = wrapping_sub(0 - 1, high);
-        }
-    }
-    return (digits > 0 && digits < 60, low, high);
-}
-
-// A constant vector whose elements are all the one number: that number, or -1 when it is not so (or not a number at least 0).
-fn splat[&m](m: &m [int], at: int) -> [] int {
-    if lm.cell(m, at + 1) == lr.o_int() && lm.cell(m, at + 2) >= 0 {
-        return lm.cell(m, at + 2);
-    }
-    if lm.cell(m, at + 1) != lr.o_const() {
-        return 0 - 1;
-    }
-    let a = lm.cell(m, at + 2);
-    let n = lm.cell(m, a + 4);
-    if lm.cell(m, a + 2) != lr.c_vector() || n < 1 {
-        return 0 - 1;
-    }
-    let parts = a + lr.const_head();
-    var k = 0;
-    var value = 0 - 1;
-    while k < n {
-        let p = parts + 4 * k;
-        if lm.cell(m, p + 1) != lr.o_int() || lm.cell(m, p + 2) < 0 || k > 0 && lm.cell(m, p + 2) != value {
-            return 0 - 1;
-        }
-        value = lm.cell(m, p + 2);
-        k = k + 1;
-    }
-    return value;
+    return q_access(o, 0, q, fr.sp(), vf.place(m, o, rec));
 }
 
 // ---- the integers of 128 bits in general registers ----
@@ -214,12 +105,12 @@ fn halves[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, lo: i
         fr.mov_imm(o, lo, lm.cell(m, at + 2));
         return fr.mov_imm(o, hi, lm.cell(m, at + 2) >> 63);
     }
-    if zero_word(m, at) {
+    if vf.zero_word(m, at) {
         fr.mov_imm(o, lo, 0);
         return fr.mov_imm(o, hi, 0);
     }
     if kind == lr.o_big() {
-        let (good, low, high) = big_value(text, lm.cell(m, at + 3));
+        let (good, low, high) = vf.big_value(text, lm.cell(m, at + 3));
         if !good {
             return out.fail(o, out.why_constant());
         }
@@ -233,13 +124,13 @@ fn halves[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, lo: i
 pub fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = lm.cell(m, rec + 2);
     let ty = lm.cell(m, rec + 6);
-    if !is_q(m, ty) {
+    if !vf.is_q(m, ty) {
         return out.fail(o, out.why_wide());
     }
     if op >= 7 && op <= 9 {
         return binary(text, m, o, rec);
     }
-    let d = place(m, o, rec);
+    let d = vf.place(m, o, rec);
     if op == 2 {
         halves(text, m, o, opnd(m, rec, 0), 9, 10);
         halves(text, m, o, opnd(m, rec, 1), 11, 12);
@@ -279,12 +170,12 @@ pub fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) ->
 pub fn binary[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = lm.cell(m, rec + 2);
     let ty = lm.cell(m, rec + 6);
-    if !is_q(m, ty) {
+    if !vf.is_q(m, ty) {
         return out.fail(o, out.why_vector());
     }
-    let size = lane(m, ty);
+    let size = vf.lane(m, ty);
     if (op == 10 || op == 12) && size >= 0 {
-        let amount = splat(m, opnd(m, rec, 1));
+        let amount = vf.splat(m, opnd(m, rec, 1));
         let right = op / 12;
         let word = simd.vector_shift(right, size, 16, 16, amount);
         if amount < 0 || word < 0 {
@@ -311,14 +202,6 @@ pub fn binary[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) 
     return keep(m, o, rec, 16);
 }
 
-// The local at `at`'s slot (a vector the instruction reads as bytes), or -1 for an operand that is not a local.
-fn slot_of[&m, &o](m: &m [int], o: &!o [int], at: int) -> [] int {
-    if lm.cell(m, at + 1) != lr.o_local() {
-        return 0 - 1;
-    }
-    return out.slot(o, lm.cell(m, at + 2));
-}
-
 // `bitcast` between two values of sixteen bytes (a vector, an integer of 128 bits); `trunc` and `zext` of a vector, a lane at a time; `zext` of an integer of
 // 96 bits (the nonce) to 128.
 pub fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
@@ -326,19 +209,19 @@ pub fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int)
     let to = lm.cell(m, rec + 6);
     let a = opnd(m, rec, 0);
     let from = lm.cell(m, a);
-    let d = place(m, o, rec);
-    if op == 29 && is_q(m, from) && is_q(m, to) {
-        if slot_of(m, o, a) == d {
+    let d = vf.place(m, o, rec);
+    if op == 29 && vf.is_q(m, from) && vf.is_q(m, to) {
+        if vf.slot_of(m, o, a) == d {
             // The value has its operand's place (`share.cho`, rule 1): the same bytes, nothing to copy.
             return 0;
         }
         fetch(text, m, o, a, from, 16);
         return keep(m, o, rec, 16);
     }
-    if (op == 22 || op == 23) && is_vector(m, from) && is_vector(m, to) && lanes(m, from) == lanes(m, to) {
-        let fs = lane(m, from);
-        let ts = lane(m, to);
-        let s = slot_of(m, o, a);
+    if (op == 22 || op == 23) && vf.is_vector(m, from) && vf.is_vector(m, to) && vf.lanes(m, from) == vf.lanes(m, to) {
+        let fs = vf.lane(m, from);
+        let ts = vf.lane(m, to);
+        let s = vf.slot_of(m, o, a);
         if fs < 0 || ts < 0 || s < 0 || op == 22 && ts >= fs || op == 23 && ts <= fs {
             return out.fail(o, out.why_vector());
         }
@@ -348,7 +231,7 @@ pub fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int)
             narrow = ts;
         }
         var k = 0;
-        while k < lanes(m, to) && !out.failed(o) {
+        while k < vf.lanes(m, to) && !out.failed(o) {
             fr.access(o, narrow, 0, 1, 9, fr.sp(), s + (k << fs));
             fr.access(o, ts, 0, 0, 9, fr.sp(), d + (k << ts));
             k = k + 1;
@@ -356,28 +239,17 @@ pub fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int)
         return 0;
     }
     let bits = lv.int_bits(m, from);
-    if op == 23 && is_q(m, to) && !is_vector(m, to) && (bits == 72 || bits == 80 || bits == 96) {
-        let s = slot_of(m, o, a);
+    if op == 23 && vf.is_q(m, to) && !vf.is_vector(m, to) && (bits == 72 || bits == 80 || bits == 96) {
+        let s = vf.slot_of(m, o, a);
         if s < 0 {
             return out.fail(o, out.why_wide());
         }
         fr.access(o, 3, 0, 1, 9, fr.sp(), s);
-        fr.access(o, wide_rest(bits), 0, 1, 10, fr.sp(), s + 8);
+        fr.access(o, vf.wide_rest(bits), 0, 1, 10, fr.sp(), s + 8);
         fr.access(o, 3, 0, 0, 9, fr.sp(), d);
         return fr.access(o, 3, 0, 0, 10, fr.sp(), d + 8);
     }
     return out.fail(o, out.why_vector());
-}
-
-// The size of a load of the bits of an integer of 72, 80 or 96 bits above its first 64 (0 to 2).
-fn wide_rest(bits: int) -> [] int {
-    if bits == 72 {
-        return 0;
-    }
-    if bits == 80 {
-        return 1;
-    }
-    return 2;
 }
 
 // `load` of a vector of sixteen bytes, or of an integer of 72, 80 or 96 bits (no more bytes read than it has, the rest of its slot made zero): what
@@ -385,7 +257,7 @@ fn wide_rest(bits: int) -> [] int {
 pub fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
     let ty = lm.cell(m, rec + 6);
     let bits = lv.int_bits(m, ty);
-    if is_vector(m, ty) && is_q(m, ty) {
+    if vf.is_vector(m, ty) && vf.is_q(m, ty) {
         let a = fr.source(m, o, opnd(m, rec, 0), 13, false);
         out.emit(o, simd.q_load_store(1, 16, a, 0));
         keep(m, o, rec, 16);
@@ -393,9 +265,9 @@ pub fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
     }
     if bits == 72 || bits == 80 || bits == 96 {
         let a = fr.source(m, o, opnd(m, rec, 0), 13, false);
-        let d = place(m, o, rec);
+        let d = vf.place(m, o, rec);
         fr.access(o, 3, 0, 1, 9, a, 0);
-        fr.access(o, wide_rest(bits), 0, 1, 10, a, 8);
+        fr.access(o, vf.wide_rest(bits), 0, 1, 10, a, 8);
         fr.access(o, 3, 0, 0, 9, fr.sp(), d);
         fr.access(o, 3, 0, 0, 10, fr.sp(), d + 8);
         return true;
@@ -407,7 +279,7 @@ pub fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
 pub fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] bool {
     let value = opnd(m, rec, 0);
     let ty = lm.cell(m, value);
-    if !is_vector(m, ty) || !is_q(m, ty) {
+    if !vf.is_vector(m, ty) || !vf.is_q(m, ty) {
         return false;
     }
     fetch(text, m, o, value, ty, 16);
@@ -416,25 +288,17 @@ pub fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
     return true;
 }
 
-// The constant index at `at`, or -1.
-fn index_of[&m](m: &m [int], at: int, count: int) -> [] int {
-    if lm.cell(m, at + 1) != lr.o_int() || lm.cell(m, at + 2) < 0 || lm.cell(m, at + 2) >= count {
-        return 0 - 1;
-    }
-    return lm.cell(m, at + 2);
-}
-
 // `extractelement`, `insertelement` and `shufflevector`, each with indices that are numbers: lanes read and written in the frame.
 pub fn element[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = lm.cell(m, rec + 2);
     let v = opnd(m, rec, 0);
     let vty = lm.cell(m, v);
-    let size = lane(m, vty);
+    let size = vf.lane(m, vty);
     if size < 0 {
         return out.fail(o, out.why_vector());
     }
     if op == lr.op_extractelement() {
-        let i = index_of(m, opnd(m, rec, 1), lanes(m, vty));
+        let i = vf.index_of(m, opnd(m, rec, 1), vf.lanes(m, vty));
         let id = result_of(m, rec);
         if i < 0 || id < 0 {
             return out.fail(o, out.why_vector());
@@ -444,9 +308,9 @@ pub fn element[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int)
         fr.access(o, size, 0, 1, r, fr.sp(), from + (i << size));
         return fr.set_result(m, o, id, lm.cell(m, rec + 6), r, true);
     }
-    let d = place(m, o, rec);
+    let d = vf.place(m, o, rec);
     if op == lr.op_insertelement() {
-        let i = index_of(m, opnd(m, rec, 2), lanes(m, vty));
+        let i = vf.index_of(m, opnd(m, rec, 2), vf.lanes(m, vty));
         if i < 0 {
             return out.fail(o, out.why_vector());
         }
@@ -458,26 +322,6 @@ pub fn element[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int)
     return shuffle(text, m, o, rec, size, d);
 }
 
-// Is the mask at `at` (`n` lanes) the lanes of a vector of sixteen bytes in the reverse order?
-fn reversed[&m](m: &m [int], at: int, n: int) -> [] bool {
-    if n != 16 || lm.cell(m, at + 1) != lr.o_const() {
-        return false;
-    }
-    let a = lm.cell(m, at + 2);
-    if lm.cell(m, a + 2) != lr.c_vector() || lm.cell(m, a + 4) != 16 {
-        return false;
-    }
-    var k = 0;
-    while k < 16 {
-        let p = a + lr.const_head() + 4 * k;
-        if lm.cell(m, p + 1) != lr.o_int() || lm.cell(m, p + 2) != 15 - k {
-            return false;
-        }
-        k = k + 1;
-    }
-    return true;
-}
-
 // `shufflevector a, b, mask`: each lane of the result the lane of `a` (or of `b`, counted after `a`'s) the mask says; a lane the mask leaves `undef` is left
 // as it is, and a lane of `zeroinitializer`, `undef` or `poison` is zero. The bytes of sixteen in the reverse order (GHASH's) are two instructions.
 fn shuffle[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, size: int, d: int) -> [] int {
@@ -485,17 +329,17 @@ fn shuffle[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, siz
     let b = opnd(m, rec, 1);
     let mask = opnd(m, rec, 2);
     let ty = lm.cell(m, rec + 6);
-    let na = lanes(m, lm.cell(m, a));
-    let n = lanes(m, ty);
-    if size == 0 && reversed(m, mask, n) && na == 16 {
+    let na = vf.lanes(m, lm.cell(m, a));
+    let n = vf.lanes(m, ty);
+    if size == 0 && vf.reversed(m, mask, n) && na == 16 {
         fetch(text, m, o, a, lm.cell(m, a), 16);
         out.emit(o, simd.vector_rev(0, 0, 16, 16));
         out.emit(o, simd.vector_ext(16, 16, 16, 8));
         return keep(m, o, rec, 16);
     }
-    let sa = slot_of(m, o, a);
-    let sb = slot_of(m, o, b);
-    if sa < 0 && !zero_word(m, a) || sb < 0 && !zero_word(m, b) {
+    let sa = vf.slot_of(m, o, a);
+    let sb = vf.slot_of(m, o, b);
+    if sa < 0 && !vf.zero_word(m, a) || sb < 0 && !vf.zero_word(m, b) {
         return out.fail(o, out.why_vector());
     }
     var parts = 0 - 1;
@@ -505,7 +349,7 @@ fn shuffle[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, siz
             return out.fail(o, out.why_vector());
         }
         parts = c + lr.const_head();
-    } else if !zero_word(m, mask) {
+    } else if !vf.zero_word(m, mask) {
         return out.fail(o, out.why_vector());
     }
     var k = 0;
@@ -586,13 +430,13 @@ pub fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: in
         word = simd.vector_rev(1, 0, 16, 16);
         args = 1;
     }
-    if word < 0 || !is_q(m, ty) || lm.cell(m, rec + 9) != args + 1 {
+    if word < 0 || !vf.is_q(m, ty) || lm.cell(m, rec + 9) != args + 1 {
         return out.fail(o, out.why_intrinsic());
     }
     var k = 0;
     while k < args && !out.failed(o) {
         let at = lv.argument_operand(m, rec, k + 1);
-        if !is_q(m, lm.cell(m, at)) {
+        if !vf.is_q(m, lm.cell(m, at)) {
             return out.fail(o, out.why_intrinsic());
         }
         fetch(text, m, o, at, lm.cell(m, at), 16 + k);

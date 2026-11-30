@@ -3,7 +3,7 @@
 // the branch on it are `adds` and a `b.cond`, with nothing stored; a function of two `ret`s has one end (section 20.3); a function whose conditional branch does not reach its block is written again with
 // `b`s; constants of `add`, `and`, `shl` are immediates. No damaged byte or truncation of such a module, once read, reaches a trap.
 //
-//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho tests/native/branch_test.cho
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho tests/native/branch_test.cho
 
 import std.test;
 import selfhost.llmod as lm;

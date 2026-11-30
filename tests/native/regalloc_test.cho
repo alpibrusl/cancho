@@ -4,7 +4,7 @@
 // and no truncation of a module, once read, reaches a trap in the allocator or in the code generator with it; and the processors' descriptions the allocator
 // reads (`regs.cho`): no register a code generator works in is one it may give, and on x86-64 a value has only `rdi` or one a callee keeps.
 //
-//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho tests/native/regalloc_test.cho
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho tests/native/regalloc_test.cho
 
 import std.test;
 import selfhost.llmod as lm;
@@ -649,6 +649,44 @@ fn test_a_function_with_a_vector_gives_d18_to_no_value[&h](heap: &!h Heap) -> [h
             test.assert_eq(ra.used(s) >> 50 & 1, 0);
             test.assert_eq(ra.used(s) & v.scratch, 0);
             test.assert(ra.spilled(s) > spilled);
+        }
+        unbox_slice(heap, side);
+    }
+    unbox_slice(heap, table);
+    return 0;
+}
+
+// The same on x86-64 (`docs/native-ciphers.md` section 13): a function with a vector is allocated with `xmm2` and `xmm3` the generator's (`sha256rnds2`'s
+// second operand, and the register a value of sixteen bytes is joined in), its arguments where x86-64's are; thirty doubles live at once take both with
+// x86-64's own description, and neither with this one.
+fn test_a_function_with_a_vector_gives_xmm2_and_xmm3_to_no_value_on_x86_64[&h](heap: &!h Heap) -> [heap] int {
+    let x = regs.of(regs.x86_64());
+    let v = regs.of(regs.x86_64_vectors());
+    test.assert_eq(v.scratch, x.scratch | 3 << 34);
+    test.assert_eq(v.caller_fp, x.caller_fp);
+    test.assert_eq(v.callee_gp, x.callee_gp);
+    var k = 0;
+    while k < 8 {
+        test.assert_eq(regs.argument(regs.x86_64_vectors(), 1, k), regs.argument(regs.x86_64(), 1, k));
+        test.assert_eq(regs.argument(regs.x86_64_vectors(), 2, k), regs.argument(regs.x86_64(), 2, k));
+        k = k + 1;
+    }
+    let crowd = crowded();
+    let table = box_slice(heap, lm.room(crowd), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(crowd, m, 0), 0);
+        let func = last_function(m);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            let s = contents(sw);
+            test.assert_eq(m2.layout(m, s), 0);
+            test.assert_eq(m2.promote(m, s, func), 0);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.x86_64()) > 0);
+            test.assert_eq(ra.used(s) >> 34 & 3, 3);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.x86_64_vectors()) > 0);
+            test.assert_eq(ra.used(s) >> 34 & 3, 0);
+            test.assert_eq(ra.used(s) & v.scratch, 0);
         }
         unbox_slice(heap, side);
     }

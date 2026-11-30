@@ -1,7 +1,7 @@
 # Wide arithmetic and the field code through the native backend
 
 > **Status: built for both machines, measured, AArch64 in QEMU only** (candidate 2 of [`native-gap.md`](native-gap.md) section 5, "Wide arithmetic and the
-> field code"; [`native-backend.md`](native-backend.md) section 27 points here). Sections 1 to 7 are the design, written before the code, with the numbers it
+> field code"; [`native-backend.md`](native-backend.md) section 28 points here). Sections 1 to 7 are the design, written before the code, with the numbers it
 > starts from; sections 8 to 10 are what was built and measured. In one line: `std.field25519_51.mac` went from 56 instructions to 14 on AArch64 and from
 > 124 to 51 on x86-64; one X25519 from 9.2 to 4.7 times clang's instructions on AArch64 and from 14.2 to 8.1 on x86-64, one P-256 verification from 7.3 to
 > 4.0 and from 11.2 to 6.8; SHA-384 and ChaCha20 did not move, as section 3.3 said they would not. Every number was produced on linux-x86_64 (4 cores of an Intel Xeon at 2.3 GHz, shared with other work, the load 4 to 6; clang 18.1.3,

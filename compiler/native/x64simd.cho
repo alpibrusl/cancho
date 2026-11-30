@@ -1,0 +1,144 @@
+edition 7;
+module selfhost.x64simd;
+
+// x64simd.cho -- the x86-64 instructions of the hardware ciphers (`docs/native-ciphers.md` section 13): the loads and stores of an `xmm` register of 128
+// bits, AES-NI, `pclmulqdq`, the SHA extensions, the few SSE2 operations on whole registers the cipher module's other vector operations come to, and the
+// general-register instructions of its integers of 128 bits and of its questions (`bswap`, `shld`/`shrd`, `cpuid`). As `x64.cho`, of which it is the rest
+// and whose `put`, `regs` and `memory` write every form: one function a form, the operands checked, the bytes written into the caller's slice at an index,
+// answering how many, or -1 with nothing written for an operand that does not fit or a slice with no room. Pure: no capability, and no trap on any operand.
+// Every form is held to bytes LLVM's assembler made (`tests/native/x64.vectors`, the lines after the SSE2 scalar forms), not to itself.
+//
+// None has a VEX prefix: each is the legacy SSE encoding, its mandatory prefix (`66` or `f3`, or none for the SHA instructions) before REX, then `0f`, then
+// `38` or `3a` for the three-byte ones. An `xmm` register is its number, 0 to 15, as a general one is. The sections are those of the Intel 64 and IA-32
+// Architectures Software Developer's Manual, volume 2, named beside each group.
+
+import selfhost.x64;
+
+fn register(r: int) -> [] bool {
+    return r >= 0 && r < 16;
+}
+
+fn bit(f: int) -> [] bool {
+    return f == 0 || f == 1;
+}
+
+// ---- MOVDQU ----
+
+// `movdqu` of sixteen bytes at `m` into `xmm<x>` (`load` 1, `f3 0f 6f`) or from it (0, `f3 0f 7f`): no alignment asked of the address.
+pub fn vector_move[&b](b: &!b [byte], at: int, load: int, x: int, m: x64.Mem) -> [] int {
+    if !bit(load) || !register(x) {
+        return 0 - 1;
+    }
+    return x64.memory(b, at, false, 0xf3, false, false, 0x0f7f - 16 * load, 2, x, m, 0, 0);
+}
+
+// ---- PAND, PANDN, POR, PXOR, PADD, PSUB, MOVDQA, PUNPCKLQDQ: two registers, `66 0f` ----
+
+// The second byte of operation `op`: 0 `pand`, 1 `pandn`, 2 `por`, 3 `pxor`; 4 to 7 `paddb paddw paddd paddq`; 8 to 11 `psubb psubw psubd psubq`;
+// 12 `movdqa` (a copy of the register); 13 `punpcklqdq` (the low half of `xs` to the high half of `xd`).
+fn whole_opcode(op: int) -> [] int {
+    let each = " db df eb ef fc fd fe d4 f8 f9 fa fb 6f 6c ";
+    let hi = int_of(each[3 * op + 1]);
+    let lo = int_of(each[3 * op + 2]);
+    return 0x0f00 | x64.digit(hi) << 4 | x64.digit(lo);
+}
+
+// `op` (`whole_opcode`) of `xmm<xs>` into `xmm<xd>`: the whole register.
+pub fn vector_rr[&b](b: &!b [byte], at: int, op: int, xd: int, xs: int) -> [] int {
+    if op < 0 || op > 13 || !register(xd) || !register(xs) {
+        return 0 - 1;
+    }
+    return x64.regs(b, at, true, 0, false, false, whole_opcode(op), 2, xd, xs, 0, 0);
+}
+
+// ---- PSHUFD, PALIGNR: two registers and an immediate ----
+
+// `op` 0 `pshufd` (`66 0f 70 /r ib`: lane `k` of `xmm<xd>` is lane `imm >> 2k & 3` of `xmm<xs>`), 1 `palignr` (`66 0f 3a 0f /r ib`, SSSE3: `xmm<xd>`
+// above `xmm<xs>`, as 32 bytes, shifted right by `imm` bytes, the low sixteen into `xmm<xd>`).
+pub fn vector_imm[&b](b: &!b [byte], at: int, op: int, xd: int, xs: int, imm: int) -> [] int {
+    if !bit(op) || !register(xd) || !register(xs) || imm < 0 || imm > 255 {
+        return 0 - 1;
+    }
+    if op == 0 {
+        return x64.regs(b, at, true, 0, false, false, 0x0f70, 2, xd, xs, imm, 1);
+    }
+    return x64.regs(b, at, true, 0, false, false, 0x0f3a0f, 3, xd, xs, imm, 1);
+}
+
+// ---- PSLLW/D/Q, PSRLW/D/Q, PSLLDQ, PSRLDQ by an immediate: `66 0f 71..73 /digit ib` ----
+
+// Each lane of `xmm<x>` shifted left (`right` 0) or right without a sign (1) by `n`: lanes of 16, 32, 64 bits for `size` 1, 2, 3 (`n` less than the lane),
+// or the whole register by `n` bytes for `size` 4 (`pslldq`, `psrldq`; `n` less than 16).
+pub fn vector_shift[&b](b: &!b [byte], at: int, right: int, size: int, x: int, n: int) -> [] int {
+    if !bit(right) || size < 1 || size > 4 || !register(x) {
+        return 0 - 1;
+    }
+    if size == 4 {
+        if n < 0 || n > 15 {
+            return 0 - 1;
+        }
+        return x64.regs(b, at, true, 0, false, false, 0x0f73, 2, 7 - 4 * right, x, n, 1);
+    }
+    if n < 0 || n >= 8 << size {
+        return 0 - 1;
+    }
+    return x64.regs(b, at, true, 0, false, false, 0x0f70 + size, 2, 6 - 4 * right, x, n, 1);
+}
+
+// ---- AESENC, AESENCLAST, AESDEC, AESDECLAST, AESIMC; SHA256RNDS2, SHA256MSG1, SHA256MSG2: `0f 38` ----
+
+// `op` 0 `aesenc`, 1 `aesenclast`, 2 `aesdec`, 3 `aesdeclast`, 4 `aesimc` (`66 0f 38 dc..df, db`), 5 `sha256rnds2` (which reads `xmm0` as its third
+// operand), 6 `sha256msg1`, 7 `sha256msg2` (`0f 38 cb..cd`, no prefix): `xmm<xs>` into `xmm<xd>`.
+pub fn crypto[&b](b: &!b [byte], at: int, op: int, xd: int, xs: int) -> [] int {
+    if op < 0 || op > 7 || !register(xd) || !register(xs) {
+        return 0 - 1;
+    }
+    if op < 4 {
+        return x64.regs(b, at, true, 0, false, false, 0x0f38dc + op, 3, xd, xs, 0, 0);
+    }
+    if op == 4 {
+        return x64.regs(b, at, true, 0, false, false, 0x0f38db, 3, xd, xs, 0, 0);
+    }
+    return x64.regs(b, at, false, 0, false, false, 0x0f38c6 + op, 3, xd, xs, 0, 0);
+}
+
+// ---- PCLMULQDQ: `66 0f 3a 44 /r ib` ----
+
+// The carry-less product of a half of `xmm<xd>` (bit 0 of `imm`: the high one) and a half of `xmm<xs>` (bit 4), into `xmm<xd>`.
+pub fn clmul[&b](b: &!b [byte], at: int, xd: int, xs: int, imm: int) -> [] int {
+    if !register(xd) || !register(xs) || imm < 0 || imm > 255 {
+        return 0 - 1;
+    }
+    return x64.regs(b, at, true, 0, false, false, 0x0f3a44, 3, xd, xs, imm, 1);
+}
+
+// ---- BSWAP: `0f c8+r` ----
+
+// The bytes of the general register `r` of `w` bytes (4 or 8) in the reverse order.
+pub fn bswap[&b](b: &!b [byte], at: int, w: int, r: int) -> [] int {
+    if w != 4 && w != 8 || !register(r) {
+        return 0 - 1;
+    }
+    var rex = r >> 3;
+    if w == 8 {
+        rex = rex | 8;
+    }
+    return x64.put(b, at, false, 0, rex, false, 0x0fc8 + (r & 7), 2, 0, 0, 0, 0);
+}
+
+// ---- SHLD, SHRD by an immediate: `0f a4`, `0f ac` ----
+
+// `rd` of `w` bytes (2, 4, 8) shifted left (`right` 0) or right (1) by `n` (less than its bits), the bits shifted in taken from `rs`.
+pub fn double_shift[&b](b: &!b [byte], at: int, right: int, w: int, rd: int, rs: int, n: int) -> [] int {
+    if !bit(right) || w != 2 && w != 4 && w != 8 || !register(rd) || !register(rs) || n < 0 || n >= 8 * w {
+        return 0 - 1;
+    }
+    return x64.regs(b, at, w == 2, 0, w == 8, false, 0x0fa4 + 8 * right, 2, rs, rd, n, 1);
+}
+
+// ---- CPUID: `0f a2` ----
+
+// The processor's answer to the question in `eax` (and `ecx`), in `eax`, `ebx`, `ecx`, `edx`.
+pub fn cpuid[&b](b: &!b [byte], at: int) -> [] int {
+    return x64.put(b, at, false, 0, 0, false, 0x0fa2, 2, 0, 0, 0, 0);
+}

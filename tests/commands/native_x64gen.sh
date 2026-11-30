@@ -9,7 +9,7 @@ cancho=$1
 work=$2
 . tests/commands/script_lib.sh
 hex() { od -An -v -tx1 "$1" | tr -s ' \n' '\n\n' | grep . | awk '{ printf "%s%s", $0, (NR % 16 == 0 ? "\n" : " ") } END { if (NR % 16) print "" }'; }
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/wide.cho compiler/native/elf.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/llvector.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/wide.cho compiler/native/elf.cho"
 
 begin the_generator_writes_the_object_that_was_run
 # shellcheck disable=SC2086

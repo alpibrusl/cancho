@@ -18,8 +18,8 @@ pub fn helpers() -> [] &static [byte] {
 }
 
 // The hardware AES, GHASH and SHA-256 of `runtime/crypto_*.ll`, as a processor that has none of them: the two questions answer no, so the library takes its
-// own paths, and the functions that would have used the instructions are traps nobody reaches. Written for x86-64 only: on AArch64 the native backend is
-// given `runtime/crypto_aarch64_*.ll` itself (`docs/native-ciphers.md`).
+// own paths, and the functions that would have used the instructions are traps nobody reaches. Written in place of the hardware file only by `settle`, when
+// nothing calls it: the native backend is given `runtime/crypto_*.ll` itself (`docs/native-ciphers.md`).
 pub fn ciphers() -> [] &static [byte] {
     return "define internal i8 @cancho_hw_aes_gcm() {\nentry:\n  ret i8 0\n}\ndefine internal i8 @cancho_hw_sha256() {\nentry:\n  ret i8 0\n}\ndefine internal void @cancho_aes_encrypt_block(ptr %rk, i64 %rounds, ptr %blk, ptr %out) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_aes_ctr32(ptr %rk, i64 %rounds, ptr %nonce, i64 %counter, ptr %in, ptr %out, i64 %len) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_ghash_update(ptr %h, ptr %y, ptr %data, i64 %n) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_ghash_powers(ptr %rk, i64 %rounds, ptr %table) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_gcm_tag(ptr %rk, i64 %rounds, ptr %tab, ptr %nonce, ptr %aad, i64 %aadlen, ptr %text, i64 %textlen, ptr %out) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal i64 @cancho_gcm_tag_diff(ptr %rk, i64 %rounds, ptr %tab, ptr %nonce, ptr %aad, i64 %aadlen, ptr %text, i64 %textlen, ptr %expected) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_sha256_blocks(ptr %state, ptr %data, i64 %n) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_sha256_block_words(ptr %state, ptr %block) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\n";
 }
@@ -72,7 +72,7 @@ fn named_outside[&t](text: &t [byte], name: &static [byte], from: int, to: int) 
     return false;
 }
 
-// The module `whole` once the functions nothing reaches are left out of it (`prune.cho`), for the native backend on AArch64, which is given the hardware
+// The module `whole` once the functions nothing reaches are left out of it (`prune.cho`), for the native backend on a hosted target, which is given the hardware
 // file `hardware` itself (`docs/native-ciphers.md` section 4): when no function that is left calls one of the file's functions, the file is put back as
 // `ciphers()`, what it was before the native backend lowered it. The support code is kept whether or not it is called (`prune.cho`), and LLVM drops what
 // is not called where this backend would write all of it (`native-gap.md` candidate 7): so a program that never reaches the ciphers is the object it was.

@@ -208,10 +208,10 @@ fn address(reg: int, m: Mem) -> [] (int, int, int) {
 
 // ---- writing them ----
 
-// One instruction (chapter 2.1): `66` if `p66`, then `rep` (`f0`, `f2`, `f3`, or 0 for none), then REX if any of its bits `rex` (W R X B: 8 4 2 1) is set
-// or `force` asks for one, then `oplen` bytes of `opcode` (the first highest), then `tn` bytes of `tail` (ModRM, SIB, displacement; the first lowest),
-// then `isize` bytes of `imm`. Answers how many, or -1 with nothing written if they do not fit at `at`.
-fn put[&b](b: &!b [byte], at: int, p66: bool, rep: int, rex: int, force: bool, opcode: int, oplen: int, tail: int, tn: int, imm: int, isize: int) -> [] int {
+// One instruction (chapter 2.1), as every form here and in `x64simd.cho` writes it: `66` if `p66`, then `rep` (`f0`, `f2`, `f3`, or 0 for none), then
+// REX if any of its bits `rex` (W R X B: 8 4 2 1) is set or `force` asks for one, then `oplen` bytes of `opcode` (the first highest), then `tn` bytes of
+// `tail` (ModRM, SIB, displacement; the first lowest), then `isize` bytes of `imm`. Answers how many, or -1 with nothing written if they do not fit at `at`.
+pub fn put[&b](b: &!b [byte], at: int, p66: bool, rep: int, rex: int, force: bool, opcode: int, oplen: int, tail: int, tn: int, imm: int, isize: int) -> [] int {
     var n = oplen + tn + isize;
     if p66 {
         n = n + 1;
@@ -260,13 +260,13 @@ fn put[&b](b: &!b [byte], at: int, p66: bool, rep: int, rex: int, force: bool, o
 }
 
 // An instruction whose ModRM names two registers (`mod` 11): `reg` in the middle field (a register, or the opcode's `/digit`), `rm` in the last.
-fn regs[&b](b: &!b [byte], at: int, p66: bool, rep: int, w8: bool, force: bool, opcode: int, oplen: int, reg: int, rm: int, imm: int, isize: int) -> [] int {
+pub fn regs[&b](b: &!b [byte], at: int, p66: bool, rep: int, w8: bool, force: bool, opcode: int, oplen: int, reg: int, rm: int, imm: int, isize: int) -> [] int {
     let rex = 8 * one_if(w8) | reg >> 3 << 2 | rm >> 3;
     return put(b, at, p66, rep, rex, force, opcode, oplen, 0xc0 | (reg & 7) << 3 | rm & 7, 1, imm, isize);
 }
 
 // An instruction whose ModRM names `reg` and memory.
-fn memory[&b](b: &!b [byte], at: int, p66: bool, rep: int, w8: bool, force: bool, opcode: int, oplen: int, reg: int, m: Mem, imm: int, isize: int) -> [] int {
+pub fn memory[&b](b: &!b [byte], at: int, p66: bool, rep: int, w8: bool, force: bool, opcode: int, oplen: int, reg: int, m: Mem, imm: int, isize: int) -> [] int {
     if !address_ok(m) {
         return 0 - 1;
     }
@@ -732,7 +732,7 @@ fn sse_opcode(op: int) -> [] int {
     return 0x0f00 | digit(hi) << 4 | digit(lo);
 }
 
-fn digit(c: int) -> [] int {
+pub fn digit(c: int) -> [] int {
     if c >= 'a' {
         return c - 'a' + 10;
     }

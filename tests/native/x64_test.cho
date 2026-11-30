@@ -2,10 +2,11 @@
 // nothing written, a few instructions known by heart, and no operands at all that reach a trap. That each form writes the right bytes is
 // `tests/native/x64.vectors`, checked by `tests/native/x64_check.cho`.
 //
-//     cancho test --std compiler/native/x64.cho tests/native/x64_forms.cho tests/native/x64_test.cho
+//     cancho test --std compiler/native/x64.cho compiler/native/x64simd.cho tests/native/x64_forms.cho tests/native/x64_test.cho
 
 import std.test;
 import selfhost.x64;
+import selfhost.x64simd as simd;
 import x64_forms as forms;
 
 // The bytes at the start of `b` as one number, the first highest, for the instructions known by heart.
@@ -146,6 +147,54 @@ fn test_no_room_writes_nothing() -> [] int {
         test.assert_eq(int_of(b[2]), 0x48);
         test.assert_eq(int_of(b[11]), 0xff);
         test.assert_eq(x64.plain(b, 11, 0), 1);
+    }
+    return 0;
+}
+
+// The forms of the hardware ciphers (`x64simd.cho`, `docs/native-ciphers.md` section 13) at the edges of what they take: the last that fits is written and
+// the first past it refused; and the instructions the cipher code is made of.
+fn test_the_cipher_forms_take_their_ranges_and_no_more() -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        test.assert_eq(simd.vector_move(b, 0, 2, 0, x64.based(x64.rsp(), 0)), 0 - 1);
+        test.assert_eq(simd.vector_move(b, 0, 1, 16, x64.based(x64.rsp(), 0)), 0 - 1);
+        test.assert(simd.vector_rr(b, 0, 13, 15, 15) > 0);
+        test.assert_eq(simd.vector_rr(b, 0, 14, 0, 1), 0 - 1);
+        test.assert(simd.vector_imm(b, 0, 1, 15, 15, 255) > 0);
+        test.assert_eq(simd.vector_imm(b, 0, 1, 0, 1, 256), 0 - 1);
+        test.assert_eq(simd.vector_imm(b, 0, 2, 0, 1, 0), 0 - 1);
+        test.assert(simd.vector_shift(b, 0, 1, 3, 0, 63) > 0);
+        test.assert_eq(simd.vector_shift(b, 0, 1, 3, 0, 64), 0 - 1);
+        test.assert(simd.vector_shift(b, 0, 0, 1, 0, 15) > 0);
+        test.assert_eq(simd.vector_shift(b, 0, 0, 1, 0, 16), 0 - 1);
+        test.assert(simd.vector_shift(b, 0, 1, 4, 0, 15) > 0);
+        test.assert_eq(simd.vector_shift(b, 0, 1, 4, 0, 16), 0 - 1);
+        test.assert_eq(simd.vector_shift(b, 0, 1, 0, 0, 1), 0 - 1);
+        test.assert_eq(simd.crypto(b, 0, 8, 0, 1), 0 - 1);
+        test.assert(simd.clmul(b, 0, 0, 1, 255) > 0);
+        test.assert_eq(simd.clmul(b, 0, 0, 1, 256), 0 - 1);
+        test.assert_eq(simd.bswap(b, 0, 2, 0), 0 - 1);
+        test.assert(simd.double_shift(b, 0, 0, 8, 0, 1, 63) > 0);
+        test.assert_eq(simd.double_shift(b, 0, 0, 8, 0, 1, 64), 0 - 1);
+        test.assert_eq(simd.double_shift(b, 0, 0, 1, 0, 1, 1), 0 - 1);
+        // aesenc xmm0, xmm1; sha256rnds2 xmm1, xmm2 (xmm0 implied); pclmulqdq xmm0, xmm1, 17; movdqu xmm0, [rsp + 16]; bswap rax; cpuid.
+        test.assert_eq(simd.crypto(b, 0, 0, 0, 1), 5);
+        test.assert_eq(first(b, 5), 0x660f38dcc1);
+        test.assert_eq(simd.crypto(b, 0, 5, 1, 2), 4);
+        test.assert_eq(first(b, 4), 0x0f38cbca);
+        test.assert_eq(simd.clmul(b, 0, 0, 1, 17), 6);
+        test.assert_eq(first(b, 6), 0x660f3a44c111);
+        test.assert_eq(simd.vector_move(b, 0, 1, 0, x64.based(x64.rsp(), 16)), 6);
+        test.assert_eq(first(b, 6), 0xf30f6f442410);
+        test.assert_eq(simd.bswap(b, 0, 8, x64.rax()), 3);
+        test.assert_eq(first(b, 3), 0x480fc8);
+        test.assert_eq(simd.cpuid(b, 0), 2);
+        test.assert_eq(first(b, 2), 0x0fa2);
+        // punpcklqdq xmm0, xmm3; pshufd xmm0, xmm0, 0x0e.
+        test.assert_eq(simd.vector_rr(b, 0, 13, 0, 3), 4);
+        test.assert_eq(first(b, 4), 0x660f6cc3);
+        test.assert_eq(simd.vector_imm(b, 0, 0, 0, 0, 14), 5);
+        test.assert_eq(first(b, 5), 0x660f70c00e);
     }
     return 0;
 }

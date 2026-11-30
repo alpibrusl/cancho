@@ -1,6 +1,7 @@
 # The measured gap, and a proposal for each default (N13)
 
-> **Status: measured on one machine, on one day (2026-11-29), in QEMU only; no default is changed** (issue #854 of the epic #840;
+> **Status: measured on one machine, on one day (2026-11-29), in QEMU only; section 2b adds a real AArch64 machine (macOS on an Apple
+> M4 Max, 2026-11-30); no default is changed** (issue #854 of the epic #840;
 > [`native-backend.md`](native-backend.md) section 24 points here). The owner decides the defaults (O4, [`native-backend.md`](native-backend.md)
 > section 7). This document is the table they decide from, the proposal for each target, and the work that would close what is left.
 
@@ -84,6 +85,58 @@ something else is the time (a pipe, a disk, a bus, a network, clang) the gap is 
 that kind, and so are the gate's walk and the time to build. A natively built program is 1.1 to 1.2 times larger when it is large (the
 compiler, the kernel), and nearly 3 times when it is small (`hash`, `seek`), because every function of the program is in it (section 5, candidate 7).
 
+## 2b. On a real AArch64 machine: macOS on an Apple M4 Max (2026-11-30)
+
+The table above was taken under `qemu-aarch64`, which section 1 warns costs optimised code more than this backend's. These rows are the
+first of the hosted ones **on a real AArch64 processor**, with no emulator, made possible by N15 (macOS objects, #913). The same parts
+(`compilers`, `self`, `tls`, `tools`) by [`scripts/measure_gap_macos.sh`](../scripts/measure_gap_macos.sh), whose output is the source of
+every number here:
+
+```sh
+sh scripts/build-standalone.sh --seed --out /tmp/gap-llvm --rev $(git rev-parse HEAD)                    # 78 s: the compiler, clang -O2
+sh scripts/build-standalone.sh --seed --out /tmp/gap-native --rev $(git rev-parse HEAD) --backend native  # 67 s: stages 2 and 3 by the native backend
+sh scripts/measure_gap_macos.sh /tmp/gap-llvm/cancho /tmp/gap-native/cancho /path/to/cancho-tools /tmp/gap-work 3        # 587 s
+```
+
+| | |
+|---|---|
+| **machine** | Apple M4 Max, macOS 26.2; the machine's own work went on beside it (an editor, a browser), so the least of each cell is the best guide |
+| **date** | 2026-11-30, 18:10 UTC |
+| **tools** | Apple clang 21.0.0 (`-O2`, the LLVM backend's), Apple's `ld` for both backends |
+| **commits** | cancho 3f48eb5 (main, with N15 and #914); cancho-tools cc18da9 (cancho-os's TOOLS_REF) |
+| **rounds** | 3, the backends in turn and the order reversed every other round; median, with the least and the most |
+
+| what | LLVM (clang -O2) | native | ratio | under qemu (section 2) |
+|---|---|---|---|---|
+| **The compiler: build time**, sources to a linked compiler for macOS, by the clang-built compiler with each backend | 22.16 s (22.10, 22.26) | **8.11 s** (8.09, 8.21) | **0.37**: native is 2.7 times faster | 0.21 |
+| **The compiler: self-build**, each compiler building the compiler to an object (`--backend native --emit obj`: the same object, 6,192,072 bytes, byte for byte) | 8.17 s (8.14, 8.23) | 25.04 s (24.77, 25.06) | **3.07** | 5.0 |
+| **TLS primitives**, 21 operations (`tests/programs/tls_prims_bench.cho 300 3`) | | | **median 10.4** (least 3.67, most 16.7) | 8 to 10; AES 59 |
+| for example: X25519 shared secret | 23.4 µs | 281.7 µs | 12.0 | 10.9 |
+| ECDSA P-256 verify | 73.7 µs | 765.6 µs | 10.4 | 10.2 |
+| ChaCha20-Poly1305 seal | 4.07 µs | 18.4 µs | 4.5 | 3.9 |
+| AES-128-GCM seal | 0.164 µs | 2.73 µs | 16.7 | 58.9 |
+| SHA-256 | 0.448 µs | 1.82 µs | 4.1 | 12.3 |
+| SHA-384 | 1.95 µs | 27.3 µs | 14.0 | 24 |
+| **cancho-tools' `hash`**, 256 MiB | 0.885 s (0.884, 1.170): 289 MiB/s | 1.621 s (1.607, 1.858): 158 MiB/s | **1.83** | 3.1 |
+| **`seek gamma`**, 256 MiB, the matching lines to a file | 0.655 s (0.653, 1.034) | 1.668 s (1.657, 1.973) | **2.55** | 1.75 |
+| **`seek omega`**, the same file, no match | 0.374 s (0.361, 0.379) | 0.437 s (0.427, 0.440) | 1.17 | 1.08 |
+| **Sizes**: the compiler for macOS | 5,156,248 bytes (text 4,882,432) | 5,753,728 (text 5,210,112) | 1.12 (text 1.07) | 1.19 |
+| `hash` / `seek` | 185,848 / 202,904 | 518,440 / 535,608 | 2.8 / 2.6 | 2.9 / 2.8 |
+| `tls_prims_bench` | 329,576 (text 278,528) | 552,536 (text 475,136) | 1.68 (text 1.71) | 1.56 |
+
+Every answer was checked, not only timed: the two compilers wrote the same object; `hash` gave the SHA-256 `shasum` gives; both `seek`s
+gave the same output both ways (417 MB for `gamma`); and each TLS operation, run alone for four calls, gave the same checksum both ways
+(the whole run's checksum differs, since how many calls each operation makes depends on its speed).
+
+**What it says.** The same order as under qemu: native builds faster and runs slower where the program's own code is the time. Section 1
+expected a real processor to show *larger* ratios than qemu. On this Mac most are smaller (the self-build 3.1 against 5, `hash` 1.8 against
+3.1, SHA-256 4.1 against 12.3), the TLS rows about the same (10 to 12), and `seek gamma` larger (2.55 against 1.75). That does not isolate
+qemu's effect: the compiler is not the one of section 2 (3f48eb5 against 93fabb2: #914 builds the hardware cipher instructions natively,
+which is AES-128-GCM's fall from 59 to 17, and N14 moved the passes that belong to any processor), and the machines differ in every other
+way. Linux on a real AArch64 machine, at one commit, would separate the two. Building is where native wins: 2.7 times faster than clang
+`-O2` over the whole compiler; `build-standalone.sh`'s stages (seed, stage 1 by clang, then stages 2 and 3) took 78 s with clang and 67 s
+with the native backend.
+
 ## 3. What was not measured, and how it would be
 
 - **The board (measured 2026-11-30, the rows "on the real Raspberry Pi 4" above).** The native image booted the owner's Pi 4, logged in
@@ -96,7 +149,8 @@ compiler, the kernel), and nearly 3 times when it is small (`hash`, `seek`), bec
   (cancho-os's `board/send.py` to send each image, `board/put.sh` and `restart` to switch), with OpenSSH against the board's address for
   the login. That is a second driver, not written here, since nothing could have run it. N8's last acceptance (the native image on the
   real Pi 4) is still open, and the proposal for `aarch64-none-elf` waits on it.
-- **An AArch64 machine.** CI's `ubuntu-24.04-arm` runner cannot be given an ad-hoc job from here. The script runs there as it is: on Linux on
+- **An AArch64 machine (macOS measured 2026-11-30, section 2b).** A Mac is one: section 2b's rows are the hosted parts on it, with no emulator.
+  Linux on AArch64 is still not measured here: CI's `ubuntu-24.04-arm` runner cannot be given an ad-hoc job from here. The script runs there as it is: on Linux on
   AArch64 it sets no emulator and links with the machine's own clang, so `sh scripts/measure-gap.sh --cancho C --rounds 3` (with
   `--os`, `--ssh`, `--tools`) gives the same table without qemu-aarch64 (cancho-os still boots in `qemu-system-aarch64`). Its numbers would
   replace the emulated ones.
@@ -108,7 +162,7 @@ compiler, the kernel), and nearly 3 times when it is small (`hash`, `seek`), bec
 - **Instructions instead of time.** `tls-perf` counts instructions under valgrind on x86-64; valgrind does not run AArch64 code here, and
   this machine's `qemu-aarch64` has no plugin support (`-plugin` is refused), so no count was taken. The backend's 23.6 has counts of the
   same primitives by an interpreter: the native code is 2 to 10 times as many instructions as LLVM's, the order of the times above.
-- cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`), and x86-64 or macOS with the native backend, which does not exist (4).
+- cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`). (x86-64 is `native-x64.md` section 14; macOS is section 2b here.)
 
 ## 4. The proposal, per target (O4)
 
@@ -131,7 +185,7 @@ guesses, and the order is by what they would buy the users above.
 
 | # | task | where it was left | what it would buy (a guess) |
 |---|---|---|---|
-| 1 | **The hardware ciphers**: vectors in the reader and the generator, so that `crypto_aarch64_linux.ll` (AES, GHASH, SHA-256) is built natively too | 3.3, 12.7 | the AES-GCM rows from 33-59 times to near 1, SHA-256 and HMAC from 12 to near the software rows of LLVM or better; the TLS record layer. The largest single item for TLS, nothing for the kernel or the tools (they hash in software). *Done for AArch64* ([`native-ciphers.md`](native-ciphers.md)): the 16 operations from 16.1 to 2.32 times in qemu, AES-GCM about 3, SHA-256 of 16 KiB 1.37, with every vector in memory; x86-64 is next |
+| 1 | **The hardware ciphers**: vectors in the reader and the generator, so that `crypto_aarch64_linux.ll` (AES, GHASH, SHA-256) is built natively too | 3.3, 12.7 | the AES-GCM rows from 33-59 times to near 1, SHA-256 and HMAC from 12 to near the software rows of LLVM or better; the TLS record layer. The largest single item for TLS, nothing for the kernel or the tools (they hash in software). *Done for AArch64* ([`native-ciphers.md`](native-ciphers.md)): the 16 operations from 16.1 to 2.32 times in qemu, AES-GCM about 3, SHA-256 of 16 KiB 1.37, with every vector in memory. *Done for x86-64* (its section 13): measured natively, from 86.4 to 6.03 times, AES-GCM about 7.5, SHA-256 of 16 KiB 3.19 |
 | 2 | **Wide arithmetic and the field code**: what the native code does with the 64-by-64 multiplications, carries and rotations of `field25519`, `p256`, `bigmod` and SHA-384, found by counting instructions per primitive against clang's (23.6 has the means) | not looked at (22.10: "why so much code buys so little time" was not measured) | most of the 8 to 24 times of the cryptography in software, which is the SSH login on the board. *Measured* ([`native-wide.md`](native-wide.md)): the guess named the code but not the cause. Counted in instructions, most of X25519, P-256 and Poly1305 is one small function, `mac` (56 instructions natively on AArch64, 124 on x86-64, against clang's 4 inlined), and in it not the multiplication but the 128-bit value and the pairs of words around it kept in memory and the call itself; SHA-384 and ChaCha20 are mostly rotations by a constant that are calls of functions with checks, which the inliner's limit does not copy. *Done for the first part, both machines*: `mac` 14 instructions on AArch64 and 51 on x86-64; X25519 8.4 times LLVM's time in qemu (was 10.8) and 7.0 on x86-64 (was 11.8), the 16 software operations 7.54 and 9.30 (were 8.62 and 11.10); SHA-384 and ChaCha20's rotations, the inliner's, are left |
 | 3 | **A call's arguments as one parallel copy** | 20.4, 20.5 ("the largest share of the `mov`s"; 22,858 register moves in the kernel then) | a few per cent of instructions everywhere; the compiler, which is mostly calls, the most |
 | 4 | **An interval split at a call**, rather than a value kept whole in a register a callee keeps | 20.5, 22.10 (it may make common subexpressions pay, which were taken out) | a few per cent of time in call-heavy code (the compiler), more if it brings back 22.5 and 22.6 |

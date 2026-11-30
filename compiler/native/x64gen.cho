@@ -17,6 +17,7 @@ import selfhost.x64emit as e;
 import selfhost.x64frame as fr;
 import selfhost.x64call as cc;
 import selfhost.reduce;
+import selfhost.x64vec as vec;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -76,11 +77,14 @@ fn set_bit[&o](o: &!o [int], r: int, cond: int) -> [] int {
 // The integer operations 1 to 12 on values of at most 64 bits: both operands extended to 64 bits (by sign for the three that read it) into `rax` and `rcx`,
 // one instruction of 64 bits, and the result stored at its own width, which cuts it. A division takes `rdx` as the high half of what is divided; a shift's
 // count is `cl`.
-fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+fn binary[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     let ty = type_of(m, rec);
+    if vec.is_vector(m, ty) {
+        return vec.binary(text, m, o, rec);
+    }
     if lv.is_wide(m, ty) {
-        return wide(m, o, rec);
+        return wide(text, m, o, rec);
     }
     if lv.word_size(m, ty) < 0 {
         return out.fail(o, out.why_operand());
@@ -289,8 +293,8 @@ fn signed_division[&o](o: &!o [int], c: int, rem: bool) -> [] int {
 }
 
 // An integer of 128 bits is two words in memory, the low one first. What the compiler writes of them is the multiply of two that were 64 bits, and the shift
-// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. Anything else is refused.
-fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. The hardware ciphers' few others are `x64vec.wide`'s; anything else is refused.
+fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     let a = opnd(m, rec, 0);
     let b = opnd(m, rec, 1);
@@ -325,7 +329,7 @@ fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
         return e.mov_mi(o, 8, fr.place_at(o, fr.sp(), place + 8), 0);
     }
-    return out.fail(o, out.why_wide());
+    return vec.wide(text, m, o, rec);
 }
 
 // The sign bit of a `double` (`double` 1) or a `float` into `xmm1`, through `rax`.
@@ -503,6 +507,10 @@ fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
     let op = op_of(m, rec);
     let to = type_of(m, rec);
     let from = lm.cell(m, opnd(m, rec, 0));
+    if vec.is_vector(m, from) || vec.is_vector(m, to) || op == 23 && lv.is_wide(m, to) && lv.is_wide(m, from) || op == 29 && vec.is_q(m, to) && vec.is_q(m, from) {
+        // The hardware ciphers' conversions (`x64vec.cho`).
+        return vec.convert(text, m, o, rec);
+    }
     if op == 25 || op == 26 {
         // fptrunc, fpext: `cvtsd2ss`, `cvtss2sd`.
         if lv.float_kind(m, from) < 0 || lv.float_kind(m, to) != 1 - lv.float_kind(m, from) {
@@ -666,29 +674,18 @@ fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         fr.access_fp(o, lv.float_kind(m, ty), 1, 0, fr.dst(), 0);
         return put_fp(m, o, rec, ty);
     }
-    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-        return out.fail(o, out.why_vector());
+    if vec.load(m, o, rec) {
+        return 0;
     }
     fr.mov(o, fr.src(), fr.dst());
     fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
     return fr.copy(o, ly.size_of(m, ty), ly.align_of(m, ty), 0);
 }
 
-// With registers (`docs/native-x64.md` section 14): the register an address is in for a load or a store, `[r]`: the pointer's own when it has one, else
-// `r11` with the pointer in it.
-fn base_of[&m, &o](m: &m [int], o: &!o [int], at: int) -> [] int {
-    let r = fr.register_of(m, o, at);
-    if r >= 0 {
-        return r;
-    }
-    fr.operand(m, o, at, fr.dst(), false);
-    return fr.dst();
-}
-
 // A load of a scalar with registers: through the pointer where it is, straight into the result's register (or `rax`, `xmm0` when it has none); the
 // load clears the bits above the width, which is how a register holds the value.
 fn load_held[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, w: int) -> [] int {
-    let base = base_of(m, o, opnd(m, rec, 0));
+    let base = fr.base_of(m, o, opnd(m, rec, 0));
     let id = result_of(m, rec);
     var d = out.reg(o, id);
     if id < 0 {
@@ -718,7 +715,7 @@ fn load_held[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, w: int) -> []
 // A store of a scalar with registers, not `seq_cst`: through the pointer where it is, from the value's register, or of a number as the immediate.
 fn store_held[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, w: int) -> [] int {
     let value = opnd(m, rec, 0);
-    let base = base_of(m, o, opnd(m, rec, 1));
+    let base = fr.base_of(m, o, opnd(m, rec, 1));
     let r = fr.register_of(m, o, value);
     if w > 0 {
         let c = lv.number(m, o, value, by_sign(m, value));
@@ -744,6 +741,9 @@ fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> []
     let ty = lm.cell(m, value);
     let ordering = flags_of(m, rec) >> lr.ordering_shift() & 7;
     let w = fr.width(m, ty);
+    if vec.store(text, m, o, rec) {
+        return 0;
+    }
     if o[out.h_registers()] == 1 && ordering != 6 && (w > 0 || lv.float_kind(m, ty) >= 0) {
         return store_held(m, o, rec, ty, w);
     }
@@ -904,6 +904,9 @@ fn extract[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
     }
     fr.add_offset(o, fr.src(), fr.sp(), source + offset);
     fr.add_offset(o, fr.dst(), fr.sp(), result_place(m, o, rec));
+    if fr.wide_copy(m, ty) {
+        return fr.copy_wide(o, ly.size_of(m, ty), 0);
+    }
     fr.copy(o, ly.size_of(m, ty), 8, 0);
     return fr.settle(m, o, result_of(m, rec), ty);
 }
@@ -1080,6 +1083,9 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
         e.shift_ri(o, 5, 8, fr.ra(), 56);
         return put(m, o, rec, ty);
     }
+    if vec.knows(text, from, to) {
+        return vec.intrinsic(text, m, o, rec, from, to);
+    }
     if is(text, from, to, "trap") {
         return e.plain(o, 1);
     }
@@ -1142,17 +1148,40 @@ pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec
     return fr.set_result(m, o, flag, lm.ty_i1(), fr.rc());
 }
 
-// Inline assembly: the strings the compiler writes for x86-64, and no other: the trap (`ud2`), and the value barrier, a copy (`docs/native-backend.md`
-// section 23.3: every pass takes it for a call, and there is none here).
+// Inline assembly: the strings the compiler writes for x86-64, and no other: the trap (`ud2`), the value barrier, a copy (`docs/native-backend.md`
+// section 23.3: every pass takes it for a call, and there is none here), and the hardware ciphers' question (`cpuid`).
 fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, from: int, to: int) -> [] int {
     if is(text, from, to, "\"ud2\", \"\"") {
         return e.plain(o, 1);
+    }
+    if is(text, from, to, "\"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx}\"") {
+        return cpuid(m, o, rec);
     }
     if is(text, from, to, "\"\", \"=r,0\"") {
         fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
         return put(m, o, rec, type_of(m, rec));
     }
     return out.fail(o, out.why_asm());
+}
+
+// `cpuid` with its two questions in `eax` and `ecx` and its four answers, `{ i32, i32, i32, i32 }`, to the result's place (`docs/native-ciphers.md` section
+// 13). It writes `rbx`, which a callee keeps and a value may be in: `rbx` is kept in `r10` around it, which no value has.
+fn cpuid[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+    if count_of(m, rec) != 3 {
+        return out.fail(o, out.why_asm());
+    }
+    fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+    fr.operand(m, o, opnd(m, rec, 2), fr.rc(), false);
+    fr.mov(o, fr.src(), 3);
+    e.cpuid(o);
+    if result_of(m, rec) >= 0 {
+        let place = result_place(m, o, rec);
+        fr.access(o, 4, 0, fr.ra(), fr.sp(), place);
+        fr.access(o, 4, 0, 3, fr.sp(), place + 4);
+        fr.access(o, 4, 0, fr.rc(), fr.sp(), place + 8);
+        fr.access(o, 4, 0, fr.rd(), fr.sp(), place + 12);
+    }
+    return fr.mov(o, 3, fr.src());
 }
 
 // The bytes of the scratch area each argument of a call that is not a local is written to before any is put where the callee wants it: eight-aligned, one
@@ -1367,7 +1396,7 @@ pub fn call_stack[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
 pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     if op >= 1 && op <= 12 {
-        return binary(m, o, rec);
+        return binary(text, m, o, rec);
     }
     if op >= 13 && op <= 17 {
         return binary_fp(m, o, rec);
@@ -1420,7 +1449,7 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
         return e.plain(o, 1);
     }
     if op >= 45 {
-        return out.fail(o, out.why_vector());
+        return vec.element(text, m, o, rec);
     }
     return out.fail(o, out.why_operand());
 }

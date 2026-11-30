@@ -108,7 +108,8 @@ manual's table 2-2 and 2-3, and each has its own vectors:
 That is 45 forms. Left out, each with the reason: the vector instructions (the census's 2,170, which the module does not ask for: the
 generator copies with general registers, as on AArch64); `bt bts bswap` (the module has no `llvm.bswap` outside the hardware ciphers, and a
 bit test is a shift and a `test`); the system instructions (`hlt`, `cli`, `in`/`out`, the control registers: not in the task); `shld shrd`
-(an `i128` shift by a number that is not a constant is refused by the generator on AArch64 already; if x86-64 wants it, it is one form).
+(an `i128` shift by a number that is not a constant is refused by the generator on AArch64 already; if x86-64 wants it, it is one form). *Since:*
+[`native-ciphers.md`](native-ciphers.md) section 13 adds `bswap`, `shld`/`shrd` by a constant and the SSE forms of the hardware ciphers, in `x64simd.cho`.
 Selection, step 2, may find a form missing: it is added here, with its vectors, before it is used.
 
 ---
@@ -449,7 +450,7 @@ by the same compiler's `--no-registers` build, run by hand the same way (two or 
 | `hash` of cancho-tools over a file of 256 MiB (SHA-256 in software) | 1.57 s | 5.39 s | 17.9 s | 3.3 times as fast |
 | `seek` of a word in every line of it (`gamma`), and of one in none (`omega`) | 1.12 s, 0.54 s | 2.73 s, 0.71 s | | |
 | tls-perf's primitives in software (16 operations: X25519, P-256, ECDSA verification, SHA-384, ChaCha20-Poly1305, HKDF-SHA-384; `tests/programs/tls_prims_bench.cho`) | 1 | geometric mean **13.4** times as long (10.9 to 21.2) | 35.9 | 2.7 times as fast |
-| the same with LLVM's build using the processor's AES and SHA-256 instructions (16 operations; the native backend has no such instructions) | 1 | 106 (4.2 to 585) | | |
+| the same with LLVM's build using the processor's AES and SHA-256 instructions (16 operations; the native backend has no such instructions) | 1 | 106 (4.2 to 585). *Since [`native-ciphers.md`](native-ciphers.md) section 13 the native build has the instructions too: 6.03 (3.19 to 8.67), measured 2026-11-30* | | |
 | `hash`'s, `seek`'s and the bench's code | 171,661, 188,993, 304,447 | 626,155, 652,958, 567,759 | 905,654 (`hash`), 1,404,451 (the bench) | |
 
 What the self-build was before this task's last two commits, the same way: 72 to 79 s (the commit with registers alone, section 14.1 without the rows of

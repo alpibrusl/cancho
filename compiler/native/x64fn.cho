@@ -112,10 +112,6 @@ fn frame[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], func: int, promoted
         let ty = lm.cell(m, info + 2);
         let def = lm.cell(m, info + 1);
         if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !lv.shared(s, id, promoted) {
-            if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-                o[out.h_line()] = lm.cell(m, def + 8);
-                return out.fail(o, out.why_vector());
-            }
             var align = ly.align_of(m, ty);
             out.set_slot(o, id, out.reserve(o, ly.size_of(m, ty), align));
             if lm.cell(m, def) == lr.r_instr() && op_of(m, def) == lr.op_phi() {
@@ -214,6 +210,9 @@ fn entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
         fr.access(o, 8, 0, 7, fr.sp(), o[out.h_sret()]);
         o[cc.h_gp()] = 1;
     }
+    if lm.cell(m, func + 12) != 0 {
+        return vector_entry(m, o, func);
+    }
     var k = 0;
     while k < lm.cell(m, func + 6) && !out.failed(o) {
         let p = func + lt.func_head() + 3 * k;
@@ -240,6 +239,31 @@ fn entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
             // A parameter with no name still took its registers.
             cc.walk(m, o, ty, 0, cc.w_count(), 0);
         }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The parameters of a function with a vector (`docs/native-ciphers.md` section 13): every one to its slot first, and only then each that has a register
+// loaded into it. The allocator knows where a parameter arrives only up to the first vector (`regalloc.passed_in`), so a move straight into a register
+// could write one a later parameter is still in.
+fn vector_entry[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
+    var k = 0;
+    while k < lm.cell(m, func + 6) && !out.failed(o) {
+        let p = func + lt.func_head() + 3 * k;
+        let id = lm.cell(m, p + 1);
+        if id >= 0 && out.slot(o, id) >= 0 {
+            fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, id));
+            cc.walk(m, o, lm.cell(m, p), 0, cc.w_parameter(), 0);
+        } else {
+            cc.walk(m, o, lm.cell(m, p), 0, cc.w_count(), 0);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while k < lm.cell(m, func + 6) && !out.failed(o) {
+        let p = func + lt.func_head() + 3 * k;
+        fr.settle(m, o, lm.cell(m, p + 1), lm.cell(m, p));
         k = k + 1;
     }
     return 0;
@@ -510,7 +534,11 @@ fn begin_block[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], block: int, p
         if out.reg(o, phi) < 0 && (!promoted || m2.action(s, m2.instruction_of(s, phi)) == m2.a_keep()) {
             fr.add_offset(o, fr.src(), fr.sp(), out.phi_slot(o, phi));
             fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, phi));
-            fr.copy(o, ly.size_of(m, lm.cell(m, at + 6)), 8, 0);
+            if fr.wide_copy(m, lm.cell(m, at + 6)) {
+                fr.copy_wide(o, ly.size_of(m, lm.cell(m, at + 6)), 0);
+            } else {
+                fr.copy(o, ly.size_of(m, lm.cell(m, at + 6)), 8, 0);
+            }
         }
         at = first_instruction(m, lm.next_record(m, at));
     }
@@ -644,7 +672,11 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
                 // Into the caller's place, whose address is given back in `rax`.
                 fr.add_offset(o, fr.src(), fr.sp(), place);
                 fr.access(o, 8, 1, fr.dst(), fr.sp(), o[out.h_sret()]);
-                fr.copy(o, ly.size_of(m, ty), 8, 0);
+                if fr.wide_copy(m, ty) {
+                    fr.copy_wide(o, ly.size_of(m, ty), 0);
+                } else {
+                    fr.copy(o, ly.size_of(m, ty), 8, 0);
+                }
                 fr.access(o, 8, 1, fr.ra(), fr.sp(), o[out.h_sret()]);
             } else {
                 cc.reset(o);
@@ -734,7 +766,12 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
         passes.after(text, m, s, o);
     }
     if len(s) > 0 && m2.status(s) == 0 {
-        ra.allocate_for(text, m, s, func, promoted, regs.x86_64());
+        if lm.cell(m, func + 12) != 0 {
+            // A function with a vector: `xmm2` is the generator's too (`x64vec.cho`), so no value is given it.
+            ra.allocate_for(text, m, s, func, promoted, regs.x86_64_vectors());
+        } else {
+            ra.allocate_for(text, m, s, func, promoted, regs.x86_64());
+        }
         if ra.status(s) == 1 {
             var id = 0;
             while id < locals {

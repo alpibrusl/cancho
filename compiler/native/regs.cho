@@ -24,6 +24,12 @@ pub fn aarch64_vectors() -> [] int {
     return 2;
 }
 
+// x86-64 in a function that has a vector (`x64vec.cho`, `docs/native-ciphers.md` section 13): the generator works in `xmm2` and `xmm3` as well, so they are
+// given to no value. `xmm0`, which `sha256rnds2` reads, and `xmm1` are the generator's in every function already.
+pub fn x86_64_vectors() -> [] int {
+    return 3;
+}
+
 pub struct Target {
     callee_gp: int,
     callee_fp: int,
@@ -75,6 +81,10 @@ pub fn of(machine: int) -> [] Target {
     if machine == x86_64() {
         return of_x86_64();
     }
+    if machine == x86_64_vectors() {
+        let t = of_x86_64();
+        return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 3 << 34 };
+    }
     if machine == aarch64_vectors() {
         let t = of_aarch64();
         return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 1 << 50 };
@@ -98,7 +108,7 @@ pub fn argument(machine: int, kind: int, k: int) -> [] int {
     if k >= t.args_gp {
         return 0;
     }
-    if machine == x86_64() {
+    if machine == x86_64() || machine == x86_64_vectors() {
         // `rdi rsi rdx rcx r8 r9`
         if k == 0 {
             return 1 << 7;
