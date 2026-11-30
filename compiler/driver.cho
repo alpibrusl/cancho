@@ -487,8 +487,9 @@ fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
     // none (target 3, `docs/freestanding.md` section 4), whatever the program's library mentions: `--std` brings modules that open directories and sockets, and a
     // program that calls none of them must not carry their support.
     if st[61] != 3 && st[55] & 4 != 0 {
-        // A program that asks for the hardware AES has the functions for its target; for the native backend, the ones that say there is none.
-        if st[55] & nativert.bit() != 0 {
+        // A program that asks for the hardware AES has the functions for its target; for the native backend on AArch64 the same text, which it lowers
+        // (`docs/native-ciphers.md`), and on x86-64 the ones that say there is none.
+        if st[55] & nativert.bit() != 0 && st[61] == 0 {
             emit.str(st, nativert.ciphers());
         } else {
             emit.str(st, runtime.crypto_text(st[61]));
@@ -575,6 +576,15 @@ fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
 // that the same sources built under two names are the same bytes. LLVM wants it before anything else.
 fn module_name() -> [] &static [byte] {
     return "source_filename = \"cancho\"\n";
+}
+
+// The module, once pruned, for the native backend on AArch64: the hardware file put back as the functions that say there is no hardware when nothing that is
+// left calls it (`nativert.settle`, `docs/native-ciphers.md` section 4). Any other module as it is.
+fn settled[&h, &s](heap: &!h Heap, st: &s [int], whole: buffer.Buffer) -> [heap] buffer.Buffer {
+    if st[55] & nativert.bit() != 0 && st[55] & 4 != 0 && (st[61] == 1 || st[61] == 2) {
+        return nativert.settle(heap, whole, runtime.crypto_text(st[61]));
+    }
+    return whole;
 }
 
 // The module as bytes in a buffer: its name, the string literals, a newline, then the rest.
@@ -933,7 +943,7 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
                 // (`prune.cho`); then it is printed, or the refusal is.
                 status = answer(io, st, text, 5);
                 if status == 0 {
-                    let whole = prune.run(heap, module_bytes(heap, st));
+                    let whole = settled(heap, st, prune.run(heap, module_bytes(heap, st)));
                     borrow whole as &w in {
                         // A machine with no system: a builtin that needs one, still reached, is the refusal (`bare.cho`).
                         status = bare.refuse(st, buffer.bytes(w));
@@ -1027,7 +1037,7 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
             if mode == 5 {
                 if status == 0 {
                     buffer.drop(heap, written);
-                    written = prune.run(heap, module_bytes(heap, st));
+                    written = settled(heap, st, prune.run(heap, module_bytes(heap, st)));
                     borrow written as &w in {
                         status = bare.refuse(st, buffer.bytes(w));
                     }

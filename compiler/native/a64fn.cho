@@ -21,6 +21,7 @@ import selfhost.a64call as cc;
 import selfhost.a64gen as gen;
 import selfhost.mem2reg as m2;
 import selfhost.regalloc as ra;
+import selfhost.regs;
 import selfhost.share as sh;
 import selfhost.ranges as rg;
 import selfhost.passes;
@@ -93,10 +94,6 @@ fn frame[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], func: int, promoted
         let ty = lm.cell(m, info + 2);
         let def = lm.cell(m, info + 1);
         if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !lv.shared(s, id, promoted) && out.shares(o, id) < 0 {
-            if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-                o[out.h_line()] = lm.cell(m, def + 8);
-                return out.fail(o, out.why_vector());
-            }
             var align = ly.align_of(m, ty);
             out.set_slot(o, id, out.reserve(o, ly.size_of(m, ty), align));
             if lm.cell(m, def) == lr.r_instr() && op_of(m, def) == lr.op_phi() {
@@ -834,7 +831,12 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
     }
     if len(s) > 0 && m2.status(s) == 0 {
         // The values given registers (`regalloc.cho`): each local's, and the registers to keep for the caller.
-        ra.allocate(text, m, s, func, promoted);
+        if lm.cell(m, func + 12) != 0 {
+            // A function with a vector: `v18` is the generator's too (`a64vec.cho`), so no value is given `d18`.
+            ra.allocate_for(text, m, s, func, promoted, regs.aarch64_vectors());
+        } else {
+            ra.allocate(text, m, s, func, promoted);
+        }
         if ra.status(s) == 1 {
             var id = 0;
             while id < locals {

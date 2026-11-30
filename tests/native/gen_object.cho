@@ -5,7 +5,7 @@ module gen_object;
 // output (`docs/native-backend.md` section 13). The compiler does the same for a program (`cancho build --backend native --emit obj`); this takes the text,
 // so that a test can hold the writer to a module it keeps.
 //
-//     cancho build tests/native/gen_object.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,mem2reg,a64,a64sys,a64frame,a64call,a64gen,a64fn,elf}.cho --std -o EXE
+//     cancho build tests/native/gen_object.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,mem2reg,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,a64fn,elf}.cho --std -o EXE
 //     EXE MODULE.ll > MODULE.o
 //
 // On the standard error: `ok: words W functions F relocations R`, or `read:` or `generate:` with the line and the reason, or `object:`; status 1 for those.
