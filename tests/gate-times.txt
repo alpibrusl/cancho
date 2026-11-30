@@ -118,6 +118,7 @@
 21 script_tests/foreign_authority
 11 script_tests/formatting
 7 script_tests/freestanding
+6 script_tests/compile_room
 401 script_tests/front_end_checks
 153 script_tests/front_end_names
 268 script_tests/front_end_syntax

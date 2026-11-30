@@ -112,7 +112,7 @@ pub fn front_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, 
     if files == 0 {
         return clibase.usage_error(heap, io, "no file given");
     }
-    let loaded = cliprog.load_program(heap, io, args, fs, false, false, std_dir, "", "");
+    let loaded = cliprog.load_program(heap, io, args, fs, false, false, std_dir, "", "", true);
     let cliprog.Loaded { names, raw, laid, lens, count, read_status } = loaded;
     var status = read_status;
     if status == 0 {

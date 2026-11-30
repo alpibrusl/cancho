@@ -485,7 +485,7 @@ pub fn test_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a
 // are those of the contract alone (`testscan.cho`), and there must be some; the contract must call something the candidate declares (by name, in its text, `satisfytext.calls_any`);
 // then the tests are run as `test` runs them. Satisfied is status 0 and the identity of the signature of each function of the candidate; a test that fails is 4.
 pub fn satisfy_pair[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, std_dir: int, host_in: int, host_given: bool, clang_at: int) -> [heap, io_write, err_write, args, fs_read(""), fs_write(""), file_read, file_write, exec(""), clock, poll] int {
-    let loaded = cliprog.load_program(heap, io, args, fs, true, false, std_dir, "", "");
+    let loaded = cliprog.load_program(heap, io, args, fs, true, false, std_dir, "", "", false);
     let cliprog.Loaded { names, raw, laid, lens, count, read_status } = loaded;
     var status = read_status;
     var candidate = buffer.empty(heap, 0);

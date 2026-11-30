@@ -508,7 +508,7 @@ pub fn files_of_args[&h, &a](heap: &!h Heap, args: &a Args, build: bool, run: bo
         let word = arg(args, n);
         if clibase.takes_value(word, build) {
             n = n + 1;
-        } else if !(run && bytes.equal(word, "--stdin")) && !bytes.equal(word, "--std") && !bytes.equal(word, "--edges") && !bytes.equal(word, "--no-registers") && !bytes.equal(word, "--keep-checks") && !bytes.equal(word, "--report-checks") {
+        } else if !(run && bytes.equal(word, "--stdin")) && !bytes.equal(word, "--std") && !bytes.equal(word, "--edges") && !bytes.equal(word, "--no-registers") && !bytes.equal(word, "--keep-checks") && !bytes.equal(word, "--report-checks") && !bytes.equal(word, "--program") {
             names = buffer.append(heap, buffer.append(heap, names, word), "\0");
         }
         n = n + 1;
@@ -516,46 +516,207 @@ pub fn files_of_args[&h, &a](heap: &!h Heap, args: &a Args, build: bool, run: bo
     return names;
 }
 
-pub fn load_program[&h, &i, &a, &f, &e, &m](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), build: bool, run: bool, std_dir: int, extra: &e [byte], extra_name: &m [byte]) -> [heap, err_write, args, fs_read(""), file_read] Loaded {
+pub fn load_program[&h, &i, &a, &f, &e, &m](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), build: bool, run: bool, std_dir: int, extra: &e [byte], extra_name: &m [byte], only_imported: bool) -> [heap, err_write, args, fs_read(""), file_read] Loaded {
     let files = files_of_args(heap, args, build, run);
     if std_dir >= 0 {
-        return load_files(heap, io, fs, files, true, arg(args, std_dir), extra, extra_name);
+        return load_files_for(heap, io, fs, files, true, arg(args, std_dir), extra, extra_name, only_imported);
     }
     return load_files(heap, io, fs, files, false, "", extra, extra_name);
+}
+
+// ---- the modules of the library a program needs (alpibrusl/cancho#916) ----
+
+// Is `name` one of the names in `list` (each followed by a NUL)?
+pub fn has_name[&l, &n](list: &l [byte], name: &n [byte]) -> [] bool {
+    var at = 0;
+    while at < len(list) {
+        var end = at;
+        while end < len(list) && lc.at(list, end) != 0 {
+            end = end + 1;
+        }
+        if end - at == len(name) && lc.spells(list, at, end, name) {
+            return true;
+        }
+        at = end + 1;
+    }
+    return false;
+}
+
+// The modules of the library `text` imports, added to `wanted` if they are not in it: the word `import`, then `std`, `.` and a name, with
+// any white space between them (`import std.json;`, `import std . json as j ;`: a program's text written a token a word, as the TLS
+// mutants write it, imports the same). Read as words and not parsed, so a comment or a string that says it adds a module more, which
+// costs room and never a module the program needs.
+pub fn std_imports[&h, &t](heap: &!h Heap, wanted: buffer.Buffer, text: &t [byte]) -> [heap] buffer.Buffer {
+    var w = wanted;
+    var i = 0;
+    while i + 6 <= len(text) {
+        let starts = i == 0 || !word_char(lc.at(text, i - 1));
+        if starts && lc.spells(text, i, i + 6, "import") && (i + 6 == len(text) || !word_char(lc.at(text, i + 6))) {
+            var p = skip_space(text, i + 6);
+            if p + 3 <= len(text) && lc.spells(text, p, p + 3, "std") && (p + 3 == len(text) || !word_char(lc.at(text, p + 3))) {
+                p = skip_space(text, p + 3);
+                if p < len(text) && lc.at(text, p) == '.' {
+                    let from = skip_space(text, p + 1);
+                    var e = from;
+                    while e < len(text) && word_char(lc.at(text, e)) {
+                        e = e + 1;
+                    }
+                    var known = true;
+                    borrow w as &wb in {
+                        known = e == from || has_name(buffer.bytes(wb), text[from..e]);
+                    }
+                    if !known {
+                        w = buffer.push(heap, buffer.append(heap, w, text[from..e]), byte_of(0));
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return w;
+}
+
+fn word_char(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_';
+}
+
+fn skip_space[&t](text: &t [byte], from: int) -> [] int {
+    var p = from;
+    while p < len(text) && (lc.at(text, p) == ' ' || lc.at(text, p) == 9 || lc.at(text, p) == 10 || lc.at(text, p) == 13) {
+        p = p + 1;
+    }
+    return p;
+}
+
+// The modules of the library the program's files (`files`, names each followed by a NUL) and `extra` import, and every module those import,
+// found where `--std` finds them. A file that cannot be read adds nothing: it is said when the program is read.
+fn std_wanted[&h, &f, &fb, &e, &s](heap: &!h Heap, fs: &f Fs(""), files: &fb buffer.Buffer, extra: &e [byte], embedded: bool, std_path: &s [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var wanted = buffer.empty(heap, 256);
+    wanted = std_imports(heap, wanted, extra);
+    let all = buffer.bytes(files);
+    var k = 0;
+    var at = 0;
+    while at < len(all) {
+        var end = at;
+        while end < len(all) && lc.at(all, end) != 0 {
+            end = end + 1;
+        }
+        let read = read_or_extra(heap, fs, all[at..end], false, extra);
+        let clibase.Contents { bytes, failed } = read;
+        if failed == 0 {
+            borrow bytes as &b in {
+                wanted = std_imports(heap, wanted, buffer.bytes(b));
+            }
+        }
+        buffer.drop(heap, bytes);
+        at = end + 1;
+        k = k + 1;
+    }
+    // the modules found, each read in its turn: what they import is added after them
+    var next = 0;
+    var going = true;
+    while going {
+        var name = buffer.empty(heap, 64);
+        borrow wanted as &wb in {
+            let list = buffer.bytes(wb);
+            var at = 0;
+            var seen = 0;
+            while at < len(list) && seen < next {
+                if lc.at(list, at) == 0 {
+                    seen = seen + 1;
+                }
+                at = at + 1;
+            }
+            if at >= len(list) {
+                going = false;
+            } else {
+                var end = at;
+                while end < len(list) && lc.at(list, end) != 0 {
+                    end = end + 1;
+                }
+                if embedded {
+                    name = buffer.append(heap, name, "<std>/");
+                } else {
+                    name = buffer.append(heap, name, std_path);
+                    if lc.at(std_path, len(std_path) - 1) != '/' {
+                        name = buffer.push(heap, name, byte_of('/'));
+                    }
+                }
+                name = buffer.append(heap, buffer.append(heap, name, list[at..end]), ".cho");
+            }
+        }
+        if going {
+            borrow name as &nb in {
+                let read = read_or_extra(heap, fs, buffer.bytes(nb), false, "");
+                let clibase.Contents { bytes, failed } = read;
+                if failed == 0 {
+                    borrow bytes as &b in {
+                        wanted = std_imports(heap, wanted, buffer.bytes(b));
+                    }
+                }
+                buffer.drop(heap, bytes);
+            }
+            next = next + 1;
+        }
+        buffer.drop(heap, name);
+    }
+    return wanted;
 }
 
 // The program of the files `files` (names, each followed by a NUL), then the files of the standard library found in the directory `std_path` if `with_std`, then the
 // extra file.
 pub fn load_files[&h, &i, &f, &s, &e, &m](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), files: buffer.Buffer, with_std: bool, std_path: &s [byte], extra: &e [byte], extra_name: &m [byte]) -> [heap, err_write, fs_read(""), file_read] Loaded {
+    return load_files_for(heap, io, fs, files, with_std, std_path, extra, extra_name, false);
+}
+
+// The same, with `only_imported`: of the library, only the modules the program imports and theirs (`std_wanted`, alpibrusl/cancho#916),
+// where what is written is the program's code or a report on it. `ids` and `layout` keep the whole library: what they write is of every
+// declaration they were given, and the version control, the test runner and a project's build read it as it was.
+pub fn load_files_for[&h, &i, &f, &s, &e, &m](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), files: buffer.Buffer, with_std: bool, std_path: &s [byte], extra: &e [byte], extra_name: &m [byte], only_imported: bool) -> [heap, err_write, fs_read(""), file_read] Loaded {
     var names = files;
     if with_std {
         // The files of the standard library, in the order `--std` adds them, found in the directory; or, with no directory (or the word `--std` where a directory goes), in this
-        // binary, under the names `<std>/NAME.cho` the Rust command gives them.
+        // binary, under the names `<std>/NAME.cho` the Rust command gives them. Only the modules the program imports, and those they import (`std_wanted`):
+        // a program names nothing of the library it does not import, and every file more is parsed, checked and given room for (alpibrusl/cancho#916).
         let embedded = len(std_path) == 0 || bytes.equal(std_path, "--std");
+        var wanted = buffer.empty(heap, 0);
+        if only_imported {
+            borrow names as &nb in {
+                buffer.drop(heap, wanted);
+                wanted = std_wanted(heap, fs, nb, extra, embedded, std_path);
+            }
+        }
         let order = stdorder.names(heap, buffer.empty(heap, 600));
         borrow order as &o in {
-            let all = buffer.bytes(o);
-            var at = 0;
-            var end = 0;
-            while at < len(all) {
-                end = at;
-                while lc.at(all, end) != 0 {
-                    end = end + 1;
-                }
-                if embedded {
-                    names = buffer.append(heap, names, "<std>/");
-                } else {
-                    names = buffer.append(heap, names, std_path);
-                    if lc.at(std_path, len(std_path) - 1) != '/' {
-                        names = buffer.push(heap, names, byte_of('/'));
+            borrow wanted as &wb in {
+                let all = buffer.bytes(o);
+                var at = 0;
+                var end = 0;
+                while at < len(all) {
+                    end = at;
+                    while lc.at(all, end) != 0 {
+                        end = end + 1;
+                    }
+                    if only_imported && !has_name(buffer.bytes(wb), all[at..end]) {
+                        at = end + 1;
+                    } else {
+                        if embedded {
+                            names = buffer.append(heap, names, "<std>/");
+                        } else {
+                            names = buffer.append(heap, names, std_path);
+                            if lc.at(std_path, len(std_path) - 1) != '/' {
+                                names = buffer.push(heap, names, byte_of('/'));
+                            }
+                        }
+                        names = buffer.append(heap, names, all[at..end]);
+                        names = buffer.append(heap, names, ".cho\0");
+                        at = end + 1;
                     }
                 }
-                names = buffer.append(heap, names, all[at..end]);
-                names = buffer.append(heap, names, ".cho\0");
-                at = end + 1;
             }
         }
         buffer.drop(heap, order);
+        buffer.drop(heap, wanted);
     }
     if len(extra) > 0 {
         names = buffer.append(heap, buffer.append(heap, names, extra_name), "\0");
@@ -624,6 +785,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     var layout_at = 0 - 1;
     var image_asked = false;
     var no_registers = false;
+    var program = false;
     var tuned = false;
     var files = 0;
     var n = 2;
@@ -700,6 +862,9 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             } else if n >= arg_count(args) || !bytes.equal(arg(args, n), "exe") {
                 return clibase.usage_error(heap, io, "`--emit` needs exe, obj, ll or image");
             }
+        } else if build && !run && bytes.equal(word, "--program") {
+            // A program for a system that keeps it apart: every call of a system is an `svc` (`docs/program-target.md`).
+            program = true;
         } else if build && !run && bytes.equal(word, "--layout") {
             n = n + 1;
             if n >= arg_count(args) {
@@ -762,6 +927,9 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     if layout_at >= 0 && (host != 3 || backend != llback.native() || obj || ll) {
         return clibase.usage_error(heap, io, "`--layout` places a program for no system that the native backend builds: it goes with `--target aarch64-none-elf --backend native`, and not with `--emit obj` or `--emit ll`");
     }
+    if program && host != 3 {
+        return clibase.usage_error(heap, io, "`--program` builds a program for a system that keeps it apart: it goes with `--target aarch64-none-elf`");
+    }
     if no_registers && backend != llback.native() {
         return clibase.usage_error(heap, io, "`--no-registers` keeps every value of the native backend in memory: it goes with `--backend native`");
     }
@@ -774,7 +942,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     if build && host == 3 && !obj && !ll && layout_at < 0 {
         return clibase.usage_error(heap, io, "`--target aarch64-none-elf` makes an object file or a module, which the program's own link script places: add `--emit obj` or `--emit ll`");
     }
-    let loaded = load_program(heap, io, args, fs, build, run, std_dir, "", "");
+    let loaded = load_program(heap, io, args, fs, build, run, std_dir, "", "", !ids && !layout);
     let Loaded { names, raw, laid, lens, count, read_status } = loaded;
     var status = read_status;
     // Where a build is to write: `-o`, or the stem of the first file (and `.o` for an object file).
@@ -830,6 +998,10 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             var written_for = host + 8 * wasi;
             if backend == llback.native() && mode == 5 {
                 written_for = written_for + 64;
+            }
+            if program {
+                // (bit 128 of the target: a program whose calls of a system are `svc`s, `docs/program-target.md`)
+                written_for = written_for + 128;
             }
             let built = driver.run_many(heap, io, buffer.bytes(r), mode, written_for);
             borrow built as &b in {

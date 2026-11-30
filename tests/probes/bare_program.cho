@@ -1,0 +1,80 @@
+edition 6;
+
+// bare_program.cho -- a program for a system that keeps it apart (`docs/program-target.md`): it prints a line, its arguments,
+// and the bytes of `/note` added up. Every call of the system is an `svc`.
+
+fn sum[&f](fs: &f Fs("")) -> [fs_read(""), dir_read, file_read] int {
+    var total = 0 - 1;
+    match open_dir(fs, "/") {
+        DirOpened::Ok(d) => {
+            var root = d;
+            borrow root as &r in {
+                match dir_open_read(r, "note") {
+                    Opened::Ok(f) => {
+                        var file = f;
+                        total = 0;
+                        region q {
+                            let room = alloc_slice[q](4, byte_of(0));
+                            var more = true;
+                            while more {
+                                borrow mut file as &!h in {
+                                    match file_read(h, room) {
+                                        Read::Got(n) => {
+                                            var i = 0;
+                                            while i < n {
+                                                total = total + int_of(room[i]);
+                                                i = i + 1;
+                                            }
+                                        }
+                                        Read::End => {
+                                            more = false;
+                                        }
+                                        Read::Failed(e) => {
+                                            more = false;
+                                            total = 0 - 2;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        file_close(file);
+                    }
+                    Opened::Failed(e) => {
+                    }
+                }
+            }
+            dir_close(root);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return total;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);
+    release(signals);
+    release(ffi);
+    release(heap);
+    release(net);
+    release(clock);
+    var status = 0;
+    borrow mut io as &!o in {
+        write_bytes(o, "hello from a program\n");
+        borrow args as &a in {
+            var i = 0;
+            while i < arg_count(a) {
+                write_bytes(o, arg(a, i));
+                write_bytes(o, "\n");
+                i = i + 1;
+            }
+        }
+        borrow fs as &f in {
+            status = sum(f);
+        }
+    }
+    release(io);
+    release(args);
+    release(fs);
+    return status % 256;
+}
