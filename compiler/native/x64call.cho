@@ -19,25 +19,25 @@ import selfhost.x64frame as fr;
 import selfhost.x64emit as e;
 
 // How many values of a kind have been given a register, how many bytes of the stack are taken, where the scratch bytes are and the number of the block
-// being written: cells of the output's header that only the generator with registers uses on AArch64 (`h_cond_*`), which this one has none of.
+// being written: the cells of the output's header every generator's call walk has (`llout.h_call_gp` and the others).
 pub fn h_gp() -> [] int {
-    return out.h_cond_kind();
+    return out.h_call_gp();
 }
 
 pub fn h_fp() -> [] int {
-    return out.h_cond_value();
+    return out.h_call_fp();
 }
 
 pub fn h_stack() -> [] int {
-    return out.h_cond_code();
+    return out.h_call_stack();
 }
 
 pub fn h_scratch() -> [] int {
-    return out.h_cond_reg();
+    return out.h_scratch();
 }
 
 pub fn h_block() -> [] int {
-    return out.h_reach();
+    return out.h_block();
 }
 
 // Nothing given yet: no register of either kind, no byte of the stack.
@@ -146,6 +146,19 @@ fn limit(way: int, floating: bool) -> [] int {
         return 8;
     }
     return 6;
+}
+
+// The register a parameter or an argument of type `ty` is in when it is the next to be walked: a general one, or `32 + x` for `xmm<x>`; -1 for a type
+// that is not one scalar (in parts, 128 bits) or for one that goes through the stack. Nothing is counted.
+pub fn arrival[&m, &o](m: &m [int], o: &o [int], ty: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    if lv.float_kind(m, t) >= 0 && o[h_fp()] < 8 {
+        return 32 + o[h_fp()];
+    }
+    if fr.width(m, t) > 0 && o[h_gp()] < 6 {
+        return argument_register(o[h_gp()]);
+    }
+    return 0 - 1;
 }
 
 // One scalar of `w` bytes at `r11 + offset`, in the way `way`: `floating` for one in an `xmm` register (`double` says which), `bit` for an `i1`, kept as 0

@@ -8,7 +8,7 @@ module selfhost.folding;
 
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
-import selfhost.a64gen as gen;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 import selfhost.opt;
 
@@ -115,7 +115,7 @@ fn comparison(p: int, a: opt.Val, b: opt.Val, bits: int) -> [] opt.Val {
 
 // `extractvalue` part `k` of the overflow check at `call` (`llvm.{s,u}{add,sub,mul}.with.overflow.i64`) of two numbers.
 fn overflow_part[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: opt.Room, call: int, k: int) -> [] opt.Val {
-    let from = gen.overflow_name(text, m, call);
+    let from = lv.overflow_name(text, m, call);
     if from < 0 || k < 0 || k > 1 {
         return opt.unknown();
     }

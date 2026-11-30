@@ -17,24 +17,24 @@ import selfhost.a64frame as fr;
 
 // How many values of a kind have been given a register, how many bytes of the stack are taken: cells of the output's header.
 pub fn h_gp() -> [] int {
-    return 23;
+    return out.h_call_gp();
 }
 
 pub fn h_fp() -> [] int {
-    return 24;
+    return out.h_call_fp();
 }
 
 pub fn h_stack() -> [] int {
-    return 25;
+    return out.h_call_stack();
 }
 
 // Where the scratch bytes of the function being written are, from the stack pointer, and the number of the block being written.
 pub fn h_scratch() -> [] int {
-    return 26;
+    return out.h_scratch();
 }
 
 pub fn h_block() -> [] int {
-    return 27;
+    return out.h_block();
 }
 
 pub fn reset[&o](o: &!o [int]) -> [] int {

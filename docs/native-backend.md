@@ -1285,7 +1285,7 @@ one place of the frame to another, word by word. Of the aggregate `phi`s, select
 An aggregate value has a place in the frame (its slot, section 12.1). A copy between two places is unnecessary when the two can
 be one place: the value is then *given* the other's place, and the copy becomes a copy of bytes onto themselves, which the
 generator does not write. This is decided per function, before the frame is laid out, by a pass of its own
-(`compiler/native/a64share.cho`), only with registers (the side table not empty): with `--no-registers` every value has its slot and
+(`compiler/native/share.cho`, `a64share.cho` until N14 made it any generator's), only with registers (the side table not empty): with `--no-registers` every value has its slot and
 the code is the same words as before.
 
 Words used: an aggregate `alloca` `A` (no count, or a count of 1) is **private** when every use of its address is the address of
@@ -2554,4 +2554,6 @@ Kept in its own document, [`native-x64.md`](native-x64.md), since this one is lo
 clang writes for the compiler on linux-x86_64, held to `llvm-mc`; the code generator with every value in memory (N3 again, for the other
 processor), System V calls, x86-64's relocations; stage `native` of the gate and the compiler's self-build on linux-x86_64; and the list of
 what D2 got wrong (its section 9): a cell of the code a unit the target says, and the functions of `a64frame.cho`, `a64fn.cho` and
-`a64gen.cho` that were any processor's, moved to `llvalue.cho`. The form in memory did not change.
+`a64gen.cho` that were any processor's, moved to `llvalue.cho`. The form in memory did not change. Then (its section 14) N9 to N11 for
+x86-64: the passes made independent of AArch64's files (section 9's entries 4 to 9: the register sets of sections 17.3 and 20.2 are a description
+of the processor, `regs.cho`, that `regalloc.cho` reads), and x86-64's generator with registers and the clean-ups.

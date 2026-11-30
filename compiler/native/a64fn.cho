@@ -21,7 +21,7 @@ import selfhost.a64call as cc;
 import selfhost.a64gen as gen;
 import selfhost.mem2reg as m2;
 import selfhost.regalloc as ra;
-import selfhost.a64share as sh;
+import selfhost.share as sh;
 import selfhost.ranges as rg;
 import selfhost.passes;
 import selfhost.ct;
@@ -45,20 +45,6 @@ fn instruction_at[&m](m: &m [int], rec: int) -> [] int {
 }
 
 // ---- the frame ----
-
-// Is local `id` one that has no slot of its own once the variables are values (`promoted`): a promoted `alloca`, or a promoted `load` that is another local,
-// whose slot it shares (section 17.2)?
-fn shared[&s](s: &s [int], id: int, promoted: bool) -> [] bool {
-    if !promoted {
-        return false;
-    }
-    let i = m2.instruction_of(s, id);
-    if i < 0 {
-        return false;
-    }
-    let what = m2.action(s, i);
-    return what == m2.a_removed() || what == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local();
-}
 
 // The frame of the function at `func`: a slot for every value, the bytes of every `alloca`, the stack its calls need, and the scratch bytes, which are as
 // large as the largest value any instruction works on. With the variables made values (`promoted`, the side table `s`), a promoted `alloca` has neither, a
@@ -106,7 +92,7 @@ fn frame[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], func: int, promoted
         let info = names + 3 + 4 * id;
         let ty = lm.cell(m, info + 2);
         let def = lm.cell(m, info + 1);
-        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !shared(s, id, promoted) && out.shares(o, id) < 0 {
+        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !lv.shared(s, id, promoted) && out.shares(o, id) < 0 {
             if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
                 o[out.h_line()] = lm.cell(m, def + 8);
                 return out.fail(o, out.why_vector());
@@ -280,15 +266,6 @@ fn finish[&o](o: &!o [int]) -> [] int {
 
 // ---- blocks ----
 
-// A number the clean-ups found (`mem2reg.v_int`, kept sign-extended from its width) as a register of type `ty` holds it: zero-extended (section 17.3).
-fn held_number[&m](m: &m [int], ty: int, n: int) -> [] int {
-    let bits = fr.int_bits(m, ty);
-    if bits > 0 && bits < 64 {
-        return n & wrapping_sub(1 << bits, 1);
-    }
-    return n;
-}
-
 // A value of the side table (`mem2reg.cho`) of type `ty`, a scalar, written at `x14`: a local's from its slot, an operand of the module, or zero.
 fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], value: int, ty: int) -> [] int {
     var size = fr.word_size(m, ty);
@@ -314,7 +291,7 @@ fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [
     }
     if m2.kind(value) == m2.v_int() && size <= 3 {
         // A number the clean-ups found (section 22.2).
-        fr.mov_imm(o, 9, held_number(m, ty, m2.int_value(s, value)));
+        fr.mov_imm(o, 9, lv.held_number(m, ty, m2.int_value(s, value)));
         return fr.access(o, size, 0, 0, 9, 14, 0);
     }
     if m2.kind(value) == m2.v_int() {
@@ -346,7 +323,7 @@ fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int],
             if lm.cell(m, opnd(m, at, k + 1) + 2) == o[cc.h_block()] {
                 found = true;
                 if out.reg(o, phi) >= 0 {
-                    moves = add_move(m, o, moves, phi, lm.cell(m, at + 6), 0, opnd(m, at, k), fr.register_of(m, o, opnd(m, at, k)));
+                    moves = lv.add_move(m, o, moves, phi, lm.cell(m, at + 6), 0, opnd(m, at, k), fr.register_of(m, o, opnd(m, at, k)));
                 } else {
                     fr.add_offset(o, 14, fr.sp(), out.phi_slot(o, phi));
                     fr.store_value(text, m, o, opnd(m, at, k), lm.cell(m, at + 6), 0, 0);
@@ -371,13 +348,13 @@ fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int],
             }
             let phi = m2.names(s) + k;
             if out.reg(o, phi) >= 0 && m2.kind(value) == m2.v_int() {
-                moves = add_move(m, o, moves, phi, m2.phi_type(s, k), 2, held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
+                moves = lv.add_move(m, o, moves, phi, m2.phi_type(s, k), 2, lv.held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
             } else if out.reg(o, phi) >= 0 {
                 var r = 0 - 1;
                 if m2.kind(value) == m2.v_local() {
                     r = out.reg(o, m2.value_of(value));
                 }
-                moves = add_move(m, o, moves, phi, m2.phi_type(s, k), 1, value, r);
+                moves = lv.add_move(m, o, moves, phi, m2.phi_type(s, k), 1, value, r);
             } else {
                 fr.add_offset(o, 14, fr.sp(), out.phi_slot(o, phi));
                 put_value(text, m, s, o, value, m2.phi_type(s, k));
@@ -500,102 +477,30 @@ fn feeds_branch[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] bool {
     return after != 0 && op_of(m, after) == lr.op_br() && lm.cell(m, after + 9) == 3 && lm.cell(m, opnd(m, after, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, after, 0) + 2) == id;
 }
 
-// The overflow check at `rec` (`llvm.*.with.overflow.i64`) when the two `extractvalue`s of its result are written right after it, in order, and nothing else
-// uses it: the record of the second; else 0.
-fn overflow_parts[&t, &m, &o](text: &t [byte], m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = lm.cell(m, rec + 4);
-    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || sh.uses(o, id) != 2 || gen.overflow_name(text, m, rec) < 0 {
-        return 0;
-    }
-    let first = instruction_at(m, next(m, rec));
-    if first == 0 || !part_of(m, first, id, 0) {
-        return 0;
-    }
-    let second = instruction_at(m, next(m, first));
-    if second == 0 || !part_of(m, second, id, 1) {
-        return 0;
-    }
-    return second;
-}
-
-// Is the instruction at `rec` `extractvalue` of the local `id`, part `k`?
-fn part_of[&m](m: &m [int], rec: int, id: int, k: int) -> [] bool {
-    return op_of(m, rec) == lr.op_extractvalue() && lm.cell(m, rec + 9) == 2 && lm.cell(m, opnd(m, rec, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, rec, 0) + 2) == id && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(m, rec, 1) + 2) == k;
-}
-
 // ---- the moves of a jump into the `phi`s that have registers ----
 //
-// Five cells a move, in the output's room for them: the register it writes (`d` ones 32 on, so that the two kinds are one set of numbers), the register it
-// reads (the same way; -1: what it reads is in memory or a constant), the type, and what it reads: 0 and an operand of the module, or 1 and a value of the
-// side table (`mem2reg.cho`).
-
-fn move_cell[&o](o: &o [int], k: int, c: int) -> [] int {
-    return lm.cell(o, o[out.h_moves()] + 5 * k + c);
-}
-
-fn set_move[&o](o: &!o [int], k: int, c: int, value: int) -> [] int {
-    if k < 0 || 5 * k + c >= out.moves_room() {
-        return out.fail(o, out.why_room());
-    }
-    o[o[out.h_moves()] + 5 * k + c] = value;
-    return 0;
-}
-
-// The register `r` of a value of type `ty` as a number of the moves.
-fn numbered[&m](m: &m [int], ty: int, r: int) -> [] int {
-    if r >= 0 && fr.float_kind(m, ty) >= 0 {
-        return r + 32;
-    }
-    return r;
-}
-
-// A move into the register of `phi`, of type `ty`, from what `kind` and `what` say, which is in the register `r` (-1: not one): how many moves there are now.
-fn add_move[&m, &o](m: &m [int], o: &!o [int], moves: int, phi: int, ty: int, kind: int, what: int, r: int) -> [] int {
-    let d = numbered(m, ty, out.reg(o, phi));
-    let from = numbered(m, ty, r);
-    if d == from {
-        return moves;
-    }
-    set_move(o, moves, 0, d);
-    set_move(o, moves, 1, from);
-    set_move(o, moves, 2, ty);
-    set_move(o, moves, 3, kind);
-    set_move(o, moves, 4, what);
-    return moves + 1;
-}
-
-// Is a register any of the first `moves` moves still has to read?
-fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
-    var k = 0;
-    while k < moves {
-        if move_cell(o, k, 1) == r && move_cell(o, k, 0) >= 0 {
-            return true;
-        }
-        k = k + 1;
-    }
-    return false;
-}
+// The moves are `llvalue.cho`'s five cells each (`lv.add_move`); what each is in AArch64's instructions, and the copy they make together, are here.
 
 // Move `k` made: what it reads into its register.
 fn make_move[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], k: int) -> [] int {
-    let d = move_cell(o, k, 0);
-    let from = move_cell(o, k, 1);
-    let ty = move_cell(o, k, 2);
-    let what = move_cell(o, k, 4);
+    let d = lv.move_cell(o, k, 0);
+    let from = lv.move_cell(o, k, 1);
+    let ty = lv.move_cell(o, k, 2);
+    let what = lv.move_cell(o, k, 4);
     if from >= 32 {
         return fr.fmov(o, d - 32, from - 32);
     }
     if from >= 0 {
         return fr.mov(o, d, from);
     }
-    if move_cell(o, k, 3) == 2 && d < 32 {
+    if lv.move_cell(o, k, 3) == 2 && d < 32 {
         // A number the clean-ups found.
         return fr.mov_imm(o, d, what);
     }
-    if move_cell(o, k, 3) == 2 {
+    if lv.move_cell(o, k, 3) == 2 {
         return out.fail(o, out.why_operand());
     }
-    if move_cell(o, k, 3) == 0 {
+    if lv.move_cell(o, k, 3) == 0 {
         if d >= 32 {
             return fr.operand_fp(m, o, what, d - 32);
         }
@@ -635,10 +540,10 @@ fn parallel_copy[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], moves: 
         var made = false;
         var k = 0;
         while k < moves {
-            let d = move_cell(o, k, 0);
-            if d >= 0 && !read_by(o, moves, d) {
+            let d = lv.move_cell(o, k, 0);
+            if d >= 0 && !lv.read_by(o, moves, d) {
                 make_move(text, m, o, k);
-                set_move(o, k, 0, 0 - 1);
+                lv.set_move(o, k, 0, 0 - 1);
                 left = left - 1;
                 made = true;
             }
@@ -647,10 +552,10 @@ fn parallel_copy[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], moves: 
         if !made && left > 0 {
             // A cycle: the first move left gives what its register holds to the scratch register, which those that read it read instead.
             k = 0;
-            while k < moves && move_cell(o, k, 0) < 0 {
+            while k < moves && lv.move_cell(o, k, 0) < 0 {
                 k = k + 1;
             }
-            let d = move_cell(o, k, 0);
+            let d = lv.move_cell(o, k, 0);
             var temp = 17;
             if d >= 32 {
                 temp = 49;
@@ -660,8 +565,8 @@ fn parallel_copy[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], moves: 
             }
             var j = 0;
             while j < moves {
-                if move_cell(o, j, 0) >= 0 && move_cell(o, j, 1) == d {
-                    set_move(o, j, 1, temp);
+                if lv.move_cell(o, j, 0) >= 0 && lv.move_cell(o, j, 1) == d {
+                    lv.set_move(o, j, 1, temp);
                 }
                 j = j + 1;
             }
@@ -730,7 +635,7 @@ fn replaced[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [i
         // Its register is given the constant.
         let ty = lm.cell(m, rec + 6);
         if m2.kind(value) == m2.v_int() && r < 32 && fr.float_kind(m, ty) < 0 {
-            return fr.mov_imm(o, r, held_number(m, ty, m2.int_value(s, value)));
+            return fr.mov_imm(o, r, lv.held_number(m, ty, m2.int_value(s, value)));
         }
         if m2.kind(value) == m2.v_int() {
             return out.fail(o, out.why_operand());
@@ -965,7 +870,7 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
                 // A condition left for a `br` is for the one right after (section 18.4).
                 o[out.h_cond_kind()] = 0;
             }
-            var parts = overflow_parts(text, m, o, at);
+            var parts = sh.overflow_parts(text, m, o, at);
             let keep = !promoted || m2.action(s, i) == m2.a_keep();
             if promoted && parts != 0 && m2.action(s, i + 1) != m2.a_keep() {
                 // A sum the clean-ups found or removed (`docs/native-backend.md` section 22): the check is written alone, and each part as it is. (A flag

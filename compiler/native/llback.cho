@@ -100,7 +100,7 @@ pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int,
     }
     var copy = buffer.empty(heap, 0);
     var written = 0;
-    if registers && (backend == native() && (target == 2 || target == 3) || backend == roundtrip() && limit > 0) {
+    if registers && (backend == native() && (target == 0 || target == 2 || target == 3) || backend == roundtrip() && limit > 0) {
         buffer.drop(heap, copy);
         let (text, n) = inlined(heap, ir, strict, limit_of(limit));
         copy = text;
@@ -151,26 +151,33 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
             buffer.drop(heap, text);
             text = lp.print(heap, ir, m);
         } else if target == 0 {
-            // Linux on x86-64 (`docs/native-x64.md` section 10): every value in memory, so neither the side table nor the clean-ups.
+            // Linux on x86-64 (`docs/native-x64.md` sections 10 and 14): the same side table and clean-ups as AArch64's, with x86-64's code.
             let code = box_slice(heap, x64fn.room(m), 0);
+            let side = box_slice(heap, side_room(m, registers), 0);
             borrow mut code as &!cw in {
-                let o = contents(cw);
-                if x64fn.generate(ir, m, o) != 0 {
-                    line = lm.cell(o, out.h_fail_line());
-                    why = lm.cell(o, out.h_fail_why());
-                    if why == 0 {
-                        why = out.why_room();
-                    }
-                } else {
-                    let (file, bad) = elf.object(heap, ir, m, o);
-                    buffer.drop(heap, text);
-                    text = file;
-                    if bad != 0 {
-                        why = out.why_constant();
+                borrow mut side as &!sw in {
+                    let o = contents(cw);
+                    if x64fn.generate_cleaned(ir, m, contents(sw), o, !keep, passes) != 0 {
+                        line = lm.cell(o, out.h_fail_line());
+                        why = lm.cell(o, out.h_fail_why());
+                        if why == 0 {
+                            why = out.why_room();
+                        }
+                    } else {
+                        counts = out.checks(o);
+                        cleaned = out.cleaned(o);
+                        marked = out.marked(o);
+                        let (file, bad) = elf.object(heap, ir, m, o);
+                        buffer.drop(heap, text);
+                        text = file;
+                        if bad != 0 {
+                            why = out.why_constant();
+                        }
                     }
                 }
             }
             unbox_slice(heap, code);
+            unbox_slice(heap, side);
         } else if target != 2 && target != 3 {
             why = out.why_machine();
         } else {

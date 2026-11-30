@@ -10,6 +10,7 @@ import selfhost.llread as lr;
 import selfhost.llbody as lb;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
+import selfhost.mem2reg as m2;
 
 // ---- what a type is to the code generator ----
 // A value a general register holds: the size of its access (0 to 3 for 1 to 8 bytes), or -1 for a type that is none (floating point, wider, in parts).
@@ -177,6 +178,25 @@ pub fn hex(c: int) -> [] int {
 
 // ---- the module's records ----
 
+// Where the name of the overflow check the call at `rec` makes begins (after `@llvm.`), or -1 when it makes none: a question of the module that the
+// clean-ups and every code generator ask (moved from `a64gen.cho`, `docs/native-x64.md` section 9).
+pub fn overflow_name[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] int {
+    let callee = rec + lb.instr_head();
+    if lm.cell(m, rec + 2) != lr.op_call() || lm.cell(m, callee + 1) != lr.o_global() || lm.cell(m, rec + 9) != 3 {
+        return 0 - 1;
+    }
+    let name = lm.cell(m, callee + 3);
+    if !lm.spells(text, name, name + 6, "@llvm.") {
+        return 0 - 1;
+    }
+    let from = name + 6;
+    let to = lm.name_end(text, name);
+    if to - from == 22 && lm.spells(text, from + 4, to, ".with.overflow.i64") {
+        return from;
+    }
+    return 0 - 1;
+}
+
 // The record of the block whose label is local `id` of the function at `func`.
 pub fn block_of[&m](m: &m [int], func: int, id: int) -> [] int {
     let names = lm.cell(m, func + 9);
@@ -203,4 +223,115 @@ pub fn part[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, from: int) -> 
         k = k + 1;
     }
     return (at, t);
+}
+
+// ---- registers ----
+
+// The operand at `at` when it is a number and the code is written with registers (constants become immediates only then, so that `--no-registers` is the
+// code of every value in memory): the number at its type's width, zero-extended or sign-extended (`signed`); else not `good`.
+pub fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] Address {
+    let kind = lm.cell(m, at + 1);
+    let value = constant(m, at, 0);
+    if o[out.h_registers()] != 1 || kind != lr.o_int() && kind != lr.o_word() || !value.good || value.slot >= 0 {
+        return Address { slot: 0 - 1, offset: 0, good: false };
+    }
+    var n = value.offset;
+    let bits = int_bits(m, lm.cell(m, at));
+    if bits <= 0 {
+        return Address { slot: 0 - 1, offset: 0, good: false };
+    }
+    if bits < 64 {
+        n = n & (1 << bits) - 1;
+        if signed && n >> bits - 1 & 1 == 1 {
+            n = n | 0 - (1 << bits);
+        }
+    }
+    return Address { slot: 0 - 1, offset: n, good: true };
+}
+
+// The register of the operand at `at` when it is a local that has one, else -1.
+pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    return out.reg(o, lm.cell(m, at + 2));
+}
+
+// ---- what the variables made values leave (`mem2reg.cho`), for every code generator ----
+
+// Is local `id` one that has no slot of its own once the variables are values (`promoted`): a promoted `alloca`, or a promoted `load` that is another local,
+// whose slot it shares (section 17.2)?
+pub fn shared[&s](s: &s [int], id: int, promoted: bool) -> [] bool {
+    if !promoted {
+        return false;
+    }
+    let i = m2.instruction_of(s, id);
+    if i < 0 {
+        return false;
+    }
+    let what = m2.action(s, i);
+    return what == m2.a_removed() || what == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local();
+}
+
+// A number the clean-ups found (`mem2reg.v_int`, kept sign-extended from its width) as a register of type `ty` holds it: zero-extended (section 17.3).
+pub fn held_number[&m](m: &m [int], ty: int, n: int) -> [] int {
+    let bits = int_bits(m, ty);
+    if bits > 0 && bits < 64 {
+        return n & wrapping_sub(1 << bits, 1);
+    }
+    return n;
+}
+
+// ---- the moves of a jump into the `phi`s that have registers ----
+//
+// Five cells a move, in the output's room for them (`llout.h_moves`): the register it writes (floating-point ones 32 on, so that the two kinds are one set
+// of numbers), the register it reads (the same way; -1: what it reads is in memory or a constant), the type, and what it reads: 0 and an operand of the
+// module, 1 and a value of the side table (`mem2reg.cho`), or 2 and a number. Every generator with registers makes them as one parallel copy
+// (`a64fn.parallel_copy`, `x64fn.parallel_copy`).
+
+pub fn move_cell[&o](o: &o [int], k: int, c: int) -> [] int {
+    return lm.cell(o, o[out.h_moves()] + 5 * k + c);
+}
+
+pub fn set_move[&o](o: &!o [int], k: int, c: int, value: int) -> [] int {
+    if k < 0 || 5 * k + c >= out.moves_room() {
+        return out.fail(o, out.why_room());
+    }
+    o[o[out.h_moves()] + 5 * k + c] = value;
+    return 0;
+}
+
+// The register `r` of a value of type `ty` as a number of the moves.
+pub fn numbered[&m](m: &m [int], ty: int, r: int) -> [] int {
+    if r >= 0 && float_kind(m, ty) >= 0 {
+        return r + 32;
+    }
+    return r;
+}
+
+// A move into the register of `phi`, of type `ty`, from what `kind` and `what` say, which is in the register `r` (-1: not one): how many moves there are now.
+pub fn add_move[&m, &o](m: &m [int], o: &!o [int], moves: int, phi: int, ty: int, kind: int, what: int, r: int) -> [] int {
+    let d = numbered(m, ty, out.reg(o, phi));
+    let from = numbered(m, ty, r);
+    if d == from {
+        return moves;
+    }
+    set_move(o, moves, 0, d);
+    set_move(o, moves, 1, from);
+    set_move(o, moves, 2, ty);
+    set_move(o, moves, 3, kind);
+    set_move(o, moves, 4, what);
+    return moves + 1;
+}
+
+// Is a register any of the first `moves` moves still has to read?
+pub fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
+    var k = 0;
+    while k < moves {
+        if move_cell(o, k, 1) == r && move_cell(o, k, 0) >= 0 {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
 }

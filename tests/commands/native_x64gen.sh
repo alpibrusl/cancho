@@ -3,12 +3,13 @@
 # The object of tests/native/gen/tricky.ll for x86-64 is kept as the bytes `od` prints (tests/native/gen/tricky-x64.o.hex): it is the object that was linked
 # by the system's linker and run on Linux on x86-64, where it printed what clang's build of the module prints (tests/native/gen/tricky.run; vars.run
 # for vars.ll, and narrow.run for narrow.ll, the integers of fewer than 64 bits that have a sign). Here the generator must write those bytes again;
-# and on Linux on x86-64 the three modules are linked and run again.
+# and on Linux on x86-64 the three modules are linked and run again. The same with registers and the clean-ups (docs/native-x64.md section 14):
+# tests/native/gen/tricky-x64-registers.o.hex, and the three run.
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
 hex() { od -An -v -tx1 "$1" | tr -s ' \n' '\n\n' | grep . | awk '{ printf "%s%s", $0, (NR % 16 == 0 ? "\n" : " ") } END { if (NR % 16) print "" }'; }
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/x64.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/elf.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/elf.cho"
 
 begin the_generator_writes_the_object_that_was_run
 # shellcheck disable=SC2086
@@ -28,6 +29,18 @@ else
 fi
 end
 
+begin with_registers_the_generator_writes_the_object_that_was_run
+"$work/object" tests/native/gen/tricky.ll registers > "$work/tricky-r.o" 2> "$work/tricky-r.txt"
+same "$?" 0 "the status"
+same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5555 functions 15 relocations 62" "what it says"
+hex "$work/tricky-r.o" > "$work/tricky-r.o.hex"
+same "$(cmp -s "$work/tricky-r.o.hex" tests/native/gen/tricky-x64-registers.o.hex; echo $?)" 0 "the bytes against tests/native/gen/tricky-x64-registers.o.hex"
+for m in vars narrow; do
+    "$work/object" tests/native/gen/$m.ll registers > "$work/$m-r.o" 2> /dev/null
+    same "$?" 0 "the status of $m.ll"
+done
+end
+
 # One instruction changed is other bytes: the comparison above can fail.
 begin a_changed_module_is_another_object
 sed 's/^  %d = sub i64 %b, %m$/  %d = add i64 %b, %m/' tests/native/gen/tricky.ll > "$work/code.ll"
@@ -39,11 +52,11 @@ end
 # Where there is the machine, the two objects are linked and run, and print what clang's build of the modules printed. Elsewhere the bytes above are the test.
 begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
-    for m in tricky vars narrow; do
+    for m in tricky vars narrow tricky-r vars-r narrow-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"
-            same "$(cmp -s "$work/$m.out" tests/native/gen/$m.run; echo $?)" 0 "what $m printed"
+            same "$(cmp -s "$work/$m.out" tests/native/gen/${m%-r}.run; echo $?)" 0 "what $m printed"
         else
             fail "linking $m said: $(head -c 300 "$work/$m.link")"
         fi
