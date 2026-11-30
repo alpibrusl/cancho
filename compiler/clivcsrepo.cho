@@ -691,6 +691,11 @@ fn apply_in[&h, &i, &a, &f, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args
                     }
                 }
                 buffer.drop(heap, lock);
+            } else if status == 40 || status == 41 {
+                borrow doc as &db in {
+                    buffer.write(io, db);
+                }
+                code = 1;
             } else {
                 borrow doc as &db in {
                     code = clivcsout.refused(heap, io, "apply", buffer.bytes(db), vcsapply.tag(status));

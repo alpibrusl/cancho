@@ -483,7 +483,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `dirty-working-copy` (switch, revert) | `paths` | record or restore, or switch with `--keep` or `--discard` | none |
 | `revert-conflict` | `paths` | resolve the listed paths, then retry | none |
 | `replay-conflict`, `anchor-not-found`, `anchor-ambiguous` (replay) | `base`, `change`, `declaration`, `intent`, `onto`, `path` | rebase or merge by hand, then replay | none |
-| `anchor-not-found`, `anchor-ambiguous` (apply) | none (message only) | re-read the file and add context to the anchor | **open**: `path`, and the count of matches for `anchor-ambiguous` |
+| `anchor-not-found`, `anchor-ambiguous` (apply) | `path` (the file, relative to the repository), and `matches` for `anchor-ambiguous` (the occurrences, not overlapping) | re-read the file and add context to the anchor | none |
 | `gate-failed` (record, revert) | `path`, `rule`, `diagnostics` | fix the file, then record again | none |
 | `gate-failed` (replay, attest) | none | fix the file, then replay or attest again | **open**: `path`, `rule`, `diagnostics` |
 | `decl-not-found` (blame) | `declarations` | pick a listed declaration key | none |
@@ -505,4 +505,5 @@ built commands; they are kept for the commands not yet built.
 The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
 
 The built rows are measured: `tests/commands/vcs_replay.sh` prints their documents, so its transcript is the reading.
+The apply anchor rows are measured by `tests/commands/vcs_cycle.sh` (the `anchor-ambiguous` case checks `path` and `matches`). They also add `path` (and `matches`) to the golden documents of `apply` in `tests/vcs_fixtures/golden/`, which were recorded from the Rust command; the Rust command did not write these fields, so this is a known difference from it.
 The open rows are the rest of #906.

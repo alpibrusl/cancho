@@ -14,7 +14,7 @@ module selfhost.vcsapply;
 // 41 `anchor-ambiguous`, 42 `bad-argument` (the file is not an array of edits), 43 `path-escapes`, 44 `io-error` (a file that cannot be read or written; exit 3).
 //
 // **Known differences from the Rust command** (`docs/vcs-routing.md` section 9): a file is written whole to a temporary file beside it and renamed over (`vcsworktree.materialize`), so a link is refused
-// where Rust writes through it, a mode other than 0644 and 0755 becomes one of them, and a path under `.cancho` is refused where Rust edits it; the messages of 42 and 44 are not serde's and the OS's.
+// where Rust writes through it, a mode other than 0644 and 0755 becomes one of them, and a path under `.cancho` is refused where Rust edits it; the messages of 42 and 44 are not serde's and the OS's. A refusal of 40 or 41 is a document (`anchor_document`) that carries `path` and, for 41, `matches`; the Rust command wrote no such fields.
 
 import std.buffer;
 import std.bytes;
@@ -231,6 +231,7 @@ fn edit_path[&h, &r, &s, &t, &l, &w](heap: &!h Heap, root: &r Dir, src: &s [byte
     var message = buffer.empty(heap, 0);
     var status = 0;
     var errno = 0;
+    var matches = 0;
     var at = 0;
     var node = 1;
     var i = 0;
@@ -262,6 +263,7 @@ fn edit_path[&h, &r, &s, &t, &l, &w](heap: &!h Heap, root: &r Dir, src: &s [byte
                                     let after = first + len(needle);
                                     if bytes.find(hay[after..len(hay)], needle) >= 0 {
                                         status = 41;
+                                        matches = occurrences(hay, needle);
                                         buffer.drop(heap, message);
                                         message = sentence(heap, "the old text of an edit occurs more than once in `", buffer.bytes(sb), "`");
                                     } else {
@@ -310,7 +312,48 @@ fn edit_path[&h, &r, &s, &t, &l, &w](heap: &!h Heap, root: &r Dir, src: &s [byte
         }
     }
     buffer.drop(heap, cur);
+    if status == 40 || status == 41 {
+        var doc = buffer.empty(heap, 0);
+        borrow message as &mb in {
+            buffer.drop(heap, doc);
+            doc = anchor_document(heap, buffer.bytes(mb), want, status, matches);
+        }
+        buffer.drop(heap, message);
+        return vcsstore.Object { bytes: doc, status: status, errno: errno };
+    }
     return vcsstore.Object { bytes: message, status: status, errno: errno };
+}
+
+// The number of times `needle` occurs in `hay`, the occurrences not overlapping (`aa` occurs once in `aaa`). `needle` is not empty.
+fn occurrences[&h, &n](hay: &h [byte], needle: &n [byte]) -> [] int {
+    var count = 0;
+    var from = 0;
+    while from <= len(hay) {
+        let at = bytes.find(hay[from..len(hay)], needle);
+        if at < 0 {
+            return count;
+        }
+        count = count + 1;
+        from = from + at + len(needle);
+    }
+    return count;
+}
+
+// The refusal document of an anchor that is not in its file (40) or is in it more than once (41): `message`, `matches` (41 only: the occurrences), `path` (the file,
+// relative to the repository) and `tag`.
+pub fn anchor_document[&h, &m, &p](heap: &!h Heap, message: &m [byte], path: &p [byte], status: int, matches: int) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "apply");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    if status == 41 {
+        b = buffer.push_nat(heap, vcsrepo.member(heap, b, 2, false, "matches"), matches);
+    }
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag(status));
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
 }
 
 // ---- the command -------------------------------------------------------------------------------------------------------------

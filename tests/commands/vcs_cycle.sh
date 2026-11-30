@@ -230,6 +230,9 @@ refuse refuse_anchor_not_found anchor-not-found apply edits.json
 printf 'x\nx\n' > g.txt
 printf '[{"path": "g.txt", "old": "x\\n", "new": "y\\n"}]' > amb.json
 refuse - anchor-ambiguous apply amb.json
+# The refusal says which file, and how many times the old text occurs in it.
+same "$(jf path)" g.txt "the ambiguous anchor names its file"
+same "$(jf matches)" 2 "the ambiguous anchor counts its two occurrences"
 same "$(cat g.txt)" "x
 x" "nothing was written"
 end
