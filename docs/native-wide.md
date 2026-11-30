@@ -276,7 +276,31 @@ sections unchanged. Every section the same for four secrets, and the answers of 
 **Time** (`scripts/measure-gap.sh --only tls --rounds 3`, each cell the median of three rounds; AArch64 under `qemu-aarch64`, both backends' programs in
 the same emulator):
 
-TIMING
+Each cell is native over LLVM, before (3f48eb5, 2026-11-30 17:52 to 18:06 UTC, the load 4 to 6) and after (`a65b893`, 19:33 to 19:47 UTC, the load about 1);
+the nanoseconds a call are in the two runs' logs (`--work`), each operation's line `row: tls ...`. The checksums are what they were (LLVM's, and
+natively 28 less on x86-64, whose native build has no hardware table, as before).
+
+| operation | AArch64 (qemu) before | after | x86-64 before | after |
+|---|---|---|---|---|
+| X25519 public key | 10.27 | **7.96** | 11.36 | **7.28** |
+| X25519 shared secret | 10.77 | **8.42** | 11.77 | **6.99** |
+| P-256 public key | 9.92 | **7.90** | 11.32 | **8.37** |
+| P-256 shared secret | 8.77 | **6.76** | 11.55 | **7.61** |
+| ECDSA P-256 verify | 9.99 | **8.21** | 11.45 | **7.45** |
+| the same against the key's table | 10.46 | **8.64** | 11.53 | **7.42** |
+| SHA-384, 64 B / 1 KiB / 16 KiB | 17.11 / 24.54 / 24.09 | 16.34 / 23.34 / 24.42 | 15.05 / 16.70 / 16.89 | 14.91 / 17.62 / 16.87 |
+| ChaCha20-Poly1305 seal, 64 B / 1 KiB / 16 KiB | 4.17 / 4.26 / 3.98 | **3.62 / 3.62 / 3.71** | 8.95 / 8.21 / 8.00 | **8.08 / 7.58 / 7.79** |
+| ChaCha20-Poly1305 open, the same | 4.25 / 4.35 / 4.25 | **3.77 / 3.81 / 3.82** | 8.75 / 7.71 / 8.53 | **8.46 / 7.70 / 8.14** |
+| HKDF-Expand-Label over SHA-384 | 16.57 | 17.14 | 16.00 | 15.57 |
+| **the 16 in software, geometric mean** | 8.62 (3.98 to 24.54) | **7.54** (3.62 to 24.42) | 11.10 (7.71 to 16.89) | **9.30** (6.99 to 17.62) |
+| ECDSA signing (3 operations, with HMAC-SHA-256) | 9.27 | **7.80** | 11.64 | **8.24** |
+| the 16 with the processor's AES and SHA-256 where a build has them (not this work's) | 2.27 | 2.37 | 87.78 | 88.54 |
+
+**Time moved less than the count.** X25519 on x86-64, run on the machine, went from 11.8 to 7.0 times LLVM's time where its instructions went from 14.2 to
+8.1 times; under qemu from 10.8 to 8.4 where its instructions went from 9.2 to 4.7. What was taken out is mostly loads and stores of slots that a cache
+and qemu's translation both make cheap, and what is left (the calls, the `mul`/`umulh` pairs, which qemu runs as helper functions) is what costs; so on
+AArch64 the instruction count overstates the gain, and only an AArch64 machine would say by how much. SHA-384 and HKDF over it are within the noise, as
+expected (section 3.3).
 
 **Correctness.**
 
@@ -321,7 +345,17 @@ bytes. x86-64's change is F1 (one of the 37 has a `mul i128` too): a function wh
 or an overflow check has an identity operand. AArch64's twelve more are F3, a function that returns a pair. `--no-registers` changes nothing (none of
 the three runs without the clean-ups).
 
-GATE
+**The gate**, with the compiler stamped at `a65b893` (`scripts/build-standalone.sh`): stage `native` passes (above); `scripts/gate.sh --skip native
+--jobs 3 --keep-going` (33 minutes, beside other work): `fmt`, `files`, `links`, `seed`, `walk` pass, and `reject` (run again alone, since the stage
+before it failed); of stage `tests` every test passes but seven: the three that fail in this container on `main` too (`cli_origin`, `cli_vcs_lock`: no
+origin for git; `conn_peer_sock`: no IPv6), and four this change made wrong and corrected (each then run again alone and passing): `bootstrap` and
+`duplication`, whose transcripts count the files (160 in the command line's closure, 365 walked, with `wide.cho`; its place in `compiler/cancho.files`
+is the closure's order), and `native_x64gen` and `native_macho`, which keep the objects of `tests/native/gen/tricky.ll` with registers and the clean-ups
+as bytes: folding takes a pair apart there now, so x86-64's object is 5,473 bytes of code where it was 5,555 (linked and run again by the test, printing
+`tricky.run`), and the Mach-O object changed the same way (its AArch64 code, written as ELF and run under `qemu-aarch64`, prints what clang's build
+prints). Both kept files are written again; [`native-x64.md`](native-x64.md) 14.3 is corrected in place. **The self-build with the native backend on
+x86-64** (`build-standalone.sh --backend native`) is a fixed point (stage 3 is stage 2, 1 min 53 s), and the natively built compiler writes the bench's
+objects for both machines byte for byte as the clang-built one does.
 
 ## 10. Not done
 

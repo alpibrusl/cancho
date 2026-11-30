@@ -2578,4 +2578,4 @@ Kept in its own document, [`native-wide.md`](native-wide.md): candidate 2 of [`n
 by instructions per primitive against clang's on both machines. Most of the native code of X25519, P-256 and Poly1305 is one small function, `mac`, and in
 it the 128-bit product of two words, kept in memory, and the pairs of words made and taken apart through slots; SHA-384 and ChaCha20 are mostly their
 rotations by a constant, which are calls the inliner does not copy. Folding is given the pair taken apart and the overflow check with an identity
-operand (both machines), and AArch64's generator the product as two words, `mul` and `umulh`.
+operand (both machines), the product as two words (`mul` and `umulh` on AArch64, `mul` of `rcx` on x86-64), and AArch64's `ret` a pair in `x0` and `x1`.
