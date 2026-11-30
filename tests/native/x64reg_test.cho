@@ -2,8 +2,8 @@
 // saved at the entry and restored at the end; a parameter passed on in its own register is not moved; a compare and its branch are one jump; two `phi`s
 // that swap in registers go through `r10`; two `ret`s are one end; a block written next is fallen into; without the side table no value has a register; a
 // `select` of doubles is no branch in a function marked as constant-time; a parameter is cut to its width as it arrives; a checked sum is an `add` and
-// one `jo` or `jno`; an element of an array is one `lea`; a store from a register is its type's width; and no damaged byte and no truncation of a
-// module, once read, reaches a trap in the generator with registers.
+// one `jo` or `jno`, and one whose flag is removed is written without it; an element of an array is one `lea`; a store from a register is its type's
+// width; and no damaged byte and no truncation of a module, once read, reaches a trap in the generator with registers.
 //
 //     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/llvector.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho tests/native/x64reg_test.cho
 
@@ -491,6 +491,34 @@ fn test_an_overflow_check_its_parts_and_its_branch_are_an_add_and_one_jump_on_th
     }
     unbox_slice(heap, regs);
     unbox_slice(heap, code);
+    return 0;
+}
+
+// A checked difference whose flag nothing uses once folding has made `or i1 true, %o` true: dead code removes the flag and keeps the difference, which is
+// written with the check and no flag (the flag, which has no place once removed, was written to it, and the generator refused the function).
+fn flag_unused() -> [] &static [byte] {
+    return "define i64 @f(i64 %x, i64 %y) {\nentry:\n  %p = call {i64, i1} @llvm.usub.with.overflow.i64(i64 %x, i64 %y)\n  %v = extractvalue {i64, i1} %p, 0\n  %o = extractvalue {i64, i1} %p, 1\n  %b = or i1 true, %o\n  %z = zext i1 %b to i64\n  %r = add i64 %v, %z\n  ret i64 %r\n}\ndeclare {i64, i1} @llvm.usub.with.overflow.i64(i64, i64)\n";
+}
+
+fn test_an_overflow_check_whose_flag_is_removed_is_written_with_its_value_alone[&h](heap: &!h Heap) -> [heap] int {
+    let table = box_slice(heap, lm.room(flag_unused()), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(flag_unused(), m, 0), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let room = box_slice(heap, x64fn.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut room as &!ow in {
+                let o = contents(ow);
+                test.assert_eq(x64fn.generate_cleaned(flag_unused(), m, contents(sw), o, true, 7), 0);
+                test.assert(!out.failed(o));
+                test.assert(o[out.h_allocated()] > 0);
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, room);
+    }
+    unbox_slice(heap, table);
     return 0;
 }
 

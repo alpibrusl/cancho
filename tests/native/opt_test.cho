@@ -1,7 +1,8 @@
 // opt_test.cho -- the clean-ups of the native backend (`docs/native-backend.md` section 22): numbers worked out at their widths as LLVM defines them, and
 // not where LLVM's result is not a number; the identities; a branch on a number decided and what it no longer reaches removed; a phi of one value; the
-// overflow checks of two numbers; a value nothing uses removed and an effect kept; a multiplication by a power of two a shift, and the magic numbers of a
-// division; and no damaged byte or truncation of a module reaches a trap in the passes or in the code generated with them.
+// overflow checks of two numbers, and one whose flag is removed; a value nothing uses removed and an effect kept; a multiplication by a power of two a
+// shift, and the magic numbers of a division; and no damaged byte or truncation of a module reaches a trap in the passes or in the code generated with
+// them.
 //
 //     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho tests/native/opt_test.cho
 
@@ -205,6 +206,17 @@ fn test_an_overflow_check_whose_sum_is_not_used_is_written_alone[&h](heap: &!h H
     let text = "define i64 @f(i64 %x, i64 %y) {\nentry:\n  %p = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %x, i64 %y)\n  %v = extractvalue {i64, i1} %p, 0\n  %o = extractvalue {i64, i1} %p, 1\n  br i1 %o, label %t, label %k\nt:\n  call void @cancho_trap()\n  unreachable\nk:\n  ret i64 %x\n}\n";
     test.assert_eq(cleaned_text(heap, text, opt.p_all(), 4).action, m2.a_removed());
     test.assert_eq(cleaned_text(heap, text, opt.p_all(), 5).action, m2.a_keep());
+    return 0;
+}
+
+// An overflow check whose flag nothing uses once folding has made `or i1 true, %o` true: the flag is removed and the sum is kept, and the check and its sum
+// are written as one with no flag (the flag, which has no place once removed, was written to it, and the code generator refused the function).
+fn test_an_overflow_check_whose_flag_is_not_used_is_written_with_its_sum_alone[&h](heap: &!h Heap) -> [heap] int {
+    let text = "define i64 @f(i64 %x, i64 %y) {\nentry:\n  %p = call {i64, i1} @llvm.usub.with.overflow.i64(i64 %x, i64 %y)\n  %v = extractvalue {i64, i1} %p, 0\n  %o = extractvalue {i64, i1} %p, 1\n  %b = or i1 true, %o\n  %z = zext i1 %b to i64\n  %r = add i64 %v, %z\n  ret i64 %r\n}\ndeclare {i64, i1} @llvm.usub.with.overflow.i64(i64, i64)\n";
+    // Lines: 3 the check, 4 the sum, 5 the flag.
+    test.assert_eq(cleaned_text(heap, text, opt.p_all(), 3).action, m2.a_keep());
+    test.assert_eq(cleaned_text(heap, text, opt.p_all(), 4).action, m2.a_keep());
+    test.assert_eq(cleaned_text(heap, text, opt.p_all(), 5).action, m2.a_removed());
     return 0;
 }
 

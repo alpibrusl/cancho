@@ -2097,6 +2097,14 @@ conversions, `getelementptr`, `extractvalue`, `insertvalue`, a `phi`, a `load` t
 `llvm.*.with.overflow.*`. A call, a `store`, a check's branch and anything with an effect stay. The blocks no jump reaches are the second
 half of this item (22.3 makes more of them); they are this pass's to remove, so `--without dead` keeps them.
 
+*Corrected after it was built:* an overflow check's flag (`extractvalue ..., 1`) can be removed while its value is kept (folding makes
+`or i1 true, %o` true, and then nothing uses `%o`). The uses that decide whether the call and its two parts are written as one (section
+18.4, `share.overflow_parts`) are counted over every instruction, removed or not, so they were written as one, and the flag, which has
+no place once removed, was written to it: both code generators refused the function (`an instruction whose operands are not of a type
+the native backend has code for`; seed 59 of `regalloc_random.py` with `WIDE=1`). A flag that is not kept is now given to the
+writer as no local (`overflow_into` with `flag` -1): the operation and its value are written, and no flag (a flag replaced, rather than
+removed, is then written as its replacement is). The case of a removed value and a kept flag was already written alone.
+
 ### 22.5 Common subexpressions
 
 A walk of the dominator tree with a table of the expressions met on the way down (an operation, its flags, its type and its operands,

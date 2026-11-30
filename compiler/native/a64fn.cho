@@ -876,14 +876,22 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
             let keep = !promoted || m2.action(s, i) == m2.a_keep();
             if promoted && parts != 0 && m2.action(s, i + 1) != m2.a_keep() {
                 // A sum the clean-ups found or removed (`docs/native-backend.md` section 22): the check is written alone, and each part as it is. (A flag
-                // removed is the case of a check proven, section 21.4, which is written as one with no branch.)
+                // removed, by dead code or with a check proven, section 21.4, is written as one below, the sum alone.)
                 parts = 0;
             }
             if keep && parts != 0 {
                 // The overflow check and its two parts, written as one (section 18.4).
                 let first = instruction_at(m, next(m, at));
-                let flag = lm.cell(m, parts + 4);
-                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), flag, feeds_branch(m, o, parts));
+                var flag = lm.cell(m, parts + 4);
+                let flag_kept = !promoted || m2.action(s, i + 2) == m2.a_keep();
+                if !flag_kept {
+                    // A flag the clean-ups removed or replaced (section 22.4) has no place of its own: the sum alone goes to its register.
+                    flag = 0 - 1;
+                }
+                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), flag, flag_kept && feeds_branch(m, o, parts));
+                if !flag_kept && m2.action(s, i + 2) == m2.a_replaced() {
+                    replaced(text, m, s, o, parts, i + 2);
+                }
                 at = parts;
                 i = i + 2;
             } else if keep {

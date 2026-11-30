@@ -809,7 +809,16 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
             if keep && parts != 0 {
                 // The overflow check and its two parts, written as one (section 18.4).
                 let first = first_instruction(m, lm.next_record(m, at));
-                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), lm.cell(m, parts + 4), feeds_branch(m, o, parts));
+                var flag = lm.cell(m, parts + 4);
+                let flag_kept = !promoted || m2.action(s, i + 2) == m2.a_keep();
+                if !flag_kept {
+                    // A flag the clean-ups removed or replaced (section 22.4) has no place of its own: the operation's value alone goes to its local.
+                    flag = 0 - 1;
+                }
+                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), flag, flag_kept && feeds_branch(m, o, parts));
+                if !flag_kept && m2.action(s, i + 2) == m2.a_replaced() {
+                    replaced(text, m, s, o, parts, i + 2);
+                }
                 at = parts;
                 i = i + 2;
             } else if keep {
