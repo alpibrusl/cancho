@@ -493,7 +493,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `path-escapes`, `path-unsupported`, `file-too-large` (scans) | none | use a path inside the root, rename, or exclude the file | **open**: `path`, and the size and the limit for `file-too-large` |
 | `path-not-found` (cat, blame), `binary-file` (blame) | none | check the path with `tree`, or use `cat` | **open**: `path` |
 | `bad-ref-name` (switch, init, branch, keys) | `name` (the name given) | choose a valid name | none |
-| `bad-id` | none | choose a valid id | **open**: the id given |
+| `bad-id` | not reached by any command: a name that is not an id is `bad-revision`, and a store that holds a mismatched object is `object-corrupt` (measured by `tests/commands/vcs_read.sh`) | none | the tag stays in the table of the store (`vcsstore.tag` 17) for a future caller that takes an id directly |
 | `key-not-found`, `key-exists` | `key` (the name given) | `keys new NAME`, or choose another name | none |
 | `unsigned-change` (record, revert, replay) | `ref` (the branch that asks for a signature; no key is named, because none was given) | sign with `--key NAME` | none |
 | `io`, `io-error` | none | check the disk and permissions; exit 3 | **open**: the errno; `io` and `io-error` both exist for the same status and should be one tag |

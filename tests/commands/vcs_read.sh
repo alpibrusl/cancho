@@ -28,6 +28,7 @@ end
 begin vcs_read_cat_refuses_what_it_cannot_read
 r cat HEAD no_such.cho; exits 1 "cat of a path not in the tree"; has '"tag": "path-not-found"' "cat of a path not in the tree is path-not-found"
 r cat nosuchrev a.cho; exits 1 "cat of a revision that names nothing"; has '"tag": "bad-revision"' "cat of a revision that names nothing is bad-revision"
+r cat "$(printf 'g%.0s' $(seq 64))" a.cho; exits 1 "cat of a 64-character name that is not hex"; has '"tag": "bad-revision"' "a name that is not an id is bad-revision, not bad-id (bad-id is not reachable from the command line)"
 r cat HEAD ../a.cho; exits 1 "cat of a path that escapes"; has '"ok": false' "cat of a path that escapes is refused"
 r cat HEAD /a.cho; exits 1 "cat of an absolute path"; has '"tag": "path-escapes"' "cat of an absolute path is path-escapes"
 r cat HEAD; exits 1 "cat with no path"; has '"tag": "bad-argument"' "cat with no path is bad-argument"
