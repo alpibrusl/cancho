@@ -1,0 +1,3 @@
+ok vcs_read_cat_writes_the_file_at_the_change
+ok vcs_read_cat_refuses_what_it_cannot_read
+ok vcs_read_tree_lists_the_entries_at_and_below_a_prefix

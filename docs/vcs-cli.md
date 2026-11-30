@@ -437,11 +437,11 @@ Refusal tags built here, each reached by `tests/commands/vcs_replay.sh`: `replay
 `anchor-not-found`, `anchor-ambiguous`, `gate-failed`, `dirty-working-copy`, `ref-moved`, `bad-revision`,
 `bad-argument` from this command.
 
-## 16. Reading a file or a tree at a change *(designed, #892; not yet built)*
+## 16. Reading a file or a tree at a change *(built, #892)*
 
 `cat REV PATH` writes the bytes of the file PATH in the tree of REV, and `tree REV [PREFIX]` lists the tree of REV as JSON, both
 without a working copy. They are the agent's answer to "the file at the base" that Forge asked git for (`git show REV:path`).
-The reading is the planned module `vcsread.cho`; its command line is the planned `clivcsread.cho` (neither is written yet).
+The reading is `compiler/vcsread.cho`; its command line is `compiler/clivcsread.cho`.
 
 Choices, each in the code's header:
 
@@ -458,5 +458,5 @@ Choices, each in the code's header:
   cost is one extra tree read per call; it is not measured, and it is the first thing to remove if a listing of a large
   repository is slow.
 
-Refusal tags this adds, to be reached by `tests/commands/vcs_read.sh` once built: `path-not-found`, `path-escapes`, `path-unsupported`,
+Refusal tags added here, each reached by `tests/commands/vcs_read.sh` (run by the gate's `tests` stage): `path-not-found`, `path-escapes`, `path-unsupported`,
 `bad-revision`, `bad-argument`.

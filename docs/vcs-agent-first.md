@@ -39,7 +39,7 @@ An agent is shown a selection that fits its context, never the repository (canch
 revision, which changes touched it and why, a diff by declaration as data.
 
 * **Exists:** `diff`, `blame` and `log` by declaration; call edges and signatures per declaration (#816, closed) **[read]**.
-* **Designed (#892, not yet built):** `cat REV PATH` and `tree REV [PREFIX]` would read a file or a tree *at a change* without a working copy (`vcs-cli.md` section 16).
+* **Built (#892):** `cat REV PATH` and `tree REV [PREFIX]` read a file or a tree *at a change* without a working copy (`vcs-cli.md` section 16).
 * **Missing:** history queries as JSON (#898).
 
 ### P2. Every answer is machine-checkable, every refusal says what to do

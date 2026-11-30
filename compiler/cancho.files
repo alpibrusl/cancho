@@ -29,6 +29,7 @@ clivcsgit.cho
 clivcsmore.cho
 clivcsopts.cho
 clivcsout.cho
+clivcsread.cho
 clivcsrepo.cho
 codes.cho
 commandtree.cho
@@ -131,6 +132,7 @@ vcsgitout.cho
 vcsgitput.cho
 vcsgitw.cho
 vcsobj.cho
+vcsread.cho
 vcsrecord.cho
 vcsreplay.cho
 vcsrepo.cho

@@ -1,0 +1,45 @@
+# vcs_read.sh -- the script of tests/commands/script_tests.cho for #892 (docs/vcs-cli.md section 16): `cancho vcs cat REV PATH` and `cancho vcs tree REV [PREFIX]`
+# on a copy of tests/vcs_fixtures/three_changes (a.cho changed by the second change, notes.md by the third). $1 is the compiler, $2 a scratch directory; run from the root of the repository.
+cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+work=$2
+. tests/commands/script_lib.sh
+root=$(pwd)
+fx=$root/tests/vcs_fixtures/three_changes
+
+# r ARGS...: runs the compiler; $out (standard output, as bytes in a file), $code (the exit status).
+r() { "$cancho" vcs "$@" > "$work/vr.out" 2> "$work/vr.err"; code=$?; }
+# has NEEDLE WHAT: the last output holds NEEDLE.
+has() { grep -F -q -- "$1" "$work/vr.out" || fail "$2: '$1' is not in $(head -c 300 "$work/vr.out")"; }
+# exits N WHAT
+exits() { [ "$code" = "$1" ] || fail "$2: exit $code, wanted $1: $(head -c 300 "$work/vr.out")$(head -c 300 "$work/vr.err")"; }
+# same_file FILE WHAT: the last output is FILE's bytes.
+same_file() { cmp -s "$work/vr.out" "$1" || fail "$2: the bytes differ from $1"; }
+
+begin vcs_read_cat_writes_the_file_at_the_change
+rm -rf "$work/vr"; mkdir -p "$work/vr"; cp -R "$fx/." "$work/vr/"; cd "$work/vr" || exit 1
+r cat HEAD a.cho; exits 0 "cat HEAD a.cho"; same_file "$work/vr/a.cho" "cat HEAD a.cho is the working file (HEAD is the third change, which did not touch a.cho)"
+r cat HEAD notes.md; exits 0 "cat HEAD notes.md"; same_file "$work/vr/notes.md" "cat HEAD notes.md is the working file"
+r cat HEAD~1 a.cho; exits 0 "cat HEAD~1 a.cho"; cp "$work/vr.out" "$work/second_a.cho"
+r cat HEAD~2 a.cho; exits 0 "cat HEAD~2 a.cho"; cp "$work/vr.out" "$work/first_a.cho"
+cmp -s "$work/second_a.cho" "$work/first_a.cho" && fail "a.cho at HEAD~1 and at HEAD~2 is the same, but the second change edited it"
+cmp -s "$work/second_a.cho" "$work/vr/a.cho" || fail "a.cho at HEAD~1 is not the working file, though nothing after the second change touched it"
+end
+
+begin vcs_read_cat_refuses_what_it_cannot_read
+r cat HEAD no_such.cho; exits 1 "cat of a path not in the tree"; has '"tag": "path-not-found"' "cat of a path not in the tree is path-not-found"
+r cat nosuchrev a.cho; exits 1 "cat of a revision that names nothing"; has '"tag": "bad-revision"' "cat of a revision that names nothing is bad-revision"
+r cat HEAD ../a.cho; exits 1 "cat of a path that escapes"; has '"ok": false' "cat of a path that escapes is refused"
+r cat HEAD /a.cho; exits 1 "cat of an absolute path"; has '"tag": "path-escapes"' "cat of an absolute path is path-escapes"
+r cat HEAD; exits 1 "cat with no path"; has '"tag": "bad-argument"' "cat with no path is bad-argument"
+end
+
+begin vcs_read_tree_lists_the_entries_at_and_below_a_prefix
+r tree HEAD; exits 0 "tree HEAD"; has '"command": "tree"' "tree names its command"
+has '"path": "a.cho"' "tree HEAD lists a.cho"; has '"path": "notes.md"' "tree HEAD lists notes.md"
+r tree HEAD a; exits 0 "tree HEAD a"; has '"entries": []' "a prefix that is a part of a file name lists nothing (a is not a.cho's directory)"
+r tree HEAD a.cho/; exits 0 "tree HEAD a.cho/"; has '"path": "a.cho"' "a trailing slash is dropped from the prefix"
+r tree HEAD no_such_dir; exits 0 "tree of a prefix that names nothing"; has '"entries": []' "a prefix that names nothing lists nothing, and is not a refusal"
+r tree nosuchrev; exits 1 "tree of a revision that names nothing"; has '"tag": "bad-revision"' "tree of a revision that names nothing is bad-revision"
+r tree HEAD ../x; exits 1 "tree of a prefix that escapes"; has '"ok": false' "tree of a prefix that escapes is refused"
+r tree; exits 1 "tree with no revision"; has '"tag": "bad-argument"' "tree with no revision is bad-argument"
+end
