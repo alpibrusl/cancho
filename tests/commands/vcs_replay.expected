@@ -139,7 +139,21 @@ ok an_anchor_that_is_gone_or_twice_there_is_refused
 |   "command": "replay",
 |   "ok": false,
 |   "refused": {
-|     "message": "record or restore the working copy before a replay onto the branch it is on; changed: notes.md",
+|     "current": "<id>",
+|     "expected": "<id>",
+|     "message": "`main` is at <id>, not where it was expected",
+|     "ref": "main",
+|     "tag": "ref-moved"
+|   }
+| }
+| {
+|   "command": "replay",
+|   "ok": false,
+|   "refused": {
+|     "message": "record or restore the working copy before a replay onto the branch it is on",
+|     "paths": [
+|       "notes.md"
+|     ],
 |     "tag": "dirty-working-copy"
 |   }
 | }

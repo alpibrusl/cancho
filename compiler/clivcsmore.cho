@@ -640,11 +640,12 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                             buffer.drop(heap, doc);
                         } else if status == 54 {
                             borrow doc as &db in {
-                                let paths = joined(heap, buffer.bytes(db));
-                                borrow paths as &pb in {
-                                    code = refuse(heap, io, "replay", "record or restore the working copy before a replay onto the branch it is on; changed: ", vcsstore.trimmed(buffer.bytes(pb)), "", "dirty-working-copy");
+                                let said = clivcsout.paths_refusal(heap, "replay", "record or restore the working copy before a replay onto the branch it is on", buffer.bytes(db), "dirty-working-copy");
+                                borrow said as &sb in {
+                                    buffer.write(io, sb);
                                 }
-                                buffer.drop(heap, paths);
+                                buffer.drop(heap, said);
+                                code = 1;
                             }
                             buffer.drop(heap, doc);
                         } else if status == 61 {
@@ -655,7 +656,14 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                             buffer.drop(heap, doc);
                         } else if status == 14 {
                             borrow doc as &db in {
-                                code = refuse(heap, io, "replay", "the branch is not where it was expected: it is at ", buffer.bytes(db), "", "ref-moved");
+                                borrow expect as &ex in {
+                                    let moved = clivcsout.moved_refusal(heap, "replay", onto, buffer.bytes(db), buffer.bytes(ex), false);
+                                    borrow moved as &mb in {
+                                        buffer.write(io, mb);
+                                    }
+                                    buffer.drop(heap, moved);
+                                }
+                                code = 1;
                             }
                             buffer.drop(heap, doc);
                         } else if status == 18 && errno == 77 {

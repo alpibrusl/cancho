@@ -617,7 +617,7 @@ fn switch_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
             refname = buffer.append(heap, refname, target);
             borrow refname as &rb in {
                 borrow doc as &db in {
-                    code = said(heap, io, moved_refusal(heap, "switch", buffer.bytes(rb), buffer.bytes(db), "absent", false));
+                    code = said(heap, io, clivcsout.moved_refusal(heap, "switch", buffer.bytes(rb), buffer.bytes(db), "absent", false));
                 }
             }
             code = 1;
@@ -948,19 +948,6 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
     return code;
 }
 
-// A refusal with the paths that caused it: `{"command", "ok": false, "refused": {"message", "paths", "tag"}}`.
-fn paths_refusal[&h, &c, &m, &p, &t](heap: &!h Heap, command: &c [byte], message: &m [byte], paths: &p [byte], tag: &t [byte]) -> [heap] buffer.Buffer {
-    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
-    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
-    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
-    b = vcsswitch.string_array(heap, vcsrepo.member(heap, b, 2, false, "paths"), paths, 2);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
-    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
-    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
-}
-
 // `revert CHANGE [--dry-run] [--no-gate] [--author A] [--time T] [--intent-prompt P ...] [--expect REV]` (R9, `vcsrevert.revert_command`).
 fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, found: &p [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, clock] int {
     if options.positionals != 1 {
@@ -1064,7 +1051,7 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                                                     message = "later changes touched the same paths";
                                                     tag = "revert-conflict";
                                                 }
-                                                let said = paths_refusal(heap, "revert", message, buffer.bytes(db), tag);
+                                                let said = clivcsout.paths_refusal(heap, "revert", message, buffer.bytes(db), tag);
                                                 borrow said as &sd in {
                                                     buffer.write(io, sd);
                                                 }
@@ -1239,44 +1226,6 @@ fn init_command[&h, &i, &a, &f, &c](heap: &!h Heap, io: &!i Io, args: &a Args, f
 }
 
 // ---- branch ------------------------------------------------------------------------------------------------------------------
-
-// The `ref-moved` refusal: `{"command", "ok": false, "refused": {"current", "expected", "message", "ref", "tag"}}`. `current` is empty when the ref is not there (null); `expected` is `absent` or the id that was expected.
-// `delete_ref` says it differently in the Rust command (`refs.rs`): no `expected`, and the message `NAME is not at the expected change`; `deleting` asks for that form.
-fn moved_refusal[&h, &c, &r, &u, &e](heap: &!h Heap, command: &c [byte], refname: &r [byte], current: &u [byte], expected: &e [byte], deleting: bool) -> [heap] buffer.Buffer {
-    var message = buffer.push(heap, buffer.empty(heap, 128), byte_of(96));
-    if deleting {
-        message = buffer.append(heap, buffer.append(heap, message, refname), "` is not at the expected change");
-    } else {
-        message = buffer.append(heap, buffer.append(heap, message, refname), "` is at ");
-        if len(current) > 0 {
-            message = buffer.append(heap, message, current);
-        } else {
-            message = buffer.append(heap, message, "nothing");
-        }
-        message = buffer.append(heap, message, ", not where it was expected");
-    }
-    var b = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
-    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
-    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
-    b = vcsrepo.member(heap, b, 2, true, "current");
-    if len(current) > 0 {
-        b = jsonwrite.string(heap, b, current);
-    } else {
-        b = buffer.append(heap, b, "null");
-    }
-    if !deleting {
-        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "expected"), expected);
-    }
-    borrow message as &mb in {
-        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), buffer.bytes(mb));
-    }
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "ref"), refname);
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "ref-moved");
-    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
-    buffer.drop(heap, message);
-    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
-}
 
 // The `branch create` and `branch delete` documents: `branch`, `change` (when there is one), `command`, `created` or `deleted` (`flag_name`), `dry_run` (when it is), `ok`.
 fn branch_result[&h, &n, &c, &f](heap: &!h Heap, branch: &n [byte], has_change: bool, change: &c [byte], flag_name: &f [byte], flag: bool, dry: bool) -> [heap] buffer.Buffer {
@@ -1473,7 +1422,7 @@ fn branch_create[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, 
                             code = said(heap, io, branch_result(heap, name, true, buffer.bytes(ib), "created", true, false));
                         } else if us == 14 {
                             borrow current as &mb in {
-                                code = said(heap, io, moved_refusal(heap, "branch", buffer.bytes(fb), buffer.bytes(mb), "absent", false));
+                                code = said(heap, io, clivcsout.moved_refusal(heap, "branch", buffer.bytes(fb), buffer.bytes(mb), "absent", false));
                             }
                             code = 1;
                         } else {
@@ -1567,7 +1516,7 @@ fn branch_delete[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, 
                                     code = said(heap, io, branch_result(heap, name, true, buffer.bytes(cb), "deleted", true, false));
                                 } else if gs == 14 {
                                     borrow now_at as &nb in {
-                                        code = said(heap, io, moved_refusal(heap, "branch", buffer.bytes(fb), buffer.bytes(nb), buffer.bytes(ib), true));
+                                        code = said(heap, io, clivcsout.moved_refusal(heap, "branch", buffer.bytes(fb), buffer.bytes(nb), buffer.bytes(ib), true));
                                     }
                                     code = 1;
                                 } else {

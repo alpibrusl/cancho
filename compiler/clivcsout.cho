@@ -11,6 +11,7 @@ import selfhost.jsonwrite;
 import selfhost.vcsrepo;
 import selfhost.vcsstatus;
 import selfhost.vcsstore;
+import selfhost.vcsswitch;
 import selfhost.walk;
 
 // `path` as an absolute path: it as it is when it begins with `/`, else beneath `cwd`; `a/..` pairs collapsed (an `Fs` traps on `..`).
@@ -129,4 +130,55 @@ pub fn flagged[&a, &k](args: &a Args, key: &k [byte]) -> [args] bool {
         n = n + 1;
     }
     return false;
+}
+
+// The `ref-moved` refusal (shared by the commands that move a ref: branch, switch, replay, record, revert): `{"command", "ok": false, "refused": {"current", "expected", "message", "ref", "tag"}}`. `current` is empty when the ref is not there (null); `expected` is `absent` or the id that was expected.
+// `delete_ref` says it differently in the Rust command (`refs.rs`): no `expected`, and the message `NAME is not at the expected change`; `deleting` asks for that form.
+pub fn moved_refusal[&h, &c, &r, &u, &e](heap: &!h Heap, command: &c [byte], refname: &r [byte], current: &u [byte], expected: &e [byte], deleting: bool) -> [heap] buffer.Buffer {
+    var message = buffer.push(heap, buffer.empty(heap, 128), byte_of(96));
+    if deleting {
+        message = buffer.append(heap, buffer.append(heap, message, refname), "` is not at the expected change");
+    } else {
+        message = buffer.append(heap, buffer.append(heap, message, refname), "` is at ");
+        if len(current) > 0 {
+            message = buffer.append(heap, message, current);
+        } else {
+            message = buffer.append(heap, message, "nothing");
+        }
+        message = buffer.append(heap, message, ", not where it was expected");
+    }
+    var b = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = vcsrepo.member(heap, b, 2, true, "current");
+    if len(current) > 0 {
+        b = jsonwrite.string(heap, b, current);
+    } else {
+        b = buffer.append(heap, b, "null");
+    }
+    if !deleting {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "expected"), expected);
+    }
+    borrow message as &mb in {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), buffer.bytes(mb));
+    }
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "ref"), refname);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "ref-moved");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    buffer.drop(heap, message);
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+// A refusal with the paths that caused it: `{"command", "ok": false, "refused": {"message", "paths", "tag"}}`. `paths` are newline-ended, as the store gives them.
+pub fn paths_refusal[&h, &c, &m, &p, &t](heap: &!h Heap, command: &c [byte], message: &m [byte], paths: &p [byte], tag: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = vcsswitch.string_array(heap, vcsrepo.member(heap, b, 2, false, "paths"), paths, 2);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
 }

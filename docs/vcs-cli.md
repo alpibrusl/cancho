@@ -460,3 +460,49 @@ Choices, each in the code's header:
 
 Refusal tags added here, each reached by `tests/commands/vcs_read.sh` (run by the gate's `tests` stage): `path-not-found`, `path-escapes`, `path-unsupported`,
 `bad-revision`, `bad-argument`.
+
+## 17. What a refusal carries (#906)
+
+Every refusal is `{"command", "ok": false, "refused": {"message", "tag", ...}}`, exit 1 (exit 3 for an io failure). A refusal
+says what to do in its **data**, not only in its message. This section lists each tag, the fields it carries beyond
+`message` and `tag`, and the next step an agent takes. A field marked **open** is a known gap, not yet built.
+
+Built in this section's slice, each reached by `tests/commands/vcs_replay.sh` (its transcript shows the documents):
+
+| tag | command | fields | next step |
+|---|---|---|---|
+| `ref-moved` | `replay` | `current` (the id the branch is at, or null), `expected` (the `--expect` id), `ref` (the branch) | re-read the branch, then replay with `--expect current` |
+| `dirty-working-copy` | `replay` | `paths` (the changed files) | record or restore those paths, then replay |
+
+The others, as the store and the commands produce them (`compiler/clivcsout.cho` and the modules named in each row):
+
+| tag | fields today | next step | open gap |
+|---|---|---|---|
+| `ref-moved` (branch, switch) | `current`, `expected` (absent for switch), `ref` | as above | none |
+| `ref-moved` (record, revert) | none | re-read the ref and retry | **open**: `current`, `expected`, `ref` |
+| `dirty-working-copy` (switch, revert) | `paths` | record or restore, or switch with `--keep` or `--discard` | none |
+| `revert-conflict` | `paths` | resolve the listed paths, then retry | none |
+| `replay-conflict`, `anchor-not-found`, `anchor-ambiguous` (replay) | `base`, `change`, `declaration`, `intent`, `onto`, `path` | rebase or merge by hand, then replay | none |
+| `anchor-not-found`, `anchor-ambiguous` (apply) | none (message only) | re-read the file and add context to the anchor | **open**: `path`, and the count of matches for `anchor-ambiguous` |
+| `gate-failed` (record, revert) | `path`, `rule`, `diagnostics` | fix the file, then record again | none |
+| `gate-failed` (replay, attest) | none | fix the file, then replay or attest again | **open**: `path`, `rule`, `diagnostics` |
+| `decl-not-found` (blame) | `declarations` | pick a listed declaration key | none |
+| `lock-held` | `age_seconds`, `lock`, `pid` (each null when unknown) | `unlock` if the process is gone, else wait | none |
+| `object-corrupt`, `object-missing` | `objects`, `problems` (verify only) | run `verify` | **open**: the object id on the other commands |
+| `chain-broken` | `problems` (verify only) | run `verify`, re-attest the link | **open**: the link or change id on `attestations` |
+| `path-escapes`, `path-unsupported`, `file-too-large` (scans) | none | use a path inside the root, rename, or exclude the file | **open**: `path`, and the size and the limit for `file-too-large` |
+| `path-not-found` (cat, blame), `binary-file` (blame) | none | check the path with `tree`, or use `cat` | **open**: `path` |
+| `bad-ref-name`, `bad-id` | none | choose a valid name or id | **open**: `name` or the id given |
+| `key-not-found`, `key-exists` | none | `keys new NAME`, or choose another name | **open**: `key` |
+| `unsigned-change` | none | sign with `--key NAME` | **open**: the branch and the key name |
+| `io`, `io-error` | none | check the disk and permissions; exit 3 | **open**: the errno; `io` and `io-error` both exist for the same status and should be one tag |
+| `bad-revision`, `bad-argument`, `not-a-repository`, `nothing-selected`, `nothing-to-record`, `revert-unsupported`, `replay-unsupported`, `ref-protected`, `git-unreadable`, `tree-invalid`, `submodule-unsupported`, `mode-unsupported`, `import-git`/`export-git` (command names, not tags) | none, or `candidates` for `bad-revision` | as the message says | none (the message names the one input at fault) |
+
+Tags in the docs that the code does not produce (`conflicts-open`, `merge-gate-failed`, `rename-edit`, `intent-missing`,
+`remote-unreachable`, `remote-diverged`) and `expect-mismatch` (the code's tag is `ref-moved`) are not refusals of the
+built commands; they are kept for the commands not yet built.
+
+The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
+
+The built rows are measured: `tests/commands/vcs_replay.sh` prints their documents, so its transcript is the reading.
+The open rows are the rest of #906.
