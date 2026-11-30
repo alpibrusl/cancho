@@ -519,6 +519,10 @@ fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
         }
         // No system: the chunks of the regions and the fills and copies are the program's own (`runtime/bare.ll`).
         emit.str(st, runtime.bare_text());
+        if syscode.is_program(st) {
+            // A program for a system that keeps it apart: its calls of the system, by `svc`, and its entry (`docs/program-target.md`).
+            syscode.program_functions(st);
+        }
     } else if st[55] & 32 != 0 {
         // A program that opens a region has the stack of chunks its thread keeps for them.
         emit.str(st, runtime.region_text(st[61] == 1));
@@ -924,6 +928,10 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
                 if target / 64 % 2 == 1 {
                     // For the native backend (`nativert.cho`): no vectors, and none of the processor's cipher instructions.
                     st[55] = st[55] | nativert.bit();
+                }
+                if target / 128 % 2 == 1 {
+                    // A program whose calls of a system are `svc`s (`docs/program-target.md`).
+                    st[55] = st[55] | syscode.program_bit();
                 }
             } else {
                 ast.layout(st, tokens, files);
