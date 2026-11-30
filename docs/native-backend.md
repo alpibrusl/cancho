@@ -1737,7 +1737,8 @@ was built:* this paragraph first named a callee it had not measured.
 - `g` has no inline assembly and calls no `llvm.returnaddress` (both mean something about the frame they are in), and an `alloca`
   with a count only of a constant;
 - **its size**, the instructions of its body once the calls in it that are inlined are replaced by what they copy, is at most the
-  limit. The order is bottom-up over the call graph: a callee's size is known before any caller's.
+  limit. The order is bottom-up over the call graph: a callee's size is known before any caller's. *Added after N10* (21.9): or it is a
+  leaf, and its cost, what its copy leaves once `mem2reg` and folding have run, is at most the limit.
 
 **How the table is copied.** As text. The module is read as always; the plan above is made from the reader's table; then the module
 is written again by the printer of section 10 (`llprint.cho`), with each inlined call written as the callee's body, and the new text is
@@ -1979,7 +1980,8 @@ corrected the same way (346), after the copies of `next`, `smaller` and `larger`
 ### 21.8 Not done
 
 - **A limit by heat.** A limit by how often a callee is called, or called in a loop, rather than by its size alone; and what the step of
-  the curve from 32 to 64 is made of. Not measured.
+  the curve from 32 to 64 is made of. Not measured. *Taken up in 21.9*: a leaf is counted by what its copy leaves, which is the heat the text
+  shows; a budget by loops was weighed there and not taken.
 - **Lengths.** A length the text does not show (a parameter's, a field's, a `load`'s) has no interval; `i < len - 1`, `s[i + 1]` and
   `j < i < len` are not proven (the relational facts are of two values, not of a value and an offset). The `other` checks (a division by
   zero, the least number divided by -1, a float's conversion) are not looked at.
@@ -1989,6 +1991,63 @@ corrected the same way (346), after the copies of `next`, `smaller` and `larger`
   outside, or its address taken); an internal one could go. The kernel's image grows by that.
 - Stage `native` of the gate and cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`) were not run; nor was anything on an AArch64
   machine or a real board.
+
+### 21.9 A leaf counted by what its copy leaves: the design
+
+*Added after N10, for the gap of [`native-wide.md`](native-wide.md) sections 3.2, 3.3 and 10.* The limit of 21.2 counts a function's instructions as
+the front end writes them. For the small functions software cryptography is made of, that count is mostly what `mem2reg` and folding take away at once,
+so the functions that cost the most time are the ones the limit does not copy. Counted on the TLS bench's module (`tests/programs/tls_prims_bench.cho`,
+`--emit ll --backend native`), with `tests/native/inline_dump.cho`'s `costs` (each function's size, cost and mask, as below):
+
+| function | its size (21.2), its own | what the size is made of | checks in it | calls of it in the module |
+|---|---|---|---|---|
+| `std.crypto.low_mask64(k)` | 22 | a slot, its store and two loads; the branch on `k == 63` and its `ret`; two dead-block jumps; 2 checks of 4 instructions each (`icmp`, `br`, the trap's call, `unreachable`; the overflow check 5) | the shift's amount, `(1 << k) - 1`'s overflow | 1 (`lshr64`) |
+| `std.crypto.lshr64(x, n)` | 22, and 46 with `low_mask64` in it | 2 slots, 2 stores, 3 loads; 2 checks; the call | the shift's amount, `64 - n`'s overflow | 3 (`rotr64`, `compress512` twice) |
+| `std.crypto.rotr64(x, n)` | 23, and 71 with both | 2 slots, 2 stores, 4 loads; 2 checks; the call | `64 - n`'s overflow, the shift's amount | 10, every one with a number for `n` |
+| `std.chacha20.rotl32(x, n)` | 28, and 36 with `m32` (6, copied) | 2 slots, 2 stores, 4 loads; 3 checks | the two shifts' amounts, `32 - n`'s overflow | 4 (`quarter`), each with a number for `n` |
+| `std.field25519_51.mac(hi, lo, a, b)` | 54 | 8 slots, 4 stores of the parameters and 4 of the parts, 8 loads; the product, the two carries, 12 `insertvalue`s and `extractvalue`s of the pairs | none | 209 |
+| `addw`, `shr51` (the same file) | 34, 20 | the same: slots and pairs | none | |
+
+So none is copied at 16, and none would be at 32. The checks are not the cause in `mac` (it has none) and, in the rotations, the intervals of 21.3
+cannot remove them from the function itself, whose `n` is a parameter (every number): they go only in a copy whose `n` is a number, by folding (22.3), not
+by the intervals. In a copy with `n` a number, `rotr64` is `ashr`, `and` with a number, `shl` and `or`: 4 instructions. clang copies all of them, folds
+`n`, and writes `ror`.
+
+**What was weighed**, measured where it could be (each by `inline_dump` on the module, and the end-to-end numbers of 21.10):
+
+- **(a) Count the size after what `mem2reg` and folding remove, with the arguments a call gives.** Exact per call, but a decision per call: the writer
+  (21.2) would need, in each frame of a copy, which of its values are numbers, since a call inside a copy is copied or not by what its caller's call
+  gave (`lshr64`'s `n` is a number only inside a copy of `rotr64` whose `n` is). A decision per function is what the plan and the writer share today.
+- **(b) A larger budget for a call in a loop.** `rotr64`'s calls are in `compress512`'s loops, but `rotl32`'s are in `quarter`, which has no loop (the
+  loop is in its caller), and `mac`'s are in `field25519_51.mul`, straight code: in the text, the heat is one or two calls up. Not taken.
+- **(c) Always copy a leaf of at most N instructions**, counted as now: `rotr64` with its two callees is 71 and `mac` 54, so N would be 72, and every
+  leaf of the compiler up to 72 instructions would be copied (the compiler's most-called accessors are leaves of 26 to 36 instructions). Not taken alone.
+- **(d), what is done: (a) made a decision per function, for leaves (c).** A function is copied when, as before, its size is at most the limit, **or**
+  when it is a **leaf** and its **cost** is at most the limit:
+  - its **mask**: the parameters every call of it in the module gives a number. A call gives a number when the argument is an integer, `true` or
+    `false`, or a value its caller's cost would count as a number (below), where a caller's own parameter counts only when the caller may be copied (no
+    attribute, not recursive: its calls are then written in its copies with its arguments in place of its parameters). Found over the call graph from
+    every bit down, callers before callees (the walk's order backwards), so one round settles it, and a function no call names has none. It is per
+    function, so it is what the worst call gives; a call that gives more is cheaper than counted, never dearer.
+  - its **cost**, with its mask's parameters numbers, counted over its text as written, in one pass: nothing for an `alloca`; nothing for a `load` or a
+    `store` of a slot that `mem2reg` makes a value (an `alloca` used only as the address of plain loads and stores); nothing for a value that is a number
+    once the mask's are (what folding works out, 22.3: the integer operations, comparisons, `select`, `trunc`, `zext`, `sext`, `extractvalue`, an
+    overflow check of two numbers, and the load of a slot whose one store stores a number; a slot stored twice, as a loop's variable is, is not);
+    nothing for a branch on a number, a jump, `unreachable`, `extractvalue` and `insertvalue` (a pair is taken apart into registers, F1 of
+    `native-wide.md`); for the trap of a check, one when the branch before it is on a value that is not a number, else nothing; for a call that is
+    copied, the callee's cost; and one for anything else (`ret` included).
+  - a **leaf**: once its copies are written, it calls nothing but the trap and `llvm.` intrinsics. The leaf is the heat that the text shows: it is where
+    a program's time ends up, and a call's own cost (the arguments moved, the frame, the jump and back) is the largest share of a small one; a function
+    that calls something else keeps a call however it is counted.
+
+  `rotr64` costs 8 (`lshr64` 5 with its `n` a number, `low_mask64` 2), `rotl32` 5 (6 with `m32`), `mac` 13, `addw` 6, `shr51` 5: all within 16. The
+  limit is the one of 21.2 (`--inline N`, 16 by default), so that `--inline 0` still copies nothing and one number says how far a build copies.
+
+**What can be wrong, and the answer.** The cost is an estimate of the code, and it is optimistic in one place: a caller's parameter is counted a number
+for its callee when the caller may be copied, and if the caller turns out too large to be copied, its own body still calls with that parameter, and the
+callee copied there is larger than its cost said. It is code size only: a copy is the callee's code, so nothing it computes changes. The plan stays
+pure, with no trap on any table (21.2), the stack check is not copied (21.2), and a function with inline assembly, the value barrier's, is still never
+copied, so the constant-time mark of 23.2 is counted as before and a copy in a marked function is code of it, as 23.3's row says.
 
 ## 22. The ordinary clean-ups (N11): the design
 
