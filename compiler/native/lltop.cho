@@ -239,8 +239,15 @@ fn define[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
     let mark = m[lm.h_ops()];
     m[lm.h_ops_top()] = mark;
     var params = 0;
+    var dots = 0 - 1;
     if !lm.take_punct(text, m, ')') {
         var going = true;
+        if lm.tk(m, lm.pos(m)) == lm.t_dots() {
+            // `...` after the parameters: read only in a function marked `naked`, whose parameters nothing reads (below)
+            dots = lm.ts(m, lm.pos(m));
+            lm.step(m);
+            going = false;
+        }
         while going {
             let ty = lr.parse_type(text, m);
             if ty < 0 {
@@ -268,6 +275,10 @@ fn define[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
             params = params + 1;
             if !lm.take_punct(text, m, ',') {
                 going = false;
+            } else if lm.tk(m, lm.pos(m)) == lm.t_dots() {
+                dots = lm.ts(m, lm.pos(m));
+                lm.step(m);
+                going = false;
             }
         }
         if !lm.need_punct(text, m, ')') {
@@ -280,8 +291,12 @@ fn define[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
     }
     let attrs_from = lm.ts(m, lm.pos(m));
     var attrs_to = attrs_from;
+    var is_naked = false;
     while lm.pos(m) < last {
         let i = lm.pos(m);
+        if lm.tk(m, i) == lm.t_word() && lm.spells(text, lm.ts(m, i), lm.te(m, i), "naked") {
+            is_naked = true;
+        }
         if lm.tk(m, i) == lm.t_word() {
             if lr.word_index(text, lm.ts(m, i), lm.te(m, i), " noreturn noinline alwaysinline nounwind naked ") == 0 {
                 return lm.fail(m, lm.why_word(), lm.ts(m, i));
@@ -291,6 +306,10 @@ fn define[&t, &m](text: &t [byte], m: &!m [int]) -> [] int {
         }
         attrs_to = lm.te(m, i);
         lm.step(m);
+    }
+    if dots >= 0 && !is_naked {
+        // (a variadic function with a body would read its arguments by `va_arg`, which the compiler never writes)
+        return lm.fail(m, lm.why_type(), dots);
     }
     let record = lm.put(m, lr.r_func());
     lm.put(m, func_head() + 3 * params);
