@@ -34,6 +34,21 @@ pub fn overflowed[&s](st: &!s [int]) -> [] bool {
     return st[44] > st[50] || st[46] > st[50] || st[48] > st[50] || st[57] > st[50];
 }
 
+// A function or a static whose code outgrew its room is left out, and the room it took given back (`driver.cho`), so `overflowed` no longer
+// says it by the end: this bit of the flags says it did (alpibrusl/cancho#916), so that the program is written again with more room.
+pub fn ran_out_bit() -> [] int {
+    return ast.ran_out_bit();
+}
+
+pub fn mark_ran_out[&s](st: &!s [int]) -> [] int {
+    st[55] = st[55] | ran_out_bit();
+    return 0;
+}
+
+pub fn ran_out[&s](st: &!s [int]) -> [] bool {
+    return overflowed(st) || st[55] & ran_out_bit() != 0;
+}
+
 pub fn aim[&s](st: &!s [int], target: int) -> [] int {
     st[49] = target;
     return 0;

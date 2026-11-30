@@ -18,6 +18,7 @@ import selfhost.reduce;
 import selfhost.a64call as cc;
 import selfhost.share as sh;
 import selfhost.a64vec as vec;
+import selfhost.wide;
 
 // The cells of an instruction's record: its number, flags, the local it defines, the type of its result, its number of the instruction's own, how many
 // operands, and operand `k` (four cells).
@@ -1374,6 +1375,14 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
     if op == lr.op_unreachable() {
         out.emit(o, a64.udf(0));
         return 0;
+    }
+    if op == wide.op_umulh() {
+        // The high word of the product of two words (`wide.cho`).
+        let a = fr.source(m, o, opnd(m, rec, 0), 9, false);
+        let b = fr.source(m, o, opnd(m, rec, 1), 10, false);
+        let d = target(m, o, rec, 9);
+        out.emit(o, a64.mulh(1, d, a, b));
+        return put(m, o, rec, type_of(m, rec), d);
     }
     if op >= 45 {
         return vec.element(text, m, o, rec);

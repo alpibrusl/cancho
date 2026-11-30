@@ -26,6 +26,8 @@ import selfhost.share as sh;
 import selfhost.ranges as rg;
 import selfhost.passes;
 import selfhost.ct;
+import selfhost.opt;
+import selfhost.wide;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -653,6 +655,109 @@ fn replaced[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [i
     return put_value(text, m, s, o, value, lm.cell(m, rec + 6));
 }
 
+// ---- a pair returned in `x0` and `x1` (`docs/native-wide.md` section 5, F3) ----
+
+// The `ret` that a chain of `insertvalue`s from `rec` runs into, each the next instruction of the block after the one before: its record, or 0.
+fn chain_ret[&m](m: &m [int], rec: int) -> [] int {
+    var at = rec;
+    var steps = 0;
+    while steps < 4 && at > 0 && lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() {
+        at = instruction_at(m, next(m, at));
+        steps = steps + 1;
+    }
+    if at > 0 && lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_ret() {
+        return at;
+    }
+    return 0;
+}
+
+// Is `ty` a struct of two words, each an `i64` or a pointer: what the convention returns in `x0` and `x1`?
+fn two_words[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    if lm.type_kind(m, t) != lm.k_struct() || lm.type_count(m, t) != 2 {
+        return false;
+    }
+    var k = 0;
+    while k < 2 {
+        let f = lm.resolved(m, lm.type_part(m, t, k));
+        if !(lm.type_kind(m, f) == lm.k_ptr() || lm.type_kind(m, f) == lm.k_int() && lm.type_count(m, f) == 64) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The `ret` at `ret` of a pair of words made by the `insertvalue`s right before it, into `undef` or `poison`, one for each part: the operands of the two
+// parts (0 when it is not, or when the clean-ups are off: `--no-registers` and `--without fold` write it as before). The chain's values are used by
+// nothing else: the block ends at the `ret`, which has no successor, so nothing after it can name them.
+fn returned_pair[&m, &o](m: &m [int], o: &o [int], func: int, ret: int) -> [] (int, int) {
+    if ret <= 0 || lm.cell(m, ret + 9) != 1 || o[out.h_passes()] & opt.p_fold() == 0 || o[out.h_sret()] >= 0 {
+        return (0, 0);
+    }
+    let r = opnd(m, ret, 0);
+    if lm.cell(m, r + 1) != lr.o_local() || !two_words(m, lm.cell(m, r)) {
+        return (0, 0);
+    }
+    let names = lm.cell(m, func + 9);
+    var id = lm.cell(m, r + 2);
+    var after = ret;
+    var p0 = 0;
+    var p1 = 0;
+    var steps = 0;
+    while steps < 2 {
+        if id < 0 || id >= lm.cell(m, names + 2) {
+            return (0, 0);
+        }
+        let def = lm.cell(m, names + 3 + 4 * id + 1);
+        if def <= 0 || lm.cell(m, def) != lr.r_instr() || op_of(m, def) != lr.op_insertvalue() || lm.cell(m, def + 9) != 3 || instruction_at(m, next(m, def)) != after {
+            return (0, 0);
+        }
+        let index = opnd(m, def, 2);
+        let k = lm.cell(m, index + 2);
+        if lm.cell(m, index + 1) != lr.o_index() || k < 0 || k > 1 || k == 0 && p0 != 0 || k == 1 && p1 != 0 {
+            return (0, 0);
+        }
+        if k == 0 {
+            p0 = opnd(m, def, 1);
+        } else {
+            p1 = opnd(m, def, 1);
+        }
+        let agg = opnd(m, def, 0);
+        if steps == 1 {
+            // The first of the two: into `undef` or `poison`.
+            if lm.cell(m, agg + 1) != lr.o_word() || lm.cell(m, agg + 2) != 2 && lm.cell(m, agg + 2) != 3 {
+                return (0, 0);
+            }
+        } else if lm.cell(m, agg + 1) != lr.o_local() {
+            return (0, 0);
+        } else {
+            id = lm.cell(m, agg + 2);
+        }
+        after = def;
+        steps = steps + 1;
+    }
+    return (p0, p1);
+}
+
+// The two parts at `first` and `second` into `x0` and `x1`, whichever registers they are in.
+fn return_pair[&m, &o](m: &m [int], o: &!o [int], first: int, second: int) -> [] int {
+    let r0 = fr.register_of(m, o, first);
+    let r1 = fr.register_of(m, o, second);
+    if r1 != 0 {
+        fr.operand(m, o, first, 0, false);
+        return fr.operand(m, o, second, 1, false);
+    }
+    if r0 != 1 {
+        fr.operand(m, o, second, 1, false);
+        return fr.operand(m, o, first, 0, false);
+    }
+    // Each in the other's register: through `x9`.
+    fr.operand(m, o, second, 9, false);
+    fr.operand(m, o, first, 0, false);
+    return fr.mov(o, 1, 9);
+}
+
 // The instruction that ends a block, or one whose meaning is the frame's.
 fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], func: int, rec: int, promoted: bool, b: int) -> [] int {
     let op = op_of(m, rec);
@@ -668,7 +773,19 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
         fr.add_offset(o, 9, fr.sp(), out.phi_slot(o, id));
         return fr.access(o, 3, 0, 0, 9, fr.sp(), out.slot(o, id));
     }
+    if op == lr.op_insertvalue() {
+        let (first, second) = returned_pair(m, o, func, chain_ret(m, rec));
+        if first > 0 && second > 0 {
+            // A part of a pair the `ret` after it puts in `x0` and `x1` itself.
+            return 0;
+        }
+    }
     if op == lr.op_ret() {
+        let (first, second) = returned_pair(m, o, func, rec);
+        if first > 0 && second > 0 {
+            return_pair(m, o, first, second);
+            return finish(o);
+        }
         let r = fr.register_of(m, o, opnd(m, rec, 0));
         let kind = lm.cell(m, opnd(m, rec, 0) + 1);
         if n > 0 && o[out.h_passes()] & 1 != 0 && o[out.h_sret()] < 0 && (kind == lr.o_int() || kind == lr.o_word()) && fr.word_size(m, lm.cell(m, opnd(m, rec, 0))) >= 0 {
@@ -821,6 +938,11 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
     if promoted {
         // The clean-ups before the checks (`docs/native-backend.md` section 22.2): what is a number is written so in `m`.
         cleaned = passes.before(text, m, s, o);
+    }
+    if cleaned && o[out.h_passes()] & opt.p_fold() != 0 {
+        // The product of two words as two words, `mul` and `umulh` (`docs/native-wide.md` section 5, F2): before the checks, so that dead code removes the
+        // `zext`s it leaves.
+        wide.run(m, s, func);
     }
     if promoted && o[out.h_ranges()] == 1 {
         // The checks that cannot fail, removed before the allocation reads what is used (`docs/native-backend.md` section 21.4).

@@ -149,6 +149,11 @@ pub fn reset[&s](st: &!s [int]) -> [] int {
 fn make[&s](st: &!s [int], kind: int, a: int, b: int, c: int) -> [] int {
     let id = st[24];
     let at = st[25] + 4 * (id - first_table());
+    if at + 3 >= st[27] {
+        // the table of this function's types is full: written again with more room (`ast.out_of_room`); `int` meanwhile
+        ast.out_of_room(st);
+        return 1;
+    }
     st[at] = kind;
     st[at + 1] = a;
     st[at + 2] = b;
@@ -184,6 +189,10 @@ pub fn make_param[&s](st: &!s [int], index: int) -> [] int {
 // A fresh type variable, unsolved; the types made for the variables of one call are consecutive.
 pub fn fresh_tvar[&s](st: &!s [int]) -> [] int {
     let v = st[29];
+    if st[30] + v >= st[36] {
+        ast.out_of_room(st);
+        return 1;
+    }
     st[st[30] + v] = 0;
     st[29] = v + 1;
     return make(st, tvar_kind(), v, 0, 0);
@@ -810,6 +819,10 @@ pub fn is_var(area: int) -> [] bool {
 // A new region variable, free.
 pub fn fresh_region[&s](st: &!s [int]) -> [] int {
     let v = st[26];
+    if st[27] + v >= st[30] {
+        ast.out_of_room(st);
+        return var_base();
+    }
     st[st[27] + v] = unbound();
     st[26] = v + 1;
     return var_base() + v;

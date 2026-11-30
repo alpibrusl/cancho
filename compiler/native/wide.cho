@@ -1,0 +1,188 @@
+edition 7;
+module selfhost.wide;
+
+// wide.cho -- the product of two words as two words (`docs/native-wide.md` section 5, F2). `mul_wide` is written by the front end as
+// `zext` of each word to `i128`, `mul i128`, then `trunc` for the low word and `lshr` by 64 and `trunc` for the high (`compiler/wordcode.cho`). For each
+// such `mul` of the function `mem2reg` was last given, after folding and before `ranges.cho`, the reader's table is rewritten: the `mul` becomes a
+// `mul i64` of the two words (the low word), each `lshr` by 64 an `umulh i64` of them (the high word: op `op_umulh`, a number the reader never gives),
+// and each `trunc` is replaced by the one it takes (`opt.found`, then `opt.rewrite` writes the uses). The `zext`s are then used by nothing, and dead
+// code removes them. Every value is then a word, which the allocator gives a register. A `mul i128` of any other shape is left as it is. Only a code
+// generator that writes `op_umulh` may run this (AArch64's, `a64fn.attempt`). Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+
+// The high 64 bits of the unsigned product of two words: an instruction this pass makes, never one of the text.
+pub fn op_umulh() -> [] int {
+    return 48;
+}
+
+// The record of the instruction that defines the local at operand `at`, when it is kept: 0 for none.
+fn defined_by[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0;
+    }
+    let i = m2.instruction_of(s, lm.cell(m, at + 2));
+    if i < 0 || m2.action(s, i) != m2.a_keep() {
+        return 0;
+    }
+    return m2.record_of(s, i);
+}
+
+// Is the record `rec` `zext` of a 64-bit integer to 128 bits?
+fn widened[&m](m: &m [int], rec: int) -> [] bool {
+    return rec > 0 && opt.op_of(m, rec) == 23 && opt.count_of(m, rec) >= 1 && opt.width_of(m, lm.cell(m, opt.opnd(rec, 0))) == 64 && is_128(m, lm.cell(m, rec + 6));
+}
+
+fn is_128[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    return lm.type_kind(m, t) == lm.k_int() && lm.type_count(m, t) == 128;
+}
+
+// Is instruction `i` (kept) `trunc` of local `id` to 64 bits?
+fn narrowed[&m, &s](m: &m [int], s: &s [int], i: int, id: int) -> [] bool {
+    let rec = m2.record_of(s, i);
+    return rec > 0 && opt.op_of(m, rec) == 22 && opt.count_of(m, rec) == 1 && lm.cell(m, opt.opnd(rec, 0) + 1) == lr.o_local() && lm.cell(m, opt.opnd(rec, 0) + 2) == id && opt.width_of(m, lm.cell(m, rec + 6)) == 64;
+}
+
+// Is instruction `i` (kept) `lshr` of local `id` by 64?
+fn shifted[&m, &s](m: &m [int], s: &s [int], i: int, id: int) -> [] bool {
+    let rec = m2.record_of(s, i);
+    return rec > 0 && opt.op_of(m, rec) == 12 && opt.count_of(m, rec) == 2 && lm.cell(m, opt.opnd(rec, 0) + 1) == lr.o_local() && lm.cell(m, opt.opnd(rec, 0) + 2) == id && lm.cell(m, opt.opnd(rec, 1) + 1) == lr.o_int() && lm.cell(m, opt.opnd(rec, 1) + 2) == 64 && is_128(m, lm.cell(m, rec + 6));
+}
+
+// How many operands of kept instructions and values of new phis name local `id`, and how many of the first are by instructions `ok` says: `ok` 0 any
+// kept instruction, 1 a `trunc` of it to 64 bits, 2 such a `trunc` or an `lshr` of it by 64.
+fn uses[&m, &s](m: &m [int], s: &s [int], w: opt.Room, id: int, ok: int) -> [] (int, int) {
+    var all = 0;
+    var good = 0;
+    var i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        if rec > 0 && m2.action(s, i) == m2.a_keep() {
+            var k = 0;
+            while k < opt.count_of(m, rec) {
+                let at = opt.opnd(rec, k);
+                if lm.cell(m, at + 1) == lr.o_local() && lm.cell(m, at + 2) == id {
+                    all = all + 1;
+                    if narrowed(m, s, i, id) || ok == 2 && shifted(m, s, i, id) {
+                        good = good + 1;
+                    }
+                }
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    var q = 0;
+    while q < m2.phis(s) {
+        var j = 0;
+        while j < m2.phi_values(s, q) {
+            let v = m2.phi_value(s, q, j);
+            if m2.kind(v) == m2.v_local() && m2.value_of(v) == id {
+                all = all + 1;
+            }
+            j = j + 1;
+        }
+        q = q + 1;
+    }
+    return (all, good);
+}
+
+// May the `mul` at `rec` (local `id`) be made two words? Its operands two `zext`s from 64 bits, every use a `trunc` to 64 bits or an `lshr` by 64 every
+// use of which is such a `trunc`.
+fn fusible[&m, &s](m: &m [int], s: &s [int], w: opt.Room, rec: int, id: int) -> [] bool {
+    if opt.op_of(m, rec) != 3 || opt.count_of(m, rec) != 2 || !is_128(m, lm.cell(m, rec + 6)) {
+        return false;
+    }
+    if !widened(m, defined_by(m, s, opt.opnd(rec, 0))) || !widened(m, defined_by(m, s, opt.opnd(rec, 1))) {
+        return false;
+    }
+    let (all, good) = uses(m, s, w, id, 2);
+    if all != good {
+        return false;
+    }
+    var i = 0;
+    while i < w.ni {
+        if m2.action(s, i) == m2.a_keep() && shifted(m, s, i, id) {
+            let l = lm.cell(m, m2.record_of(s, i) + 4);
+            let (la, lg) = uses(m, s, w, l, 1);
+            if l < 0 || la != lg {
+                return false;
+            }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The record `rec` made `op` of type `ty` (64 bits) of the two operands at `a` and `b` (their four cells each copied), and the type of the local it
+// defines in the names of the function (`names`), which the allocator and the frame read, made `ty` too.
+fn make[&m](m: &!m [int], names: int, rec: int, op: int, ty: int, a: int, b: int) -> [] int {
+    lm.set(m, rec + 2, op);
+    lm.set(m, rec + 6, ty);
+    let id = lm.cell(m, rec + 4);
+    if id >= 0 && id < lm.cell(m, names + 2) {
+        lm.set(m, names + 3 + 4 * id + 2, ty);
+    }
+    var c = 0;
+    while c < 4 {
+        lm.set(m, opt.opnd(rec, 0) + c, lm.cell(m, a + c));
+        lm.set(m, opt.opnd(rec, 1) + c, lm.cell(m, b + c));
+        c = c + 1;
+    }
+    return 0;
+}
+
+// Each `trunc` to 64 bits of local `id` replaced by local `by`.
+fn replace_narrowings[&m, &s](m: &m [int], s: &!s [int], w: opt.Room, id: int, by: int) -> [] int {
+    var i = 0;
+    while i < w.ni {
+        if m2.action(s, i) == m2.a_keep() && narrowed(m, s, i, id) {
+            let t = lm.cell(m, m2.record_of(s, i) + 4);
+            opt.found(s, w, i, t, opt.Val { kind: 1, x: by });
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The pass over the function at `func`, the one `mem2reg` was last given, after `passes.before`: how many products were made two words.
+pub fn run[&m, &s](m: &!m [int], s: &!s [int], func: int) -> [] int {
+    let w = opt.room(s);
+    let names = lm.cell(m, func + 9);
+    if !opt.fits(s, w) {
+        return 0;
+    }
+    var made = 0;
+    var i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        let id = lm.cell(m, rec + 4);
+        if rec > 0 && m2.action(s, i) == m2.a_keep() && id >= 0 && id < m2.names(s) && fusible(m, s, w, rec, id) {
+            let a = opt.opnd(defined_by(m, s, opt.opnd(rec, 0)), 0);
+            let b = opt.opnd(defined_by(m, s, opt.opnd(rec, 1)), 0);
+            let ty = lm.cell(m, a);
+            // The `lshr`s first, while the `mul`'s operands still name the `zext`s; then the `mul`.
+            var j = 0;
+            while j < w.ni {
+                if m2.action(s, j) == m2.a_keep() && shifted(m, s, j, id) {
+                    let l = m2.record_of(s, j);
+                    replace_narrowings(m, s, w, lm.cell(m, l + 4), lm.cell(m, l + 4));
+                    make(m, names, l, op_umulh(), ty, a, b);
+                }
+                j = j + 1;
+            }
+            replace_narrowings(m, s, w, id, id);
+            make(m, names, rec, 3, ty, a, b);
+            made = made + 1;
+        }
+        i = i + 1;
+    }
+    if made > 0 {
+        opt.rewrite(m, s, w);
+    }
+    return made;
+}

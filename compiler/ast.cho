@@ -92,13 +92,25 @@ pub struct Dp {
 //  26 region_vars   how many region variables, 27 where they start, one slot each
 //  28 outer         the function's `[...]` token (-1 for none), for what outlives what
 //  64 function      the function item being checked (-1 for none), for what its owned capabilities cover
+//  70..133 what a block that runs copies (`scope.runs_reach`); 134 the entries of each table of one function (`size_for_room`)
 //  65 ...           three slots a token: its `lexcore.code`, start and end
 //  then             the imports, the modules, the files and the nodes
 
 // What `st` must hold for a program of `tokens` tokens in `files` files: every node takes at
 // least a token, so the number of tokens bounds the number of nodes.
 pub fn size_for(tokens: int, files: int) -> [] int {
-    return 136 + 4 * tokens + 2 * (files + 2) + 2 * files + 16 * (tokens + 16) + 5 * (tokens + 16) + 40 * (tokens + 16) + 8 * (tokens + 16) + lin_words();
+    return size_for_room(tokens, files, tokens + 16);
+}
+
+// The same, with `room` entries for each table the checker fills one function at a time (bindings 5 words, types 32, region and type variables 4 each,
+// scopes 2, the log 6): sized by the whole program's tokens before, used by one function's (docs/compiler-memory.md, section 6). `driver.run_many`
+// starts at `room_first()` and doubles it when one is full (alpibrusl/cancho#916).
+pub fn size_for_room(tokens: int, files: int, room: int) -> [] int {
+    return 136 + 4 * tokens + 2 * (files + 2) + 2 * files + 16 * (tokens + 16) + 5 * room + 40 * room + 8 * room + lin_words();
+}
+
+pub fn room_first() -> [] int {
+    return 4096;
 }
 
 // What linearity keeps after the log of bindings (`scope.cho`): a header of 16 and the stack of states saved at the
@@ -108,6 +120,10 @@ pub fn lin_words() -> [] int {
 }
 
 pub fn layout[&s](st: &!s [int], tokens: int, files: int) -> [] int {
+    return layout_room(st, tokens, files, tokens + 16);
+}
+
+pub fn layout_room[&s](st: &!s [int], tokens: int, files: int, room: int) -> [] int {
     st[19] = 136 + 3 * tokens;
     st[16] = 136 + 4 * tokens;
     st[18] = st[16] + 2 * (files + 2);
@@ -115,11 +131,12 @@ pub fn layout[&s](st: &!s [int], tokens: int, files: int) -> [] int {
     st[17] = files;
     st[20] = st[14] + 16 * (tokens + 16);
     st[21] = 0;
-    st[25] = st[20] + 5 * (tokens + 16);
-    st[27] = st[25] + 32 * (tokens + 16);
-    st[30] = st[27] + 4 * (tokens + 16);
-    st[36] = st[30] + 4 * (tokens + 16);
-    st[38] = st[36] + 2 * (tokens + 16);
+    st[25] = st[20] + 5 * room;
+    st[27] = st[25] + 32 * room;
+    st[30] = st[27] + 4 * room;
+    st[36] = st[30] + 4 * room;
+    st[38] = st[36] + 2 * room;
+    st[134] = room;
     st[32] = 0;
     st[35] = 0;
     st[37] = 0 - 1;
@@ -145,7 +162,24 @@ pub fn layout[&s](st: &!s [int], tokens: int, files: int) -> [] int {
 // buffers of `per` bytes for each token, one byte to an int. The state is `size_for` plus
 // `emit_size`; the buffers follow it.
 pub fn emit_size(tokens: int) -> [] int {
-    return 4 * (emit_per() * (tokens + 16) + emit_floor()) + 4 * (tokens + 16) + const_region() + inst_region();
+    return emit_size_per(tokens, emit_per());
+}
+
+// The same with `per` words a token for each of the four buffers the code is written into (alpibrusl/cancho#916): `driver.run_many` starts with
+// `emit_first()` and, when the code outgrows its room, writes it again with twice as many, up to `emit_most()`.
+pub fn emit_size_per(tokens: int, per: int) -> [] int {
+    return 4 * (per * (tokens + 16) + emit_floor()) + 4 * (tokens + 16) + const_region() + inst_region();
+}
+
+// The words a token the code buffers start with. Measured (2026-11-30): the compiler's own sources and cancho-os's kernel need fewer than 32, a
+// program of a few lines more (its runtime is the floor's); a program that needs more is written again with twice as many.
+pub fn emit_first() -> [] int {
+    return 32;
+}
+
+// The most a token is given: above `emit_per()`, the room every program had before, so that none that was built is now refused.
+pub fn emit_most() -> [] int {
+    return 256;
 }
 
 // What the interpreter of statics (`consteval.cho`) has in the state: its header, the statics it has answered
@@ -179,9 +213,17 @@ pub fn emit_floor() -> [] int {
 }
 
 pub fn layout_emit[&s](st: &!s [int], tokens: int, files: int) -> [] int {
-    layout(st, tokens, files);
-    let cap = emit_per() * (tokens + 16) + emit_floor();
-    let base = size_for(tokens, files);
+    return layout_emit_per(st, tokens, files, emit_per());
+}
+
+pub fn layout_emit_per[&s](st: &!s [int], tokens: int, files: int, per: int) -> [] int {
+    return layout_emit_room(st, tokens, files, per, tokens + 16);
+}
+
+pub fn layout_emit_room[&s](st: &!s [int], tokens: int, files: int, per: int, room: int) -> [] int {
+    layout_room(st, tokens, files, room);
+    let cap = per * (tokens + 16) + emit_floor();
+    let base = size_for_room(tokens, files, room);
     st[40] = 1;
     st[41] = 0;
     st[42] = 0;
@@ -354,6 +396,25 @@ pub fn eof_code() -> [] int {
 }
 
 // The first refusal is the one that counts.
+// Room given less than the program needs (#916): the code's (`ran_out_bit`, `emit.mark_ran_out`) or a table's (`tables_full_bit`, `out_of_room`, which
+// leaves the function out as a `skip`); `driver.run_many` writes the program again with more. Nothing is written past a table.
+pub fn ran_out_bit() -> [] int {
+    return 4194304;
+}
+
+pub fn tables_full_bit() -> [] int {
+    return 8388608;
+}
+
+pub fn out_of_room[&s](st: &!s [int]) -> [] int {
+    st[55] = st[55] | tables_full_bit();
+    return fail(st, rules.r_skip(), 0, 0);
+}
+
+pub fn tables_full[&s](st: &!s [int]) -> [] bool {
+    return st[55] & tables_full_bit() != 0;
+}
+
 pub fn fail[&s](st: &!s [int], rule: int, from: int, to: int) -> [] int {
     if st[2] == 0 {
         st[2] = 1;

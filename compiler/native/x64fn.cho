@@ -31,6 +31,8 @@ import selfhost.ranges as rg;
 import selfhost.passes;
 import selfhost.ct;
 import selfhost.share as sh;
+import selfhost.opt;
+import selfhost.wide;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -752,6 +754,10 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
     var cleaned = false;
     if promoted {
         cleaned = passes.before(text, m, s, o);
+    }
+    if cleaned && o[out.h_passes()] & opt.p_fold() != 0 {
+        // The product of two words as two words (`docs/native-wide.md` section 5, F2), as `a64fn.attempt` does.
+        wide.run(m, s, func);
     }
     if promoted && o[out.h_ranges()] == 1 {
         rg.decide(text, m, s, o, func);
