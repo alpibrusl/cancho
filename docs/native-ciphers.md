@@ -293,5 +293,7 @@ With the stamped compiler of the code commit, on this machine (x86-64): `scripts
 --keep-going` (53 min) passed stages `fmt`, `files`, `links`, `seed`, `walk` and 183 of the 188 tests of stage `tests`; of the five that failed, four fail in this
 container at `cc3c002` too (`cli_origin` and `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6; `http_server`'s held connection, run again alone with
 the compiler of `cc3c002`: the same failure), and the fifth was this task's: `duplication` found `a64vec.place` the same body as `a64gen.result_place`, which
-now calls it. With that change, `duplication`, the `native_*` command tests and the `native_*` runs of `tests/cancho-tests.txt` pass again, and stages `fmt`,
-`files`, `links`, `reject` and `native` were run again at the last commit (below).
+now calls it. At the commit with that change (`6e98e67`, its stamped compiler): stages `fmt`, `files`, `links`, `reject` and `native` **pass**; so do
+`duplication`, `bootstrap`, the fifteen `native_*`, `ct_trace` and `freestanding` command tests and the sixteen `native_*` runs of `tests/cancho-tests.txt`;
+the 300 objects, the compiler's four and cancho-os's two images are again the bytes of section 10 (only `sha256.cho` for `linux-aarch64` differs), and the
+two known-answer scripts pass natively under qemu. The rest of stage `tests` was not run again: the change is one function's body moved to another file.
