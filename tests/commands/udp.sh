@@ -31,6 +31,9 @@ runs() {
 }
 # peer MODE PORT [ARG]: a peer of sk_udp in the background ($pid), waited for until it listens.
 udp_peer() {
+    # (emptied here, not by the child's redirection, which may run after the first look and leave the last peer's `listening` seen)
+    : > "$work/udp-peer.out"
+    : > "$work/udp-peer.err"
     "$udp" "$@" > "$work/udp-peer.out" 2> "$work/udp-peer.err" &
     pid=$!
     waitfile "$work/udp-peer.err" listening 100
