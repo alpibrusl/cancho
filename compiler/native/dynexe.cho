@@ -1,0 +1,1158 @@
+edition 7;
+module selfhost.dynexe;
+
+// dynexe.cho -- N16's first step (`docs/native-link.md`): the ELF relocatable object `elf.object` wrote, for x86-64 or AArch64 on Linux, made into an
+// executable that the system's dynamic loader starts against the installed `libc.so.6`, with no linker, no `crt1.o` and no other file read. Option (a) of
+// the design: a position-independent executable (PIE) with an interpreter, `PT_DYNAMIC`, one `DT_NEEDED`, a table of addresses (the GOT) that the loader
+// fills when the program starts (`DT_FLAGS` BIND_NOW, so there is no lazy PLT), a stub for each function of the library the code calls, and a `_start` of
+// its own that does what `Scrt1.o`'s does (section 3.1 of the doc). Pure; no trap on any bytes: what it cannot make is a refusal with a number.
+//
+// Not wired into the driver yet (section 8 of the doc says how it would be); `tests/native/dynexe_link.cho` runs it on a file.
+
+import std.buffer;
+
+// `n` bytes of `value`, the low one first (as `elf.le`: this file imports nothing of the generator, and reads only an object's bytes).
+fn le[&h](heap: &!h Heap, b: buffer.Buffer, value: int, n: int) -> [heap] buffer.Buffer {
+    var o = b;
+    var k = 0;
+    while k < n {
+        o = buffer.push(heap, o, byte_of(value >> 8 * k & 255));
+        k = k + 1;
+    }
+    return o;
+}
+
+fn zeros[&h](heap: &!h Heap, b: buffer.Buffer, n: int) -> [heap] buffer.Buffer {
+    var o = b;
+    var k = 0;
+    while k < n {
+        o = buffer.push(heap, o, byte_of(0));
+        k = k + 1;
+    }
+    return o;
+}
+
+fn size_of(b: buffer.Buffer) -> [] (buffer.Buffer, int) {
+    var size = 0;
+    borrow b as &r in {
+        size = buffer.size(r);
+    }
+    return (b, size);
+}
+
+// What was made: the file, or a refusal (`why` not 0) with a number (the section, symbol or relocation it is about, or the kind).
+pub res struct Made {
+    file: buffer.Buffer,
+    why: int,
+    number: int,
+    imports: int,
+    relative: int,
+}
+
+// Not an object of the shape `elf.object` writes (the header, or a section not the one expected at its place).
+pub fn why_shape() -> [] int {
+    return 1;
+}
+
+// A section, a symbol's name or a relocation's place outside the file or its section.
+pub fn why_outside() -> [] int {
+    return 2;
+}
+
+// A relocation of a kind this has not, or of a kind it has against the wrong sort of name (a name of the object reached through the GOT, say).
+pub fn why_kind() -> [] int {
+    return 3;
+}
+
+// A distance that does not fit its field.
+pub fn why_far() -> [] int {
+    return 4;
+}
+
+// No `main` defined in the object.
+pub fn why_no_main() -> [] int {
+    return 5;
+}
+
+pub fn why_text(why: int) -> [] &static [byte] {
+    if why == why_shape() {
+        return "not an object of the native backend's shape";
+    }
+    if why == why_outside() {
+        return "a section, a name or a relocation outside the file";
+    }
+    if why == why_kind() {
+        return "a relocation this writer has not";
+    }
+    if why == why_far() {
+        return "a distance that does not fit its field";
+    }
+    if why == why_no_main() {
+        return "no `main` in the object";
+    }
+    return "";
+}
+
+// The part of the table of what was read (`r`) each thing has: the eleven sections' offsets and sizes, then four cells for each symbol (its section, its
+// value, its name's place in `.strtab`, and the number of the import it is, 0 for none), then for each import the symbol it is and whether a call reaches it.
+fn r_why() -> [] int {
+    return 0;
+}
+
+fn r_number() -> [] int {
+    return 1;
+}
+
+fn r_x64() -> [] int {
+    return 2;
+}
+
+fn r_symbols() -> [] int {
+    return 3;
+}
+
+fn r_imports() -> [] int {
+    return 4;
+}
+
+fn r_main() -> [] int {
+    return 5;
+}
+
+fn r_relative() -> [] int {
+    return 6;
+}
+
+// The import that is `__libc_start_main`, which `_start` calls.
+fn r_start_main() -> [] int {
+    return 7;
+}
+
+// 1 when an import is `posix_spawn` on x86-64: the one name whose oldest version is not the one wanted (section 2 of the doc, "Versions").
+fn r_versioned() -> [] int {
+    return 8;
+}
+
+fn r_sections() -> [] int {
+    return 16;
+}
+
+fn r_symbol(k: int) -> [] int {
+    return 16 + 22 + 4 * k;
+}
+
+fn refuse[&r](r: &!r [int], why: int, number: int) -> [] int {
+    if r[r_why()] == 0 {
+        r[r_why()] = why;
+        r[r_number()] = number;
+    }
+    return 0;
+}
+
+// `n` bytes (at most 8) of `b` at `i`, the low one first; a byte outside `b` is 0.
+fn word_at[&b](b: &b [byte], i: int, n: int) -> [] int {
+    var value = 0;
+    var k = 0;
+    while k < n && i >= 0 && i + k < len(b) {
+        value = value | int_of(b[i + k]) << 8 * k;
+        k = k + 1;
+    }
+    return value;
+}
+
+// A size, an offset or an address of the object: 8 bytes, which must be below 2^40 (no object of ours is near it); -1 otherwise.
+fn small_at[&b](b: &b [byte], i: int) -> [] int {
+    let v = word_at(b, i, 8);
+    if v < 0 || v >= 1 << 40 {
+        return 0 - 1;
+    }
+    return v;
+}
+
+fn section_offset[&r](r: &r [int], k: int) -> [] int {
+    return r[r_sections() + 2 * k];
+}
+
+fn section_size[&r](r: &r [int], k: int) -> [] int {
+    return r[r_sections() + 2 * k + 1];
+}
+
+// The type section `k` must have: PROGBITS 1, NOBITS 8, SYMTAB 2, STRTAB 3, RELA 4.
+fn kind_at(k: int) -> [] int {
+    if k == 4 {
+        return 8;
+    }
+    if k == 5 {
+        return 2;
+    }
+    if k == 6 || k == 7 {
+        return 3;
+    }
+    if k == 8 || k == 9 {
+        return 4;
+    }
+    return 1;
+}
+
+// The header and the eleven sections, in the order `elf.object` writes them: none, .text, .rodata, .data, .bss, .symtab, .strtab, .shstrtab, .rela.text,
+// .rela.data, .note.GNU-stack. Each that has bytes must be in the file.
+fn read_sections[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
+    if len(b) < 64 || word_at(b, 0, 4) != 0x464c457f || word_at(b, 4, 2) != 0x0102 || word_at(b, 16, 2) != 1 {
+        return refuse(r, why_shape(), 0);
+    }
+    let machine = word_at(b, 18, 2);
+    if machine == 62 {
+        r[r_x64()] = 1;
+    } else if machine != 183 {
+        return refuse(r, why_shape(), 0);
+    }
+    let at = small_at(b, 40);
+    if at < 0 || word_at(b, 58, 2) != 64 || word_at(b, 60, 2) != 11 || at + 11 * 64 > len(b) {
+        return refuse(r, why_shape(), 0);
+    }
+    var k = 1;
+    while k < 11 {
+        let h = at + 64 * k;
+        let offset = small_at(b, h + 24);
+        let size = small_at(b, h + 32);
+        if word_at(b, h + 4, 4) != kind_at(k) || offset < 0 || size < 0 {
+            return refuse(r, why_shape(), k);
+        }
+        if k != 4 && offset + size > len(b) {
+            return refuse(r, why_outside(), k);
+        }
+        if (k == 5 || k == 8 || k == 9) && size % 24 != 0 {
+            return refuse(r, why_shape(), k);
+        }
+        r[r_sections() + 2 * k] = offset;
+        r[r_sections() + 2 * k + 1] = size;
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether the name at `name` of `.strtab` is `word`, ended by a zero.
+fn name_is[&b, &r, &w](b: &b [byte], r: &r [int], name: int, word: &w [byte]) -> [] bool {
+    let base = section_offset(r, 6);
+    let size = section_size(r, 6);
+    if name + len(word) >= size {
+        return false;
+    }
+    var k = 0;
+    while k < len(word) {
+        if b[base + name + k] != word[k] {
+            return false;
+        }
+        k = k + 1;
+    }
+    return int_of(b[base + name + len(word)]) == 0;
+}
+
+// The length of the name at `name` of `.strtab`, to its zero; -1 if it has none.
+fn name_length[&b, &r](b: &b [byte], r: &r [int], name: int) -> [] int {
+    let base = section_offset(r, 6);
+    let size = section_size(r, 6);
+    var k = name;
+    while k >= 0 && k < size {
+        if int_of(b[base + k]) == 0 {
+            return k - name;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// The symbols: each one's section (0 for a name of another object), value and name.
+fn read_symbols[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
+    let count = r[r_symbols()];
+    var k = 0;
+    while k < count {
+        let at = section_offset(r, 5) + 24 * k;
+        let name = word_at(b, at, 4);
+        let shndx = word_at(b, at + 6, 2);
+        let value = small_at(b, at + 8);
+        if name_length(b, r, name) < 0 || shndx > 4 || value < 0 || shndx > 0 && value > section_size(r, shndx) {
+            return refuse(r, why_outside(), k);
+        }
+        r[r_symbol(k)] = shndx;
+        r[r_symbol(k) + 1] = value;
+        r[r_symbol(k) + 2] = name;
+        if shndx == 1 && name_is(b, r, name, "main") {
+            r[r_main()] = k;
+        }
+        k = k + 1;
+    }
+    if r[r_main()] == 0 {
+        return refuse(r, why_no_main(), 0);
+    }
+    return 0;
+}
+
+// The relocation `k` of section `s` (8 or 9): its place, symbol, kind and addend, each checked.
+fn relocation[&b, &r](b: &b [byte], r: &!r [int], s: int, k: int) -> [] (int, int, int, int) {
+    let at = section_offset(r, s) + 24 * k;
+    let place = small_at(b, at);
+    let kind = word_at(b, at + 8, 4);
+    let sym = word_at(b, at + 12, 4);
+    let addend = word_at(b, at + 16, 8);
+    var width = 4;
+    if s == 9 {
+        width = 8;
+    }
+    if place < 0 || place + width > section_size(r, s - 7) || sym <= 0 || sym >= r[r_symbols()] || addend >= 1 << 40 || addend <= 0 - (1 << 40) {
+        refuse(r, why_outside(), k);
+        return (0, 0, 0, 0);
+    }
+    return (place, sym, kind, addend);
+}
+
+// The names of other objects, each given the next number (from 1) at its first use; the ones a call reaches marked. `__libc_start_main` is one more, for `_start`.
+fn read_imports[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
+    let base = r_symbol(r[r_symbols()]);
+    var imports = 0;
+    var s = 8;
+    while s <= 9 {
+        var k = 0;
+        while k < section_size(r, s) / 24 && r[r_why()] == 0 {
+            let (place, sym, kind, addend) = relocation(b, r, s, k);
+            if r[r_why()] == 0 && r[r_symbol(sym)] == 0 {
+                if r[r_symbol(sym) + 3] == 0 {
+                    imports = imports + 1;
+                    r[r_symbol(sym) + 3] = imports;
+                    r[base + 2 * imports] = sym;
+                    if r[r_x64()] == 1 && name_is(b, r, r[r_symbol(sym) + 2], "posix_spawn") {
+                        r[r_versioned()] = imports;
+                    }
+                    if name_is(b, r, r[r_symbol(sym) + 2], "__libc_start_main") {
+                        r[r_start_main()] = imports;
+                    }
+                }
+                if r[r_x64()] == 1 && kind == 4 || r[r_x64()] == 0 && kind == 283 {
+                    r[base + 2 * r[r_symbol(sym) + 3] + 1] = 1;
+                }
+            }
+            if r[r_why()] == 0 && s == 9 {
+                r[r_relative()] = r[r_relative()] + 1;
+            }
+            k = k + 1;
+        }
+        s = s + 1;
+    }
+    if r[r_start_main()] == 0 {
+        imports = imports + 1;
+        r[r_start_main()] = imports;
+        r[base + 2 * imports] = 0 - 1;
+        r[base + 2 * imports + 1] = 1;
+    }
+    r[r_imports()] = imports;
+    return 0;
+}
+
+fn up(n: int, align: int) -> [] int {
+    return (n + align - 1) / align * align;
+}
+
+// The places of the file, worked out before a byte is written (`p`): each name is a cell.
+fn p_interp() -> [] int {
+    return 0;
+}
+
+fn p_dynsym() -> [] int {
+    return 1;
+}
+
+fn p_dynstr() -> [] int {
+    return 2;
+}
+
+fn p_dynstr_size() -> [] int {
+    return 3;
+}
+
+fn p_hash() -> [] int {
+    return 4;
+}
+
+fn p_buckets() -> [] int {
+    return 5;
+}
+
+fn p_versym() -> [] int {
+    return 6;
+}
+
+fn p_verneed() -> [] int {
+    return 7;
+}
+
+fn p_rela() -> [] int {
+    return 8;
+}
+
+fn p_start() -> [] int {
+    return 9;
+}
+
+fn p_stubs() -> [] int {
+    return 10;
+}
+
+fn p_text() -> [] int {
+    return 11;
+}
+
+fn p_rodata() -> [] int {
+    return 12;
+}
+
+fn p_end1() -> [] int {
+    return 13;
+}
+
+// The second part, written and read: where it starts in the file, and how far its addresses are from its offsets (one page, so the two parts never share one).
+fn p_seg2() -> [] int {
+    return 14;
+}
+
+fn p_dynamic() -> [] int {
+    return 15;
+}
+
+fn p_got() -> [] int {
+    return 16;
+}
+
+fn p_data() -> [] int {
+    return 17;
+}
+
+fn p_bss() -> [] int {
+    return 18;
+}
+
+fn p_end2() -> [] int {
+    return 19;
+}
+
+fn p_page() -> [] int {
+    return 20;
+}
+
+fn p_dyn_count() -> [] int {
+    return 21;
+}
+
+fn p_sections() -> [] int {
+    return 22;
+}
+
+fn interp[&r](r: &r [int]) -> [] &static [byte] {
+    if r[r_x64()] == 1 {
+        return "/lib64/ld-linux-x86-64.so.2\0";
+    }
+    return "/lib/ld-linux-aarch64.so.1\0";
+}
+
+// `_start`'s room: 34 bytes of x86-64 and 12 words of AArch64, both in 48.
+fn start_size[&r](r: &r [int]) -> [] int {
+    return 48;
+}
+
+fn stub_size[&r](r: &r [int]) -> [] int {
+    if r[r_x64()] == 1 {
+        return 8;
+    }
+    return 16;
+}
+
+// The number of program headers: PHDR, INTERP, two LOADs, DYNAMIC, GNU_STACK.
+fn headers() -> [] int {
+    return 6;
+}
+
+fn layout[&b, &r, &p](b: &b [byte], r: &r [int], p: &!p [int]) -> [] int {
+    let imports = r[r_imports()];
+    let nsym = imports + 1;
+    var strings = 1 + len("libc.so.6") + 1;
+    var k = 1;
+    while k <= imports {
+        strings = strings + import_name_length(b, r, k) + 1;
+        k = k + 1;
+    }
+    if r[r_versioned()] != 0 {
+        strings = strings + len("GLIBC_2.15") + 1;
+    }
+    var at = 64 + 56 * headers();
+    p[p_interp()] = at;
+    at = up(at + len(interp(r)), 8);
+    p[p_dynsym()] = at;
+    at = at + 24 * nsym;
+    p[p_dynstr()] = at;
+    p[p_dynstr_size()] = strings;
+    at = up(at + strings, 8);
+    p[p_hash()] = at;
+    var buckets = 1;
+    if nsym >= 4 {
+        buckets = nsym / 2 + 1;
+    }
+    p[p_buckets()] = buckets;
+    at = up(at + 8 + 4 * buckets + 4 * nsym, 8);
+    if r[r_versioned()] != 0 {
+        p[p_versym()] = at;
+        at = up(at + 2 * nsym, 8);
+        p[p_verneed()] = at;
+        at = at + 32;
+    }
+    p[p_rela()] = at;
+    at = at + 24 * (r[r_relative()] + imports);
+    at = up(at, 16);
+    p[p_start()] = at;
+    at = at + start_size(r);
+    p[p_stubs()] = at;
+    at = up(at + stub_size(r) * imports, 16);
+    p[p_text()] = at;
+    at = up(at + section_size(r, 1), 16);
+    p[p_rodata()] = at;
+    at = at + section_size(r, 2);
+    p[p_end1()] = at;
+    var page = 65536;
+    if r[r_x64()] == 1 {
+        page = 4096;
+    }
+    p[p_page()] = page;
+    at = up(at, 16);
+    p[p_seg2()] = at;
+    p[p_dynamic()] = at;
+    var dyn = 15;
+    if r[r_versioned()] != 0 {
+        dyn = dyn + 3;
+    }
+    p[p_dyn_count()] = dyn;
+    at = at + 16 * dyn;
+    p[p_got()] = at;
+    at = up(at + 8 * imports, 16);
+    p[p_data()] = at;
+    at = up(at + section_size(r, 3), 16);
+    p[p_end2()] = at;
+    p[p_bss()] = at;
+    p[p_sections()] = up(at, 8);
+    return 0;
+}
+
+// The address of a file offset of the second part, which is one page above it.
+fn address2[&p](p: &p [int], offset: int) -> [] int {
+    return offset + p[p_page()];
+}
+
+fn import_symbol[&r](r: &r [int], k: int) -> [] int {
+    return r[r_symbol(r[r_symbols()]) + 2 * k];
+}
+
+fn import_called[&r](r: &r [int], k: int) -> [] bool {
+    return r[r_symbol(r[r_symbols()]) + 2 * k + 1] == 1;
+}
+
+fn import_name_length[&b, &r](b: &b [byte], r: &r [int], k: int) -> [] int {
+    let sym = import_symbol(r, k);
+    if sym < 0 {
+        return len("__libc_start_main");
+    }
+    return name_length(b, r, r[r_symbol(sym) + 2]);
+}
+
+fn append_import_name[&h, &b, &r](heap: &!h Heap, file: buffer.Buffer, b: &b [byte], r: &r [int], k: int) -> [heap] buffer.Buffer {
+    let sym = import_symbol(r, k);
+    if sym < 0 {
+        return buffer.append(heap, file, "__libc_start_main");
+    }
+    let base = section_offset(r, 6) + r[r_symbol(sym) + 2];
+    var o = file;
+    var n = 0;
+    while n < name_length(b, r, r[r_symbol(sym) + 2]) {
+        o = buffer.push(heap, o, b[base + n]);
+        n = n + 1;
+    }
+    return o;
+}
+
+// The hash of a name as the System V format has it (`DT_HASH`).
+fn elf_hash_of[&b, &r](b: &b [byte], r: &r [int], k: int) -> [] int {
+    let sym = import_symbol(r, k);
+    var h = 0;
+    var n = 0;
+    let size = import_name_length(b, r, k);
+    let word = "__libc_start_main";
+    while n < size {
+        var c = 0;
+        if sym < 0 {
+            c = int_of(word[n]);
+        } else {
+            c = int_of(b[section_offset(r, 6) + r[r_symbol(sym) + 2] + n]);
+        }
+        h = (h << 4) + c & 0xffffffff;
+        let g = h & 0xf0000000;
+        if g != 0 {
+            h = h ^ g >> 24;
+        }
+        h = h & (~g & 0xffffffff);
+        n = n + 1;
+    }
+    return h;
+}
+
+fn hash_text[&w](word: &w [byte]) -> [] int {
+    var h = 0;
+    var n = 0;
+    while n < len(word) {
+        h = (h << 4) + int_of(word[n]) & 0xffffffff;
+        let g = h & 0xf0000000;
+        if g != 0 {
+            h = h ^ g >> 24;
+        }
+        h = h & (~g & 0xffffffff);
+        n = n + 1;
+    }
+    return h;
+}
+
+// Where the import `k`'s name is in `.dynstr`.
+fn dynstr_at[&b, &r](b: &b [byte], r: &r [int], k: int) -> [] int {
+    var at = 1 + len("libc.so.6") + 1;
+    var n = 1;
+    while n < k {
+        at = at + import_name_length(b, r, n) + 1;
+        n = n + 1;
+    }
+    return at;
+}
+
+fn address_of_symbol[&r, &p](r: &r [int], p: &p [int], sym: int) -> [] int {
+    let s = r[r_symbol(sym)];
+    let v = r[r_symbol(sym) + 1];
+    if s == 1 {
+        return p[p_text()] + v;
+    }
+    if s == 2 {
+        return p[p_rodata()] + v;
+    }
+    if s == 3 {
+        return address2(p, p[p_data()]) + v;
+    }
+    return address2(p, p[p_bss()]) + v;
+}
+
+fn stub_of[&r, &p](r: &r [int], p: &p [int], k: int) -> [] int {
+    return p[p_stubs()] + stub_size(r) * (k - 1);
+}
+
+fn got_of[&p](p: &p [int], k: int) -> [] int {
+    return address2(p, p[p_got()]) + 8 * (k - 1);
+}
+
+fn get32[&c](c: &c [byte], at: int) -> [] int {
+    return word_at(c, at, 4);
+}
+
+fn put32[&c](c: &!c [byte], at: int, value: int) -> [] int {
+    var k = 0;
+    while k < 4 {
+        c[at + k] = byte_of(value >> 8 * k & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// `adrp` with the distance from the page of `from` to the page of `to`; -1 if it does not fit.
+fn adrp(word: int, from: int, to: int) -> [] int {
+    let d = (to >> 12) - (from >> 12);
+    if d < 0 - (1 << 20) || d >= 1 << 20 {
+        return 0 - 1;
+    }
+    return word & 0x9f00001f | (d & 3) << 29 | (d >> 2 & 0x7ffff) << 5;
+}
+
+// The code, its relocations resolved: a call to another object's function goes to its stub, an address of another object's value is its GOT entry's.
+fn patch_text[&b, &r, &p, &c](b: &b [byte], r: &!r [int], p: &p [int], c: &!c [byte]) -> [] int {
+    var k = 0;
+    while k < section_size(r, 8) / 24 && r[r_why()] == 0 {
+        let (place, sym, kind, addend) = relocation(b, r, 8, k);
+        let at = p[p_text()] + place;
+        let imported = r[r_symbol(sym)] == 0;
+        var target = 0;
+        if imported {
+            target = got_of(p, r[r_symbol(sym) + 3]);
+        } else {
+            target = address_of_symbol(r, p, sym);
+        }
+        if r[r_why()] != 0 {
+            return 0;
+        }
+        if r[r_x64()] == 1 {
+            // R_X86_64_PLT32 4 (a call), PC32 2 (a name of the object), GOTPCREL 9 (another object's value, through the GOT).
+            if kind == 4 && imported {
+                target = stub_of(r, p, r[r_symbol(sym) + 3]);
+            } else if kind == 2 && imported || kind == 9 && !imported || kind != 2 && kind != 4 && kind != 9 {
+                return refuse(r, why_kind(), k);
+            }
+            let d = target + addend - at;
+            if d < 0 - (1 << 31) || d >= 1 << 31 {
+                return refuse(r, why_far(), k);
+            }
+            put32(c, place, d);
+        } else if kind == 283 {
+            // R_AARCH64_CALL26.
+            if imported {
+                target = stub_of(r, p, r[r_symbol(sym) + 3]);
+            }
+            let d = target + addend - at;
+            if d % 4 != 0 || d < 0 - (1 << 27) || d >= 1 << 27 {
+                return refuse(r, why_far(), k);
+            }
+            put32(c, place, get32(c, place) & 0xfc000000 | d >> 2 & 0x3ffffff);
+        } else if kind == 275 && !imported || kind == 311 && imported {
+            // ADR_PREL_PG_HI21 (a name of the object) and ADR_GOT_PAGE (another object's value).
+            let word = adrp(get32(c, place), at, target + addend);
+            if word < 0 {
+                return refuse(r, why_far(), k);
+            }
+            put32(c, place, word);
+        } else if kind == 277 && !imported {
+            // ADD_ABS_LO12_NC.
+            put32(c, place, get32(c, place) & ~(0xfff << 10) | (target + addend & 0xfff) << 10);
+        } else if kind == 312 && imported && addend == 0 {
+            // LD64_GOT_LO12_NC: the entry's 12 low bits, in eights.
+            put32(c, place, get32(c, place) & ~(0xfff << 10) | (target & 0xfff) >> 3 << 10);
+        } else {
+            return refuse(r, why_kind(), k);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The values, each address written in them made the address it is at this base (R_X86_64_64 1, R_AARCH64_ABS64 257); the loader adds where it put the
+// program, by a RELATIVE relocation each.
+fn patch_data[&b, &r, &p, &c](b: &b [byte], r: &!r [int], p: &p [int], c: &!c [byte]) -> [] int {
+    var k = 0;
+    while k < section_size(r, 9) / 24 && r[r_why()] == 0 {
+        let (place, sym, kind, addend) = relocation(b, r, 9, k);
+        if r[r_why()] != 0 {
+            return 0;
+        }
+        if r[r_symbol(sym)] == 0 || r[r_x64()] == 1 && kind != 1 || r[r_x64()] == 0 && kind != 257 {
+            return refuse(r, why_kind(), k);
+        }
+        let v = address_of_symbol(r, p, sym) + addend;
+        var n = 0;
+        while n < 8 {
+            c[place + n] = byte_of(v >> 8 * n & 255);
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn copy[&b, &c](b: &b [byte], from: int, c: &!c [byte]) -> [] int {
+    var k = 0;
+    while k < len(c) {
+        c[k] = b[from + k];
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn program_header[&h](heap: &!h Heap, f: buffer.Buffer, kind: int, flags: int, offset: int, address: int, size: int, memory: int, align: int) -> [heap] buffer.Buffer {
+    var o = le(heap, f, kind, 4);
+    o = le(heap, o, flags, 4);
+    o = le(heap, o, offset, 8);
+    o = le(heap, o, address, 8);
+    o = le(heap, o, address, 8);
+    o = le(heap, o, size, 8);
+    o = le(heap, o, memory, 8);
+    return le(heap, o, align, 8);
+}
+
+fn section_header[&h](heap: &!h Heap, f: buffer.Buffer, name: int, kind: int, flags: int, address: int, offset: int, size: int, link: int, info: int, align: int, entry: int) -> [heap] buffer.Buffer {
+    var o = le(heap, f, name, 4);
+    o = le(heap, o, kind, 4);
+    o = le(heap, o, flags, 8);
+    o = le(heap, o, address, 8);
+    o = le(heap, o, offset, 8);
+    o = le(heap, o, size, 8);
+    o = le(heap, o, link, 4);
+    o = le(heap, o, info, 4);
+    o = le(heap, o, align, 8);
+    return le(heap, o, entry, 8);
+}
+
+fn dynamic[&h](heap: &!h Heap, f: buffer.Buffer, tag: int, value: int) -> [heap] buffer.Buffer {
+    return le(heap, le(heap, f, tag, 8), value, 8);
+}
+
+fn pad_to[&h](heap: &!h Heap, f: buffer.Buffer, at: int) -> [heap] buffer.Buffer {
+    let (kept, size) = size_of(f);
+    if size >= at {
+        return kept;
+    }
+    return zeros(heap, kept, at - size);
+}
+
+// `_start`, as `Scrt1.o`'s: the frame and the return address cleared, then `__libc_start_main(main, argc, argv, 0, 0, rtld_fini, stack_end)`, which runs
+// the C library's own start, calls `main` and gives what it returns to `exit`. `main` is reached directly, as it is in this file.
+fn start_code[&h, &r, &p](heap: &!h Heap, f: buffer.Buffer, r: &r [int], p: &p [int]) -> [heap] buffer.Buffer {
+    let s = p[p_start()];
+    let main = address_of_symbol(r, p, r[r_main()]);
+    let got = got_of(p, r[r_start_main()]);
+    var o = f;
+    if r[r_x64()] == 1 {
+        // xor ebp,ebp; mov r9,rdx; pop rsi; mov rdx,rsp; and rsp,-16; push rax; push rsp; xor r8d,r8d; xor ecx,ecx (20 bytes)
+        o = le(heap, o, 0x8949ed31, 4);
+        o = le(heap, o, 0x89485ed1, 4);
+        o = le(heap, o, 0xe48348e2, 4);
+        o = le(heap, o, 0x455450f0, 4);
+        o = le(heap, o, 0xc931c031, 4);
+        // lea rdi,[rip+main]
+        o = le(heap, o, 0x3d8d48, 3);
+        o = le(heap, o, main - (s + 27), 4);
+        // call [rip+GOT(__libc_start_main)]; hlt
+        o = le(heap, o, 0x15ff, 2);
+        o = le(heap, o, got - (s + 33), 4);
+        o = le(heap, o, 0xf4, 1);
+        return zeros(heap, o, 14);
+    }
+    // mov x29,#0; mov x30,#0; mov x5,x0; ldr x1,[sp]; add x2,sp,#8; mov x6,sp; adrp x0,main; add x0,x0,:lo12:main; mov x3,#0; mov x4,#0;
+    // bl __libc_start_main; brk #0
+    o = le(heap, o, 0xd280001d, 4);
+    o = le(heap, o, 0xd280001e, 4);
+    o = le(heap, o, 0xaa0003e5, 4);
+    o = le(heap, o, 0xf94003e1, 4);
+    o = le(heap, o, 0x910023e2, 4);
+    o = le(heap, o, 0x910003e6, 4);
+    o = le(heap, o, adrp(0x90000000, s + 24, main), 4);
+    o = le(heap, o, 0x91000000 | (main & 0xfff) << 10, 4);
+    o = le(heap, o, 0xd2800003, 4);
+    o = le(heap, o, 0xd2800004, 4);
+    o = le(heap, o, 0x94000000 | stub_of(r, p, r[r_start_main()]) - (s + 40) >> 2 & 0x3ffffff, 4);
+    return le(heap, o, 0xd4200000, 4);
+}
+
+// A stub for each import: a jump through its GOT entry (x86-64: `jmp [rip+entry]`; AArch64: `adrp x16; ldr x17,[x16]; br x17`).
+fn stubs[&h, &r, &p](heap: &!h Heap, f: buffer.Buffer, r: &r [int], p: &p [int]) -> [heap] buffer.Buffer {
+    var o = f;
+    var k = 1;
+    while k <= r[r_imports()] {
+        let at = stub_of(r, p, k);
+        let got = got_of(p, k);
+        if r[r_x64()] == 1 {
+            o = le(heap, o, 0x25ff, 2);
+            o = le(heap, o, got - (at + 6), 4);
+            o = le(heap, o, 0x0b0f, 2);
+        } else {
+            o = le(heap, o, adrp(0x90000010, at, got), 4);
+            o = le(heap, o, 0xf9400211 | (got & 0xfff) >> 3 << 10, 4);
+            o = le(heap, o, 0xd61f0220, 4);
+            o = le(heap, o, 0xd503201f, 4);
+        }
+        k = k + 1;
+    }
+    return o;
+}
+
+// The tables the loader reads: the names (`.dynsym`, `.dynstr`), their hash (`.hash`), the versions where one is needed, and the relocations (`.rela.dyn`).
+fn tables[&h, &b, &r, &p](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], r: &r [int], p: &p [int]) -> [heap] buffer.Buffer {
+    let imports = r[r_imports()];
+    let nsym = imports + 1;
+    var o = pad_to(heap, f, p[p_interp()]);
+    o = buffer.append(heap, o, interp(r));
+    o = pad_to(heap, o, p[p_dynsym()]);
+    o = zeros(heap, o, 24);
+    var k = 1;
+    while k <= imports {
+        // GLOBAL, FUNC (2) for a name a call reaches, else OBJECT (1); undefined.
+        var kind = 1;
+        if import_called(r, k) {
+            kind = 2;
+        }
+        o = le(heap, o, dynstr_at(b, r, k), 4);
+        o = le(heap, o, 16 | kind, 1);
+        o = zeros(heap, o, 19);
+        k = k + 1;
+    }
+    o = pad_to(heap, o, p[p_dynstr()]);
+    o = buffer.append(heap, o, "\0libc.so.6\0");
+    k = 1;
+    while k <= imports {
+        o = append_import_name(heap, o, b, r, k);
+        o = buffer.push(heap, o, byte_of(0));
+        k = k + 1;
+    }
+    if r[r_versioned()] != 0 {
+        o = buffer.append(heap, o, "GLIBC_2.15\0");
+    }
+    o = pad_to(heap, o, p[p_hash()]);
+    let buckets = p[p_buckets()];
+    o = le(heap, o, buckets, 4);
+    o = le(heap, o, nsym, 4);
+    // Each bucket holds the last import whose hash falls in it, and each import's chain the one before it there.
+    var bucket = 0;
+    while bucket < buckets {
+        var last = 0;
+        k = 1;
+        while k <= imports {
+            if elf_hash_of(b, r, k) % buckets == bucket {
+                last = k;
+            }
+            k = k + 1;
+        }
+        o = le(heap, o, last, 4);
+        bucket = bucket + 1;
+    }
+    o = le(heap, o, 0, 4);
+    k = 1;
+    while k <= imports {
+        var before = 0;
+        var n = 1;
+        while n < k {
+            if elf_hash_of(b, r, n) % buckets == elf_hash_of(b, r, k) % buckets {
+                before = n;
+            }
+            n = n + 1;
+        }
+        o = le(heap, o, before, 4);
+        k = k + 1;
+    }
+    if r[r_versioned()] != 0 {
+        o = pad_to(heap, o, p[p_versym()]);
+        o = le(heap, o, 0, 2);
+        k = 1;
+        while k <= imports {
+            var v = 1;
+            if k == r[r_versioned()] {
+                v = 2;
+            }
+            o = le(heap, o, v, 2);
+            k = k + 1;
+        }
+        // One library, one version of it: libc.so.6's GLIBC_2.15, numbered 2.
+        o = pad_to(heap, o, p[p_verneed()]);
+        o = le(heap, o, 1, 2);
+        o = le(heap, o, 1, 2);
+        o = le(heap, o, 1, 4);
+        o = le(heap, o, 16, 4);
+        o = le(heap, o, 0, 4);
+        o = le(heap, o, hash_text("GLIBC_2.15"), 4);
+        o = le(heap, o, 0, 2);
+        o = le(heap, o, 2, 2);
+        o = le(heap, o, p[p_dynstr_size()] - len("GLIBC_2.15") - 1, 4);
+        o = le(heap, o, 0, 4);
+    }
+    o = pad_to(heap, o, p[p_rela()]);
+    // RELATIVE (x86-64 8, AArch64 1027) for each address in a value, then GLOB_DAT (6, 1025) for each GOT entry.
+    var relative = 1027;
+    var glob = 1025;
+    if r[r_x64()] == 1 {
+        relative = 8;
+        glob = 6;
+    }
+    k = 0;
+    while k < section_size(r, 9) / 24 {
+        let at = section_offset(r, 9) + 24 * k;
+        let place = small_at(b, at);
+        let sym = word_at(b, at + 12, 4);
+        let addend = word_at(b, at + 16, 8);
+        o = le(heap, o, address2(p, p[p_data()]) + place, 8);
+        o = le(heap, o, relative, 8);
+        o = le(heap, o, address_of_symbol(r, p, sym) + addend, 8);
+        k = k + 1;
+    }
+    k = 1;
+    while k <= imports {
+        o = le(heap, o, got_of(p, k), 8);
+        o = le(heap, o, glob, 4);
+        o = le(heap, o, k, 4);
+        o = le(heap, o, 0, 8);
+        k = k + 1;
+    }
+    return o;
+}
+
+fn dynamic_section[&h, &r, &p](heap: &!h Heap, f: buffer.Buffer, r: &r [int], p: &p [int]) -> [heap] buffer.Buffer {
+    let imports = r[r_imports()];
+    var o = dynamic(heap, f, 1, 1);
+    o = dynamic(heap, o, 4, p[p_hash()]);
+    o = dynamic(heap, o, 5, p[p_dynstr()]);
+    o = dynamic(heap, o, 6, p[p_dynsym()]);
+    o = dynamic(heap, o, 10, p[p_dynstr_size()]);
+    o = dynamic(heap, o, 11, 24);
+    o = dynamic(heap, o, 7, p[p_rela()]);
+    o = dynamic(heap, o, 8, 24 * (r[r_relative()] + imports));
+    o = dynamic(heap, o, 9, 24);
+    o = dynamic(heap, o, 0x6ffffff9, r[r_relative()]);
+    o = dynamic(heap, o, 21, 0);
+    // BIND_NOW (8), and in FLAGS_1 NOW (1) and PIE (0x08000000): every entry filled before `_start`, so no lazy binding and no PLT.
+    o = dynamic(heap, o, 30, 8);
+    o = dynamic(heap, o, 0x6ffffffb, 0x08000001);
+    if r[r_versioned()] != 0 {
+        o = dynamic(heap, o, 0x6ffffff0, p[p_versym()]);
+        o = dynamic(heap, o, 0x6ffffffe, p[p_verneed()]);
+        o = dynamic(heap, o, 0x6fffffff, 1);
+    }
+    o = dynamic(heap, o, 0, 0);
+    return dynamic(heap, o, 0, 0);
+}
+
+// The executable made of the object `b`.
+pub fn make[&h, &b](heap: &!h Heap, b: &b [byte]) -> [heap] Made {
+    var file = buffer.empty(heap, len(b) + 65536);
+    var symbols = 0;
+    if len(b) >= 64 {
+        let at = small_at(b, 40);
+        if at >= 0 && at + 6 * 64 <= len(b) {
+            symbols = small_at(b, at + 5 * 64 + 32) / 24;
+        }
+    }
+    if symbols < 0 || symbols > len(b) / 24 {
+        symbols = 0;
+    }
+    let table = box_slice(heap, r_symbol(symbols) + 2 * symbols + 8, 0);
+    let places = box_slice(heap, 32, 0);
+    var why = 0;
+    var number = 0;
+    var imports = 0;
+    var relative = 0;
+    borrow mut table as &!tw in {
+        borrow mut places as &!pw in {
+            let r = contents(tw);
+            let p = contents(pw);
+            read_sections(b, r);
+            if r[r_why()] == 0 {
+                r[r_symbols()] = section_size(r, 5) / 24;
+                if r[r_symbols()] != symbols {
+                    refuse(r, why_shape(), 5);
+                }
+            }
+            if r[r_why()] == 0 {
+                read_symbols(b, r);
+            }
+            if r[r_why()] == 0 {
+                read_imports(b, r);
+            }
+            if r[r_why()] == 0 {
+                layout(b, r, p);
+                let code = box_slice(heap, section_size(r, 1), byte_of(0));
+                let values = box_slice(heap, section_size(r, 3), byte_of(0));
+                borrow mut code as &!cw in {
+                    borrow mut values as &!vw in {
+                        let c = contents(cw);
+                        let v = contents(vw);
+                        copy(b, section_offset(r, 1), c);
+                        copy(b, section_offset(r, 3), v);
+                        patch_text(b, r, p, c);
+                        patch_data(b, r, p, v);
+                        if r[r_why()] == 0 {
+                            file = write(heap, file, b, r, p, c, v);
+                        }
+                    }
+                }
+                unbox_slice(heap, code);
+                unbox_slice(heap, values);
+            }
+            why = r[r_why()];
+            number = r[r_number()];
+            imports = r[r_imports()];
+            relative = r[r_relative()];
+        }
+    }
+    unbox_slice(heap, table);
+    unbox_slice(heap, places);
+    return Made { file: file, why: why, number: number, imports: imports, relative: relative };
+}
+
+fn write[&h, &b, &r, &p, &c, &v](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], r: &r [int], p: &p [int], c: &c [byte], v: &v [byte]) -> [heap] buffer.Buffer {
+    let page = p[p_page()];
+    var machine = 183;
+    if r[r_x64()] == 1 {
+        machine = 62;
+    }
+    let names = "\0.interp\0.dynsym\0.dynstr\0.hash\0.gnu.version\0.gnu.version_r\0.rela.dyn\0.text\0.rodata\0.dynamic\0.got\0.data\0.bss\0.shstrtab\0";
+    var sections = 13;
+    if r[r_versioned()] != 0 {
+        sections = 15;
+    }
+    let names_at = p[p_sections()];
+    let headers_at = up(names_at + len(names), 8);
+    // The identification: ELF, 64 bits, the low byte first; a shared object (3), which a PIE is, for the machine; the entry is `_start`.
+    var o = le(heap, f, 127, 1);
+    o = buffer.append(heap, o, "ELF");
+    o = le(heap, o, 2, 1);
+    o = le(heap, o, 1, 1);
+    o = le(heap, o, 1, 1);
+    o = zeros(heap, o, 9);
+    o = le(heap, o, 3, 2);
+    o = le(heap, o, machine, 2);
+    o = le(heap, o, 1, 4);
+    o = le(heap, o, p[p_start()], 8);
+    o = le(heap, o, 64, 8);
+    o = le(heap, o, headers_at, 8);
+    o = le(heap, o, 0, 4);
+    o = le(heap, o, 64, 2);
+    o = le(heap, o, 56, 2);
+    o = le(heap, o, headers(), 2);
+    o = le(heap, o, 64, 2);
+    o = le(heap, o, sections, 2);
+    o = le(heap, o, sections - 1, 2);
+    // PHDR 6, INTERP 3, LOAD 1 (read and run, then read and written), DYNAMIC 2, GNU_STACK (not run).
+    let n_interp = len(interp(r));
+    let seg2 = p[p_seg2()];
+    let dyn_size = 16 * p[p_dyn_count()];
+    o = program_header(heap, o, 6, 4, 64, 64, 56 * headers(), 56 * headers(), 8);
+    o = program_header(heap, o, 3, 4, p[p_interp()], p[p_interp()], n_interp, n_interp, 1);
+    o = program_header(heap, o, 1, 5, 0, 0, p[p_end1()], p[p_end1()], page);
+    o = program_header(heap, o, 1, 6, seg2, address2(p, seg2), p[p_end2()] - seg2, p[p_bss()] + section_size(r, 4) - seg2, page);
+    o = program_header(heap, o, 2, 6, seg2, address2(p, seg2), dyn_size, dyn_size, 8);
+    o = program_header(heap, o, 0x6474e551, 6, 0, 0, 0, 0, 16);
+    o = tables(heap, o, b, r, p);
+    o = pad_to(heap, o, p[p_start()]);
+    o = start_code(heap, o, r, p);
+    o = stubs(heap, o, r, p);
+    o = pad_to(heap, o, p[p_text()]);
+    o = buffer.append(heap, o, c);
+    o = pad_to(heap, o, p[p_rodata()]);
+    o = buffer.append(heap, o, b[section_offset(r, 2)..section_offset(r, 2) + section_size(r, 2)]);
+    o = pad_to(heap, o, p[p_dynamic()]);
+    o = dynamic_section(heap, o, r, p);
+    o = pad_to(heap, o, p[p_got()]);
+    o = zeros(heap, o, 8 * r[r_imports()]);
+    o = pad_to(heap, o, p[p_data()]);
+    o = buffer.append(heap, o, v);
+    o = pad_to(heap, o, p[p_sections()]);
+    o = buffer.append(heap, o, names);
+    o = pad_to(heap, o, headers_at);
+    // The sections, for readers and debuggers; the loader reads none of them. The numbers after the first are where each name is in `names`.
+    let imports = r[r_imports()];
+    let nsym = imports + 1;
+    let hash_size = 8 + 4 * p[p_buckets()] + 4 * nsym;
+    let rela_size = 24 * (r[r_relative()] + imports);
+    let text_size = p[p_text()] + section_size(r, 1) - p[p_start()];
+    o = zeros(heap, o, 64);
+    o = section_header(heap, o, 1, 1, 2, p[p_interp()], p[p_interp()], n_interp, 0, 0, 1, 0);
+    o = section_header(heap, o, 9, 11, 2, p[p_dynsym()], p[p_dynsym()], 24 * nsym, 3, 1, 8, 24);
+    o = section_header(heap, o, 17, 3, 2, p[p_dynstr()], p[p_dynstr()], p[p_dynstr_size()], 0, 0, 1, 0);
+    o = section_header(heap, o, 25, 5, 2, p[p_hash()], p[p_hash()], hash_size, 2, 0, 8, 4);
+    var next = 5;
+    if r[r_versioned()] != 0 {
+        o = section_header(heap, o, 31, 0x6fffffff, 2, p[p_versym()], p[p_versym()], 2 * nsym, 2, 0, 2, 2);
+        o = section_header(heap, o, 44, 0x6ffffffe, 2, p[p_verneed()], p[p_verneed()], 32, 3, 1, 4, 0);
+        next = 7;
+    }
+    o = section_header(heap, o, 59, 4, 2, p[p_rela()], p[p_rela()], rela_size, 2, 0, 8, 24);
+    o = section_header(heap, o, 69, 1, 6, p[p_start()], p[p_start()], text_size, 0, 0, 16, 0);
+    o = section_header(heap, o, 75, 1, 2, p[p_rodata()], p[p_rodata()], section_size(r, 2), 0, 0, 16, 0);
+    o = section_header(heap, o, 83, 6, 3, address2(p, p[p_dynamic()]), p[p_dynamic()], dyn_size, 3, 0, 8, 16);
+    o = section_header(heap, o, 92, 1, 3, address2(p, p[p_got()]), p[p_got()], 8 * imports, 0, 0, 8, 8);
+    o = section_header(heap, o, 97, 1, 3, address2(p, p[p_data()]), p[p_data()], section_size(r, 3), 0, 0, 16, 0);
+    o = section_header(heap, o, 103, 8, 3, address2(p, p[p_bss()]), p[p_bss()], section_size(r, 4), 0, 0, 16, 0);
+    o = section_header(heap, o, 108, 3, 0, 0, names_at, len(names), 0, 0, 1, 0);
+    return o;
+}
