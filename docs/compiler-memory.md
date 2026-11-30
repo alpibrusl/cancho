@@ -57,9 +57,46 @@ Of the 152 programs of `tests/accept` and `examples`, built with `--std`, none n
 
 ## 5. Not done
 
-- **The tree**: about 73 words a token, sized by the token count before parsing. Grown as nodes are made, or with a first pass that counts
-  them, it would follow the program too.
+- **The nodes**: 16 words a token, sized by the token count before parsing; a program makes about 0.4 nodes a token (the compiler's own
+  sources: 435,580 nodes of 1,075,505 tokens). Grown as they are made, or counted first, they would follow the program too.
 - **Bytes as bytes**: the code buffers hold a byte a word. Holding them as bytes would divide them by eight.
 - **The fixed part**: about 2.1 million words (the interpreter of statics' store is a million of them) whatever the program.
 
 With those, cancho-os's kernel would come near the 512 MB #916 asks; the board's side is cancho-os#57 (blocks larger than 64 MB).
+
+## 6. The tables of one function (the tree's memory, second step)
+
+Of the 73 words a token the tree took, 53 were six tables the checker fills **one function at a time** and empties after it: the bindings (5
+words an entry), the types (32: eight of four words), the region and the type variables (4 each), the scopes (2) and the log of bindings (6).
+They were sized by the whole program's tokens. Measured on 2026-11-30 (a build of the compiler that kept each table's high-water mark):
+
+| program | tokens | most types in one function | region vars | type vars | bindings | log | scopes |
+|---|---|---|---|---|---|---|---|
+| cancho-os's `src/fat.cho` | 7,622 | 68 | 12 | 0 | 15 | 16 | 0 |
+| `sim/netpeer.cho src/inet.cho` | 15,047 | 276 | 54 | 0 | 41 | 51 | 1 |
+| the compiler's own sources | 1,075,505 | 2,189 | 385 | 44 | 67 | 123 | 17 |
+| cancho-os's kernel | 1,047,743 | 6,823 | 676 | 34 | 125 | 125 | 22 |
+
+So the tables are laid out from a **room** (`ast.size_for_room`, `layout_room`; the number in the state's slot 134), not the tokens: they start
+at `ast.room_first()`, 4,096 entries (32,768 types), and each place a table grows checks its end (`types.make`, `fresh_tvar`, `fresh_region`,
+`scope.bind`, `open_block`). A full table writes nothing past its end: it sets the flags' `tables_full_bit` and leaves the function out as a
+`skip` (`ast.out_of_room`), and `driver.run_many` writes the program again with twice the room, up to the tokens, the size every program had.
+The code's room grows on its own bit (`ran_out_bit`), so the one that ran out is the one that grows.
+
+*Found while built:* the room was first kept in the state's slot 70, which a block that runs uses (70 to 133, `scope.runs_reach`); cancho-os's
+kernel has one, and it was refused at every room. It is slot 134.
+
+| program | after section 2 | after this |
+|---|---|---|
+| `src/fat.cho` | 27.7 MB | 26.3 MB |
+| `sim/netpeer.cho src/inet.cho` | 39.3 MB | 34.9 MB |
+| cancho-os's kernel | 1,639.0 MB | **1,232.5 MB** |
+| the compiler's own sources | 1,677.7 MB | 1,265.4 MB |
+
+All at the first try. The output is the same: the compiler's own object and cancho-os's kernel module, built with the room growing and with it
+at the tokens, are the same bytes. `tests/commands/compile_room.sh` has a function of 5,000 bindings, written at the second try and run; a
+compiler whose room did not grow writes it again for ever (the test does not end), which is what the loop's bound is for in the real one (each
+try doubles the room that ran out, and stops at the tokens).
+
+**What is left** is the code: four buffers of 32 words a token at the first try, one byte to a word, 128 of the 152 words a token the
+kernel now asks for. Holding them as bytes would divide that by eight.

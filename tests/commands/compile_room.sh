@@ -46,3 +46,20 @@ else
     fail "with --std and std.json: $(head -c 300 "$work/json.txt")"
 fi
 end
+
+# A function of 5,000 bindings: more than the first room the tables of one function are given (`ast.room_first`, 4,096 entries), so it is written
+# again with twice the room, and built, and it runs (alpibrusl/cancho#916: the tables were sized by the whole program's tokens before).
+begin a_function_that_fills_the_first_tables_is_written_again_with_more
+python3 - "$work/many_lets.cho" <<'PY'
+import sys
+lets = "\n".join("    let x%d = %d;" % (i, i % 7) for i in range(5000))
+total = " + ".join("x%d" % i for i in range(0, 5000, 50))
+open(sys.argv[1], "w").write('edition 6;\n\nfn many() -> [] int {\n' + lets + '\n    return ' + total + ';\n}\n\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args, net, clock, signals } = split(world);\n    release(io);\n    release(ffi);\n    release(fs);\n    release(heap);\n    release(args);\n    release(net);\n    release(clock);\n    release(signals);\n    return many() % 256;\n}\n')
+PY
+if "$cancho" build "$work/many_lets.cho" -o "$work/many_lets" > "$work/many.txt" 2>&1; then
+    "$work/many_lets"
+    same "$?" 39 "what it ends with: the sum of every fiftieth binding"
+else
+    fail "it was refused: $(head -c 300 "$work/many.txt")"
+fi
+end
