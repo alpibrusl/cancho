@@ -1,8 +1,10 @@
 # The hardware ciphers through the native backend
 
-> **Status: designed** (the first task after epic #840, its candidate 1 of [`native-gap.md`](native-gap.md) section 5;
-> [`native-backend.md`](native-backend.md) section 26 points here). Sections 1 to 9 are the design, written before the code, with the numbers it starts
-> from; what was measured of the code is added below them when it is there. Every number was produced on linux-x86_64 (4 cores of an Intel Xeon at
+> **Status: built for AArch64 (Linux run under qemu; macOS objects written, not run), measured in QEMU only; x86-64 is the next step** (the first task
+> after epic #840, its candidate 1 of [`native-gap.md`](native-gap.md) section 5; [`native-backend.md`](native-backend.md) section 26 points here).
+> Sections 1 to 9 are the design, written before the code, with the numbers it starts from; sections 10 and 11 are what was measured of the code. In one
+> line: the 16 operations LLVM runs with the processor's instructions went from **16.1 to 2.32 times** LLVM's time natively (AES-GCM of 16 KiB 60.6 to
+> 3.07, SHA-256 of 16 KiB 11.8 to 1.37), every answer the same as LLVM's, and every other object the same bytes. Every number was produced on linux-x86_64 (4 cores of an Intel Xeon at
 > 2.1 GHz, clang 18.1.3, `qemu-aarch64` 8.2.2) at the commit that adds the section it is in, by the command next to it.
 
 The native backend left `compiler/runtime/crypto_*.ll` out by design ([`native-backend.md`](native-backend.md) 3.3): those files are the only text the
@@ -102,6 +104,12 @@ lower is refused by the generator with its line (`a vector, which the native bac
 
 **The driver.** For the native backend on targets 1 and 2 the driver writes `runtime.crypto_text(target)`, the very file LLVM gets; on target 0 it still
 writes `nativert.ciphers()`. Nothing else in a module changes, so a program that calls none of the builtins is the same object byte for byte.
+*Corrected when built:* that last sentence was false. Every program built with `--std` sets the feature bit (the library's `std.gcm` and `std.crypto` call the
+builtins, whether the program reaches them or not), and `prune.cho`, which leaves out the functions nothing reaches, keeps the support code whatever calls it.
+LLVM then drops the cipher functions nobody calls; the native backend writes every function it is given (`native-gap.md` candidate 7). So the first build
+changed 151 of the 152 objects for `linux-aarch64`, each by the 21 functions, about 20 KB of code nobody calls. The driver now gives the pruned module to
+`nativert.settle`, which puts `nativert.ciphers()` back in place of the file when no function that is left calls one of the ten functions of the file the
+builtins call; and the 151 are the bytes they were (section 10).
 
 **Where a vector lives: its slot.** A value of a vector type has a slot of its size, aligned to its size up to 16 (`lllayout`), and nothing else: `regalloc.class_of`
 gives no class to a vector, an `i96` or an `i128`, so none is ever in a register between two instructions. An instruction of the module on 16-byte values loads
@@ -166,7 +174,8 @@ their data when `PSTATE.DIT` is set (FEAT_DIT; [`crypto-builtins.md`](crypto-bui
 lowering of section 4 adds no branch and no address that depends on a value (every vector form is straight-line code at fixed offsets of the frame,
 and an index into a vector is a constant); so the branches and the addresses of the native code are those of the module's own `br`s and
 `getelementptr`s, which depend on lengths and counters only, as LLVM's do. The test of section 8 counts the conditional branches of the native code of
-the module's functions against the module's conditional `br`s and loops, so that a lowering that branched would be seen.
+the module's functions against the module's conditional `br`s and loops, so that a lowering that branched would be seen. *Measured:* 17 conditional
+branches in the code, with registers and without, and 17 conditional `br`s in the module (`tests/commands/native_ciphers.sh` holds the three numbers).
 
 ## 7. Other targets
 
@@ -197,7 +206,92 @@ the module's functions against the module's conditional `br`s and loops, so that
 - **Vectors in registers.** A register class `v` in `regs.cho` (the description's sets of 64 bits have room: the `v` registers are the `d` registers' bits,
   and a value of a vector class would take the bit of its `d` register, so the aliasing is one set), given only from the registers a caller keeps (`v16`
   to `v31` less the generator's), since a callee keeps only the low half of `v8` to `v15`. Left until section 10 says whether the loads and stores are
-  what is left.
+  what is left. *Section 10 says they are*: the native code is 2.4 times clang's in instructions, and the operations about three times as long in qemu.
 - **`alwaysinline`.** The native inliner copies no function with a vector, so the nine always-inlined functions are calls. Each is called once a block
-  of 16 or 128 bytes, or once a call of the builtin, so the call is a small part; counted in section 10.
+  of 16 or 128 bytes, or once a call of the builtin, so the call is a small part. *Counted:* 30 calls in the file, 13 of them `gh_reduce`'s (once a GHASH
+  multiplication or aggregate of up to eight blocks), 2 of `aes8` (once 128 bytes of counter mode), 2 of `sha256_rounds` (once 64 bytes); the exception is
+  `ghash_powers`, of section 10.
 - **x86-64** (section 7).
+
+---
+
+## 10. What was measured
+
+On the machine of section 1, with the compiler of the code commit built by `scripts/build-standalone.sh` (`/tmp/cancho-hw1`). Everything AArch64 ran under
+`qemu-aarch64` 8.2.2 user mode (`-cpu max`, which has the Cryptographic Extension); nothing ran on an AArch64 machine or a board.
+
+**The speed.** `scripts/measure-gap.sh --cancho /tmp/cancho-hw1/cancho --only tls --rounds 3 --work /tmp/hw/mg1` (2026-11-30, from 10:11 UTC), against
+section 1's run of the commit before:
+
+| operation | LLVM | native, before | native, after | native / LLVM, before → after |
+|---|---|---|---|---|
+| AES-128-GCM seal, 64 B / 1 KiB / 16 KiB | 1.08 / 7.06 / 105 µs | 36.5 / 369 / 6,625 µs | 3.27 / 21.1 / 324 µs | 32.9 / 51.7 / 60.6 → **3.03 / 2.99 / 3.07** |
+| AES-128-GCM open, the same | 1.08 / 7.23 / 110 µs | 36.7 / 369 / 5,766 µs | 3.31 / 22.0 / 326 µs | 31.8 / 48.4 / 54.2 → **3.07 / 3.05 / 2.96** |
+| `aes128gcm_prepare` | 10.7 µs | 21.9 µs | 36.0 µs | 2.05 → **3.36** (slower: below) |
+| SHA-256, 64 B / 1 KiB / 16 KiB | 2.41 / 17.1 / 247 µs | 26.2 / 198 / 2,922 µs | 5.71 / 26.2 / 339 µs | 10.6 / 11.7 / 11.8 → **2.37 / 1.53 / 1.37** |
+| HMAC-SHA-256, the same | 6.85 / 21.5 / 260 µs | 64.5 / 235 / 2,938 µs | 13.8 / 33.3 / 342 µs | 9.7 / 10.8 / 11.3 → **2.01 / 1.55 / 1.31** |
+| HKDF over SHA-256 (extract, expand a label, a prepared label) | 5.81 / 6.47 / 3.33 µs | 53.2 / 56.3 / 28.7 µs | 12.7 / 14.8 / 9.00 µs | 9.0 / 8.8 / 8.5 → **2.19 / 2.28 / 2.71** |
+| **the 16, geometric mean** | | | | **16.1 → 2.32** (least 1.31, most 3.36) |
+| ECDSA signing (3 operations; its HMAC-SHA-256 now the instructions too) | | | | 9.69 → 9.26 |
+| the 16 in software both ways (unchanged code; the spread of two days) | | | | 8.20 → 8.61 |
+
+The checksum of the bench's answers is now LLVM's exactly (3,697,382,124 for four calls of each operation; the 28 of the hardware table are in both).
+The bench is 508,792 bytes natively (466,374 of code), 20,528 more than before: the 21 functions. `measure-gap.sh` now compares each build's checksum less
+its own hardware table's, so it holds for x86-64, where the native build still has none.
+
+Under the emulator the ratio left is about three for AES-GCM and well under two for long hashes; that is the cost of every vector in memory (section 4),
+a load or two and a store around each instruction: the native code of the file is **4,861 instructions with registers, 7,056 without, against clang's
+2,046** (`-O2`, the same 21 functions). Section 1 says why an AArch64 machine would show it differently: there the cipher instructions are one cycle where
+qemu spends tens of host instructions, so the loads and stores weigh more and the ratio is likely higher; and the software paths weigh more too, so the
+gain over section 1 is likely larger. Neither was measured. `aes128gcm_prepare` is the one row that is slower than the native build's software path
+(36.0 against 21.9 µs): it computes eight powers of H, each four `pmull`s and a reduction that is a call (`gh_reduce`, always-inlined by LLVM, a call here,
+section 9) with its operands in memory, against the software path's table, which the library builds lazily. It is paid once a key.
+
+**The answers** (each run under `qemu-aarch64 -cpu max`, the programs built by `--backend native --host linux-aarch64`):
+
+| what | result |
+|---|---|
+| `tests/commands/crypto_builtins.sh` (FIPS 197 C.1 and C.3, NIST GCM case 2, 2,080 recorded cases, 1,226 tag comparisons, 20 wrong lengths, counters or round counts that must trap) and `sha256_builtins.sh` (FIPS 180-4, 805 cases, 11 wrong lengths that must trap and 4 right ones), built natively by a wrapper of the compiler that runs each program it builds under qemu | **pass**, with registers, with `--no-registers` and with `--inline 0`; `hw_aes_gcm()` and `hw_sha256()` answer 1 |
+| the TLS command tests, the same way: `tls`, `tls_auth`, `tls_client_auth`, `tls_echo`, `tls_echo_fixed`, `tls_fuzz`, `tls_pool`, `tls_server` | **pass** (each against its recorded output) |
+| random modules of the file's forms (`GEN=vector tests/native/regalloc_random.sh`, `tests/native/vector_random.py`): 120 of 20 functions each (seeds 1 to 60 at the code before section 11, 101 to 160 after), each built by clang `-O0` and by the generator with registers, without, with the clean-ups (`CLEAN=1`) and through the inliner (`INLINE=`), run on three inputs | **all the same** (60 lines printed each, five builds) |
+| the code of the file written again (`tests/commands/native_ciphers.sh`, stage `tests` of the gate): with registers, without, and Darwin's file the same code but for its two questions | the same words as the code that ran |
+| `tests/commands/gcm.cho`, `aead.cho`, `kdf.cho` (the ciphers' command tests of stage `native`, `tests/native/commands.txt`), every program they build made natively for `linux-aarch64` and run under qemu | **pass** |
+
+**The mutants** (`scripts/native_ciphers_mutants.py`, 23 lines changed one at a time): the six of the encoder (an opcode, `pmull2`'s bit, `ushr`'s
+amount, `ext`'s index, `ldr q`'s bit, `sbc`'s bit) each fail clang's words; fifteen of the seventeen of the lowering fail the random modules (5 or 6 seeds of
+6 each: the reversal's `ext #8`, `xor` as `orr`, `sub` as `add`, the shifts of 128 bits by `extr` and by an arithmetic shift, `sbc` as `adc`, the halves of
+the constant of 128 bits, the lane of an `extractelement` and of an `insertelement`, the lane size of a `zext`, `sha256h2` as `sha256h`, `pmull` of one
+operand twice, a shuffle's lanes of `b` from `a`, a vector argument in the wrong register, a shift by a lane's amount not read). **Two survive, and both are
+equivalent in what they print**: the high part of an `i96` loaded as eight bytes instead of four (the `zext` reads four of them, so only a nonce at the very
+end of a page could tell, by a fault), and a `bitcast` given its operand's place when the operand has other uses (a `bitcast` writes nothing, so that
+is sound as long as the operand is no `phi`; rule 1 keeps one use, as for `insertvalue`). A unit test of `native_regalloc` holds `d18` out of a function with
+a vector (thirty-one doubles live at once take it with AArch64's own description, and do not with `regs.aarch64_vectors()`), which no random module can.
+
+**Everything else is the same bytes** (`md5sum`, built from the same sources by the compiler of `cc3c002` and by this one): the objects of the 152 programs of
+`tests/accept` and `examples` for `linux-aarch64` and for `linux` (150 of each; `aliasing_in_a_slice_of_references` and `audio_hello` are refused by the
+front end, by both compilers), but one:
+`tests/accept/sha256.cho` for `linux-aarch64`, which hashes and now has the instructions. The compiler's own object (the tree of `cc3c002`, so that the
+sources are the same) for both machines, with registers and without. cancho-os (`3fb9d6e`, its `main`) built natively by its `build.sh` with each compiler:
+`kernel8.img` `e78c5934...` and `kernel-virt.elf` `913d2f84...` both times; its programs are built for no system, where the file is never written.
+
+The encoder's 1,800 new vectors (150 of each form; `a64_vectors.py` now passes `-march=armv8-a+aes+sha2`) are all its words, and the 6,144 vectors before
+them are the same lines. The gate: section 12.
+
+## 11. A `bitcast` in place
+
+The first build copied every `bitcast` between 16-byte values (`ldr q`, `str q`): 215 of the file's instructions are `bitcast`s, two of every round of AES.
+`share.cho`'s rule 1 (a chain, [`native-backend.md`](native-backend.md) 18.2) gives `%b = insertvalue %a, ...` the place of `%a` when `%a` has no other use;
+the same reasoning holds for `%b = bitcast %a` between two values of sixteen bytes that live in memory (vectors and `i128`): `%a` is never read after `%b`,
+and the bytes are the same. So rule 1 takes those too, and `a64vec.convert` writes nothing when the two places are one. The file's code went from 5,239 to
+4,861 instructions with registers (`--no-registers` runs no sharing, and is unchanged); in one run each, on a loaded machine, AES-GCM of 16 KiB from about
+396 to 320 µs. It changes nothing else: no other module has a vector, and an `i128` is `bitcast` nowhere else.
+
+## 12. The gate
+
+With the stamped compiler of the code commit, on this machine (x86-64): `scripts/gate.sh --only native` **passes** (5 min 32 s: the fixtures, the 28
+`cancho test` runs and the 30 command tests, built by the native backend for x86-64, which this task leaves as it was). `scripts/gate.sh --skip native --jobs 3
+--keep-going` (53 min) passed stages `fmt`, `files`, `links`, `seed`, `walk` and 183 of the 188 tests of stage `tests`; of the five that failed, four fail in this
+container at `cc3c002` too (`cli_origin` and `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6; `http_server`'s held connection, run again alone with
+the compiler of `cc3c002`: the same failure), and the fifth was this task's: `duplication` found `a64vec.place` the same body as `a64gen.result_place`, which
+now calls it. With that change, `duplication`, the `native_*` command tests and the `native_*` runs of `tests/cancho-tests.txt` pass again, and stages `fmt`,
+`files`, `links`, `reject` and `native` were run again at the last commit (below).

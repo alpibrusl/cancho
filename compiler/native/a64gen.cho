@@ -70,11 +70,7 @@ fn target[&m, &o](m: &m [int], o: &o [int], rec: int, scratch: int) -> [] int {
 
 // Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it.
 fn result_place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = result_of(m, rec);
-    if id >= 0 && out.slot(o, id) >= 0 {
-        return out.slot(o, id);
-    }
-    return o[cc.h_scratch()];
+    return vec.place(m, o, rec);
 }
 
 // `w<r> = 1` if the condition holds, else 0.

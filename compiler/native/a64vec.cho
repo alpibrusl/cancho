@@ -27,8 +27,8 @@ fn result_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 4);
 }
 
-// Where the result of the instruction at `rec` lives: its slot, or the scratch bytes if nothing names it (as `a64gen.result_place`).
-fn place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
+// Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it (`a64gen.result_place` too).
+pub fn place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
     let id = result_of(m, rec);
     if id >= 0 && out.slot(o, id) >= 0 {
         return out.slot(o, id);

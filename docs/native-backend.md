@@ -137,7 +137,8 @@ and SHA-256 that use the processor's own instructions. Their functions hold what
 vector types, `i96`, `llvm.bswap.v4i32`, the `llvm.aarch64.*` and `llvm.x86.*` intrinsics, `cpuid`, the `"target-features"`
 strings. With the native backend they are left out, the `hw_*` builtins answer "not here", and the software paths run (N5). The
 census counts them `apart` so that the test can hold both things at once: today's modules pass, and a vector written anywhere
-else is still named (the test writes one into the probe and sees it refused).
+else is still named (the test writes one into the probe and sees it refused). *Corrected since:* [`native-ciphers.md`](native-ciphers.md) gives the two files for AArch64 to the
+native backend, which reads and lowers them (section 26); the `hw_*` builtins answer "not here" natively on x86-64 only.
 
 ### 3.4 What this means for the tasks
 
