@@ -99,7 +99,7 @@ cannot be recorded. Hunk-level recording is not offered; a change is made of who
 | group | commands | notes |
 |---|---|---|
 | start | `init`, `clone <url\|path>`, `import-git <dir>` | `import-git` reads a git repository's objects **in cancho** (loose objects and packs; zlib and delta decoding are the work), never by running `git`; it makes the whole history, one change per commit, with the commit message as the unattributed intent prompt |
-| see | `status`, `diff [a [b]]`, `show <change>`, `log`, `blame <path\|decl>` | `diff` is by declaration for a `.cho` file (added, removed, signature-changed, body-changed, renamed) and by lines for anything else, in one JSON document; `log` filters by `--intent`, `--session`, `--path`, `--decl`, `--issue`; `blame` names the change **and its intent** that last touched a line or a declaration |
+| see | `status`, `diff [a [b]]`, `show <change>`, `log`, `blame <path\|decl>`, `cat <change> <path>`, `tree <change> [prefix]` (section 16) | `diff` is by declaration for a `.cho` file (added, removed, signature-changed, body-changed, renamed) and by lines for anything else, in one JSON document; `log` filters by `--intent`, `--session`, `--path`, `--decl`, `--issue`; `blame` names the change **and its intent** that last touched a line or a declaration |
 | record | `record [paths] --intent-prompt .. --intent-model .. --intent-session ..` | runs the gate; refuses on failure with the tag; returns the change id |
 | undo | `revert <change>`, `restore <paths> [--from <change>]`, `reset-ref <ref> --expect <id> --to <change>` | `revert` records a new change that undoes one; nothing rewrites history, there is no `rebase` (a replay is `replay`, below) |
 | branch | `branch {list,create,delete}`, `switch <ref>`, `tag` | `switch` refuses over uncommitted changes unless `--keep` (carry) or `--discard` |
@@ -436,3 +436,27 @@ how often a replay of a real stale change ends clean, in a conflict, or refused 
 Refusal tags built here, each reached by `tests/commands/vcs_replay.sh`: `replay-conflict`, `replay-unsupported`; and
 `anchor-not-found`, `anchor-ambiguous`, `gate-failed`, `dirty-working-copy`, `ref-moved`, `bad-revision`,
 `bad-argument` from this command.
+
+## 16. Reading a file or a tree at a change *(designed, #892; not yet built)*
+
+`cat REV PATH` writes the bytes of the file PATH in the tree of REV, and `tree REV [PREFIX]` lists the tree of REV as JSON, both
+without a working copy. They are the agent's answer to "the file at the base" that Forge asked git for (`git show REV:path`).
+The reading is `compiler/vcsread.cho`; its command line is `compiler/clivcsread.cho`.
+
+Choices, each in the code's header:
+
+* **PATH is relative to the root of the repository**, as a path of the tree, not to the current directory. `vcsobj.check_path`
+  decides what it may be: an absolute path is `path-escapes`, a path that is not a path of a tree is `path-unsupported`.
+* **`cat` writes the bytes as they are**, with no document, so a file's content is never parsed or escaped. Every other
+  outcome is a JSON refusal, exit 1.
+* **`tree` is a document**, `{"command": "tree", "ok": true, "entries": [{"mode", "blob", "path"}, ...]}`, the entries in path
+  order as the tree holds them. `PREFIX` lists the entries at it and below it (`src` does not match `src.cho`); a trailing `/`
+  is dropped; a prefix that names nothing lists nothing, and is not an error.
+* **A directory is not a file**: `cat` of one is `path-not-found`, with the path and the revision in the message.
+* **Revisions** are named as every command names them (`vcsrepo.resolve`): `bad-revision` for one that names nothing.
+* The tree of a change is read with `vcsrepo.change_trees`, which also reads the first parent's tree and discards it. The
+  cost is one extra tree read per call; it is not measured, and it is the first thing to remove if a listing of a large
+  repository is slow.
+
+Refusal tags this adds, to be reached by `tests/commands/vcs_read.sh` once built: `path-not-found`, `path-escapes`, `path-unsupported`,
+`bad-revision`, `bad-argument`.
