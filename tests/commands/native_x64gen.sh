@@ -32,7 +32,7 @@ end
 begin with_registers_the_generator_writes_the_object_that_was_run
 "$work/object" tests/native/gen/tricky.ll registers > "$work/tricky-r.o" 2> "$work/tricky-r.txt"
 same "$?" 0 "the status"
-same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5555 functions 15 relocations 62" "what it says"
+same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5473 functions 15 relocations 62" "what it says"
 hex "$work/tricky-r.o" > "$work/tricky-r.o.hex"
 same "$(cmp -s "$work/tricky-r.o.hex" tests/native/gen/tricky-x64-registers.o.hex; echo $?)" 0 "the bytes against tests/native/gen/tricky-x64-registers.o.hex"
 for m in vars narrow; do

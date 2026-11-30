@@ -1,8 +1,10 @@
 # Wide arithmetic and the field code through the native backend
 
-> **Status: design, measured before any code** (candidate 2 of [`native-gap.md`](native-gap.md) section 5, "Wide arithmetic and the field code";
-> [`native-backend.md`](native-backend.md) section 27 points here). Sections 1 to 6 are the design, written before the code, with the numbers it starts
-> from. Every number was produced on linux-x86_64 (4 cores of an Intel Xeon at 2.3 GHz, shared with other work, the load 4 to 6; clang 18.1.3,
+> **Status: built for both machines, measured, AArch64 in QEMU only** (candidate 2 of [`native-gap.md`](native-gap.md) section 5, "Wide arithmetic and the
+> field code"; [`native-backend.md`](native-backend.md) section 27 points here). Sections 1 to 7 are the design, written before the code, with the numbers it
+> starts from; sections 8 to 10 are what was built and measured. In one line: `std.field25519_51.mac` went from 56 instructions to 14 on AArch64 and from
+> 124 to 51 on x86-64; one X25519 from 9.2 to 4.7 times clang's instructions on AArch64 and from 14.2 to 8.1 on x86-64, one P-256 verification from 7.3 to
+> 4.0 and from 11.2 to 6.8; SHA-384 and ChaCha20 did not move, as section 3.3 said they would not. Every number was produced on linux-x86_64 (4 cores of an Intel Xeon at 2.3 GHz, shared with other work, the load 4 to 6; clang 18.1.3,
 > valgrind 3.22, `qemu-aarch64` 8.2.2) by the command next to it, with the compiler of 3f48eb5 built by `scripts/build-standalone.sh`. **Every AArch64
 > number is of code run under `qemu-aarch64`**; x86-64 code ran on the machine.
 
@@ -167,7 +169,7 @@ Both are what `folding.cho` already does for numbers, extended to values; `opt.r
 nothing uses. Folding is the same code for both machines, so x86-64's objects change too, without a line of `x64*.cho`. A `phi` of aggregates and an
 aggregate in memory are untouched. In `mac` this leaves `mul_wide`'s four lines, one `adds` and `cset` for the carry, and the two `add`s.
 
-**F2, the product of two words (`wide.cho`, new in the native backend, run by AArch64's generator only): P1.** After folding, for each `mul i128` both of
+**F2, the product of two words (`wide.cho`, new in the native backend, run by AArch64's generator only; *corrected when built*: by x86-64's too, section 8): P1.** After folding, for each `mul i128` both of
 whose operands are `zext`s from 64 bits and every use of which is a `trunc` to 64 bits, or an `lshr` by 64 every use of which is such a `trunc`:
 
 - the `mul` is made a `mul i64` of the two words (its record's type and operands rewritten; the low word of the product is that);
@@ -190,7 +192,7 @@ the allocation makes the uses real uses.
 **Why AArch64 only:** x86-64's generator is being changed by other work (the hardware ciphers) in the same files, and its multiplication is another
 shape (`mul` of `rax` leaves the high word in `rdx`, one instruction for both words, `x64gen`'s `imul` of one operand). The table rewrite is the same for
 it; what it needs is `x64gen.binary` writing op 48 as `mov rax, a; mul b; mov d, rdx`, and `x64fn` calling `wide.run` where `a64fn` does. Designed here,
-not done (section 6).
+not done (section 6). *Corrected when built:* the other work finished first, and the two hunks are small (section 8): done for x86-64 too.
 
 **Constant time.** Neither change makes a branch or a memory access: F1 replaces values by values and removes instructions; F2 replaces a multiplication
 by two (`mul`, `umulh`, whose time is the multiplier's, as before: the `wide` path already used `umulh` and `madd`), and loads and stores of slots whose
@@ -203,12 +205,14 @@ through its slot, 5); X25519 from 4.82 million to about 2.7 million, P-256's ver
 
 - **P4, a pair in registers across a call.** A `ret` of an `insertvalue` chain that fills a two-word struct could put each part in `x0`, `x1`, and a
   call's `extractvalue`s take them from there, as the overflow check and its parts are written as one (18.4). Left for after F1 and F2 are measured.
+  *Corrected when built:* F1 and F2 left the `ret` 8 of `mac`'s 19 instructions, so the `ret`'s half was done for AArch64 (F3, section 8); the call's
+  half, and x86-64's `ret`, are not.
 - **P5 and P7, the inliner.** A function whose size after `mem2reg` and folding is within the limit, or a call whose constant arguments fold the
   callee's branches and checks, is not copied, since the size is counted in the text before either. Counting after them is a change of what 21.7
   measured (the compiler's code and time, the kernel's image and frames) and needs that curve again; it is the largest item left for SHA-384 and ChaCha20.
 - **P6, `adc`**: an `add` of the `zext` of the carry an `adds` just set, with nothing between that writes the flags.
 - **A rotation**: `or` of a shift right and a shift left by `64 - n` as `ror`, which needs P7 first to see a constant.
-- **x86-64's F2** (section 5); F1 applies to it already.
+- ~~**x86-64's F2** (section 5); F1 applies to it already.~~ Done (section 8).
 
 ## 7. What will say it worked
 
@@ -221,3 +225,113 @@ through its slot, 5); X25519 from 4.82 million to about 2.7 million, P-256's ver
 - **The bytes of everything else**: an object with no `mul i128`, no `extractvalue` of an `insertvalue` and no overflow check with an operand of 0 is the
   same bytes as at 3f48eb5; which objects change, and why, is counted.
 - **The counts of section 1 again, and `measure-gap.sh --only tls`** before and after, on both machines.
+
+## 8. What was built
+
+- **F1** (`compiler/native/folding.cho`, shared): `identity_part` and `inserted`, as section 5 says. A part that is a local is found as that local
+  (`opt.found`), so `opt.rewrite` writes the uses and dead code removes the check or the chain when nothing else uses it.
+- **F2** ([`compiler/native/wide.cho`](../compiler/native/wide.cho), new, 188 lines): `wide.run(m, s, func)`, called by `a64fn.attempt` and by
+  `x64fn` right after `passes.before`, when folding is on. Besides the record, it writes the new type of the local into the function's names
+  (`names + 3 + 4 * id + 2`), which the allocator (`regalloc.class_of`) and the frame read: without it the two words were made but kept in slots (found
+  when built; the mutant W4 of section 9 is that). AArch64 writes op 48 as `umulh` (`a64gen.lower`); x86-64 as `mov rax, a; mov rcx, b; mul rcx;
+  mov rax, rdx` (`x64gen.lower`).
+- **F3, a pair returned in `x0` and `x1`** (`compiler/native/a64fn.cho`, AArch64 only): a `ret` of a struct of two words (`i64` or a pointer each) made by
+  the two `insertvalue`s right before it, the first into `undef` or `poison`, one for each part, puts the parts in `x0` and `x1` from wherever they are
+  (through `x9` when each is in the other's register), and the two `insertvalue`s write nothing. "Right before" is the condition that keeps it right: the
+  allocator ended the parts' intervals at the `insertvalue`s, and nothing that is given a register is made between them and the `ret` (the two results are
+  aggregates); with an instruction between, the pair goes through its slot as before (a unit test, and the mutant R3). Only with folding on.
+- **The x86-64 hunks**, against the other work's files (merged before this): `x64fn.cho` +6 lines after `cleaned = passes.before(...)` and two imports
+  (`selfhost.opt`, `selfhost.wide`); `x64gen.cho` +8 lines in `lower` after the `binary_fp` branch, and one import (`selfhost.wide`). No other x86-64 file.
+- **Tests**: `tests/native/wide_test.cho` (`native_wide`, 7 tests); `tests/native/regalloc_random.py` with `WIDE=1` (or `WIDE=x64`: x86-64's generator
+  refuses an `lshr i128` by less than 64, which AArch64's writes) makes some `i64`s by the four shapes (a product taken apart, with an `lshr` by 63
+  sometimes; overflow checks of each of the six kinds chained with 0, 1 or a value; a pair made and taken apart; a call of a `@mac` that returns its
+  pair); without it every seed's module is what it was (compared byte for byte). `scripts/native_wide_mutants.py` breaks the code 20 ways.
+- `wide.cho` is added to `compiler/cancho.files` and to every list of the native files the tests build.
+
+## 9. What was measured
+
+On the machine of section 1, at the commit of section 8 (`a65b893`), with the compiler stamped by `scripts/build-standalone.sh` from it.
+
+**Instructions one call executes** (`scripts/count_prims.py`; AArch64 under `qemu-aarch64`):
+
+| one call of | AArch64: LLVM | native before | native after | ratio before → after | x86-64: LLVM | native before | native after | ratio before → after |
+|---|---|---|---|---|---|---|---|---|
+| X25519 shared secret | 521,298 | 4,816,468 | **2,459,113** | 9.2 → **4.7** | 694,512 | 9,829,478 | **5,652,717** | 14.2 → **8.1** |
+| ECDSA P-256 verify | 1,661,073 | 12,091,939 | **6,694,327** | 7.3 → **4.0** | 2,136,527 | 23,984,303 | **14,601,716** | 11.2 → **6.8** |
+| SHA-384, 16 KiB | 659,180 | 7,678,429 | 7,678,429 | 11.6 | 824,475 | 11,896,512 | 11,896,512 | 14.4 |
+| ChaCha20-Poly1305 seal, 16 KiB | 1,699,354 | 7,429,829 | **7,011,212** | 4.4 → **4.1** | 1,630,985 | 12,600,446 | **11,856,669** | 7.7 → **7.3** |
+| of which Poly1305's `mac` | (inlined) | 517,104 | **129,276** | | (inlined) | 1,145,016 | **470,934** | |
+| one call of `mac` itself | 4 | 56 | **14** | | 4 | 124 | **51** | |
+
+On AArch64 `mac` is now `stp`, `mov x29`, `sub sp`, `mul`, `umulh`, `adds`, `cset`, two `add`s, `mov x0`, `mov x1`, `mov sp`, `ldp`, `ret`: the frame and
+the call are what is left of 14 against clang's 4 inlined. On x86-64 the product is `imul` and `mul` and the carry `add`, `setb`, but the pair is still
+returned through its slot (18 instructions) and the frame saves four registers (14): section 10. SHA-384 is the same count to the instruction, as
+section 3.3 predicted: its time is calls of rotations, which none of this touches.
+
+The constant-time trace (`tests/native/ct_trace.py`, the interpreter's count of the sections' instructions, AArch64's code with every pass; 3f48eb5 →
+this): `x25519.scalarmult` 6,758,381 → 4,401,026; `p256_pt.base_multiply` 6,068,982 → 4,243,546; `point_multiply` 23,330,807 → 15,818,651; P-384's
+`ecdh.public_key` 83,691,564 → 58,276,170; `bigmod` 5,239 → 3,631; `chacha20.poly1305` 7,590 → 5,949; `canon_p`, `canon_n` 933 → 913; the three `cswap`
+sections unchanged. Every section the same for four secrets, and the answers of the four secrets the same as at 3f48eb5.
+
+**Time** (`scripts/measure-gap.sh --only tls --rounds 3`, each cell the median of three rounds; AArch64 under `qemu-aarch64`, both backends' programs in
+the same emulator):
+
+TIMING
+
+**Correctness.**
+
+| what | result |
+|---|---|
+| The known answers: `tests/commands/x25519.cho` (RFC 7748, Wycheproof X25519 and Ed25519), `ecdh`, `ecdsa`, `ecdsa_sign`, `p256`, `aead` (RFC 8439 and Wycheproof ChaCha20-Poly1305), `kdf` (the CAVP files of SHA-384 and SHA-512, HKDF), every program they build made natively, for each machine with registers (the default), `--no-registers` and `--inline 0`: 42 runs, the AArch64 programs under `qemu-aarch64` | **all `ok`**, one at a time (run side by side they share a driver's fixed name under `/tmp`, and two failed that way; alone each passes) |
+| The unit suites: `native_wide` 7, and the 16 other `native_*` of `tests/cancho-tests.txt` | all pass |
+| The random differential, AArch64 (`tests/native/regalloc_random.sh`, `CLEAN=1`, `INLINE=` at 64): 100 modules of 50 functions with `WIDE=1`, 40 without, 40 of `share_random.py` | **the same seven ways**, but seed 59 of `WIDE=1`, which the generator refuses with the clean-ups: an overflow check whose flag nothing uses, written alone. **It refuses that at 3f48eb5 too**, on both machines (a module of eleven lines shows it); it is not this change's, and is left as a task |
+| The same on x86-64 (`tests/native/x64_random.sh`, `INLINE=` at 64): 100 modules with `WIDE=x64`, 40 without | the same, but seed 59 again, the same refusal |
+| `ct_trace` (`tests/commands/ct_trace.sh`) and P-384 by hand | its expected output: every marked function the same for four secrets, the two planted controls seen; P-384 the same for four secrets |
+| Stage `native` of the gate on x86-64 (`scripts/gate.sh --only native`, the stamped compiler) | **passes** (4 min 21 s): the 149 programs, the `cancho test` runs and the 30 command tests, built natively |
+
+**The mutants** (`python3 scripts/native_wide_mutants.py CANCHO WORK`): **19 of 20 killed**. Each is judged by `native_wide` and by eight modules of the
+random differential (`WIDE=1`, `CLEAN=1`; an x86-64 mutant by `x64_random.sh` with `WIDE=x64`):
+
+| mutant | unit tests failing | random modules differing (of 8) |
+|---|---|---|
+| F1 `0 - x` taken for an identity | 1 | 1 |
+| F2 `x + 1` taken for one | 1 | 0 |
+| F3 the flag of an identity set | 1 | 8 |
+| F4 `x * 0` taken for `x` | 1 | 0 |
+| F5 any index taken for the one extracted | 1 | 2 |
+| F6 the chain walked through the value, not the aggregate | 1 | 0 |
+| W1 an `lshr` by 63 taken for the high word | 0 | 2 |
+| W2 any use of the product allowed | 1 | 3 |
+| W3 a `zext` from fewer than 64 bits taken | 1 | 0 |
+| W4 the local's type in the names not changed (the words kept in slots) | 1 | 0 |
+| W5 a `trunc` not replaced | 1 | 7 |
+| W6 the low word made of one operand twice | 0 | 6 |
+| G1 `smulh` for `umulh` | 1 | 5 |
+| R1 the two parts moved in one order always | 1 | 0 |
+| R2 the `insertvalue`s skipped and the `ret` written as before | 1 | 3 |
+| R3 a chain with an instruction between taken | 1 (once the test counted the `ret`'s loads: it first lived, as section 8 says) | 0 |
+| R4 the first `insertvalue` not of `undef` | 1 | 0 |
+| X1 x86-64: `imul` of one operand (signed) for `mul` | 1 | 6 |
+| X2 x86-64: the low word for the high | 0 | 6 |
+| R5 a part put twice | **lived**: equivalent. A chain that puts one part twice leaves the other part 0, and a pair with a part 0 is refused by the condition after it | |
+
+**Which objects changed** (`--backend native --emit obj` of the 150 single files of `tests/accept` and `examples` that build, for `linux-aarch64` and for
+`linux`, by the compiler of 3f48eb5 and by this one; two are refused by both): **on x86-64 37 of 150 differ, on AArch64 49 of 150**; the rest are the same
+bytes. x86-64's change is F1 (one of the 37 has a `mul i128` too): a function where a pair is taken apart right after it is made (the front end's tuples)
+or an overflow check has an identity operand. AArch64's twelve more are F3, a function that returns a pair. `--no-registers` changes nothing (none of
+the three runs without the clean-ups).
+
+GATE
+
+## 10. Not done
+
+- **The call's half of a pair** (P4): after `bl`, `x0` and `x1` are stored to the result's slot and the `extractvalue`s load them (5 instructions a call
+  of `mac`); and **x86-64's `ret` of a pair** (18 of its 51). Both are the generator's, as F3 is.
+- **The inliner** (P5, P7): the largest item left. `mac` is 14 instructions and a call; SHA-384 (11.6 times) and ChaCha20 are calls of rotations.
+  Section 3.2's measurement says what copying alone buys; with F1 to F3 the copy of `mac` is about six instructions, so a size counted after `mem2reg`
+  and folding, or a bonus for a call with constant arguments, is what would close them. It changes what 21.7 measured and needs its curve again.
+- **P6, `adc`**, and a rotation as `ror`.
+- **The frame of a leaf**: `mac`'s `stp`, `mov`, `sub`, `mov sp`, `ldp` (5 of 14) are for a function that calls nothing and keeps nothing.
+- **An overflow check written alone** with its flag unused is refused by both generators with the clean-ups on (section 9); found by the new shapes of
+  the random differential, present at 3f48eb5.
+- An AArch64 machine and the board: every AArch64 number here is QEMU's.
