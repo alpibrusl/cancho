@@ -124,6 +124,15 @@ fn add_entry[&h, &s, &c, &p](heap: &!h Heap, scratch: &!s [int], out: buffer.Buf
 }
 
 // The file `name` of `dir` as a line of a tree (its mode from the execute bits), or the status that stopped it: 13, 10, or those of `check_path`.
+// The detail of a file too large for a blob: its path, its size and the limit, each after a NUL (the answer's bytes; `clivcsout` writes them).
+fn too_large[&h, &p](heap: &!h Heap, rel: &p [byte], size: int) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, len(rel) + 32), rel);
+    b = buffer.push(heap, b, byte_of(0));
+    b = buffer.push_nat(heap, b, size);
+    b = buffer.push(heap, b, byte_of(0));
+    return buffer.push_nat(heap, b, vcsstore.max_blob());
+}
+
 fn file_entry[&h, &d, &s, &n, &p](heap: &!h Heap, dir: &d Dir, scratch: &!s [int], out: buffer.Buffer, name: &n [byte], rel: &p [byte]) -> [heap, dir_read, file_read] (buffer.Buffer, int, int) {
     let read = vcsstore.read_text(heap, dir, name);
     let (content, status, errno) = vcsstore.parts(read);
@@ -132,8 +141,10 @@ fn file_entry[&h, &d, &s, &n, &p](heap: &!h Heap, dir: &d Dir, scratch: &!s [int
     var why = errno;
     if status == 0 {
         var big = false;
+        var size = 0;
         var mode = "100644";
         borrow content as &cb in {
+            size = len(buffer.bytes(cb));
             big = len(buffer.bytes(cb)) > vcsstore.max_blob();
             if !big {
                 match dir_mode(dir, name) {
@@ -161,6 +172,8 @@ fn file_entry[&h, &d, &s, &n, &p](heap: &!h Heap, dir: &d Dir, scratch: &!s [int
         }
         if big {
             code = 13;
+            buffer.drop(heap, b);
+            b = too_large(heap, rel, size);
         }
     }
     buffer.drop(heap, content);
@@ -387,6 +400,10 @@ pub fn scan[&h, &d, &s](heap: &!h Heap, root: &d Dir, scratch: &!s [int]) -> [he
     }
     buffer.drop(heap, rules);
     if code != 0 {
+        if code == 13 {
+            // The file is too large: its detail is in `lines` (`too_large`).
+            return vcsstore.Object { bytes: lines, status: 13, errno: 0 };
+        }
         buffer.drop(heap, lines);
         return vcsstore.Object { bytes: buffer.empty(heap, 0), status: code, errno: why };
     }

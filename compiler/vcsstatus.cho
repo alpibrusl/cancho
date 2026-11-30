@@ -127,7 +127,9 @@ pub fn status_command[&h, &r, &d, &s](heap: &!h Heap, root: &r Dir, vcs: &d Dir,
         let (work, ws, we) = vcsstore.parts(scanned);
         if ws != 0 {
             code = ws;
-            buffer.drop(heap, work);
+            // A file too large names itself (`vcsscan.too_large`): the answer keeps it.
+            buffer.drop(heap, named);
+            named = work;
         } else {
             borrow old_tree as &ob in {
                 borrow work as &wb in {

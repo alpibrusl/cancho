@@ -155,6 +155,8 @@ quiet restore a.cho
 # file-too-large
 dd if=/dev/zero bs=1048576 count=16 2> /dev/null > big.bin; printf 'x' >> big.bin
 refuse - file-too-large record big.bin
+# The refusal names the file, its size and the limit.
+same "$(jf path)" big.bin "the refusal names the file"; same "$(jf size)" 16777217 "the refusal names its size"; same "$(jf limit)" 16777216 "the refusal names the limit"
 rm big.bin
 # ref-moved: a stale --expect
 put notes.md changed

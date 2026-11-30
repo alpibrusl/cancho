@@ -1124,7 +1124,14 @@ pub fn record_command[&h, &i, &r, &d, &s, &x, &a, &p, &m, &n, &u, &e, &z](heap: 
     buffer.drop(heap, branch);
     buffer.drop(heap, head_id);
     buffer.drop(heap, head_tree);
-    buffer.drop(heap, work);
+    if code == 13 {
+        // A file too large names itself: the scan's detail (`vcsscan.too_large`) is the answer's bytes.
+        let (old, os, oe) = vcsstore.parts(answer);
+        buffer.drop(heap, old);
+        answer = vcsstore.keep_id(heap, work, 13, 0);
+    } else {
+        buffer.drop(heap, work);
+    }
     buffer.drop(heap, tree);
     buffer.drop(heap, touched);
     buffer.drop(heap, diffs);

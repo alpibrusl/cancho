@@ -246,9 +246,10 @@ fn make_temp[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, base: &n [byte], text:
 
 // ---- objects -----------------------------------------------------------------------------------------------------------------
 
-// A failed object answers with its bytes only when it is missing (11, the id `get` names); any other failure answers with none. `bytes` is consumed.
+// A failed answer keeps its bytes when they say what failed: 11 (the id `get` names) and 13 (a scan's file, see `vcsscan`); any other failure answers with none.
+// `bytes` is consumed.
 pub fn keep_id[&h](heap: &!h Heap, bytes: buffer.Buffer, status: int, errno: int) -> [heap] Object {
-    if status == 11 {
+    if status == 11 || status == 13 {
         return Object { bytes: bytes, status: status, errno: errno };
     }
     buffer.drop(heap, bytes);
