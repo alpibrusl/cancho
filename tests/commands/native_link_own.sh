@@ -34,7 +34,7 @@ if [ -n "$here" ]; then
     cp "$work/hello" "$work/hello.first"
     own build examples/hello.cho -o "$work/hello" > /dev/null 2>&1
     same "$(cmp -s "$work/hello" "$work/hello.first"; echo $?)" 0 "the same bytes the second time"
-    same "$(ls "$work" | grep -c 'native.o$\|link.log$\|cancho-link$')" 0 "nothing is left beside the program"
+    same "$(ls "$work" | grep -c 'native.o$\|link.log$\|cancho-tmp-0$')" 0 "nothing is left beside the program"
 fi
 end
 

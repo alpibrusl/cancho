@@ -293,10 +293,10 @@ Measured on the machine of section 1 (4 cores), with the compiler of the commit 
 ### 9.1 `--link own`
 
 The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` (the default) names what was there before,
-so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (173 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
+so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
 `test` share it through `cliprog.make_through`), `refused` says what it cannot honour, and `link` calls `dynexe.make` and writes the file.
 
-- **What it writes, and how.** The file is made whole under `NAME.cancho-link`, with mode `0755` asked of `dir_open_new_mode` (the umask applies, as it does to
+- **What it writes, and how.** The file is made whole under `NAME.cancho-tmp-0`, with mode `0755` asked of `dir_open_new_mode` (`vcsworktree.write_file`, as a checkout writes a file) (the umask applies, as it does to
   what a linker writes; a program cannot `chmod`, `directory-handles.md` item 6), and renamed over `NAME`. No `OUT.native.o` and no `OUT.link.log` are
   written, and no program is started: the only program the build starts is `uname`, which says what machine it is on when `--host` is not given.
 - **What it refuses** (status 1, `unsupported-by-backend`, the sentence naming the reason, nothing written): `-l` or `-L` (only the system's linker links

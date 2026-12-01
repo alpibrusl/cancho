@@ -8,8 +8,8 @@ module selfhost.cliown;
 import std.buffer;
 import std.bytes;
 import selfhost.clibase;
-import selfhost.filewrite;
 import selfhost.dynexe;
+import selfhost.vcsworktree;
 
 // The value of `--link` at argument `n`: 0 for `system` (the linker, started through `--clang`), 1 for `own`, -1 for anything else or nothing.
 pub fn link_of[&a](args: &a Args, n: int) -> [args] int {
@@ -91,8 +91,9 @@ pub fn link[&h, &i, &f, &r, &o, &p](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), m
     return status;
 }
 
-// `bytes` as the file at `out`, which a program can be started from: made whole under `NAME.cancho-link` with the mode 0755 (the umask applies, as it does to
-// what a linker writes) and renamed over `NAME`, so that what was at `out` is replaced in one step. 0, or the errno.
+// `bytes` as the file at `out`, which a program can be started from: made whole under `NAME.cancho-tmp-0` with the mode 0755 (the umask applies, as it does to
+// what a linker writes) and renamed over `NAME`, so that what was at `out` is replaced in one step (`vcsworktree.write_file`, which a checkout writes a file
+// with). 0, or the errno.
 fn store_program[&h, &f, &o, &b](heap: &!h Heap, fs: &f Fs(""), out: &o [byte], bytes: &b [byte]) -> [heap, fs_read(""), dir_write, file_write] int {
     var cut = len(out);
     while cut > 0 && int_of(out[cut - 1]) != '/' {
@@ -112,7 +113,7 @@ fn store_program[&h, &f, &o, &b](heap: &!h Heap, fs: &f Fs(""), out: &o [byte], 
             DirOpened::Ok(opened) => {
                 var dir = opened;
                 borrow dir as &d in {
-                    errno = write_whole(heap, d, out[cut..len(out)], bytes);
+                    errno = vcsworktree.write_file(heap, d, out[cut..len(out)], true, bytes);
                 }
                 dir_close(dir);
             }
@@ -123,51 +124,4 @@ fn store_program[&h, &f, &o, &b](heap: &!h Heap, fs: &f Fs(""), out: &o [byte], 
     }
     buffer.drop(heap, folder);
     return errno;
-}
-
-fn write_whole[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, name: &n [byte], bytes: &b [byte]) -> [heap, dir_write, file_write] int {
-    var temporary = buffer.append(heap, buffer.empty(heap, len(name) + 16), name);
-    temporary = buffer.append(heap, temporary, ".cancho-link");
-    var errno = 0;
-    borrow temporary as &tb in {
-        let tmp = buffer.bytes(tb);
-        remove(dir, tmp);
-        match dir_open_new_mode(dir, tmp, 493) {
-            Opened::Ok(opened) => {
-                var file = opened;
-                borrow mut file as &!f in {
-                    errno = filewrite.write_all(f, bytes);
-                }
-                file_close(file);
-                if errno == 0 {
-                    match dir_rename(dir, tmp, name) {
-                        Done::Ok(k) => {
-                        }
-                        Done::Failed(e) => {
-                            errno = e;
-                        }
-                    }
-                }
-                if errno != 0 {
-                    remove(dir, tmp);
-                }
-            }
-            Opened::Failed(e) => {
-                errno = e;
-            }
-        }
-    }
-    buffer.drop(heap, temporary);
-    return errno;
-}
-
-fn remove[&d, &n](dir: &d Dir, name: &n [byte]) -> [dir_write] int {
-    match dir_remove(dir, name) {
-        Done::Ok(k) => {
-            return 0;
-        }
-        Done::Failed(e) => {
-            return e;
-        }
-    }
 }
