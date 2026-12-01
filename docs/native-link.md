@@ -1,7 +1,7 @@
 # The self-build with no linker installed (N16)
 
 > **Status: built; the driver writes the executable itself (`--link own`, and the default of `--backend native` on Linux since section 9.5), stage `native` of the gate builds every program with no linker on Linux, and the
-> self-build with no linker installed is a CI job on linux-aarch64 (section 9).** Epic #840, issue #917. Sections 1 to 7 were measured on linux-x86_64 (Ubuntu,
+> self-build with no linker installed is a CI job on linux-aarch64 (section 9). Since section 13 the program holds only what `main` reaches.** Epic #840, issue #917. Sections 1 to 7 were measured on linux-x86_64 (Ubuntu,
 > glibc 2.39, GNU ld 2.42, clang 18.1.3, `aarch64-linux-gnu-gcc` 13 as the AArch64 linker, `qemu-aarch64` 8.2.2 as the AArch64 machine, its C library the
 > cross package's) at the commit that added this document, by the commands next to them. The compiler measured is the one `scripts/build-standalone.sh`
 > stamps at that commit; its native objects were written with `cancho build compiler/... --std --backend native --emit obj` (and `--host linux-aarch64` for
@@ -14,7 +14,7 @@ The epic's first condition is that the compiler makes the same compiler on linux
 of compiling; by decision D3 of [`native-backend.md`](native-backend.md) every hosted native program is still handed, as one ELF relocatable object, to
 the system's linker (section 13 there), started through `--clang`. The bare target has not needed one since N7 (section 16 there). This is the design for
 the hosted one: what the linker does today (section 1), what our code asks of the C library (section 2), the three ways out (section 3), the choice and
-what was built (sections 4 to 7), and the slices left (section 8).
+what was built (sections 4 to 7), and the slices left (section 8); what was built after (sections 9 to 13).
 
 ---
 
@@ -201,7 +201,7 @@ also keeps the writer apart from the generator, which is being changed.
 
 ## 5. What was built: `compiler/native/dynexe.cho`
 
-[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table, 1,352 with section 12's RELRO; pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
+[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table, 1,352 with section 12's RELRO, 1,339 with section 13, which moved three readers to `dynreach.cho`; pure, imports only `std.buffer`, and since section 13 `dynreach.cho`, which is pure too and imports `std.math` as well): the object's bytes in, the executable's bytes
 or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native/dynexe_link.cho) runs it on a file. The file it writes:
 
 | part | file offset = address | holds |
@@ -495,7 +495,7 @@ version in the name (`puts@GLIBC_2.2.5`). 125 entries for hello, of which 91 are
   no DWARF either: a debugger has names and addresses, not lines or variables, as for a program the system's linker makes of the same object.
 
 The object's symbols are read as `read_symbols` reads them already (each section number at most 4, each value inside its section); the binding, type and
-size are read from the same entries, and a size is copied as it is, so no input reaches a trap. `dynexe.cho` stays built from `std.buffer` alone (it does
+size are read from the same entries, and a size is copied as it is, so no input reaches a trap. `dynexe.cho` stays built from `std.buffer` alone (since section 13, with `dynreach.cho`, itself built from `std.buffer` and `std.math`; it does
 not import `elf.cho`, `tests/commands/duplication.sh`): what is reused of `elf.cho` is its output, the table it wrote, which is copied, not rebuilt.
 
 **What it is to show** (section 11.3): `nm`/`readelf -s` list `main` and a named function of the program with a nonzero size; `readelf -S` shows `.symtab`
@@ -539,7 +539,7 @@ object is 9,324,024.
 **The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), check `the_program_names_its_functions`): for `hello`
 (x86-64) and AArch64's `hello` with the cross tools, each tool skipped where it is not installed: `.symtab` and `.strtab` not `SHF_ALLOC` and past every
 byte that is loaded; `readelf --all` (and `llvm-readobj`, `objdump -d`) say nothing wrong; `main` has a size and `addr2line` names an address inside it;
-every call `objdump -d` shows goes to the start of a name, and there are more than 20; `gdb` names the address; and `hello` and `tally` name nothing the
+every call `objdump -d` shows goes to the start of a name, and there are more than 20 (at least 2 since section 13: `hello` has no more calls once what it does not reach is left out); `gdb` names the address; and `hello` and `tally` name nothing the
 system's linker does not name the same way. **Shown able to fail**, each mistake put into `dynexe.cho` alone, a compiler built of it, and the test run:
 
 | the mistake | caught by |
@@ -645,7 +645,7 @@ So the RELRO part covers what `ld`'s does of these programs (`.dynamic` and the 
 tally (x86-64) and AArch64's hello (with `readelf` and, where it is, `aarch64-linux-gnu-readelf`): one `PT_GNU_RELRO`; `.dynamic` and `.got` inside it; its
 end on a page (the `PT_LOAD`s' alignment); `.data` and `.bss` at or after its end; its start in a `PT_LOAD` that is written; `BIND_NOW` and `NOW`. And,
 where `/proc` is, `tally` is started on a fifo held open and, while it waits, the page of its GOT must be `r--p` and the page of its `.bss` `rw-p` in
-`/proc/PID/maps` (the base is its first mapping), and it must end with status 0. **Shown able to fail**, each mistake put into `dynexe.cho` alone, a
+`/proc/PID/maps` (the base is its first mapping; since section 13 tally has no `.data` left, so its `.bss` is a mapping of no file, which the check reads too), and it must end with status 0. **Shown able to fail**, each mistake put into `dynexe.cho` alone, a
 compiler built of it, and the test run:
 
 | the mistake | caught by |
@@ -670,3 +670,140 @@ read; read and run; read; written). It is not done, and this is why:
   separate them at all (one `PT_LOAD` read and run, section 12.1), so the program `--link own` writes is laid out as `ld`'s already.
 - What it would give is what `-z separate-code` gives: no constant byte that can be run as code. It is a choice for x86-64 alone, a page or two of file a
   program, and it is left for a slice of its own.
+
+---
+
+## 13. What no call reaches, left out (candidate 7 of `native-gap.md`)
+
+A program `--link own` wrote held every function and value of its object: the whole runtime (the files, the processes, the sockets) for a program
+that prints a line, and every function of `std` a module imports. [`native-gap.md`](native-gap.md) section 5 measured it as candidate 7: `hash` of
+cancho-tools had 1,107 defined symbols natively against 375 with LLVM, 2.9 times the size, where the guess was about 1.3. The system's linker leaves
+nothing out of our object either: it is one `.text` (section 13.5 of [`native-backend.md`](native-backend.md)), and `--gc-sections` drops sections,
+not functions. Now that the compiler writes the program itself, it can. This is the design, and then what was measured.
+
+### 13.1 Where: at the link, from the object's relocations
+
+Two places could decide what is kept.
+
+- **In the generator, from the module** (section 16.2 of [`native-backend.md`](native-backend.md), the image for no system): `image.cho` walks the
+  module's names from `entry` through the code generator's relocations and the values' constants, and places only what it reaches. It needs the module
+  and the generator's tables (`m`, `o`), which the hosted path has given up by the time it links: `llback` writes the object with `elf.object`, and
+  `cliown.link` hands its bytes to `dynexe.make`. Using it would mean giving `elf.object` a mask (it is also `--emit obj`'s and, through `elf.place`,
+  Mach-O's writer), or carrying the module to the link.
+- **At the link, from the object** (chosen). The object already says everything the walk needs: each function and value is a symbol with its section,
+  place and size (`elf.symbol`), and every name the code or a value uses is a relocation (`llout.relocate` is called for each, which is what 16.2's
+  walk relies on too: a call, an address taken in the code, an address in a value). So the walk is the same rule as 16.2's, over the object's table
+  instead of the module's. It touches no generator, cannot change `--emit obj`, and is exactly the system linker's `--gc-sections` with a section a
+  function, which is what LLVM's objects get from `-ffunction-sections`.
+
+It is written as a step before `dynexe`, not inside it: [`compiler/native/dynreach.cho`](../compiler/native/dynreach.cho) takes the object's bytes and
+gives back **an object of the same shape** with only what is reached in it, and `dynexe.make` makes the program of that object, as it made the program of
+the whole one. So every table `dynexe` writes, `.symtab`, `.dynsym` and its hash, the GOT, the stubs, `.rela.dyn` and the RELRO part of section 12, is
+worked out from the kept object alone and agrees with it by construction; no part of `dynexe` had to learn what was left out. (`dynexe.cho` would also
+have passed 1,600 lines with the walk in it.) The byte readers `word_at` and `small_at`, and `kind_of` (the type each of the eleven sections has), moved to `dynreach.cho` (633 lines), which
+`dynexe` imports, so none is written twice (`tests/commands/duplication.sh`). Both files are built from `std.buffer` (and `dynreach.cho` from `std.math`'s `min`) alone.
+
+### 13.2 What is kept
+
+- **A piece** is a defined symbol: its section (`.text`, `.rodata`, `.data`, `.bss`), its place and its size. A relocation of `.rela.text` belongs to the
+  function whose piece holds its 4 bytes; one of `.rela.data` to the value whose piece holds its 8. Pieces are sorted by section and place, and found by
+  a binary search.
+- **The root** is `main`, the one name `_start` calls (section 3.1). Nothing else can reach into the program: `dynexe` exports no name (`.dynsym` holds
+  only the library's), there is no `.init_array` and no crt, and the loader calls nothing of ours but `_start`.
+- **What a kept piece's relocations name is kept**, whatever the relocation's kind: a call, an address taken in the code (a function given as a value,
+  such as the destructor `cancho_region_drop` that the runtime hands to `pthread_key_create`), or an address held in a value (a `static`'s header in
+  `.data`, which holds the address of its elements in `.rodata`). A name of the library that a kept relocation names is kept as an undefined symbol; one
+  that only left-out code named is not, so it is not in `.dynsym`, nor in the GOT, nor given a stub.
+- **What is not followed, because it is not there**: no `.init_array`/`.fini_array`, no section symbol and no file symbol (`elf.object` writes none;
+  an object with one is not followed at all, below), no exported name, no inline assembly that names a symbol without a relocation (the generator has
+  none).
+
+**Placing.** The kept pieces of each section keep their order and move down: each to the first place after the one before it that keeps the
+alignment its old place had (the largest power of two, at most 16, that divides it; the alignment a piece asked for always divides its place). Each
+relocation moves with its piece and names its symbol by the symbol's new number; each kept symbol's value is its new place; the symbols keep their order,
+so the `LOCAL` ones stay first, and `.symtab`'s `sh_info` counts the kept ones before the old first non-`LOCAL`. The names in `.strtab` are the kept
+symbols' only. The bytes between pieces (alignment) are zeros.
+
+**What is not left out.** An object the walk cannot follow comes back as it went, every byte, and `dynexe` makes or refuses it as before: one that is not
+of `elf.object`'s shape; a symbol outside its section or of a type other than none, object or function; two pieces that overlap, or an empty one inside
+another; a relocation in no piece, or naming no symbol; no `main`. So does an object where everything is reached, so such a program is the same bytes as
+before. No input reaches a trap (every read is bounded: `word_at` reads 0 past the end, and every place is checked against its section before it is used).
+
+### 13.3 Where it applies
+
+| the build | what is left out |
+|---|---|
+| `--backend native` on Linux, x86-64 or AArch64, with no `--link` or `--link own` (the default, section 9.5) | **what `main` does not reach** |
+| `--emit obj` | nothing: the object is the module's, for a program that links it itself; its names may be called from outside |
+| `--link system` (and the default's fallbacks: `-l`, `-L`) | nothing, as before. The system's linker could drop functions only if each had a section of its own (`-ffunction-sections`) and it were given `--gc-sections`; that is a change to `elf.object` (eleven fixed sections, read by `dynexe` and by `native_elf.sh`'s kept bytes) and to the link line, and it was not made: `--link own` is the default on Linux, and the system's linker is what it falls back to for `-l`, which is rare |
+| macOS (Mach-O, `ld64` through `--clang`) | nothing, as before; `ld64`'s `-dead_strip` works on atoms, which a Mach-O object of one section with `MH_SUBSECTIONS_VIA_SYMBOLS` would give it: not done |
+| `--target aarch64-none-elf` with `--layout` | already done since N7, by the image writer (`native-backend.md` 16.2) |
+| `--backend llvm` | clang's own (`-O2` drops internal functions; the system's linker the rest as before) |
+
+A function every call of which the inliner copied (`native-backend.md` 21.8, "What is inlined is still written") is left out with no rule of its own: no
+relocation names it any more.
+
+### 13.4 What was measured
+
+On the machine of section 1 (x86-64, 4 cores), with the compiler `build-standalone.sh` stamps at this change, against the one it stamps at origin/main
+(b2ec4e2). Defined symbols are `nm --defined-only`'s lines (with `_start` and the stubs for `--link own`; with crt's for LLVM's programs, linked by clang).
+`hash` and `seek` are cancho-tools at cc18da9 (cancho-os's TOOLS_REF), built as section 2 of `native-gap.md` builds them; the AArch64 LLVM builds are
+linked by `clang --target=aarch64-linux-gnu -fuse-ld=lld`, as `measure-gap.sh` does.
+
+| program | machine | origin/main (`--link own`): bytes, defined | this change: bytes, defined | LLVM (`clang -O2`): bytes, defined | native over LLVM, before → after |
+|---|---|---:|---:|---:|---|
+| `examples/hello.cho` (no `--std`) | x86-64 | 19,776, 92 | **2,816, 8** | 27,968, 64 | 0.71 → 0.10 |
+| | AArch64 | 16,944, 92 | **2,816, 8** | 20,184, 61 | 0.84 → 0.14 |
+| `examples/tally.cho` (`--std`) | x86-64 | 23,768, 107 | **5,104, 16** | 28,288, 70 | 0.84 → 0.18 |
+| | AArch64 | 20,072, 107 | **4,448, 16** | 21,816, 67 | 0.92 → 0.20 |
+| cancho-tools' `hash` | x86-64 | 460,088, 912 | **397,040, 581** | 200,472, 349 | 2.29 → 1.98 |
+| | AArch64 | 263,048, 912 | **212,256, 581** | 165,184, 351 | 1.59 → **1.28** |
+| cancho-tools' `seek` | x86-64 | 497,736, 931 | **430,288, 607** | 213,200, 362 | 2.33 → 2.02 |
+| | AArch64 | 278,072, 931 | **227,184, 607** | 178,912, 364 | 1.55 → 1.27 |
+| the compiler | x86-64 | 9,432,616, 14,732 | **9,217,384, 12,877** | 5,054,608, 5,038 | 1.87 → 1.82 |
+| | AArch64 | 6,077,832, 14,732 | **5,899,224, 12,877** | 4,805,440, 5,040 | 1.26 → 1.23 |
+
+(`.text` alone, x86-64 / AArch64: `hello` 9,001 / 6,476 bytes to 331 / 336; `hash` 393,260 / 196,620 to 354,533 / 169,756, against LLVM's 126,256 /
+107,004; the compiler 7,038,111 / 3,683,716 to 6,908,796 / 3,590,988. A hello of 2,816 bytes is smaller than the linker's 20 KB because it has no crt,
+no `.eh_frame` and, on AArch64, no page of padding in the file: section 6.)
+
+The guess of candidate 7 holds on AArch64, the machine `native-gap.md` measured: `hash` is 1.28 times LLVM's (1.59 at origin/main; 2.9 at 93fabb2,
+`native-gap.md` section 2, and what changed between those two commits was not measured here). On x86-64 it is about 2, for the code and not the names: the
+same 581 names are 354,533 bytes of `.text` there and 169,756 on AArch64, where LLVM's are 126,256 and 107,004. What is left between 581 defined names and LLVM's 351 is what `main` reaches: the
+functions LLVM inlines whole and drops, which the native inliner (section 21 of the backend's document) copies only when they are small. The compiler
+loses 2.3 % (x86-64) and 2.9 % (AArch64): it reaches nearly all of itself.
+
+| check | result |
+|---|---|
+| **equivalence** (9.1's 176 programs, each built with `--backend native` and no `--link`, `PATH=/nonexistent` and `--clang /nonexistent`, against `--link system`, both run with no arguments, `/dev/null` in and 30 s), x86-64 | **158 the same output and status** (153 exit 0; one 2, three 7, one 244), 0 differ, 18 built by neither (16 refused with status 1, 2 with 3, as in 9.1) |
+| the same, AArch64 under `qemu-aarch64` (`aarch64-linux-gnu-gcc` the system's linker) | **158 the same**, 0 differ, 18 built by neither (`process_group_kill` passed both ways this time) |
+| **the self-build with no linker** (9.3's command: `build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`, `C` this change's stamped compiler) | stages 1, 2 and 3 **the same 9,217,432 bytes**, 3 min 4 s; origin/main's (b2ec4e2), made the same way from its own stamped compiler, the same 9,396,928 (179,496 bytes, 1.9 %, more); after this branch's merge of origin/main (#937), stages 1, 2 and 3 the same 9,224,376 |
+| the same, AArch64 under `qemu-aarch64` (written by the x86-64 stage 3 with `--host linux-aarch64`, then by itself twice, each with `--link own` and the `PATH` of `no-linker.sh`) | the three **the same 5,899,224 bytes** (86 s, then 6 min 11 s and 6 min 8 s under qemu, beside other work) |
+| the compiler's program from its object (`tests/native/dynexe_link.cho` on the x86-64 object of 11 MB, three runs) | 0.10 to 0.12 s with the walk, 0.09 to 0.11 s without (origin/main's `dynexe.cho`) |
+| `hash` built natively, x86-64 and AArch64 (under qemu), of 3 MB of random bytes | the hash `sha256sum` gives |
+| `native_link_own.sh`, `native_dynexe.sh` (with the changes below), stage `native` of the gate | pass; the kept objects of `native_dynexe.sh` (`tricky`) reach every function, so their sums did not change |
+
+**The test** ([`tests/commands/native_reach.sh`](../tests/commands/native_reach.sh), five checks, with
+[`tests/native/reach.cho`](../tests/native/reach.cho)): `hello` built with no linker prints `Hello, world!`, names nothing its object does not name with
+the same size and kind, leaves at least 20 of the object's names out (`cancho_fd_lock` among them), and is under 8 KB; `reach.cho`'s two functions that
+are only given to `apply` as values (their addresses taken, never called by name in the module) are both in the program and each runs (`42` with no
+arguments, `63` with six); of its three statics the one it reads is kept, its header in `.data` and its elements in `.rodata`, which only the header's
+relocation reaches, and the one nothing reads is not, though the object holds all three; `readelf -a` says nothing, `.dynsym` and `.symtab` name the same
+names of the library, there is one `PT_GNU_RELRO`, and the program is the same bytes when written again; and the AArch64 program, written on any machine,
+names nothing its object does not and runs under `qemu-aarch64` with the same output. **Shown able to fail**, each mistake put into `dynreach.cho` alone,
+a compiler built of it, and the test run:
+
+| the mistake | caught by |
+|---|---|
+| what a value in `.data` names is not followed (drops too much) | `reach` is not built: its static's header names elements that are not there, which `dynexe` refuses (a relocation to no symbol); every check of it, on both machines |
+| an address taken in the code is not followed, only calls (drops too much) | `hello` is not built (the runtime's `cancho_region_drop`, given to `pthread_key_create`, is gone), nor `reach`; every check |
+| nothing is dropped | `hello` keeps all of the object's names, `cancho_fd_lock` among them, and is 21,840 bytes; `reach` keeps the three statics; AArch64's keeps `cancho_fd_lock` |
+| every name of the library kept, whether a kept relocation names it or not | `.symtab` names 30 more of the library than `.dynsym`, `hello` and `reach` |
+| a relocation's place not moved with its piece | every program refused by `dynexe` (a place outside `.text`) |
+
+**Corrected in the same change.** `dynexe` checked a relocation of `.rela.data` against the size of `.rodata`, not `.data` (`s - 7` for `.rela.data` is
+section 2); an object whose `.rodata` was larger than its `.data` and that had a relocation past the end of `.data` would have reached a trap where the
+value was patched. It is checked against `.data` now. Two checks written before this section counted what a program holds and were changed with it: in
+`native_link_own.sh`, more than 20 calls in `hello` and more than 20 names in `hello` and `tally` (now 2 and 5; `hello` has 8 names in all), and the page of
+`tally`'s `.bss`, which is now a mapping of no file (tally has no `.data` left); in `native_dynexe.sh`, `hello`'s 40 names of the library (now 2), so the
+second reading of the hash table is also given `tour.cho`'s program, which has 20.

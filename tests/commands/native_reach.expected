@@ -1,0 +1,5 @@
+ok what_main_does_not_reach_is_left_out
+ok a_function_reached_only_as_a_value_is_kept
+ok a_value_reached_only_through_a_value_is_kept
+ok the_tables_are_of_what_is_kept
+ok the_aarch64_program
