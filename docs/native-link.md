@@ -201,18 +201,18 @@ also keeps the writer apart from the generator, which is being changed.
 
 ## 5. What was built: `compiler/native/dynexe.cho`
 
-[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table; pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
+[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table, 1,352 with section 12's RELRO; pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
 or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native/dynexe_link.cho) runs it on a file. The file it writes:
 
 | part | file offset = address | holds |
 |---|---|---|
 | read and run | from 0 | ELF header (`ET_DYN`, entry `_start`); 6 program headers; `.interp`; `.dynsym` (one undefined `GLOBAL` symbol a name, `FUNC` if a call reaches it, else `OBJECT`); `.dynstr`; `.hash` (System V, `n/2 + 1` buckets); `.gnu.version`/`.gnu.version_r` only when `posix_spawn` is imported on x86-64; `.rela.dyn` (RELATIVE, then GLOB_DAT); `_start`; the stubs; the object's `.text`, every relocation resolved; `.rodata` |
-| read and written | the next 16 bytes of the file, one page higher in memory (4 KB on x86-64, 64 KB on AArch64) | `.dynamic` (15 entries, the last two empty; 18 with versions); the GOT; `.data` with each address made its address at base 0; `.bss` |
+| read and written | the next 16 bytes of the file, one page higher in memory (4 KB on x86-64, 64 KB on AArch64) | `.dynamic` (15 entries, the last two empty; 18 with versions); the GOT; `.data` with each address made its address at base 0; `.bss`. Since section 12, two parts: `.dynamic` and the GOT (`PT_GNU_RELRO`), and from the next page in memory `.data` and `.bss` |
 | for readers | after them | `.shstrtab` and 13 or 15 section headers, so that `readelf`, `llvm-readobj` and `objdump -d` read it; the loader reads none. Since section 11, `.symtab` and `.strtab` too, and 15 or 17 headers |
 
 Refusals (`why_text`): not an object of the backend's shape; a section, name or relocation outside the file; a relocation of a kind it has not, or a
 library name reached as an address of the object (`PC32`, `ADR_PREL_PG_HI21`) or a name of the object reached through the GOT; a distance that does not
-fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names; written since, section 11), no `PT_GNU_RELRO`, and headers and constants are in the part that
+fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names; written since, section 11), no `PT_GNU_RELRO` (written since, section 12), and headers and constants are in the part that
 runs (a linker with `-z separate-code` gives them their own); no `-l`. The driver calls it since the slice of section 9.
 
 ---
@@ -264,7 +264,7 @@ takes 42 s against 3 min 54 s under qemu, and a debugger works. The **acceptance
 
 ## 8. The slices, to #917's acceptance on linux-aarch64
 
-Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the functions' names (section 11); 6 is not.
+Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the functions' names (section 11) and `PT_GNU_RELRO` (section 12); 6 is not.
 
 1. **The driver** (built): `cancho build --backend native` on Linux takes `--link own`, with which `link_object` (`compiler/cliprog.cho`) hands the
    object it has to `cliown.link` (`compiler/cliown.cho`), which calls `dynexe.make` and writes the program, starting nothing; `-l`/`-L` with it are
@@ -278,7 +278,8 @@ Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the f
    stage 3: #917's acceptance.
 4. **The names held to the library** (built): a test runs `nm -D` over the machine's `libc.so.6` and finds every name the compiler's object asks of it, and
    the version the writer asks for, so that a runtime change that adds a name a library lacks fails before a program does.
-5. **For people**: `.symtab` with the functions' names (built, section 11), `PT_GNU_RELRO` over the GOT, and constants out of the part that runs (not built).
+5. **For people**: `.symtab` with the functions' names (built, section 11), `PT_GNU_RELRO` over the GOT (built, section 12), and constants out of the part
+   that runs (not built: section 12.4 says why).
 6. **`extern fn` with `-l`**, if wanted: reading each library's `.so` for its `DT_SONAME` and names (`libssl.so` is itself a `-dev` package's link).
 
 Slices 1 to 3 are #917's acceptance; 4 is what keeps it; 5 and 6 are not needed for it. macOS (`dyld`, `LC_*` commands, signing on Apple silicon) is not
@@ -429,7 +430,7 @@ version in the name (`puts@GLIBC_2.2.5`). 125 entries for hello, of which 91 are
   has none, since it has no PLT; the name given is the one they make up, so a disassembly and a backtrace read as they do for a linked program.
 - **`.strtab`**: the object's `.strtab` copied whole, so every name keeps its offset, then `_start`, `__libc_start_main` when it is added, and the stubs'
   names.
-- Both are sections with no `SHF_ALLOC` and no address, written after `.shstrtab` and before the section headers, past the end of the second `PT_LOAD`'s
+- Both are sections with no `SHF_ALLOC` and no address, written after `.shstrtab` and before the section headers, past the end of the last `PT_LOAD`'s
   bytes: **no byte that is loaded changes** but three fields of the ELF header that the loader does not read (`e_shoff`, `e_shnum`, `e_shstrndx`), and
   neither does any program header, the entry or the dynamic part. The section headers gain two entries,
   `.symtab` and `.strtab`, before `.shstrtab` (where `ld` puts them), so `.shstrtab` stays the last and the headers before them keep their numbers.
@@ -493,5 +494,122 @@ system's linker does not name the same way. **Shown able to fail**, each mistake
 | `sh_info` 1 | `readelf --all` (`local symbol 1 found at index >= .symtab's sh_info`), both machines |
 | the stubs' names 4 bytes on | the calls (`call <__errno_location@plt+0x4>`), both machines |
 
-Before this slice the check failed on every step (no `.symtab`). **Left of slice 5:** `PT_GNU_RELRO` over the GOT and `.dynamic`, and the headers and
-constants out of the part that runs; neither was started.
+Before this slice the check failed on every step (no `.symtab`). **Left of slice 5:** `PT_GNU_RELRO` over the GOT and `.dynamic` (built since, section
+12), and the headers and constants out of the part that runs (not built, section 12.4).
+
+---
+
+## 12. RELRO: the GOT made read-only after the start (slice 5, its second part)
+
+The program `--link own` writes kept `.dynamic` and the GOT writable for its whole life: the loader fills them before `_start` and nothing writes them
+after, but a stray write (or an attacker's) into the GOT redirects every later call to the library. The system's linker marks such a part with
+`PT_GNU_RELRO`, and the loader, once it has relocated the program, takes the right to write it away (`mprotect` to read-only). This is the design for the
+same, what the linkers write, and what was measured.
+
+### 12.1 What the system's linkers write
+
+`readelf -lW` and `-SW` of the programs `ld` (GNU ld 2.42; `aarch64-linux-gnu-gcc` 13 for AArch64) and `ld.lld` (18.1.3, `clang -fuse-ld=lld`) make of
+the same objects, the backend's of `examples/hello.cho` (no `--std`) and of the compiler:
+
+| | the part that is written (`PT_LOAD` RW): offset / address | `PT_GNU_RELRO`: address, size, end | what it covers | the file spent on it |
+|---|---|---|---|---:|
+| `ld`, hello, x86-64 | `0x4dc8` / `0x5dc8` | `0x5dc8`, `0x238`, **`0x6000`** | crt's `.init_array`, `.fini_array`; `.dynamic`; `.got` (`.got.plt` and `.data` after it, writable) | 3,184 bytes |
+| `ld`, the compiler, x86-64 | `0x87ddc0` / `0x87ddc0` | `0x87ddc0`, `0x240`, **`0x87e000`** | the same | 3,792 |
+| `ld`, hello, AArch64 | `0xfc60` / `0x1fc60` | `0x1fc60`, `0x3a0`, **`0x20000`** | the same, with the whole `.got` (no `.got.plt`) | 53,448 |
+| `ld`, the compiler, AArch64 | `0x54faf0` / `0x55faf0` | `0x55faf0`, `0x510`, **`0x560000`** | the same | 19,760 |
+| `ld.lld`, hello, x86-64 | two: `0x35c0` / `0x55c0` (`.dynamic`, `.got`, then `.relro_padding`, no bytes, to `0x6000`), and `0x37a0` / `0x67a0` (`.data`, `.got.plt`, `.bss`) | `0x55c0`, `0x1e0` in the file and `0xa40` in memory, **`0x6000`** | `.dynamic`, `.got` | 0 |
+
+- **Where it ends.** The loader rounds the start of `PT_GNU_RELRO` down to a page and its end **down** too (glibc's `_dl_protect_relro`), so a part of
+  its last page is left writable unless the region ends on a page. Both linkers end it on one: 4 KB on x86-64, and on AArch64 `ld` uses its largest page,
+  **64 KB** (`-z max-page-size`), so that a kernel of 64 KB pages protects all of it too.
+- **What it costs.** `ld` keeps one `PT_LOAD` for what is written and moves its **start in the file** until the RELRO part ends on a page there as well
+  (a `PT_LOAD`'s offset and address are the same modulo its alignment), which spends up to a page of zeros in the file: up to 64 KB on AArch64, and 53,448
+  bytes of hello's 74,088. `ld.lld` spends nothing: the RELRO part is a `PT_LOAD` of its own, whose size **in memory** runs to the end of its page, and
+  the values are a second `PT_LOAD` from the next page, at the same place in a page as their bytes are in the file.
+- **Binding.** On x86-64 Ubuntu's `ld` binds lazily (`FLAGS_1 PIE` alone): `.got.plt`, filled as each function is first called, stays outside the RELRO
+  part and writable ("partial RELRO"). The cross `gcc` for AArch64 passes `-z now` (`FLAGS BIND_NOW`, `FLAGS_1 NOW PIE`): no `.got.plt`, every entry in
+  the RELRO part ("full RELRO"). The program `--link own` writes binds every name at the start already (section 3.1: `BIND_NOW`, `NOW`; there is no PLT
+  and no lazy binding), so its RELRO is full on both machines, as AArch64's `ld` makes it.
+- **What it covers of ours.** Neither linker puts a byte of the object's `.data` in it: the backend's `.data` (section 13.1 of `native-backend.md`) is
+  one section that holds what the program writes and the addresses the loader relocates (`R_*_RELATIVE`) together, and only a section named
+  `.data.rel.ro` tells a linker that its values are not written after the start. So the linkers' RELRO, for our objects, is `.dynamic`, the GOT and crt's
+  two arrays, which this program has not.
+
+### 12.2 The layout
+
+`.dynamic` and the GOT become the RELRO part, as `ld.lld` lays it out, so that no byte of the file is spent and the end is on a page on both machines:
+
+| part | file offset | address | flags |
+|---|---|---|---|
+| the code and the tables (unchanged) | 0 | the offset | read and run |
+| **the RELRO part**: `.dynamic`, the GOT | the next 16 bytes (`X`) | `X` + one page (as before) | read and written; `PT_GNU_RELRO` over it |
+| the values: `.data`, `.bss` | the next 16 bytes after the GOT (`Y`) | the first page after the RELRO part's, + `Y` modulo the page | read and written |
+
+- The RELRO part's `PT_LOAD` has `p_filesz` its bytes and `p_memsz` to the end of its last page (the page: 4 KB on x86-64, 64 KB on AArch64, as the
+  `PT_LOAD`s' alignment already is, section 5); `PT_GNU_RELRO` has the same offset, address and sizes. The loader zero-fills what is past the bytes, as for
+  any `.bss`, and then makes all of it read-only.
+- The values' `PT_LOAD` starts on the next page, so the protected pages hold nothing the program writes; their addresses (in `.text`'s relocations, the
+  RELATIVE relocations and `.symtab`) all come from `address2`, which says which of the two parts an offset is in.
+- Eight program headers (two more: the third `PT_LOAD` and `PT_GNU_RELRO`, last, where `ld` puts it). A program with no `.data` and no `.bss` (none of the
+  158 built) has `PT_NULL` for the third `PT_LOAD`, which every loader passes over, where a `PT_LOAD` of no bytes is not mapped the same way by every kernel.
+- What `.symtab` names, the entry, the code and the tables before `.dynamic` are as they were; the file grows by the two headers, 112 bytes.
+
+### 12.3 What was measured
+
+On the machine of section 1, with the compiler of this slice: `scripts/build-standalone.sh --rev` (the LLVM backend, 4 min 17 s), and natively with
+`--link own`.
+
+**What it writes**, `readelf -lW` (`PT_LOAD` RW, offset / address, size in the file / in memory; `PT_GNU_RELRO` the same as the first):
+
+| | the RELRO part | its end | the values | `ld`'s end |
+|---|---|---|---|---|
+| hello, x86-64 | `0x3170` / `0x4170`, `0x260` / `0xe90` | `0x5000` | `0x33d0` / `0x53d0`, 0 / `0x20` | `0x6000` |
+| hello, AArch64 | `0x2710` / `0x12710`, `0x230` / `0xd8f0` | `0x20000` | `0x2940` / `0x22940`, 0 / `0x20` | `0x20000` |
+| the compiler, x86-64 | `0x87aa10` / `0x87ba10`, `0x3d0` / `0x5f0` | `0x87c000` | `0x87ade0` / `0x87cde0`, `0x380` / `0x2403b0` | `0x87e000` |
+| the compiler, AArch64 | `0x54a9b0` / `0x55a9b0`, `0x3a0` / `0x5650` | `0x560000` | `0x54ad50` / `0x56ad50`, `0x380` / `0x2403b0` | `0x560000` |
+
+So the RELRO part covers what `ld`'s does of these programs (`.dynamic` and the GOT; crt's arrays are not in them), ends on the page `ld`'s ends on
+(4 KB, and 64 KB on AArch64), and adds the x86-64 entries `ld` leaves writable in `.got.plt`; and it spends no byte of the file, where `ld` spends up to a page.
+
+**While it runs** (`/proc/PID/maps` of `tally`, x86-64, waiting on its input): `r-xp` the code, **`r--p` the pages of `.dynamic` and the GOT** (two for tally),
+`rw-p` the page of `.data` and `.bss`. Before this slice the GOT's page was `rw-p`.
+
+| check | result |
+|---|---|
+| `readelf --all -W`, `llvm-readobj --all` (and `aarch64-linux-gnu-readelf`) of hello, tally and the compiler, both machines | no warning |
+| hello and tally run (x86-64; AArch64 under `qemu-aarch64`) | they print what they printed |
+| **the self-build with no linker** (9.3's command, `PATH` the directory of `no-linker.sh`, from the compiler of this slice built natively with `--link own`) | stages 1, 2 and 3 **the same 9,396,512 bytes**, 3 min 21 s; origin/main's fixed point, made the same way, is 9,396,376 (136 bytes more: the two headers and this slice's code) |
+| the same, AArch64 under `qemu-aarch64` (as in 9.3: written by the x86-64 compiler, then by itself twice) | A64SELF |
+| **equivalence** (9.1's 176 programs, system-linked against `--link own` with `PATH=/nonexistent`), x86-64 | **158 the same** (153 exit 0; 2, 7, 244 alike), 0 differ, 18 built by neither; every one of the 158 has `PT_GNU_RELRO` and no warning from `readelf` |
+| the same, AArch64 under `qemu-aarch64` | 157 the same; `process_group_kill` differed because **the linked build** timed out under qemu (status 124), as in sections 6 and 11.3; run three times more, both the same each time |
+| `native_dynexe.sh` | the kept objects' sums changed for the two headers (10,584 and 9,304 bytes); the damaged objects are each refused or made, none traps |
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), check `the_loader_makes_the_got_read_only`): for hello and
+tally (x86-64) and AArch64's hello (with `readelf` and, where it is, `aarch64-linux-gnu-readelf`): one `PT_GNU_RELRO`; `.dynamic` and `.got` inside it; its
+end on a page (the `PT_LOAD`s' alignment); `.data` and `.bss` at or after its end; its start in a `PT_LOAD` that is written; `BIND_NOW` and `NOW`. And,
+where `/proc` is, `tally` is started on a fifo held open and, while it waits, the page of its GOT must be `r--p` and the page of its `.bss` `rw-p` in
+`/proc/PID/maps` (the base is its first mapping), and it must end with status 0. **Shown able to fail**, each mistake put into `dynexe.cho` alone, a
+compiler built of it, and the test run:
+
+| the mistake | caught by |
+|---|---|
+| `PT_GNU_RELRO` written as `PT_NULL` | the count of headers, all three programs; the GOT's page `rw-p` while tally runs |
+| `PT_GNU_RELRO` a page longer in memory, over `.data` and `.bss` | `.data` and `.bss` inside it, all three; and every program it writes **crashes on its first write to a value** (hello, tally, `run`, `test`: `SIGSEGV`; AArch64's loader under qemu refuses it: `cannot apply additional memory protection after relocation`) |
+| its end 16 bytes short of the page | where it ends, all three |
+| the RELRO part's `PT_LOAD` read-only | its start not in a part that is written, all three; every program crashes (the loader cannot fill the GOT) |
+| `BIND_NOW` and `NOW` not written | the flags, all three (the programs still run: the loader fills a `GLOB_DAT` at the start whatever the flags say) |
+
+### 12.4 Constants out of the part that runs: not done
+
+The rest of slice 5 was to give `.rodata` (and the headers and tables) a `PT_LOAD` that is not run, as `ld -z separate-code` does on x86-64 (section 1.3:
+read; read and run; read; written). It is not done, and this is why:
+
+- **It does not fall out of RELRO.** RELRO is in the part that is written, after every byte of the code; separating the constants changes the first part,
+  whose every byte the 158 programs run, and the distances from the code to them.
+- **It costs the file a page or two, or it is not what it says.** A part's mapping is whole pages, so the constants are out of the part that runs only if
+  the code starts and ends on a page **in the file**: `ld` spends up to 4 KB at each end on x86-64 (hello's first part ends at `0xfc0` and its code starts at
+  `0x1000`; its code ends at `0x3555` and `.rodata` starts at `0x4000`). `ld.lld` moves the addresses instead and spends nothing, and then the page the code
+  shares with the constants in the file is mapped once to be run, with them in it. On AArch64 a page is 64 KB, and the system's linker there does not
+  separate them at all (one `PT_LOAD` read and run, section 12.1), so the program `--link own` writes is laid out as `ld`'s already.
+- What it would give is what `-z separate-code` gives: no constant byte that can be run as code. It is a choice for x86-64 alone, a page or two of file a
+  program, and it is left for a slice of its own.
