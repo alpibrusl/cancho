@@ -1,12 +1,14 @@
 # The self-build with no linker installed (N16)
 
-> **Status: designed and measured; the first step is built and not wired into the driver.** Epic #840, issue #917. Every number here was produced on
-> linux-x86_64 (Ubuntu, glibc 2.39, GNU ld 2.42, clang 18.1.3, `aarch64-linux-gnu-gcc` 13 as the AArch64 linker, `qemu-aarch64` 8.2.2 as the AArch64
-> machine, its C library the cross package's) at the commit that adds this document, by the commands next to it. The compiler measured is the one
-> `scripts/build-standalone.sh` stamps at that commit; its native objects were written with `cancho build compiler/... --std --backend native --emit obj`
-> (and `--host linux-aarch64` for AArch64). **Answer:** option (a), a dynamically linked executable against the `libc.so.6` that is installed, written by the
-> compiler from its own one object, with a `_start` of its own and no file of the C library read at build time. `compiler/native/dynexe.cho` writes it
-> today; on both machines it makes the compiler that makes itself, byte for byte, with no linker on the path.
+> **Status: built; the driver writes the executable itself (`--link own`), stage `native` of the gate builds every program with no linker on Linux, and the
+> self-build with no linker installed is a CI job on linux-aarch64 (section 9).** Epic #840, issue #917. Sections 1 to 7 were measured on linux-x86_64 (Ubuntu,
+> glibc 2.39, GNU ld 2.42, clang 18.1.3, `aarch64-linux-gnu-gcc` 13 as the AArch64 linker, `qemu-aarch64` 8.2.2 as the AArch64 machine, its C library the
+> cross package's) at the commit that added this document, by the commands next to them. The compiler measured is the one `scripts/build-standalone.sh`
+> stamps at that commit; its native objects were written with `cancho build compiler/... --std --backend native --emit obj` (and `--host linux-aarch64` for
+> AArch64). **Answer:** option (a), a dynamically linked executable against the `libc.so.6` that is installed, written by the compiler from its own one
+> object, with a `_start` of its own and no file of the C library read at build time. `compiler/native/dynexe.cho` writes it, and `cancho build --backend
+> native --link own` calls it (section 9); on both machines the compiler makes the compiler that makes itself, byte for byte, with no linker on the path.
+> **#917's acceptance** is met by what this repository can show, and its last condition is what only CI's linux-aarch64 runner shows (section 10).
 
 The epic's first condition is that the compiler makes the same compiler on linux-aarch64 with no clang and no linker installed. N0 to N15 took clang out
 of compiling; by decision D3 of [`native-backend.md`](native-backend.md) every hosted native program is still handed, as one ELF relocatable object, to
@@ -211,7 +213,7 @@ or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native
 Refusals (`why_text`): not an object of the backend's shape; a section, name or relocation outside the file; a relocation of a kind it has not, or a
 library name reached as an address of the object (`PC32`, `ADR_PREL_PG_HI21`) or a name of the object reached through the GOT; a distance that does not
 fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names), no `PT_GNU_RELRO`, and headers and constants are in the part that
-runs (a linker with `-z separate-code` gives them their own); no `-l`.
+runs (a linker with `-z separate-code` gives them their own); no `-l`. The driver calls it since the slice of section 9.
 
 ---
 
@@ -260,21 +262,134 @@ takes 42 s against 3 min 54 s under qemu, and a debugger works. The **acceptance
 
 ---
 
-## 8. The slices left, to #917's acceptance on linux-aarch64
+## 8. The slices, to #917's acceptance on linux-aarch64
 
-1. **The driver** (`cliprog.cho`; not touched here, since `driver.cho` and its neighbours are being changed by another task): `cancho build --backend native`
-   on Linux takes `--link own` (proposed name), with which `link_object` calls `dynexe.make` on the object it has and writes the program, starting nothing;
-   `-l`/`-L` with it are refused by a usage error that names them. `cancho run` and `cancho test` pass it through. `dynexe.cho` and `elf.cho` go into
-   `compiler/cancho.files` with it.
-2. **Stage `native` with `--link own`**: every program of `walk` and `tests` built with no linker and held to the same fixtures, on both Linux machines, with
-   a `PATH` that has no `ld`, `ld.lld`, `gcc` or `clang` (the stage says that it checked).
-3. **The self-build** (`scripts/build-standalone.sh --backend native --link own`): stage 2 and stage 3 made with no linker, and the script not asking for
-   `clang` when it is not used. A CI job on linux-aarch64 that removes `ld`, `ld.lld`, `gcc` and `clang` from its path (and shows they are absent), starts
-   from a natively built compiler made by an earlier job (the seed needs clang, decision O3), and compares stage 2 with stage 3: #917's acceptance.
-4. **The names held to the library**: a test that runs `llvm-nm -D` over the machine's `libc.so.6` and finds every name the runtime declares, with the
-   version the writer asks for, so that a runtime change that adds a name a library lacks fails before a program does.
+Slices 1 to 4 are built (section 9 says how, and what was measured); 5 and 6 are not.
+
+1. **The driver** (built): `cancho build --backend native` on Linux takes `--link own`, with which `link_object` (`compiler/cliprog.cho`) hands the
+   object it has to `cliown.link` (`compiler/cliown.cho`), which calls `dynexe.make` and writes the program, starting nothing; `-l`/`-L` with it are
+   refused, by `unsupported-by-backend` with the reason, as are macOS and a program for no system. `cancho run` and `cancho test` pass it through.
+   `dynexe.cho` and `cliown.cho` are in `compiler/cancho.files` (`elf.cho` already was).
+2. **Stage `native` with `--link own`** (built): every program of `walk`, of the `cancho test` runs and of the command tests built with no linker and held
+   to the same fixtures, on both Linux machines, with a `PATH` that has no `ld`, `ld.lld`, `gcc`, `cc` or `clang` (the stage makes it and says that it checked).
+3. **The self-build** (built): `scripts/build-standalone.sh --cancho0 PATH --backend native --link own`, stages 1 to 3 made with no linker, and the script
+   not asking for `clang`. The CI job `native-self-build` on linux-aarch64 (and linux-x86_64) takes `ld`, `ld.lld`, `gcc`, `cc` and `clang` off the machine
+   (and shows they are absent), starts from the natively built compiler it made before that (the seed needs clang, decision O3), and compares stage 2 with
+   stage 3: #917's acceptance.
+4. **The names held to the library** (built): a test runs `nm -D` over the machine's `libc.so.6` and finds every name the compiler's object asks of it, and
+   the version the writer asks for, so that a runtime change that adds a name a library lacks fails before a program does.
 5. **For people**: `.symtab` with the functions' names, `PT_GNU_RELRO` over the GOT, and constants out of the part that runs.
 6. **`extern fn` with `-l`**, if wanted: reading each library's `.so` for its `DT_SONAME` and names (`libssl.so` is itself a `-dev` package's link).
 
 Slices 1 to 3 are #917's acceptance; 4 is what keeps it; 5 and 6 are not needed for it. macOS (`dyld`, `LC_*` commands, signing on Apple silicon) is not
 started.
+
+---
+
+## 9. What was built in the driver, and measured
+
+Measured on the machine of section 1 (4 cores), with the compiler of this branch: the equivalence and the tests before its last merge of origin/main,
+the gate and the self-build after it.
+
+### 9.1 `--link own`
+
+The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` (the default) names what was there before,
+so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
+`test` share it through `cliprog.make_through`), `refused` says what it cannot honour, and `link` calls `dynexe.make` and writes the file.
+
+- **What it writes, and how.** The file is made whole under `NAME.cancho-tmp-0`, with mode `0755` asked of `dir_open_new_mode` (`vcsworktree.write_file`, as a checkout writes a file) (the umask applies, as it does to
+  what a linker writes; a program cannot `chmod`, `directory-handles.md` item 6), and renamed over `NAME`. No `OUT.native.o` and no `OUT.link.log` are
+  written, and no program is started: the only program the build starts is `uname`, which says what machine it is on when `--host` is not given.
+- **What it refuses** (status 1, `unsupported-by-backend`, the sentence naming the reason, nothing written): `-l` or `-L` (only the system's linker links
+  another library), `--host darwin` (a Mach-O program needs `dyld`'s load commands and a signature), and `--target aarch64-none-elf` with or without
+  `--layout` (a program for no system has no loader; `--layout` places it). A refusal of `dynexe.make` itself (an object not of the backend's shape) is the
+  same rule with `why_text`'s sentence. `--link own` without `--backend native`, and a word that is not `system` or `own`, are bad command lines (status 2).
+- **`extern fn`.** A foreign function of the C library (`write`, `labs`, `usleep`, `access`, `fdopen`: section 2) is linked as any other name, and the
+  39 programs that declare one run. A name the library lacks is not found at build time, as a linker would find it, but by the loader when the program
+  starts (status 127, `symbol lookup error`, section 3.1). Slice 4's test holds the runtime's names to the library for that reason.
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), seven checks): every build with `--link own` runs with an empty
+`PATH` and is given, as `--clang`, a program that leaves a mark when it is started; `hello.cho` is an ELF PIE with mode 0755 that prints `Hello, world!`,
+the same bytes when written again over itself, and nothing is left beside it; `hello.cho` and `tally.cho` (standard input) print and end as the build the
+system's linker makes; `run` and `test` (`map_test.cho`, 5 passed) take it; the AArch64 program is written on any machine and run where there is one (or
+`qemu-aarch64`); `-l`, `-L`, macOS and no system are refused and write nothing, the LLVM backend and `--link mine` are status 2; a directory that does not
+exist is status 3; and no mark was left. **Shown able to fail:** with the mode `0644` asked for and the refusal of `-l` taken out (one build of the compiler
+with both), 14 of its steps failed in five of the seven checks: the mode, every run, `run`, `test`, the AArch64 run, the status and sentence of `-l` and
+`-L`, and the files a refused build must not write.
+
+**Equivalence** (the measure of section 6 again, through the driver): each of the 176 programs of `tests/accept` and `examples` built with `--backend native`
+and linked by the system's linker (`clang`; `aarch64-linux-gnu-gcc` for AArch64) and built with `--backend native --link own` with `PATH=/nonexistent` and
+`--clang /nonexistent`, both run with no arguments, `/dev/null` in and 30 s:
+
+| machine | the same output and status | differ | not built by the linked build (and not by `--link own` either) |
+|---|---:|---:|---:|
+| x86-64, natively | **158** (153 exit 0; 2, 7, 244 alike) | 0 | 18 |
+| AArch64, `qemu-aarch64` | **158** (the same statuses) | 0 | 18 |
+
+(The 18: 16 examples of several files that import packages the comparison did not name (stage `native` builds them as their fixtures say, 9.2), and 2
+programs this compiler cannot judge; none was built by one and not the other.)
+
+### 9.2 Stage `native` with no linker
+
+On Linux, [`scripts/no-linker.sh`](../scripts/no-linker.sh) `DIR` makes a directory of links to every program of the `PATH` except the linkers and the C
+compilers (`ld`, `ld.*`, `lld`, `gold`, `gcc`, `cc`, `c++`, `g++`, `clang` and their versioned and prefixed names: `x86_64-linux-gnu-ld`, `wasm-ld-18`,
+`clang-18`), and fails unless `ld`, `ld.lld`, `ld.bfd`, `ld.gold`, `gcc`, `cc`, `c++`, `clang` and `clang++` are then all absent from it. The stage runs with
+`PATH` set to it; the compiler it is given is wrapped to add `--backend native --link own --clang MARK` to every `build`, `run` and `test`, and the stage
+builds its own programs (the walker, each command test's program) with the same wrapper, so that no program of the stage is linked by a linker. `MARK` is a
+program that writes a line and fails: the compiler starts its linker by an absolute path (`/usr/bin/clang`), which a `PATH` does not hide, so the stage fails
+if a line was written. macOS is as it was.
+
+Measured here: the stage passes, 133 accept and 16 examples fixtures, the 30 `cancho test` runs and the 30 command tests, in 1 min 35 s. **Shown able to
+fail:** with `--link own` left out of the wrapper (the linker is then `MARK`), the first build, the walker's, fails and so does the stage.
+
+### 9.3 The self-build with no linker
+
+`scripts/build-standalone.sh --cancho0 PATH --backend native --link own`: stage 1 is built by stage 0 with `--backend native --link own`, and stages 2
+and 3 the same way; clang is not looked for. `--link own` without `--backend native` or without `--cancho0` is refused (the seed and the LLVM backend need
+clang). Stage 0 must be a compiler that has `--link own`; the CI job uses the stage 2 of `--seed --backend native` of the same commit.
+
+Measured here, x86-64, at the merge of origin/main this branch ends with: from a stage 0 that `build-standalone.sh --seed --backend native` made (2 min 29 s,
+with the linker), the script with `--link own` ran under `strace -f -e trace=execve` with `PATH` the directory of `no-linker.sh`: 2 min 24 s, **stage 2 and
+stage 3 the same 8,807,560 bytes**, and stage 1 the same bytes as both (stage 0 makes the same code; only its own executable was linked by `ld`). The
+programs started, every one: the script's shell tools (`awk`, `cat`, `cmp`, `cp`, `cut`, `dirname`, `mkdir`, `sh`, `sha256sum`), stage 0, stage 1, stage 2,
+and `uname` five times (the script twice; each compiler once, asking what machine it is on); no linker and no compiler but cancho. Before the merge (8,809,096 bytes), the same again inside a mount
+namespace whose `/usr/bin` had every linker and C compiler moved out by `no-linker.sh --remove` (the CI job's step, tried here without touching the
+machine's own `/usr/bin`): the same fixed point.
+
+AArch64 under `qemu-aarch64`: the compiler above wrote an AArch64 compiler (`--host linux-aarch64 --backend native --link own`, 46 s), which under qemu
+built the compiler (3 min 40 s), which built it again (3 min 34 s), each with `--link own` and the `PATH` of `no-linker.sh`: **the three the same 5,510,696
+bytes**. (`build-standalone.sh` itself is not run under qemu: a compiler under `qemu-aarch64` starts the machine's own `uname`, which says x86-64, so each
+build there is given `--host linux-aarch64`.)
+
+### 9.4 The names held to the library
+
+[`tests/commands/native_libc_names.sh`](../tests/commands/native_libc_names.sh): the compiler's object (every runtime function is in it; a program built
+with `--std` has only what it imports since #916) is built for each machine whose `libc.so.6` is found (x86-64's here; AArch64's, or the cross package's),
+its undefined names read with `llvm-nm -u` (or `nm`), `__libc_start_main` added, and each must be defined in that library (`nm -D --defined-only`): 86 names
+on both machines here. On x86-64 `posix_spawn@GLIBC_2.15` must be in the library, the version `dynexe.cho` asks for (section 2). **Shown able to fail:**
+the test builds `tests/accept/bytes_to_c.cho` with its `write` renamed `writq` and must find `writq`, and only it, missing.
+
+### 9.5 Whether `--link own` becomes the default
+
+**Recommended, not done.** Every program measured behaves the same (section 9.1, on both machines), stage `native` passes with it, and the compiler
+reaches the same fixed point; but three things would change for someone who builds with `--backend native` and names no `--link`:
+
+- a build with `-l` or `-L` would be refused, where it links today (the default could fall back to the system's linker when either is given, and should);
+- a function the C library lacks would be found when the program starts, not when it is built;
+- the program has no `.symtab`: a debugger, `perf` and a backtrace see no function names (slice 5).
+
+So the default stays `system`. The recommendation is to make `own` the default for `--backend native` on Linux once slice 5's `.symtab` is written, with
+`-l`/`-L` choosing `system` by themselves; the evidence above is then the measure that it changes nothing else.
+
+---
+
+## 10. #917's acceptance
+
+| condition | where it is shown | here |
+|---|---|---|
+| **No linker:** on linux-aarch64 with `ld`, `ld.lld`, `gcc` and `clang` removed from the path (a CI step that shows they are absent), the native self-build makes a compiler that makes the same compiler | the job `native-self-build` (linux-aarch64 and linux-x86_64), its steps after the walk | on x86-64 with no linker on the `PATH`, traced, and in a namespace with them removed (9.3); on AArch64 under qemu (9.3). **Only CI's runner shows it on a real AArch64 machine** |
+| **Stage `native`:** its programs run when built with no linker, and their output is the same as when they are linked by the system's linker | stage `native` of the gate, the job `gate-native` | x86-64 (9.2); the same comparison on AArch64 under qemu (9.1) |
+| **Checkers:** `readelf -a` and `llvm-readobj` read every program without a complaint, and the dynamic loader starts each of them | `native_dynexe.sh` (the kept objects), `native_link_own.sh` (the loader) | the compiler written with no linker: nothing but `ferror`'s name |
+
+So the acceptance is met on everything this repository can run, and what remains is CI's run of the job on linux-aarch64: until it has passed once, the
+last row of the first condition is "shown under qemu", not "shown on the machine".

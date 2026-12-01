@@ -11,10 +11,10 @@ fn usage_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
     b = buffer.append(heap, b, "cancho — the bootstrap compiler for the cancho systems dialect\n");
     b = buffer.append(heap, b, "\n");
     b = buffer.append(heap, b, "usage:\n");
-    b = buffer.append(heap, b, "    cancho build <file.cho>... [-o <output>] [--emit exe|obj|ll|image] [--std] [--backend llvm|native [--no-registers]] [--target <triple>] [--layout <file>] [-l <name>]... [-L <path>]... [--clang <path>]\n");
+    b = buffer.append(heap, b, "    cancho build <file.cho>... [-o <output>] [--emit exe|obj|ll|image] [--std] [--backend llvm|native [--no-registers] [--link system|own]] [--target <triple>] [--layout <file>] [-l <name>]... [-L <path>]... [--clang <path>]\n");
     b = buffer.append(heap, b, "    cancho check <file.cho>... [--std] [--output json] [--backend llvm|native [--no-registers]] [--target <triple>]\n");
-    b = buffer.append(heap, b, "    cancho run   <file.cho>... [--std] [--backend llvm|native [--no-registers]] [--target <triple>] [-l <name>]... [-L <path>]...\n");
-    b = buffer.append(heap, b, "    cancho test  <file.cho>... [--std] [--backend llvm|native [--no-registers]] [-l <name>]... [-L <path>]...\n");
+    b = buffer.append(heap, b, "    cancho run   <file.cho>... [--std] [--backend llvm|native [--no-registers] [--link system|own]] [--target <triple>] [-l <name>]... [-L <path>]...\n");
+    b = buffer.append(heap, b, "    cancho test  <file.cho>... [--std] [--backend llvm|native [--no-registers] [--link system|own]] [-l <name>]... [-L <path>]...\n");
     b = buffer.append(heap, b, "    cancho satisfy <contract.cho> <candidate.cho> [--std]\n");
     b = buffer.append(heap, b, "    cancho fmt   <file.cho|dir>... [--check]\n");
     b = buffer.append(heap, b, "    cancho ids   <file.cho>... [--std] [--edges]\n");
@@ -44,6 +44,7 @@ fn usage_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
     b = buffer.append(heap, b, "    --layout <file>  (build, with `--target aarch64-none-elf --backend native`) where the parts of an image for no system go; the compiler writes the image itself, with no linker (docs/native-backend.md section 16)\n");
     b = buffer.append(heap, b, "    --std           make the standard library's source available\n");
     b = buffer.append(heap, b, "    --clang <path>  (build) the clang that compiles the generated LLVM IR and links it (default: /usr/bin/clang)\n");
+    b = buffer.append(heap, b, "    --link system|own  (with `--backend native`, on Linux) who makes the executable: the system's linker, started through `--clang` (the default), or the compiler itself, with no linker and no file of the C library read; `own` takes no `-l` or `-L` (docs/native-link.md)\n");
     return b;
 }
 

@@ -29,6 +29,7 @@ import selfhost.clibase;
 import selfhost.cliedges;
 import selfhost.llback;
 import selfhost.cliimage;
+import selfhost.cliown;
 
 // The program `tool` started with the arguments in `list` (each followed by a NUL) and waited for, its standard output (or, with `err`,
 // its standard error) written to the file at `log`: its exit status, 128 and the signal if it was killed, or 255 if it did not run.
@@ -260,14 +261,19 @@ fn emit_module[&h, &i, &a, &f, &x, &r, &o, &c](heap: &!h Heap, io: &!i Io, args:
 
 // The object `made`, which the native backend wrote, made into what was asked for at `out`: itself (`obj`), or the executable the system's linker makes of
 // it, started through `clang` as it is for the LLVM backend, with the libraries and the paths after `-l` and `-L`. No compiler runs: `clang` is given an
-// object. 0, or 3 with what it said.
-fn link_object[&h, &i, &a, &f, &x, &r, &o, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), made: &r [byte], out: &o [byte], clang: &c [byte], obj: bool) -> [heap, err_write, args, fs_read(""), fs_write(""), file_read, file_write, exec("")] int {
+// object. 0, or 3 with what it said. With `--link own` the compiler writes the executable itself (`cliown.cho`) and starts nothing; `path` is the program's
+// first file, for what is said.
+fn link_object[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), made: &r [byte], out: &o [byte], clang: &c [byte], obj: bool, path: &p [byte]) -> [heap, err_write, args, fs_read(""), fs_write(""), dir_write, file_read, file_write, exec("")] int {
     if obj {
         if filewrite.store(fs, out, made) != 0 {
             clibase.complain(heap, io, out, "cannot write the file");
             return 3;
         }
         return 0;
+    }
+    if cliown.asked(args) {
+        // `--link own`: the executable written here, with no linker (`docs/native-link.md` section 8).
+        return cliown.link(heap, io, fs, made, out, path);
     }
     var object = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + 16), out), ".native.o");
     var log = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + 16), out), ".link.log");
@@ -321,7 +327,14 @@ fn link_object[&h, &i, &a, &f, &x, &r, &o, &c](heap: &!h Heap, io: &!i Io, args:
 // `emit_module` through the backend `backend`: 0 the LLVM backend, the module as it is; `llback.roundtrip`, the module the native backend's reader read, written
 // back; `llback.native`, the object the native backend makes of it, linked. A module the backend does not take is refused (1). `path` is the program's first
 // file, for what is said.
-pub fn make_through[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), ir: &r [byte], out: &o [byte], clang: &c [byte], obj: bool, bare: bool, ll: bool, backend: int, target: int, path: &p [byte]) -> [heap, io_write, err_write, args, fs_read(""), fs_write(""), file_read, file_write, exec("")] int {
+pub fn make_through[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), ir: &r [byte], out: &o [byte], clang: &c [byte], obj: bool, bare: bool, ll: bool, backend: int, target: int, path: &p [byte]) -> [heap, io_write, err_write, args, fs_read(""), fs_write(""), dir_write, file_read, file_write, exec("")] int {
+    if backend == llback.native() && (bare || !obj && !ll) && cliown.asked(args) {
+        // What `--link own` cannot honour is refused before the backend runs (`docs/native-link.md` section 8).
+        let refused = cliown.refused(heap, io, args, target, path);
+        if refused != 0 {
+            return refused;
+        }
+    }
     if backend == 0 {
         return emit_module(heap, io, args, fs, exec, ir, out, clang, obj, bare, ll);
     }
@@ -343,7 +356,7 @@ pub fn make_through[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i 
         status = emit_module(heap, io, args, fs, exec, ir, out, clang, obj, bare, true);
     } else if backend == llback.native() {
         borrow text as &tb in {
-            status = link_object(heap, io, args, fs, exec, buffer.bytes(tb), out, clang, obj);
+            status = link_object(heap, io, args, fs, exec, buffer.bytes(tb), out, clang, obj, path);
         }
     } else {
         borrow text as &tb in {
@@ -769,7 +782,7 @@ pub fn load_files_for[&h, &i, &f, &s, &e, &m](heap: &!h Heap, io: &!i Io, fs: &f
 // where `--std` of the Rust command finds it). It is checked and its code is written and thrown away, as `cancho build` would, by the build of
 // the compiler in cancho (`driver.run_many`, mode 5); `ids` then writes the identity of every declaration (mode 9). The target is the one `--host`
 // names (linux, darwin or linux-aarch64; the default is linux): a program cannot ask what it runs on.
-pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, ids: bool, layout: bool, build: bool, run: bool, authority: int) -> [heap, io_read, io_write, err_write, args, fs_read(""), fs_write(""), file_read, file_write, exec(""), clock, poll] int {
+pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, ids: bool, layout: bool, build: bool, run: bool, authority: int) -> [heap, io_read, io_write, err_write, args, fs_read(""), fs_write(""), dir_write, file_read, file_write, exec(""), clock, poll] int {
     var json = false;
     var backend = 0;
     var edges = false;
@@ -781,6 +794,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     var obj = false;
     var ll = false;
     var clang_at = 0 - 1;
+    var own = false;
     var std_dir = 0 - 1;
     var layout_at = 0 - 1;
     var image_asked = false;
@@ -884,6 +898,13 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
                 return clibase.usage_error(heap, io, "`--clang` needs a path");
             }
             clang_at = n;
+        } else if build && bytes.equal(word, "--link") {
+            // Who makes the executable of a native build: the system's linker (`system`, the default) or the compiler (`own`, `docs/native-link.md`).
+            n = n + 1;
+            if cliown.link_of(args, n) < 0 {
+                return clibase.usage_error(heap, io, "`--link` needs system or own");
+            }
+            own = cliown.link_of(args, n) == 1;
         } else if authority == 1 && bytes.equal(word, "--target") {
             n = n + 1;
             if n >= arg_count(args) {
@@ -926,6 +947,9 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     }
     if layout_at >= 0 && (host != 3 || backend != llback.native() || obj || ll) {
         return clibase.usage_error(heap, io, "`--layout` places a program for no system that the native backend builds: it goes with `--target aarch64-none-elf --backend native`, and not with `--emit obj` or `--emit ll`");
+    }
+    if own && backend != llback.native() {
+        return clibase.usage_error(heap, io, "`--link own` writes the executable of the native backend's object: it goes with `--backend native`");
     }
     if program && host != 3 {
         return clibase.usage_error(heap, io, "`--program` builds a program for a system that keeps it apart: it goes with `--target aarch64-none-elf`");
