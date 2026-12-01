@@ -32,14 +32,42 @@ end
 begin the_variables_made_values_are_the_code_that_was_run
 "$work/dump" tests/native/gen/vars.ll registers > "$work/vars.s" 2> "$work/vars.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/vars.txt")" "ok: words 306 functions 10 relocations 32" "what it says with the pass"
+same "$(cat "$work/vars.txt")" "ok: words 303 functions 10 relocations 32" "what it says with the pass"
 same "$(cmp -s "$work/vars.s" tests/native/gen/vars.s; echo $?)" 0 "the assembly against tests/native/gen/vars.s"
 "$work/dump" tests/native/gen/vars.ll > "$work/vars0.s" 2> "$work/vars0.txt"
 same "$(cat "$work/vars0.txt")" "ok: words 722 functions 10 relocations 32" "what it says without"
 same "$(cmp -s "$work/vars0.s" tests/native/gen/vars-no-registers.s; echo $?)" 0 "the assembly against tests/native/gen/vars-no-registers.s"
 "$work/dump" tests/native/gen/tricky.ll registers > "$work/tricky-registers.s" 2> "$work/tricky-registers.txt"
-same "$(cat "$work/tricky-registers.txt")" "ok: words 931 functions 15 relocations 73" "what it says of tricky.ll with the pass"
+same "$(cat "$work/tricky-registers.txt")" "ok: words 928 functions 15 relocations 73" "what it says of tricky.ll with the pass"
 same "$(cmp -s "$work/tricky-registers.s" tests/native/gen/tricky-registers.s; echo $?)" 0 "tricky.ll with the pass against tests/native/gen/tricky-registers.s"
+end
+
+# A call's arguments as one parallel copy (docs/native-backend.md section 29): tests/native/gen/pcopy.ll is cycles of two and three, chains each way, an
+# argument passed twice, ten arguments two of which go to the stack from registers the copy writes, doubles and a float swapped, narrow integers and a call
+# through a pointer that arrives in x0. tests/native/gen/pcopy-registers.s is its code with registers; where there is an AArch64 toolchain and qemu-aarch64
+# it is assembled, linked and run here, with and without the clean-ups, and prints tests/native/gen/pcopy.run, which is what clang's build of the module
+# prints.
+begin a_calls_arguments_are_one_parallel_copy
+"$work/dump" tests/native/gen/pcopy.ll registers > "$work/pcopy.s" 2> "$work/pcopy.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/pcopy.txt")" "ok: words 672 functions 23 relocations 64" "what it says"
+same "$(cmp -s "$work/pcopy.s" tests/native/gen/pcopy-registers.s; echo $?)" 0 "the assembly against tests/native/gen/pcopy-registers.s"
+if command -v qemu-aarch64 > /dev/null && command -v aarch64-linux-gnu-gcc > /dev/null && command -v clang > /dev/null && command -v python3 > /dev/null; then
+    python3 tests/native/gen_data.py tests/native/gen/pcopy.ll "$work/pcopy-data.ll"
+    clang --target=aarch64-linux-gnu -O1 -Wno-override-module -c "$work/pcopy-data.ll" -o "$work/pcopy-data.o"
+    for mode in registers clean; do
+        if [ "$mode" = clean ]; then
+            "$work/dump" tests/native/gen/pcopy.ll registers counts clean > "$work/pcopy-$mode.s" 2> /dev/null
+        else
+            cp "$work/pcopy.s" "$work/pcopy-$mode.s"
+        fi
+        clang --target=aarch64-linux-gnu -c "$work/pcopy-$mode.s" -o "$work/pcopy-$mode.o"
+        aarch64-linux-gnu-gcc "$work/pcopy-$mode.o" "$work/pcopy-data.o" -o "$work/pcopy-$mode" > "$work/pcopy-$mode.link" 2>&1 || fail "linking pcopy ($mode) said: $(head -c 300 "$work/pcopy-$mode.link")"
+        timeout 60 qemu-aarch64 -L /usr/aarch64-linux-gnu "$work/pcopy-$mode" > "$work/pcopy-$mode.out" 2>&1
+        echo "status $?" >> "$work/pcopy-$mode.out"
+        same "$(cmp -s "$work/pcopy-$mode.out" tests/native/gen/pcopy.run; echo $?)" 0 "what pcopy.ll printed ($mode)"
+    done
+fi
 end
 
 # One instruction changed in the module is a change in what is written: the comparison above can fail.

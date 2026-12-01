@@ -1671,7 +1671,9 @@ seq 1 100 | xargs -P 3 -I{} sh tests/native/regalloc_random.sh GEN_DUMP {} 50 WO
 What moved, in the kernel's disassembly, slice 3 against this slice: `stp`/`ldp` of `x19` to `x28` 11,891 and 5,166; `str`/`ldr` of
 them at the stack pointer 4,286 and 3,034; `ret` 2,811 and 1,509 (at most one in each of the 1,510 functions); register-to-register `mov` 27,539
 and 22,858. The `mov`s left are mostly arguments moved into `x0`... from the registers a callee keeps, which rule 2 does not reach
-(20.4).
+(20.4). *Corrected by section 29.6:* those are mostly values that are still live after the call, or were live across an earlier one, and so
+are in a register a callee keeps whatever rule 2 says; making the arguments one parallel copy reached 460 of the compiler's 61,786 such
+moves. What reaches them is an interval split at a call (candidate 4 of `native-gap.md`).
 
 | what | result |
 |---|---|
@@ -1691,7 +1693,8 @@ and 22,858. The `mov`s left are mostly arguments moved into `x0`... from the reg
 gate's run and passed alone, where slice 3's compiler, run alone just after, failed it twice in another of its tests: the load of the machine.
 
 What is left: a call's arguments moved as one parallel copy, so that a value need not be in a register a callee keeps only to be
-passed (the largest share of the `mov`s above); an interval split at a call rather than kept whole in a register a callee keeps;
+passed (the largest share of the `mov`s above; *corrected by section 29.6*, where it was done: the share it reaches is small, since most of
+those `mov`s read values live after the call); an interval split at a call rather than kept whole in a register a callee keeps;
 the `alloca` addresses of 20.4; a call's aggregates walked through `x14`.
 
 ---
@@ -2775,3 +2778,163 @@ by instructions per primitive against clang's on both machines. Most of the nati
 it the 128-bit product of two words, kept in memory, and the pairs of words made and taken apart through slots; SHA-384 and ChaCha20 are mostly their
 rotations by a constant, which are calls the inliner does not copy. Folding is given the pair taken apart and the overflow check with an identity
 operand (both machines), the product as two words (`mul` and `umulh` on AArch64, `mul` of `rcx` on x86-64), and AArch64's `ret` a pair in `x0` and `x1`.
+
+## 29. A call's arguments as one parallel copy (after the epic): the design
+
+Candidate 3 of [`native-gap.md`](native-gap.md), left by 20.4. Written before the code; what was measured is 29.6, and where building showed a claim here
+wrong it is corrected in place and says so.
+
+### 29.1 Where it starts
+
+Today a call's arguments are put where the callee expects them one at a time, in their order (`a64gen.call`, `x64gen.direct_call`). That is right only
+because the allocator makes it right (20.2, rule 2): a value that ends at a call, and is read there, may have of the registers a caller keeps **only the
+one it is passed in**, so no move of an argument writes a register another argument still has to be read from. Every other value read at the call is in a
+register a callee keeps or in its slot. The price is the `mov`s of 20.5: a value that is passed in `x1` but could not have `x1` (another value had it while
+this one was live, or it is a parameter that arrived in `x0`, rule 4) goes to a register a callee keeps, which is saved at the entry, restored at the end,
+and moved into `x1` at the call.
+
+Counted at origin/main (5f2a9e6) in the compiler's own object for linux-aarch64 (`--backend native --emit obj`, `llvm-objdump -d`): 921,394 instructions,
+106,340 of them a move between two registers, and 61,814 of those in the run of moves just before a `bl` or `blr` that writes `x0` to `x7` or `d0` to `d7`
+(the sources: `x19` 16,786 times, `x20` 12,547, down to `x28` 1,276; `x8` 2,902, `x0` 2,252). How many of those are values that die at the call (which this
+change can reach) and how many are live after it (which only an interval split at the call, candidate 4, can) the disassembly does not say; 29.6 says what
+the change moved.
+
+### 29.2 The copy
+
+The arguments of a call, in the generator with registers, are put in three steps:
+
+1. **What goes to the stack** (an argument past the registers of its kind, or every one past the named ones of a function of `...` on Apple's
+   convention): stored from its register, its slot or a constant, through the generator's own registers (`x15`/`x16`/`d17`; `rax`). These read and write
+   no register an argument goes in, so they come first, while every source is still where it was.
+2. **The scalars that go in a register**: one move each, from what the argument is (a register, a slot, a constant) into the register it is passed in,
+   made **as one parallel copy**: a move is made when no move left reads the register it writes; a move whose source already is its destination is not a
+   move at all; when every move left is read by another, they are cycles of registers only (the proof of 17.3: each register is written by one move at most,
+   so in-degree and out-degree are both one, and a move that reads a slot or a constant has no move before it, so it is on no cycle), and the register of the
+   first is copied to the generator's own register, which the move that read it then reads. An argument passed twice is two moves from one source.
+3. **What is read from memory** (an aggregate in parts, a value in a slot the walk reads through `x14` or `r11`): each part into its register, after the
+   copy, since these read nothing a move writes and write only their own registers.
+
+The registers each argument is passed in are counted exactly as before (`a64call.walk`, `x64call.arrival`), in one pass that makes step 1 and lists step 2's
+moves, and a second that counts again and makes step 3. The callee's address (`x16` on AArch64, `r10` on x86-64), `x8` for a result in memory and `al` on
+x86-64 are written after the three, as now.
+
+The temporary of a cycle is `x17` or `d17` on AArch64, which no argument goes in. On x86-64 it is `r10` for the general registers; for the `xmm` ones it
+cannot be `xmm1`, the phi copy's, because `xmm0` and `xmm1` are arguments' registers and may already have been written by the copy: an `xmm` register of a
+cycle is kept in `rax` (`movq`), which no argument goes in and `al` is written into only after. *Found when it was built:* on x86-64 no cycle of general
+registers can happen, since the only one of them the allocator gives that an argument goes in is `rdi` (a cycle needs two); `r10` is there for the rule, and
+no test can reach it (29.6). A cycle of `xmm` registers can, and `pcopy.ll` has one.
+
+The moves are the five cells of the phi copy (`llvalue.add_move`, the output's room for them, free during a call), so both generators share the cells and
+the test of what a move reads (`lv.read_by`); each has its own `call_copy`, which makes a move in its own instructions.
+
+### 29.3 What the allocator may then do (rule 2, again)
+
+With the copy, rule 2 of 20.2 becomes: **an interval that meets one call, at its last position, and is read there as an argument, may have any register a
+caller keeps**, and is best in the one it is passed in (when it was told of no other: a call's result stays best in `x0`, a parameter in the register it
+arrives in). The copy puts it where it goes, whichever that is; nothing between its definition and the call writes the register (20.1: only a call that calls,
+the entry and a `ret` write them). A value read at the call **as the callee's address** keeps today's rule (none a caller keeps), since the address is
+loaded after the copy has written the arguments' registers. Rule 4 is unchanged: a parameter is moved from where it arrives one at a time at the entry, so of
+the registers arguments are passed in it may have only its own; a parameter passed on in another position now keeps it, and the copy moves it.
+
+On x86-64 the registers a caller keeps that the allocator gives are only `rdi` and `xmm2` to `xmm15` (`regs.cho`: `rsi`, `rdx`, `rcx`, `r8`, `r9`, `xmm0`
+and `xmm1` are the generator's), so there the change can move little but values of floating point; it is made there for the same rule on both machines,
+and because the copy, once the rule is relaxed, is what keeps x86-64's arguments right.
+
+### 29.4 Not in this slice
+
+The entry as a parallel copy (rule 4 relaxed: a parameter in any register a caller keeps); a value live after the call split at it (candidate 4: the
+callee-saved sources above that are read again after the call); the allocator steered so that a value is *made* in its argument register when that
+register is taken by another at its definition but free at the call (it would need the interval cut, which is 4 again).
+
+### 29.5 What will say it is right
+
+- A module of the cases (`tests/native/gen/pcopy.ll`): two arguments swapped, three rotated, a chain in which a move must wait for the one that reads its
+  register, an argument passed twice and in a cycle, a parameter passed on in another register, arguments past the registers on the stack whose sources are
+  registers the copy writes, `double`s and `float`s swapped and mixed, `i1` and `i8`, an indirect call through a parameter. Its `.run` is what clang's
+  build of it prints; the AArch64 code is run under qemu and the x86-64 object natively by the command tests, each against that file.
+- Each shown able to fail, on each machine: a cycle broken wrongly (the temporary not read), a move made while another still reads its register (the
+  order), a stack argument stored after the copy.
+- `tricky.ll`, `vars.ll`, `narrow.ll`, `flag.ll` with registers still print what clang's build prints; the random differentials; the 176 programs against
+  LLVM's builds on both machines; the self-build's fixed point with no linker on both.
+
+### 29.6 What was measured
+
+On the machine of `native-gap.md` section 1 (x86-64, 4 cores, Linux 6.18; AArch64 under `qemu-aarch64` 8.2.2), 2026-12-01. "Before" is origin/main
+at 5f2a9e6, "after" this change, each the compiler `build-standalone.sh` stamps; every count below is of the **same sources** (the compiler of 5f2a9e6,
+and cancho-tools at cc18da9) written by each, so that only the code generator differs. Counted by `llvm-objdump -d` over the objects
+(`--backend native --emit obj`); "moves" are `mov` between two general registers and `fmov` between two floating-point ones (AArch64), and `mov`/`movq`
+between two registers and `movsd`/`movaps` between two `xmm` (x86-64).
+
+| object | instructions, before → after | register moves, before → after |
+|---|---|---|
+| the compiler, AArch64 | 921,394 → **916,514** (−4,880, **−0.53 %**) | 106,340 → 107,432 |
+| the compiler, x86-64 | 1,482,683 → **1,480,952** (−1,731, **−0.12 %**) | 146,692 → 148,432 |
+| `hash`, AArch64 / x86-64 | 48,807 → 48,540 (−0.55 %) / 84,329 → 84,222 (−0.13 %) | 3,684 → 3,699 / 7,182 → 7,203 |
+| `seek`, AArch64 / x86-64 | 52,113 → 51,795 (−0.61 %) / 91,824 → 91,720 (−0.11 %) | 3,762 → 3,780 / 7,192 → 7,215 |
+
+Where the AArch64 compiler's instructions went: `stp`/`ldp` of `x19` to `x28` 18,074 → 17,626, and `str`/`ldr` of them at `sp` 7,618 → 5,343 (fewer
+registers a callee keeps to save); `mov` from those into `x0` to `x7` 61,786 → 61,028, and into them from `x0` to `x8` 19,458 → 18,960; `mov` between two
+of `x0` to `x8` 9,122 → 11,363 (the copy's moves, which used to be a `mov` from a register a callee keeps). Cycles broken through `x17`: 38 → 48 (the 38
+are the phi copy's): a call's arguments in a cycle are rare in this code. On x86-64 the saves of `rbx` and `r12` to `r15` to the stack went from 25,434 to
+23,558, and no cycle of `xmm` registers was broken through `rax` in the compiler.
+
+**The claim of 29.1, measured.** Of the 61,786 moves from a register a callee keeps into an argument's, the change reached **758**: almost all of them
+read a value that is live after the call, or across an earlier one, which is in a register a callee keeps whatever rule 2 says. The guess of
+`native-gap.md` (candidate 3: "a few per cent of instructions everywhere") was wrong: it is half a per cent on AArch64 and a tenth of one on x86-64, where the
+allocator gives only one general register an argument goes in (29.3). What reaches those moves is candidate 4 (an interval split at a call). Section 20.5's sentence that made the guess is corrected there.
+
+| time | before | after |
+|---|---|---|
+| **The self-build, x86-64**: the compiler of 5f2a9e6 built natively (`--backend native`, x86-64) by each, building those sources to an object (the same bytes, `3217a985...`), 5 rounds, the order reversed each round; median (least, most) | 78.15 s (77.58, 79.80) | **75.21 s** (73.97, 77.84): −3.8 % |
+| **The self-build, AArch64 under qemu**: the same, the compilers built for linux-aarch64; 5 runs before, 4 after (a sixth was stopped by the session's limit), beside other work on the machine | 343.9 s (333.0, 357.4) | 345.9 s (342.5, 352.1): **inside the noise** |
+| `hash` of a 128 MiB file, x86-64, 3 rounds | 3.04 s (2.98, 3.25) | 2.86 s (2.85, 2.92) |
+| the same, AArch64 under qemu | 8.87 s (8.32, 9.14) | 9.33 s (8.71, 9.50): inside the noise |
+| `seek gamma` (matches to a file), x86-64 / AArch64 under qemu | 1.53 s / 7.46 s | 1.49 s / 7.77 s: inside the noise |
+| `seek omega` (no match), x86-64 | 0.360 s (0.350, 0.362) | 0.357 s (0.356, 0.393) |
+| the same, AArch64 under qemu | 1.64 s (1.56, 1.65) | **1.97 s** (1.94, 2.00): 20 % slower, which is qemu's and not the code's (below) |
+
+`seek omega` under qemu was looked at, since it is the one cell that moved the wrong way: its hot loop (traced with `qemu-aarch64 -d exec,nochain`, 63,268
+runs of each block for 300 KB) is **the same 85 instructions** both ways, in the same function, but this change's smaller code before it moved the loop
+from `0x1f230` to `0x1ef50`, across a 4 KiB page, and qemu does not chain its translated blocks across a page. With chaining off (`-d nochain`) the two take
+the same time (3.76 and 3.80 s, 3.95 and 4.09 s). The x86-64 build of the same code does not move. Every answer was checked: `hash` gave `sha256sum`'s hash,
+and each tool's output was the same bytes both ways and on both machines.
+
+Sizes of the compiler built by itself natively: 9,224,328 → 9,207,000 bytes (x86-64), 5,903,624 → 5,884,056 (AArch64).
+
+| check | result |
+|---|---|
+| `pcopy.ll` with registers (and with the clean-ups), run under qemu (AArch64) and natively (x86-64) | prints `pcopy.run`, which clang's build of it prints on both machines (clang `-O0` on x86-64, `-O1` for AArch64 run under qemu) |
+| `tricky.ll`, `vars.ll`, `narrow.ll`, `flag.ll` with registers, both machines | print what clang's build prints; the kept code (`vars.s` 306 → 303 words, `tricky-registers.s` 931 → 928, `tricky-x64-registers.o.hex` 5,473 → 5,444 bytes, `tricky-macho-registers.o.hex`, `ciphers.s` and `ciphers-x64.o.hex`, whose change is the order of two moves) written again |
+| The random differentials: 60 modules of `regalloc_random.py` of 50 functions and 30 of `share_random.py` of 20, AArch64 under qemu with `CLEAN=1`, and the same numbers on x86-64 (`x64_random.sh`) | **all the same** (clang, with registers, without; and with the clean-ups on AArch64) |
+| The 176 programs of `tests/accept` and `examples`, each built with `--backend native` (no linker: `PATH=/nonexistent`, `--clang /nonexistent`) and with the LLVM backend (clang `-O2`), run with no arguments, `/dev/null` in and 30 s | x86-64: **158 the same**, 0 differ, 18 built by neither (as in `native-link.md` 13.4); AArch64 under qemu: **157 the same**, 1 differs, 18 built by neither: `process_group_kill`, its known race under qemu (section 17.8), which ran out of time in the native build in that run, and then in three runs each passed twice natively and once with LLVM |
+| **The self-build with no linker** (`build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`, `C` the stamped compiler after the merge of origin/main) | x86-64: stages 1, 2 and 3 **the same 9,226,280 bytes**, 2 min 49 s |
+| the same, AArch64 under qemu (written by the x86-64 stage 3 with `--host linux-aarch64`, then by itself twice, each with `--link own` and the `PATH` of `no-linker.sh`) | the three **the same 5,896,392 bytes** (6 min 18 s and 6 min 2 s under qemu) |
+
+**The tests, each shown able to fail** (the mistake put into the source, the generator built from it by the command test as it always is, the test run,
+the source put back):
+
+| the mistake | caught by |
+|---|---|
+| AArch64: a cycle broken through `x17` but read from `x16` | `native_gen`: `pcopy-registers.s` differs and `pcopy.ll` prints otherwise, with and without the clean-ups (3 steps); `native_regalloc`: the swap test |
+| AArch64: a move made while another still reads its register (the order) | `native_gen`, 4 steps; `native_regalloc`, the swap test |
+| AArch64: a cycle's `d` register kept in `s17` (its half) | `native_gen`, 3 steps (`fdswap`: a `double` cut) |
+| AArch64: an argument that goes to the stack stored after the copy | `native_gen`, 3 steps (`many`: the ninth and tenth are the first and eighth after the copy) |
+| the callee's address allowed a register a caller keeps (shared by both machines) | `native_gen`, 4 steps, and `native_regalloc`'s test of it on AArch64; `native_x64gen`: `pcopy-r` prints otherwise (it crashes) |
+| x86-64: a cycle of `xmm` registers kept in `xmm1`, the phi copy's | `native_x64gen`: `pcopy-r` prints otherwise (`dswap`: `xmm1` had been given its argument) |
+| x86-64: the order | `native_x64gen`, 6 steps: `tricky-x64-registers.o.hex` and every module run with registers |
+| x86-64: an argument that goes to the stack stored after the copy | `native_x64gen`: `pcopy-r` prints otherwise |
+| x86-64: a cycle of general registers read from `r11` instead of `r10` | **nothing**: no such cycle can happen on x86-64 (29.2) |
+
+`scripts/gate.sh` with the compiler stamped at this change, after the merge of origin/main (fd57c0b): `--only native` passes; `--skip native --jobs 3
+--keep-going` (29 minutes) passes every stage but `tests`, where the three command tests that fail in this container on `main` too fail (`cli_origin`,
+`cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port), and `native_share`, whose `cancho test` had clang refuse the module written for it
+under the parallel load and passed alone (2 passed); `--only reject` passes (436 programs).
+
+### 29.7 What is left
+
+- What the moves that are left are: values live after the call. An interval split at a call (candidate 4) is what reaches them.
+- The entry as a parallel copy (rule 4 relaxed), and the cases of 29.4.
+- Two allocations were tried and measured worse before the one kept, on the same sources: an argument held to its own register, the one it arrives in
+  or one no argument goes in (AArch64 920,545 instructions, x86-64 1,482,674: little better than before, and worse than this); and to its own or the one
+  it arrives in (920,737; 1,482,674). Steering `choose` to try registers no argument goes in first, before another's, changed nothing measurable
+  (916,520; 1,481,030).

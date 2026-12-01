@@ -287,6 +287,25 @@ pub fn from_register[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int, way: in
     return 0;
 }
 
+// The argument of type `ty` held in the register `r` (one scalar, `one_register`), counted as the next: the register it is passed in, numbered as a move's
+// (`llvalue.add_argument`: `d<k>` is `32 + k`), with nothing written; or -1 when it goes to the stack, where it is stored now from `r` (step 1 of
+// `docs/native-backend.md` section 29.2).
+pub fn argument_register[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int) -> [] int {
+    var counter = h_gp();
+    var base = 0;
+    if fr.word_size(m, ty) < 0 {
+        counter = h_fp();
+        base = 32;
+    }
+    let k = o[counter];
+    if k < 8 {
+        o[counter] = k + 1;
+        return base + k;
+    }
+    from_register(m, o, ty, r, w_argument());
+    return 0 - 1;
+}
+
 // A vector of sixteen bytes at `x14 + offset`, in the way `way`: the next register `v` (`q` as it is loaded and stored), which an argument of the cipher
 // module's always has (`docs/native-ciphers.md`). Any other vector, or one past the eighth register, is refused.
 fn vector_part[&m, &o](m: &m [int], o: &!o [int], t: int, offset: int, way: int) -> [] int {

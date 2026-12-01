@@ -1236,22 +1236,126 @@ pub fn naked_function[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], fu
     return out.end_function(o);
 }
 
-// `call`: the arguments to where the callee expects them, the call, and the result from where it left it.
-fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
-    let callee = opnd(m, rec, 0);
-    let kind = lm.cell(m, callee + 1);
-    let ty = type_of(m, rec);
-    let n = count_of(m, rec);
-    let scratch = o[cc.h_scratch()];
-    if kind == lr.o_asm() {
-        return assembly(text, m, o, rec, lm.cell(m, callee + 2), lm.cell(m, callee + 3));
+// Is the argument at `a`, of type `of`, one the copy moves (section 29.2, step 2): a value in a register, or a number made where it is passed?
+fn copied[&m, &o](m: &m [int], o: &o [int], a: int, of: int) -> [] bool {
+    if !cc.one_register(m, of) {
+        return false;
     }
-    if kind == lr.o_global() {
-        let name = lm.cell(m, callee + 3);
-        if lm.spells(text, name, name + 6, "@llvm.") {
-            return intrinsic(text, m, o, rec, name + 6, lm.name_end(text, name));
+    if fr.register_of(m, o, a) >= 0 {
+        return true;
+    }
+    let constant = lm.cell(m, a + 1) == lr.o_int() || lm.cell(m, a + 1) == lr.o_word();
+    return constant && o[out.h_passes()] & 1 != 0 && fr.word_size(m, of) >= 0;
+}
+
+// The arguments of the call at `rec` with registers (`docs/native-backend.md` section 29.2): what goes to the stack stored first, while every source is
+// where it was; then the scalars that go in registers as one parallel copy; then, counted again, what is read from memory (an aggregate, a value in its
+// slot) through `x14`, which writes only its own registers.
+fn arguments_copied[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    let n = count_of(m, rec);
+    cc.reset(o);
+    var moves = 0;
+    var k = 1;
+    var j = 0;
+    while k < n && !out.failed(o) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() {
+            cc.argument_begins(m, o, lm.cell(m, callee), j);
+            j = j + 1;
+            let of = lm.cell(m, a);
+            let r = fr.register_of(m, o, a);
+            if copied(m, o, a, of) && r >= 0 {
+                let d = cc.argument_register(m, o, of, r);
+                if d >= 0 {
+                    moves = lv.add_argument(o, moves, d, lv.numbered(m, of, r), of, a);
+                }
+            } else if copied(m, o, a, of) && o[cc.h_gp()] < 8 {
+                // A number (more of them once they are folded, section 22.3): made where it is passed.
+                moves = lv.add_argument(o, moves, o[cc.h_gp()], 0 - 1, of, a);
+                o[cc.h_gp()] = o[cc.h_gp()] + 1;
+            } else if copied(m, o, a, of) {
+                fr.operand(m, o, a, 16, false);
+                cc.from_register(m, o, of, 16, cc.w_argument());
+            } else {
+                cc.walk(m, o, of, 0, cc.w_count(), 0);
+            }
+        }
+        k = k + 1;
+    }
+    call_copy(m, o, moves);
+    let scratch = o[cc.h_scratch()];
+    cc.reset(o);
+    k = 1;
+    j = 0;
+    while k < n && !out.failed(o) {
+        let a = opnd(m, rec, k);
+        if lm.cell(m, a + 1) != lr.o_align() {
+            cc.argument_begins(m, o, lm.cell(m, callee), j);
+            j = j + 1;
+            let of = lm.cell(m, a);
+            if copied(m, o, a, of) {
+                cc.walk(m, o, of, 0, cc.w_count(), 0);
+            } else {
+                let place = fr.in_frame(text, m, o, a, of, scratch);
+                fr.add_offset(o, 14, fr.sp(), place);
+                cc.walk(m, o, of, 0, cc.w_argument(), 0);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Move `k` of a call's copy made: a register into a register (a `float` moved as one, which clears the half above it as a register holds one already), or
+// the operand loaded into its register.
+fn call_move[&m, &o](m: &m [int], o: &!o [int], k: int) -> [] int {
+    let d = lv.move_cell(o, k, 0);
+    let from = lv.move_cell(o, k, 1);
+    if from >= 32 {
+        out.emit(o, a64.fp1(fr.float_kind(m, lv.move_cell(o, k, 2)), 0, d - 32, from - 32));
+        return 0;
+    }
+    if from >= 0 {
+        return fr.mov(o, d, from);
+    }
+    return fr.operand(m, o, lv.move_cell(o, k, 4), d, false);
+}
+
+// The moves of a call's arguments made as one parallel copy (section 29.2): each whose register no move left reads; when there is none, the moves left
+// are cycles of registers, and the register of the first is kept in `x17` (or, whole, in `d17`), which no argument goes in, while its cycle is undone.
+fn call_copy[&m, &o](m: &m [int], o: &!o [int], moves: int) -> [] int {
+    var left = moves;
+    var rounds = 0;
+    while left > 0 && !out.failed(o) && rounds <= 4 * moves + 4 {
+        rounds = rounds + 1;
+        let k = lv.ready(o, moves, false);
+        if k >= 0 {
+            call_move(m, o, k);
+            lv.set_move(o, k, 0, 0 - 1);
+            left = left - 1;
+        } else {
+            let d = lv.move_cell(o, lv.ready(o, moves, true), 0);
+            if d >= 32 {
+                fr.fmov(o, 17, d - 32);
+                lv.redirect(o, moves, d, 49);
+            } else {
+                fr.mov(o, 17, d);
+                lv.redirect(o, moves, d, 17);
+            }
         }
     }
+    if left > 0 {
+        return out.fail(o, out.why_room());
+    }
+    return 0;
+}
+
+// The arguments of the call at `rec` without registers (`--no-registers`): each in its turn, as sections 12.4 and 22.3 wrote them.
+fn arguments_in_order[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    let n = count_of(m, rec);
+    let scratch = o[cc.h_scratch()];
     cc.reset(o);
     var k = 1;
     var j = 0;
@@ -1281,6 +1385,28 @@ fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
             }
         }
         k = k + 1;
+    }
+    return 0;
+}
+
+// `call`: the arguments to where the callee expects them, the call, and the result from where it left it.
+fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
+    let callee = opnd(m, rec, 0);
+    let kind = lm.cell(m, callee + 1);
+    let ty = type_of(m, rec);
+    if kind == lr.o_asm() {
+        return assembly(text, m, o, rec, lm.cell(m, callee + 2), lm.cell(m, callee + 3));
+    }
+    if kind == lr.o_global() {
+        let name = lm.cell(m, callee + 3);
+        if lm.spells(text, name, name + 6, "@llvm.") {
+            return intrinsic(text, m, o, rec, name + 6, lm.name_end(text, name));
+        }
+    }
+    if o[out.h_registers()] == 1 {
+        arguments_copied(text, m, o, rec);
+    } else {
+        arguments_in_order(text, m, o, rec);
     }
     let memory = cc.in_memory(m, ty);
     if memory {

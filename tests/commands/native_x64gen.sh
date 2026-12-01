@@ -4,7 +4,8 @@
 # by the system's linker and run on Linux on x86-64, where it printed what clang's build of the module prints (tests/native/gen/tricky.run; vars.run
 # for vars.ll, and narrow.run for narrow.ll, the integers of fewer than 64 bits that have a sign). Here the generator must write those bytes again;
 # and on Linux on x86-64 the three modules are linked and run again. The same with registers and the clean-ups (docs/native-x64.md section 14):
-# tests/native/gen/tricky-x64-registers.o.hex, and the three run.
+# tests/native/gen/tricky-x64-registers.o.hex, and the three run. tests/native/gen/pcopy.ll, a call's arguments as one parallel copy
+# (docs/native-backend.md section 29), is run both ways too and prints tests/native/gen/pcopy.run, what clang's build of it prints.
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
@@ -32,7 +33,7 @@ end
 begin with_registers_the_generator_writes_the_object_that_was_run
 "$work/object" tests/native/gen/tricky.ll registers > "$work/tricky-r.o" 2> "$work/tricky-r.txt"
 same "$?" 0 "the status"
-same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5473 functions 15 relocations 62" "what it says"
+same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5444 functions 15 relocations 62" "what it says"
 hex "$work/tricky-r.o" > "$work/tricky-r.o.hex"
 same "$(cmp -s "$work/tricky-r.o.hex" tests/native/gen/tricky-x64-registers.o.hex; echo $?)" 0 "the bytes against tests/native/gen/tricky-x64-registers.o.hex"
 for m in vars narrow; do
@@ -59,7 +60,9 @@ end
 # Where there is the machine, the two objects are linked and run, and print what clang's build of the modules printed. Elsewhere the bytes above are the test.
 begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
-    for m in tricky vars narrow tricky-r vars-r narrow-r flag-r; do
+    "$work/object" tests/native/gen/pcopy.ll > "$work/pcopy.o" 2> /dev/null
+    "$work/object" tests/native/gen/pcopy.ll registers > "$work/pcopy-r.o" 2> /dev/null
+    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"
