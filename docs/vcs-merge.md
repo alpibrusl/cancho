@@ -94,6 +94,8 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `tests/vcs_fixtures/merge/driver.cho`: A (both changes taken), C (a conflict on the changed declaration, the other
    taken), B (both taken with an unchanged key between them), D (a conflict on the name added twice), a removal, and no
    change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
-3. Writing the merged program text: the source span of each declaration is needed, which a view does not carry, so
+3. Writing the merged program text. Read from `compiler/identity.cho` (lines 1424 to 1456, not measured yet): the
+   identity code already takes each declaration's offset in the text from the AST (`ast.get(st, id, 4)`), so the start of
+   a span is there; its end is not yet read. The source span of each declaration is needed, which a view does not carry, so
    this slice adds it (planned), then the gate on the merged result, the command, and the op records. Measured against
    the examples of §2.
