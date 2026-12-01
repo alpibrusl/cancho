@@ -1,0 +1,15 @@
+ok clibuild builds, with no Exec and no Clock
+clibuild performs: args dir_write err_write file_read file_write fs_read("") heap io_write 
+ok the image (status 0)
+ok the image, as an executable (status 0)
+ok the image, with its progress (status 0)
+ok a layout not there (status 3)
+ok a file not there (status 2)
+ok no file (status 2)
+ok an unknown option (status 2)
+ok --progress writes the same image, and says how far it got
+ok an image written over an old one, with nothing left beside it
+ok a temporary left by a write that stopped is taken away
+check freestanding.cho: status 2, error: this cancho has `build` only, of an image
+build freestanding.cho -o out.img: status 2, this build makes an image only: it needs `--target aarch64-none-elf --backend native --layout FILE -o OUT`
+build freestanding.cho --std --target aarch64-none-elf --backend native --layout virt.layout: status 2, this build makes an image only: it needs `--target aarch64-none-elf --backend native --layout FILE -o OUT`
