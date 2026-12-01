@@ -506,8 +506,13 @@ pub fn ancestor[&h, &p](heap: &!h Heap, path: &p [byte], up: int) -> [heap] buff
 // not (`docs/cli-in-cancho.md` section 43). A `..` is honoured only as a leading component (`../out`, `../../x/out`, `./../out`): it is taken off the
 // directory the command was run in as the system says it (`/bin/pwd`, with links already looked through), which is the directory the system's own `..`
 // names. 1: a `..` after a name (`a/../b`, which a link at `a` makes another place than the one taken lexically) or a name with two dots in a row
-// (`a..b`), which are refused; 2: the current directory could not be found, or the path made with it still has two dots in a row or is too long.
+// (`a..b`), which are refused; 2: the path is 4,096 bytes or more, the current directory could not be found, or the path made with it still has two dots in
+// a row or is too long.
 pub fn resolve_out[&h, &i, &x, &c, &p](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, path: &p [byte]) -> [heap, err_write, exec(""), clock, poll] (buffer.Buffer, int) {
+    if len(path) >= 4096 {
+        // Too long for an `Fs`, whatever its dots: not a `..` to refuse.
+        return (buffer.empty(heap, 0), 2);
+    }
     var at = 0;
     var up = 0;
     var going = true;
@@ -1109,7 +1114,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
                     status = 2;
                 }
                 if why == 2 {
-                    clibase.complain(heap, io, buffer.bytes(tp), "cannot resolve the `..` of the output path: the directory the command was run in could not be found, or the path made with it is not one a file can be opened by (docs/cli-in-cancho.md section 43)");
+                    clibase.complain(heap, io, buffer.bytes(tp), "the output path cannot be opened: it is 4,096 bytes or more, or its `..` could not be resolved (the directory the command was run in could not be found, or the path made with it still has two dots in a row or is too long) (docs/cli-in-cancho.md section 43)");
                     status = 3;
                 }
             }

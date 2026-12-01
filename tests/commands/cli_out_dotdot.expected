@@ -22,6 +22,8 @@ build -o ../sub/../x: status 2
 run -o sub/../q: status 2
 sub/../q: the output path takes `..` only at its start (`../out`), where it is t
 build --emit obj -o sub/../y.o: status 2
+build -o a name of 4,100 bytes: status 3
+n: the output path cannot be opened: it is 4,096 bytes or mo
 left in the scratch directory: out_llvm out_native out_own out_system two_up w x.o 
 left in w: deeper hello.cho said.txt sub 
 left in w/sub: 

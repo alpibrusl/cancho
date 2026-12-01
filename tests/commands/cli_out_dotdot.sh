@@ -59,6 +59,11 @@ said $? "run -o sub/../q"
 sed -n 1p said.txt | cut -c1-80
 "$cancho" build hello.cho --emit obj -o sub/../y.o > said.txt 2>&1
 said $? "build --emit obj -o sub/../y.o"
+# A path of 4,096 bytes or more (an `Fs` traps on it too), with no `..` in it: said as too long, not as a `..`, and nothing written.
+long=$(printf 'n%.0s' $(seq 1 4100))
+"$cancho" build hello.cho -o "$long" > said.txt 2>&1
+said $? "build -o a name of 4,100 bytes"
+sed -n 1p said.txt | cut -c4100- | cut -c1-60
 
 # What is in the scratch directory and in `w` afterwards: the outputs asked for and nothing else (no temporary, no host note, no refused output).
 echo "left in the scratch directory: $(cd "$work" && ls | LC_ALL=C sort | tr '\n' ' ')"

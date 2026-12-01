@@ -721,7 +721,8 @@ leading `..` (and `.`) components off the path and the same number of directorie
 system's own `..` names, since `..` of a directory reached by the system is its real parent. A `..` **anywhere else** (`sub/../out`, `../sub/../out`) and a name
 with two dots in a row (`../a..b`) are **refused** with status 2 and the line `PATH: the output path takes `..` only at its start ...` before anything is
 written: taking `sub/..` out lexically is another place than the system's when `sub` is a link, and §4.1 of `filesystem.md` leaves normalising that to a design of
-its own. If the current directory cannot be found, or the path made with it is still one an `Fs` traps on, the build says so and ends with status 3. The
+its own. If the current directory cannot be found, or the path made with it is still one an `Fs` traps on, or the path is 4,096 bytes or more (which an `Fs` also
+traps on, with or without a `..`), the build says so and ends with status 3. The
 resolution is done once, where the target is chosen (`cliprog.program_command`), so nothing after it sees a `..`; the path without `-o` (the stem of the first file)
 has no directory in it and is never resolved. It is a command-line refusal, like the other status 2 refusals of the command line, and not a rule of the language: no
 program text is refused, so it has no rule tag and no place in a file (`CONTRIBUTING.md`'s rule tags are for the refusals of a program).
@@ -729,7 +730,7 @@ program text is refused, so it has no rule tag and no place in a file (`CONTRIBU
 **Measured (Linux x86-64, 2026-12-01).** `tests/commands/cli_out_dotdot.sh` builds `examples/hello.cho` from a directory below its scratch one with `-o ../NAME` by
 the LLVM backend, the native backend (its default link, `--link system` and `--link own`), two levels up with `./` in front, `--emit obj -o ../x.o`, and
 `run -o ../ran`; each ends with status 0, each program says `Hello, world!`, `run` takes its program away, and nothing else is left. The refusals (`sub/../after_name`,
-`../a..b`, `../sub/../x`, `run -o sub/../q`, `--emit obj -o sub/../y.o`) end with status 2 and write nothing. The compiler before this change trapped with status 132 on
+`../a..b`, `../sub/../x`, `run -o sub/../q`, `--emit obj -o sub/../y.o`) end with status 2 and write nothing; a name of 4,100 bytes ends with status 3 and is said to be too long. The compiler before this change trapped with status 132 on
 all seven builds of the first group; the script says `FAILS` for a status of 128 or more.
 
 **Not done.** `cancho build ../hello.cho` (a leading `..` in a file read) is still refused as section 40 says, and `build --layout` without an `Exec`
