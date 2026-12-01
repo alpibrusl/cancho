@@ -5,6 +5,7 @@ module selfhost.syscode;
 // hosted builtins call are written here, each passing what was lent, and its own arguments, to the function of the
 // program's module.
 
+import selfhost.coderoom;
 import selfhost.emit;
 import selfhost.mmio;
 import selfhost.nativert;
@@ -758,9 +759,9 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
         }
         at = e;
     }
-    if end + extra > st[50] {
+    if end + extra > coderoom.room_of(st, 3) {
         // too long for its buffer: `emit.overflowed` says the code is no good
-        st[57] = st[50] + 1;
+        st[57] = coderoom.room_of(st, 3) + 1;
         return 0;
     }
     var src = end;
