@@ -1,0 +1,201 @@
+edition 12;
+module selfhost.vcsmerge;
+
+// vcsmerge.cho -- the decisions of a structural merge by declaration (#520, `docs/vcs-merge.md` section 3), over the declaration views of `vcsdecl.view`.
+//
+//   decide(heap, base, variants) -> (merged, conflicts)
+//
+// `base` is one view; `variants` are the views of the variants, one after another, each followed by byte 1 (SOH, which a view never contains). A view is one line
+// per key: `KEY NUL SIG NUL BODY`, each key once. The merged view is written in the same form, sorted by key; `conflicts` is one key per line, sorted.
+//
+// A key is decided as section 3 says. Changed by no variant (a change is any difference from the base, an addition or a removal included): the base's value, if the base
+// has one. Changed by one variant, or by several to the same value: that value, or nothing when it is a removal. Changed to two different values: a conflict, and nothing
+// is written for the key. An addition by two variants under one key is the same rule: different values are a conflict, which is the name clash of section 3.
+//
+// Only the decisions are here: the text of the merged program is `docs/vcs-merge.md` section 6's slice 3.
+
+import std.buffer;
+import std.bytes;
+
+// The index of the first byte `b` in `s` from `from`, or the length of `s`.
+fn next_byte[&s](s: &s [byte], from: int, b: int) -> [] int {
+    var i = from;
+    while i < len(s) {
+        if int_of(s[i]) == b {
+            return i;
+        }
+        i = i + 1;
+    }
+    return len(s);
+}
+
+// Whether `a` sorts before `b` (bytes, then the shorter first).
+fn before[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+    var i = 0;
+    while i < len(a) && i < len(b) {
+        if a[i] != b[i] {
+            return int_of(a[i]) < int_of(b[i]);
+        }
+        i = i + 1;
+    }
+    return len(a) < len(b);
+}
+
+// The value of the key `key` in the view `view`: its bytes from the NUL after the key to the end of its line (the NUL included, so two values are equal exactly
+// when they are equal bytes), and whether the view has the key.
+fn lookup[&h, &v, &k](heap: &!h Heap, view: &v [byte], key: &k [byte]) -> [heap] (buffer.Buffer, bool) {
+    var at = 0;
+    while at < len(view) {
+        let end = next_byte(view, at, 10);
+        let nul = next_byte(view[at..end], 0, 0) + at;
+        if bytes.equal(view[at..nul], key) {
+            return (buffer.append(heap, buffer.empty(heap, end - nul + 1), view[nul..end]), true);
+        }
+        at = end + 1;
+    }
+    return (buffer.empty(heap, 0), false);
+}
+
+// Adds the key of each line of `view` to `keys`, one per line.
+fn collect_keys[&h, &v](heap: &!h Heap, keys: buffer.Buffer, view: &v [byte]) -> [heap] buffer.Buffer {
+    var out = keys;
+    var at = 0;
+    while at < len(view) {
+        let end = next_byte(view, at, 10);
+        let nul = next_byte(view[at..end], 0, 0) + at;
+        out = buffer.append(heap, buffer.push(heap, out, byte_of(10)), view[at..nul]);
+        at = end + 1;
+    }
+    return out;
+}
+
+// The views of `variants`, one after another: the start and end of the view that begins at `from`, and where the next begins.
+fn next_view[&v](variants: &v [byte], from: int) -> [] int {
+    return next_byte(variants, from, 1);
+}
+
+// The merged view and the conflicts of the base `base` and the variants `variants` (see the header).
+pub fn decide[&h, &b, &v](heap: &!h Heap, base: &b [byte], variants: &v [byte]) -> [heap] (buffer.Buffer, buffer.Buffer) {
+    // Every key that any view has, one per line. Then the keys in order, each once: a selection of the least key after the last one taken.
+    var keys = collect_keys(heap, buffer.empty(heap, 256), base);
+    var at = 0;
+    while at <= len(variants) {
+        let end = next_view(variants, at);
+        keys = collect_keys(heap, keys, variants[at..end]);
+        at = end + 1;
+    }
+    var merged = buffer.empty(heap, 256);
+    var conflicts = buffer.empty(heap, 64);
+    var last = buffer.empty(heap, 0);
+    var have_last = false;
+    var more = true;
+    while more {
+        var least = buffer.empty(heap, 0);
+        var found = false;
+        borrow keys as &kb in {
+            let all = buffer.bytes(kb);
+            var k = 0;
+            while k < len(all) {
+                let end = next_byte(all, k, 10);
+                let cand = all[k..end];
+                var fresh = true;
+                borrow last as &lb in {
+                    if have_last && !before(buffer.bytes(lb), cand) {
+                        fresh = false;
+                    }
+                }
+                if fresh {
+                    var better = !found;
+                    borrow least as &lq in {
+                        if found && before(cand, buffer.bytes(lq)) {
+                            better = true;
+                        }
+                    }
+                    if better {
+                        buffer.drop(heap, least);
+                        least = buffer.append(heap, buffer.empty(heap, len(cand)), cand);
+                        found = true;
+                    }
+                }
+                k = end + 1;
+            }
+        }
+        if !found {
+            more = false;
+        } else {
+            borrow least as &lq in {
+                buffer.drop(heap, last);
+                last = buffer.append(heap, buffer.empty(heap, len(buffer.bytes(lq))), buffer.bytes(lq));
+            }
+            have_last = true;
+            borrow least as &lk in {
+                // The key `least`: its base value, and the variants' values.
+                let (base_value, base_has) = lookup(heap, base, buffer.bytes(lk));
+                var picked = buffer.empty(heap, 0);
+                var picked_has = false;
+                var taken = false;
+                var conflict = false;
+                var q = 0;
+                while q <= len(variants) {
+                    let end = next_view(variants, q);
+                    let (value, has) = lookup(heap, variants[q..end], buffer.bytes(lk));
+                    var changed = has != base_has;
+                    if has && base_has {
+                        borrow value as &vv in {
+                            borrow base_value as &bv in {
+                                changed = !bytes.equal(buffer.bytes(vv), buffer.bytes(bv));
+                            }
+                        }
+                    }
+                    if changed {
+                        if !taken {
+                            buffer.drop(heap, picked);
+                            picked = value;
+                            picked_has = has;
+                            taken = true;
+                        } else {
+                            var same = picked_has == has;
+                            if same && has {
+                                borrow value as &vv2 in {
+                                    borrow picked as &pv in {
+                                        same = bytes.equal(buffer.bytes(vv2), buffer.bytes(pv));
+                                    }
+                                }
+                            }
+                            if !same {
+                                conflict = true;
+                            }
+                            buffer.drop(heap, value);
+                        }
+                    } else {
+                        buffer.drop(heap, value);
+                    }
+                    q = end + 1;
+                }
+                if conflict {
+                    conflicts = buffer.push(heap, buffer.append(heap, conflicts, buffer.bytes(lk)), byte_of(10));
+                } else if taken {
+                    if picked_has {
+                        merged = buffer.append(heap, merged, buffer.bytes(lk));
+                        borrow picked as &pk in {
+                            merged = buffer.append(heap, merged, buffer.bytes(pk));
+                        }
+                        merged = buffer.push(heap, merged, byte_of(10));
+                    }
+                } else if base_has {
+                    merged = buffer.append(heap, merged, buffer.bytes(lk));
+                    borrow base_value as &bk in {
+                        merged = buffer.append(heap, merged, buffer.bytes(bk));
+                    }
+                    merged = buffer.push(heap, merged, byte_of(10));
+                }
+                buffer.drop(heap, picked);
+                buffer.drop(heap, base_value);
+            }
+        }
+        buffer.drop(heap, least);
+    }
+    buffer.drop(heap, last);
+    buffer.drop(heap, keys);
+    return (merged, conflicts);
+}
