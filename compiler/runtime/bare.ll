@@ -109,7 +109,7 @@ fresh:
 ; ---- the heap (`box`, `box_slice`, and so `std.buffer` and what is made of it) --------------------------------
 ; A block is 32 bytes times a power of two: 16 of them are its header, which holds which power, and the rest is
 ; what the caller asked for. A block that is given back is kept in the list of its size and is the next one of that
-; size to be handed out; it is never split and never joined to another. So at most half of a block is not what was
+; size to be handed out; it is split in halves when a smaller size has none free (`fresh` in `malloc`), and never joined to another. So at most half of a block is not what was
 ; asked for, and memory that has been one size stays that size. The lists are threaded through the blocks themselves.
 declare i64 @llvm.ctlz.i64(i64, i1)
 
@@ -145,6 +145,48 @@ pop:
   store ptr %link, ptr %slot
   ret ptr %user
 fresh:
+  ; no free block of this size: the smallest free larger one is split in halves, the upper of each kept free, down to this size
+  %k1 = add i64 %k, 1
+  br label %look
+look:
+  %j = phi i64 [ %k1, %fresh ], [ %jn, %next ]
+  %over = icmp ugt i64 %j, 47
+  br i1 %over, label %bump, label %try
+try:
+  %jbin = add i64 %j, 2
+  %jslot = getelementptr i64, ptr %st, i64 %jbin
+  %jhead = load ptr, ptr %jslot
+  %jnone = icmp eq ptr %jhead, null
+  br i1 %jnone, label %next, label %split
+next:
+  %jn = add i64 %j, 1
+  br label %look
+split:
+  %juser = getelementptr i8, ptr %jhead, i64 16
+  %jlink = load ptr, ptr %juser
+  store ptr %jlink, ptr %jslot
+  br label %halve
+halve:
+  %h = phi i64 [ %j, %split ], [ %h1, %more ]
+  %whole = icmp eq i64 %h, %k
+  br i1 %whole, label %give, label %more
+more:
+  %h1 = sub i64 %h, 1
+  %half = shl i64 32, %h1
+  %upper = getelementptr i8, ptr %jhead, i64 %half
+  store i64 %h1, ptr %upper
+  %ubin = add i64 %h1, 2
+  %uslot = getelementptr i64, ptr %st, i64 %ubin
+  %uhead = load ptr, ptr %uslot
+  %uuser = getelementptr i8, ptr %upper, i64 16
+  store ptr %uhead, ptr %uuser
+  store ptr %upper, ptr %uslot
+  br label %halve
+give:
+  store i64 %k, ptr %jhead
+  %gu = getelementptr i8, ptr %jhead, i64 16
+  ret ptr %gu
+bump:
   %bytes = shl i64 32, %k
   %p = call ptr @cancho_bare_bump(i64 %bytes)
   store i64 %k, ptr %p
