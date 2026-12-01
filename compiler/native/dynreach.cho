@@ -13,6 +13,7 @@ module selfhost.dynreach;
 // kind `elf.object` does not write) comes back as it went, every byte, and `dynexe` refuses it or makes it as before; so does one where everything is reached.
 
 import std.buffer;
+import std.math;
 
 // `n` bytes (at most 8) of `b` at `i`, the low one first; a byte outside `b` is 0. (`dynexe` reads the object with it too.)
 pub fn word_at[&b](b: &b [byte], i: int, n: int) -> [] int {
@@ -99,8 +100,8 @@ fn size_of[&t](t: &t [int], s: int) -> [] int {
     return t[t_sections() + 2 * s + 1];
 }
 
-// The type section `s` has in `elf.object`'s order: PROGBITS 1, NOBITS 8 (.bss), SYMTAB 2, STRTAB 3, RELA 4.
-fn kind_of(s: int) -> [] int {
+// The type section `s` has in `elf.object`'s order: PROGBITS 1, NOBITS 8 (.bss), SYMTAB 2, STRTAB 3, RELA 4. (`dynexe` reads it too.)
+pub fn kind_of(s: int) -> [] int {
     if s == 4 {
         return 8;
     }
@@ -202,9 +203,9 @@ fn sort_pieces[&t](t: &!t [int], n: int) -> [] int {
         var low = 0;
         while low < n {
             var a = low;
-            let middle = min_of(low + width, n);
+            let middle = math.min(low + width, n);
             var c = middle;
-            let high = min_of(low + 2 * width, n);
+            let high = math.min(low + 2 * width, n);
             var out = low;
             while out < high {
                 if a < middle && (c >= high || key_of(t, t[from + a]) <= key_of(t, t[from + c])) {
@@ -226,13 +227,6 @@ fn sort_pieces[&t](t: &!t [int], n: int) -> [] int {
     t[t_order()] = from;
     t[t_spare()] = into;
     return 0;
-}
-
-fn min_of(a: int, b: int) -> [] int {
-    if a < b {
-        return a;
-    }
-    return b;
 }
 
 // Pieces of one section that overlap, or an empty one inside another, cannot be told apart by a place: true when there are none.

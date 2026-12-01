@@ -201,7 +201,7 @@ also keeps the writer apart from the generator, which is being changed.
 
 ## 5. What was built: `compiler/native/dynexe.cho`
 
-[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table, 1,352 with section 12's RELRO, 1,356 with section 13; pure, imports only `std.buffer`, and since section 13 `dynreach.cho`, which is pure too): the object's bytes in, the executable's bytes
+[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table, 1,352 with section 12's RELRO, 1,339 with section 13, which moved three readers to `dynreach.cho`; pure, imports only `std.buffer`, and since section 13 `dynreach.cho`, which is pure too and imports `std.math` as well): the object's bytes in, the executable's bytes
 or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native/dynexe_link.cho) runs it on a file. The file it writes:
 
 | part | file offset = address | holds |
@@ -495,7 +495,7 @@ version in the name (`puts@GLIBC_2.2.5`). 125 entries for hello, of which 91 are
   no DWARF either: a debugger has names and addresses, not lines or variables, as for a program the system's linker makes of the same object.
 
 The object's symbols are read as `read_symbols` reads them already (each section number at most 4, each value inside its section); the binding, type and
-size are read from the same entries, and a size is copied as it is, so no input reaches a trap. `dynexe.cho` stays built from `std.buffer` alone (since section 13, with `dynreach.cho`, itself built from `std.buffer` alone; it does
+size are read from the same entries, and a size is copied as it is, so no input reaches a trap. `dynexe.cho` stays built from `std.buffer` alone (since section 13, with `dynreach.cho`, itself built from `std.buffer` and `std.math`; it does
 not import `elf.cho`, `tests/commands/duplication.sh`): what is reused of `elf.cho` is its output, the table it wrote, which is copied, not rebuilt.
 
 **What it is to show** (section 11.3): `nm`/`readelf -s` list `main` and a named function of the program with a nonzero size; `readelf -S` shows `.symtab`
@@ -700,8 +700,8 @@ It is written as a step before `dynexe`, not inside it: [`compiler/native/dynrea
 gives back **an object of the same shape** with only what is reached in it, and `dynexe.make` makes the program of that object, as it made the program of
 the whole one. So every table `dynexe` writes, `.symtab`, `.dynsym` and its hash, the GOT, the stubs, `.rela.dyn` and the RELRO part of section 12, is
 worked out from the kept object alone and agrees with it by construction; no part of `dynexe` had to learn what was left out. (`dynexe.cho` would also
-have passed 1,600 lines with the walk in it.) The byte readers `word_at` and `small_at` moved to `dynreach.cho`, which `dynexe` imports, so neither is
-written twice (`tests/commands/duplication.sh`). Both files are built from `std.buffer` alone.
+have passed 1,600 lines with the walk in it.) The byte readers `word_at` and `small_at`, and `kind_of` (the type each of the eleven sections has), moved to `dynreach.cho` (633 lines), which
+`dynexe` imports, so none is written twice (`tests/commands/duplication.sh`). Both files are built from `std.buffer` (and `dynreach.cho` from `std.math`'s `min`) alone.
 
 ### 13.2 What is kept
 
@@ -773,7 +773,15 @@ same 581 names are 354,533 bytes of `.text` there and 169,756 on AArch64, where 
 functions LLVM inlines whole and drops, which the native inliner (section 21 of the backend's document) copies only when they are small. The compiler
 loses 2.3 % (x86-64) and 2.9 % (AArch64): it reaches nearly all of itself.
 
-CHECKS_TABLE
+| check | result |
+|---|---|
+| **equivalence** (9.1's 176 programs, each built with `--backend native` and no `--link`, `PATH=/nonexistent` and `--clang /nonexistent`, against `--link system`, both run with no arguments, `/dev/null` in and 30 s), x86-64 | **158 the same output and status** (153 exit 0; one 2, three 7, one 244), 0 differ, 18 built by neither (16 refused with status 1, 2 with 3, as in 9.1) |
+| the same, AArch64 under `qemu-aarch64` (`aarch64-linux-gnu-gcc` the system's linker) | **158 the same**, 0 differ, 18 built by neither (`process_group_kill` passed both ways this time) |
+| **the self-build with no linker** (9.3's command: `build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`, `C` this change's stamped compiler) | stages 1, 2 and 3 **the same 9,217,432 bytes**, 3 min 4 s; origin/main's, made the same way from its own stamped compiler, the same 9,396,928 (179,496 bytes, 1.9 %, more) |
+| the same, AArch64 under `qemu-aarch64` (written by the x86-64 stage 3 with `--host linux-aarch64`, then by itself twice, each with `--link own` and the `PATH` of `no-linker.sh`) | the three **the same 5,899,224 bytes** (86 s, then 6 min 11 s and 6 min 8 s under qemu, beside other work) |
+| the compiler's program from its object (`tests/native/dynexe_link.cho` on the x86-64 object of 11 MB, three runs) | 0.10 to 0.12 s with the walk, 0.09 to 0.11 s without (origin/main's `dynexe.cho`) |
+| `hash` built natively, x86-64 and AArch64 (under qemu), of 3 MB of random bytes | the hash `sha256sum` gives |
+| `native_link_own.sh`, `native_dynexe.sh` (with the changes below), stage `native` of the gate | pass; the kept objects of `native_dynexe.sh` (`tricky`) reach every function, so their sums did not change |
 
 **The test** ([`tests/commands/native_reach.sh`](../tests/commands/native_reach.sh), five checks, with
 [`tests/native/reach.cho`](../tests/native/reach.cho)): `hello` built with no linker prints `Hello, world!`, names nothing its object does not name with

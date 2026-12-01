@@ -158,23 +158,6 @@ fn section_size[&r](r: &r [int], k: int) -> [] int {
     return r[r_sections() + 2 * k + 1];
 }
 
-// The type section `k` must have: PROGBITS 1, NOBITS 8, SYMTAB 2, STRTAB 3, RELA 4.
-fn kind_at(k: int) -> [] int {
-    if k == 4 {
-        return 8;
-    }
-    if k == 5 {
-        return 2;
-    }
-    if k == 6 || k == 7 {
-        return 3;
-    }
-    if k == 8 || k == 9 {
-        return 4;
-    }
-    return 1;
-}
-
 // The header and the eleven sections, in the order `elf.object` writes them: none, .text, .rodata, .data, .bss, .symtab, .strtab, .shstrtab, .rela.text,
 // .rela.data, .note.GNU-stack. Each that has bytes must be in the file.
 fn read_sections[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
@@ -196,7 +179,7 @@ fn read_sections[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
         let h = at + 64 * k;
         let offset = reach.small_at(b, h + 24);
         let size = reach.small_at(b, h + 32);
-        if reach.word_at(b, h + 4, 4) != kind_at(k) || offset < 0 || size < 0 {
+        if reach.word_at(b, h + 4, 4) != reach.kind_of(k) || offset < 0 || size < 0 {
             return refuse(r, why_shape(), k);
         }
         if k != 4 && offset + size > len(b) {
