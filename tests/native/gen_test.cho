@@ -71,14 +71,14 @@ fn test_the_sample_has_code[&h](heap: &!h Heap) -> [heap] int {
     return 0;
 }
 
-// A table for the code that is smaller than the module needs is a refusal at every size, and so is a module that was not read.
+// A table for the code that is smaller than the least it is laid out in (`out.room_first`) is a refusal at every size, and so is a module that was not read.
 fn test_too_little_room_and_no_module_are_refusals[&h](heap: &!h Heap) -> [heap] int {
     let text = sample();
     let table = box_slice(heap, lm.room(text), 0);
     borrow mut table as &!tw in {
         let m = contents(tw);
         test.assert_eq(lt.read(text, m, 0), 0);
-        let need = out.room(m);
+        let need = out.room_first(m);
         var size = 0;
         while size < need {
             let code = box_slice(heap, size, 0);
@@ -158,6 +158,54 @@ fn damage[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap
     }
     unbox_slice(heap, copy);
     return had;
+}
+
+// The module read into the table `lm.room_first` gives and its code written into the one `out.room_first` gives are the same words as in the tables `room`
+// gives (cancho-os's docs/build.md: the smaller is what a system with no paging can hold).
+fn test_the_first_room_writes_the_same_code[&h](heap: &!h Heap) -> [heap] int {
+    let text = sample();
+    test.assert(lm.room_first(text) < lm.room(text));
+    let small = box_slice(heap, lm.room_first(text), 0);
+    let large = box_slice(heap, lm.room(text), 0);
+    borrow mut small as &!sw in {
+        borrow mut large as &!lw in {
+            let ms = contents(sw);
+            let ml = contents(lw);
+            test.assert_eq(lt.read(text, ms, 0), 0);
+            test.assert_eq(lt.read(text, ml, 0), 0);
+            test.assert(out.room_first(ms) < out.room(ml));
+            let cs = box_slice(heap, out.room_first(ms), 0);
+            let cl = box_slice(heap, out.room(ml), 0);
+            let ns = box_slice(heap, 0, 0);
+            let nl = box_slice(heap, 0, 0);
+            borrow mut cs as &!csw in {
+                borrow mut cl as &!clw in {
+                    borrow mut ns as &!nsw in {
+                        borrow mut nl as &!nlw in {
+                            let os = contents(csw);
+                            let ol = contents(clw);
+                            test.assert_eq(a64fn.generate(text, ms, contents(nsw), os), 0);
+                            test.assert_eq(a64fn.generate(text, ml, contents(nlw), ol), 0);
+                            test.assert_eq(out.here(os), out.here(ol));
+                            var i = 0;
+                            while i < out.here(os) {
+                                test.assert_eq(out.word(os, i), out.word(ol, i));
+                                i = i + 1;
+                            }
+                            test.assert_eq(os[out.h_rel_top()] - os[out.h_rel()], ol[out.h_rel_top()] - ol[out.h_rel()]);
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, cs);
+            unbox_slice(heap, cl);
+            unbox_slice(heap, ns);
+            unbox_slice(heap, nl);
+        }
+    }
+    unbox_slice(heap, small);
+    unbox_slice(heap, large);
+    return 0;
 }
 
 fn test_no_damage_to_a_module_reaches_a_trap_in_the_generator[&h](heap: &!h Heap) -> [heap] int {

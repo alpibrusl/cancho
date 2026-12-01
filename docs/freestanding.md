@@ -152,9 +152,13 @@ every target. What changed is who defines them. Here it is `bare.ll`, over the s
 - **A block is 32 bytes times a power of two.** 16 of them are a header that holds which power; the rest is the caller's, aligned
   to 16. `malloc` rounds what was asked for, and the header, up to the next such size.
 - **A block that is given back is the next of its size to be handed out.** There is a list for each size, threaded through the
-  free blocks themselves. A block is never split and never joined to its neighbour. So `free` and `malloc` are a few instructions
-  each and no walk; at most half of a block is not what was asked for; and memory that has been one size stays that size, which
-  is the cost: a program that makes many small blocks, frees them, and then wants one large one finds none of that memory.
+  free blocks themselves. When a size has none, the smallest free larger block is split in halves, the upper half of each split
+  kept free at its size, down to the size asked for; only when no larger one is free is new memory taken. Blocks are never
+  joined. So `free` is a few instructions and `malloc` at most a walk of the 48 sizes; at most half of a block is not what was
+  asked for; and memory that has been one size can become smaller sizes but never a larger one: a program that makes many small
+  blocks, frees them, and then wants one large one finds none of that memory. (Until 2026-12-01 a block was never split either:
+  the compiler building cancho-os's kernel on its board then needed 1,360 MB where it needs 850, its front end's state of
+  294 MB being of no use to its back end's tables of 157 and 189: cancho-os's docs/build.md.)
 - **New blocks come from where the regions' chunks come from**, the memory between `__cancho_heap_start` and `__cancho_heap_end`,
   and like a chunk are never returned to it. One counter serves both, so neither can take what the other has.
 - **No memory left is a trap**, as it is for a region. The code of `box` already traps when `malloc` answers null; this `malloc`

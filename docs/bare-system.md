@@ -21,7 +21,7 @@ system probe_io(mem, used) in {
 - **The module's functions**, by these names, each with what is lent as its first parameters:
   `out(.., p: &[byte]) -> int` and `err` the same (bytes written); `key(..) -> int` (a byte, or -1 at the
   end of the input); `flush(..) -> int` (0, or why not); `arguments(..) -> int`; `argument(.., n: int,
-  into: &![byte]) -> int` (its length; 255 bytes at most, and the first sixty-four arguments). They cannot
+  into: &![byte]) -> int` (its length; 255 bytes at most, and the first 1,024 arguments in a block, sixty-four with none). They cannot
   be called `arg` and `arg_count`: those are the prelude's. One that the module does not have is a trap
   if it is reached.
 - **What they answer**: `write_bytes` and `putchar` (`out`), `write_err` (`err`), `getchar` (`key`),
@@ -652,6 +652,10 @@ The owner took the three points as proposed: `return e` is the program's value; 
 is a quarter of the block, fixed by the compiler (a fourth word in `runs` if cancho-os's table of programs ever wants
 another size).
 
+**Changed (2026-12-01, the owner's decision):** the stack is a quarter of the block, **at most 64 MiB**. A block of 1 GiB
+gave its program 256 MiB of stack and 768 MiB of heap, and the compiler building cancho-os's kernel on its board needs more
+heap than that and nothing like that stack (cancho-os's docs/build.md). Blocks of up to 256 MiB are as they were.
+
 ## 11f. A block that is left to wait, and entered again
 
 For cancho-os `docs/programs.md` slice 3, whose section 12 says what it asks of the compiler and records what its
@@ -683,10 +687,11 @@ handle) and `wait` (a poller, the pairs it writes into, how long: how many pairs
 by `close`, laid out as the runtime of a hosted target lays them out (`runtime/net.c`). A block discharges `poll`
 when its module has all five.
 
-**The arguments** move into the block: from 1024, sixty-four of 256 bytes, where `arg` copies an argument when a
-program runs (`@cancho_args_at`, null otherwise, where they stay in `@cancho_sys_args`). A program that keeps an
-argument across a wait keeps its own bytes while another program is given others. The heap of a block begins at
-17,408.
+**The arguments** move into the block: from 1024, 1,024 of 256 bytes, where `arg` copies an argument when a
+program runs (`@cancho_args_at`, null otherwise, where they stay in `@cancho_sys_args`, sixty-four of them). A program
+that keeps an argument across a wait keeps its own bytes while another program is given others. The heap of a block
+begins at 263,168. (Sixty-four in a block, and the heap at 17,408, until a compiler with 195 files on its line, the
+kernel cancho-os builds on its own board, trapped at the sixty-fifth: its docs/build.md.)
 
 **Shown**: `tests/probes/bare_runs_wait.cho` in QEMU as `virt`, two programs in two blocks, each told "later" three
 times, entered in turn; each prints its own argument after every wait, one ends with 42 and the other traps after its
