@@ -145,3 +145,9 @@ rm -f ".cancho/vcs/objects/tree/$(printf %s "$ptid" | cut -c1-2)/$(printf %s "$p
 r blame a.cho --decl 'fn a.f'; exits 1 "blame --decl over a missing parent tree"; has '"tag": "object-missing"' "blame --decl over a missing parent tree is object-missing"
 same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$ptid" "blame --decl names the missing parent tree"
 end
+
+begin vcs_read_a_file_named_git_is_not_scanned
+rm -rf "$work/vg"; mkdir -p "$work/vg"; cp -R "$fx/." "$work/vg/"; cd "$work/vg" || exit 1
+printf 'x\n' > .git
+r status; exits 0 "status with a file named .git"; has '"ok": true' "a file named .git is skipped by the scan, so it is no refusal (path-escapes cannot come from a scan on disk)"
+end
