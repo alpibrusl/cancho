@@ -87,7 +87,9 @@ jobs:
   # docs/native-backend.md section 15: the compiler built by its own backend. Stage 1 is built as always; stage 2 by stage 1 with `--backend native`, stage 3
   # by stage 2 the same way, and the script fails unless the two are the same file. Stage `walk` of the gate is then run with that compiler: a compiler the
   # native backend miscompiled would refuse, accept or build some fixture differently. The times and sizes it prints are the document's numbers for a real machine.
-  # On Linux the job then takes the linker and the C compilers off the machine and builds the compiler three times more with `--link own` (issue #917).
+  # On Linux stages 2 and 3 are written by the compiler itself (the native backend's default there, docs/native-link.md section 9.5). The job then takes the
+  # linker and the C compilers off the machine and builds the compiler three times more with `--link own` (issue #917), said explicitly so that the step
+  # shows no linker is started whatever the default is.
   native-self-build:
     name: the compiler built by its own backend (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -127,7 +129,8 @@ jobs:
         run: |
           time sh scripts/build-standalone.sh --cancho0 target/native/cancho --out target/own --rev "$(git rev-parse HEAD)" --backend native --link own
           ls -l target/native/cancho target/own/stages/1/cancho target/own/stages/2/cancho target/own/stages/3/cancho
-          # Stage 1 was written by the compiler that the system's linker linked, and stage 2 by stage 1: the same code, the same bytes.
+          # Stage 1 was written by the compiler built above (itself written by its stage 1, which the system's linker linked), and stage 2 by stage 1: the same
+          # code, the same bytes.
           cmp target/own/stages/1/cancho target/own/stages/2/cancho
           target/own/cancho run examples/hello.cho --backend native --link own
 

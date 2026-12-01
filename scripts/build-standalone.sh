@@ -11,7 +11,8 @@
 #                  is given, so a checkout with `clang` and nothing else builds the compiler.
 #   --backend native  stages 2 and 3 are built by the compiler's own backend (docs/native-backend.md section 14): stage 1 is built as always, stage 2 by
 #                  stage 1 with `--backend native`, stage 3 by stage 2 the same way, and the two must be the same file. No clang and no LLVM is between
-#                  the compiler's sources and stage 2's object; `clang` is still the name the linker is started by. For the machines that backend has.
+#                  the compiler's sources and stage 2's object. On Linux the compiler writes stages 2 and 3 itself, with no linker (the native backend's
+#                  default there, docs/native-link.md section 9.5); on macOS `clang` is the name the linker is started by. For the machines that backend has.
 #   --link own     (with --backend native and --cancho0, on Linux) no linker either (docs/native-link.md section 8): stage 1 is built by stage 0 with
 #                  `--backend native --link own`, and stages 2 and 3 the same way, so every executable is written by the compiler itself and neither clang
 #                  nor a linker is asked for or started. Stage 0 must be a compiler that has `--link own` (a stage 2 of this script with --backend native).

@@ -5,6 +5,9 @@
 # absolute path would leave one. What `--link own` cannot honour is refused by `unsupported-by-backend` (status 1) and writes nothing; a bad command line is
 # status 2. The programs run where the machine is Linux on x86-64 or AArch64 (and the AArch64 one under qemu-aarch64 where there is one); elsewhere only the
 # refusals are checked. The `-l`/`-L` checks name `--host linux`, since on macOS the host is refused first.
+# `own` is also the default of `--backend native` for Linux (docs/native-link.md section 9.5): a build that names no `--link` is held to the same bytes and
+# starts nothing; one with `-l` or `-L`, or for macOS, or with `--link system`, starts the system's linker, which is then a second marker (`sysmarker`,
+# whose lines go to `system-linker`), so that the check `no_linker_was_started` still says that no build meant to be written by the compiler started one.
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
@@ -12,6 +15,8 @@ mkdir -p "$work/empty"
 printf '#!/bin/sh\necho "$0 $*" >> "%s/linker-started"\nexit 1\n' "$work" > "$work/marker"
 chmod +x "$work/marker"
 own() { PATH="$work/empty" "$cancho" "$@" --backend native --link own --clang "$work/marker"; }
+printf '#!/bin/sh\necho "$0 $*" >> "%s/system-linker"\nexit 1\n' "$work" > "$work/sysmarker"
+chmod +x "$work/sysmarker"
 machine=$(uname -sm)
 here=
 case $machine in "Linux x86_64") here=linux ;; "Linux aarch64") here=linux-aarch64 ;; esac
@@ -44,7 +49,7 @@ if [ -n "$here" ] && [ -x /usr/bin/clang ]; then
     for p in examples/hello.cho examples/tally.cho; do
         stem=$(basename "$p" .cho)
         own build "$p" --std -o "$work/own-$stem" > /dev/null 2>&1 || fail "$p did not build with --link own"
-        "$cancho" build "$p" --std --backend native -o "$work/sys-$stem" > /dev/null 2>&1 || fail "$p did not build with the linker"
+        "$cancho" build "$p" --std --backend native --link system -o "$work/sys-$stem" > /dev/null 2>&1 || fail "$p did not build with the linker"
         echo "a line" | "$work/own-$stem" > "$work/own-$stem.out" 2>&1; echo "status $?" >> "$work/own-$stem.out"
         echo "a line" | "$work/sys-$stem" > "$work/sys-$stem.out" 2>&1; echo "status $?" >> "$work/sys-$stem.out"
         same "$(cmp -s "$work/own-$stem.out" "$work/sys-$stem.out"; echo $?)" 0 "what $p printed, against the linked build"
@@ -132,6 +137,59 @@ if [ -n "$here" ]; then
 fi
 # AArch64's, read with the cross tools where they are.
 names_hold "$work/hello-a64" aarch64-linux-gnu-readelf aarch64-linux-gnu-nm aarch64-linux-gnu-addr2line aarch64-linux-gnu-objdump bl
+end
+
+# No `--link`, for Linux: the compiler writes the program (section 9.5), the same bytes as `--link own`, with nothing started; `run` and `test` the same.
+begin no_link_on_linux_is_own
+if [ -n "$here" ]; then
+    PATH="$work/empty" "$cancho" build examples/hello.cho --backend native --clang "$work/marker" -o "$work/default-hello" > "$work/default.txt" 2>&1
+    same "$?" 0 "the status with no --link ($(head -c 300 "$work/default.txt"))"
+    same "$(cmp -s "$work/default-hello" "$work/hello"; echo $?)" 0 "the same bytes as --link own"
+    same "$(PATH="$work/empty" "$work/default-hello")" "Hello, world!" "what it printed"
+    same "$(cd "$work" && PATH="$work/empty" "$cancho" run "$OLDPWD/examples/hello.cho" --backend native --clang "$work/marker" 2>&1)" "Hello, world!" "what run printed with no --link"
+    said=$(PATH="$work/empty" "$cancho" test --std tests/lex/map_test.cho --backend native --clang "$work/marker" 2>&1)
+    echo "$said" | grep -q "test result: ok. 5 passed; 0 failed" || fail "test with no --link said: $(echo "$said" | tail -3)"
+fi
+# AArch64's, named by `--host`, on any machine.
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux-aarch64 --backend native --clang "$work/marker" -o "$work/default-a64" > "$work/default-a64.txt" 2>&1
+same "$?" 0 "the status for AArch64 with no --link ($(head -c 300 "$work/default-a64.txt"))"
+same "$(cmp -s "$work/default-a64" "$work/hello-a64"; echo $?)" 0 "AArch64's: the same bytes as --link own"
+[ ! -e "$work/linker-started" ] || fail "a build with no --link started: $(head -3 "$work/linker-started")"
+end
+
+# No `--link`, with `-l` or `-L`, or for macOS: the system's linker, as before, and no refusal. The linker here is `sysmarker`, which fails (status 3);
+# where the machine has a linker the build with `-l m` is also made, and runs.
+begin no_link_with_a_library_or_for_macos_is_the_system_linker
+rm -f "$work/system-linker"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux --backend native -l m --clang "$work/sysmarker" -o "$work/with-l" > "$work/with-l.txt" 2>&1
+same "$?" 3 "the status with -l and no --link (the linker started, and failing): $(head -c 300 "$work/with-l.txt")"
+grep -q "with-l.native.o -o $work/with-l -lm\$" "$work/system-linker" 2> /dev/null || fail "with -l, the linker was not started with the library: $(cat "$work/system-linker" 2> /dev/null)"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux --backend native -L /usr/lib --clang "$work/sysmarker" -o "$work/with-big-l" > /dev/null 2>&1
+same "$?" 3 "the status with -L and no --link"
+grep -q "with-big-l -L/usr/lib\$" "$work/system-linker" 2> /dev/null || fail "with -L, the linker was not started with the path: $(cat "$work/system-linker" 2> /dev/null)"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host darwin --backend native --clang "$work/sysmarker" -o "$work/for-mac" > /dev/null 2>&1
+same "$?" 3 "the status for macOS with no --link"
+grep -q "for-mac.native.o -o $work/for-mac\$" "$work/system-linker" 2> /dev/null || fail "for macOS, the linker was not started: $(cat "$work/system-linker" 2> /dev/null)"
+if [ -n "$here" ] && [ -x /usr/bin/clang ]; then
+    "$cancho" build examples/hello.cho --backend native -l m -o "$work/linked-l" > "$work/linked-l.txt" 2>&1
+    same "$?" 0 "the status with -l m and a linker ($(head -c 300 "$work/linked-l.txt"))"
+    same "$("$work/linked-l")" "Hello, world!" "what the program linked with -l m printed"
+fi
+end
+
+# `--link system` names the system's linker as before: `build` and `run` start it.
+begin link_system_starts_the_linker
+rm -f "$work/system-linker"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux --backend native --link system --clang "$work/sysmarker" -o "$work/sys-asked" > /dev/null 2>&1
+same "$?" 3 "the status with --link system (the linker started, and failing)"
+grep -q "sys-asked.native.o -o $work/sys-asked\$" "$work/system-linker" 2> /dev/null || fail "with --link system, the linker was not started: $(cat "$work/system-linker" 2> /dev/null)"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux-aarch64 --backend native --link own --link system --clang "$work/sysmarker" -o "$work/sys-last" > /dev/null 2>&1
+same "$?" 3 "the status with --link own --link system (the last counts)"
+grep -q "sys-last.native.o -o $work/sys-last\$" "$work/system-linker" 2> /dev/null || fail "with --link own --link system, the linker was not started: $(cat "$work/system-linker" 2> /dev/null)"
+if [ -n "$here" ]; then
+    (cd "$work" && PATH="$work/empty" "$cancho" run "$OLDPWD/examples/hello.cho" --backend native --link system --clang "$work/sysmarker" > /dev/null 2>&1)
+    grep -q "hello.cancho-run" "$work/system-linker" 2> /dev/null || fail "run with --link system did not start the linker: $(cat "$work/system-linker" 2> /dev/null)"
+fi
 end
 
 begin what_it_cannot_honour_is_refused
