@@ -2139,7 +2139,7 @@ predicts well cost little, and in the copies the values that were a callee's reg
 |---|---|
 | `native_inline` (9 tests, 4 new), and `scripts/native_inline_mutants.py`: the rule broken 17 ways (a leaf copied whatever its cost, any function by its cost, a call of an undefined function kept in a leaf, a copied non-leaf kept in one, a copy's cost not counted, a slot stored twice taken for a number, a slot lent to a call made a value, a slot's load a number whatever was stored, `true` and `false` not numbers, `extractvalue` never one, the mask's bits one off, a trap counted after a decided branch, a trap never counted, a caller's parameter a number though it is never copied, a call giving no number not narrowing the mask, an uncalled function given every number, the callees walked first) | **17 of 17 killed** |
 | The known answers (`tests/commands/x25519.cho`, `ecdh`, `ecdsa`, `ecdsa_sign`, `p256`, `aead`, `kdf`: SHA-256, -384, -512 and HMAC are `kdf`'s CAVP and Wycheproof files), every program built natively, each machine, with registers, `--no-registers` and `--inline 0`, one at a time, the merged compiler | **42 of 42 `ok`** |
-| The random differentials with `INLINE=` at 16 and at 64 (`regalloc_random.sh`: 60 modules with `WIDE=1 CLEAN=1`, 30 without, 30 of `share_random.py`; `x64_random.sh`: 60 with `WIDE=x64`, 30 without). The leaf rule changes what the modules copy at 16 (seed 1: 18 calls before, 32 after) | **all the same**, but seed 59 of `WIDE=`, the overflow check written alone that `native-wide.md` section 9 found before this |
+| The random differentials with `INLINE=` at 16 and at 64 (`regalloc_random.sh`: 60 modules with `WIDE=1 CLEAN=1`, 30 without, 30 of `share_random.py`; `x64_random.sh`: 60 with `WIDE=x64`, 30 without). The leaf rule changes what the modules copy at 16 (seed 1: 18 calls before, 32 after) | **all the same**, but seed 59 of `WIDE=`, the overflow check written alone that `native-wide.md` section 9 found before this (since fixed, 22.4, #931) |
 | `ct_trace` (`tests/commands/ct_trace.sh`) | its expected output: 11 marked functions, as before (none is copied: each has the barrier's assembly), every section the same for four secrets, the two planted controls seen, the answers of the four secrets the same as before. The sections whose callees are now copied run fewer instructions: X25519's ladder 4,401,026 → 1,955,458, P-256's base multiplication 4,243,546 → 2,124,946, its point multiplication 15,818,651 → 8,273,283, `bigmod` 3,631 → 2,935, Poly1305 5,949 → 4,142 |
 | Stage `native` of the gate, x86-64, the merged compiler | passes (123 s) |
 | The native self-build of the merged code (`build-standalone.sh --backend native`) | a fixed point: stage 3 is stage 2 |
@@ -2263,6 +2263,18 @@ a value of `mem2reg`'s new `phi`s), and that has no effect, is removed, and so o
 conversions, `getelementptr`, `extractvalue`, `insertvalue`, a `phi`, a `load` that is neither `volatile` nor `atomic`, and a call of
 `llvm.*.with.overflow.*`. A call, a `store`, a check's branch and anything with an effect stay. The blocks no jump reaches are the second
 half of this item (22.3 makes more of them); they are this pass's to remove, so `--without dead` keeps them.
+
+**A check's second part removed** (#931, found by seed 59 of the random differential). With registers, an overflow check and the two
+`extractvalue`s right after it are written as one (section 18.4), and the generator decides that from the use counts taken before this pass
+ran. Folding (22.3) can take away the flag's last use (`or i1 true, %flag`, `and i1 false, %flag`). This pass then removes the flag's
+`extractvalue` while the value's stays. The writer of the three as one still wrote the flag. It refused, with no place for a value
+that was gone: "an instruction whose operands are not of a type the native backend has code for", on both machines, since the
+clean-ups were built. Now a second part that is removed is not written: the check gives its value alone, as it already did when 21.4
+proves a check and removes its flag. `tests/native/gen/flag.ll` has the three forms (`or i1 true`, `and i1 false`, and seed 59's chain,
+whose first check folds to a constant). It is built with the clean-ups by both generators' tests (`native_gen`, `native_x64gen`). The x86-64 one is run by its test and prints
+`flag.run`, what clang's build prints. The AArch64 one was run so under qemu, by `gen_run.sh`'s steps with `registers counts clean`. The
+code before this change refuses it on both machines, so both tests fail there. Seed 59 is now the same as clang's on both machines
+(`regalloc_random.sh`, `WIDE=1 CLEAN=1`, 150 lines; `x64_random.sh`, `WIDE=x64`).
 
 ### 22.5 Common subexpressions
 

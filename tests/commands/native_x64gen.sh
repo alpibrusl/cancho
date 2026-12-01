@@ -41,6 +41,13 @@ for m in vars narrow; do
 done
 end
 
+# An overflow check whose flag's last use the clean-ups fold away (#931, docs/native-backend.md section 22.4): tests/native/gen/flag.ll is written with
+# registers and the clean-ups, which the code before the fix refused ("an instruction whose operands are not of a type ..."); it is run below.
+begin an_overflow_flag_folded_away_is_written
+"$work/object" tests/native/gen/flag.ll registers > "$work/flag-r.o" 2> "$work/flag-r.txt"
+same "$?" 0 "the status: $(head -c 200 "$work/flag-r.txt")"
+end
+
 # One instruction changed is other bytes: the comparison above can fail.
 begin a_changed_module_is_another_object
 sed 's/^  %d = sub i64 %b, %m$/  %d = add i64 %b, %m/' tests/native/gen/tricky.ll > "$work/code.ll"
@@ -52,7 +59,7 @@ end
 # Where there is the machine, the two objects are linked and run, and print what clang's build of the modules printed. Elsewhere the bytes above are the test.
 begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
-    for m in tricky vars narrow tricky-r vars-r narrow-r; do
+    for m in tricky vars narrow tricky-r vars-r narrow-r flag-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"

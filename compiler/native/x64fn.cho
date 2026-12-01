@@ -815,7 +815,12 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
             if keep && parts != 0 {
                 // The overflow check and its two parts, written as one (section 18.4).
                 let first = first_instruction(m, lm.next_record(m, at));
-                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), lm.cell(m, parts + 4), feeds_branch(m, o, parts));
+                var flag = lm.cell(m, parts + 4);
+                if promoted && m2.action(s, i + 2) == m2.a_removed() {
+                    // The second part removed (by `dead.cho`, #931, or with the check proven, section 21.4): nothing reads it, the value alone.
+                    flag = 0 - 1;
+                }
+                gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), flag, feeds_branch(m, o, parts));
                 at = parts;
                 i = i + 2;
             } else if keep {

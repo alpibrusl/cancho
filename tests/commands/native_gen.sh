@@ -63,6 +63,15 @@ grep ' lowered$' tests/native/lowering.txt | sed 's/ lowered$//' | LC_ALL=C sort
 same "$(LC_ALL=C comm -23 "$work/lowered.txt" "$work/run.txt" | head -3)" "" "lowered forms that are not in the module that was run"
 end
 
+# An overflow check whose flag's last use the clean-ups fold away (#931, docs/native-backend.md section 22.4): tests/native/gen/flag.ll is written with
+# registers and the clean-ups, which the code before the fix refused ("generate: line 12: an instruction whose operands are not of a type ..."). The
+# x86-64 generator's test (native_x64gen.sh) runs it against what clang's build prints; the AArch64 code was run so under qemu (section 22.4).
+begin an_overflow_flag_folded_away_is_written
+"$work/dump" tests/native/gen/flag.ll registers counts clean > "$work/flag.s" 2> "$work/flag.txt"
+same "$?" 0 "the status: $(head -c 200 "$work/flag.txt")"
+same "$(cut -d' ' -f1 "$work/flag.txt")" "ok:" "what it says"
+end
+
 # refused NAME WANT: the module in $work/NAME.ll is refused with WANT (the line and the reason).
 refused() {
     "$work/dump" "$work/$1.ll" > "$work/$1.s" 2> "$work/$1.txt"

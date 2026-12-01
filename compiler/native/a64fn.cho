@@ -1004,7 +1004,12 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
             if keep && parts != 0 {
                 // The overflow check and its two parts, written as one (section 18.4).
                 let first = instruction_at(m, next(m, at));
-                let flag = lm.cell(m, parts + 4);
+                var flag = lm.cell(m, parts + 4);
+                if promoted && m2.action(s, i + 2) == m2.a_removed() {
+                    // The second part removed: by `dead.cho` when its last use was folded away (#931), or by `ranges.cho` with the check proven (section
+                    // 21.4), whose `br` is then a jump. Nothing reads it: the value alone is written.
+                    flag = 0 - 1;
+                }
                 gen.overflow_into(text, m, o, at, lm.cell(m, first + 4), flag, feeds_branch(m, o, parts));
                 at = parts;
                 i = i + 2;
