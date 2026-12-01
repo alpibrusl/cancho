@@ -22,7 +22,7 @@ pub fn system_seen[&s](st: &!s [int]) -> [] bool {
     var at = 0;
     while at + len(mark) <= st[57] {
         var k = 0;
-        while k < len(mark) && st[st[56] + at + k] == int_of(mark[k]) {
+        while k < len(mark) && coderoom.get(st, 3, at + k) == int_of(mark[k]) {
             k = k + 1;
         }
         if k == len(mark) {
@@ -39,7 +39,7 @@ pub fn runs_seen[&s](st: &!s [int]) -> [] bool {
     var at = 0;
     while at + len(mark) <= st[57] {
         var k = 0;
-        while k < len(mark) && st[st[56] + at + k] == int_of(mark[k]) {
+        while k < len(mark) && coderoom.get(st, 3, at + k) == int_of(mark[k]) {
             k = k + 1;
         }
         if k == len(mark) {
@@ -706,7 +706,7 @@ fn line_begins[&s](st: &!s [int], at: int, end: int, s: &static [byte]) -> [] bo
     }
     var k = 0;
     while k < len(s) {
-        if st[st[56] + at + k] != int_of(s[k]) {
+        if coderoom.get(st, 3, at + k) != int_of(s[k]) {
             return false;
         }
         k = k + 1;
@@ -728,7 +728,7 @@ fn line_has[&s](st: &!s [int], at: int, end: int, s: &static [byte]) -> [] bool 
 fn place_text[&s](st: &!s [int], at: int, s: &static [byte]) -> [] int {
     var k = 0;
     while k < len(s) {
-        st[st[56] + at + k] = int_of(s[k]);
+        coderoom.set(st, 3, at + k, int_of(s[k]));
         k = k + 1;
     }
     return 0;
@@ -745,7 +745,7 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
     var at = from;
     while at < end {
         var e = at;
-        while e < end && st[st[56] + e] != 10 {
+        while e < end && coderoom.get(st, 3, e) != 10 {
             e = e + 1;
         }
         if e < end {
@@ -768,7 +768,7 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
     var dst = end + extra;
     while src > from {
         var start = src - 1;
-        while start > from && st[st[56] + start - 1] != 10 {
+        while start > from && coderoom.get(st, 3, start - 1) != 10 {
             start = start - 1;
         }
         let is_ret = line_begins(st, start, src, "  ret ");
@@ -777,7 +777,7 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
         while i > start {
             i = i - 1;
             dst = dst - 1;
-            st[st[56] + dst] = st[st[56] + i];
+            coderoom.set(st, 3, dst, coderoom.get(st, 3, i));
         }
         src = start;
         if is_ret {
@@ -802,7 +802,7 @@ pub fn runs_cut[&s](st: &!s [int], m1: int, m2: int) -> [] int {
     emit.str(st, "define internal i64 @cancho_runs_body(ptr %copies) {\nentry:\n");
     var i = m2;
     while i < st[48] {
-        emit.put(st, st[st[47] + i]);
+        emit.put(st, coderoom.get(st, 2, i));
         i = i + 1;
     }
     var k = 0;
@@ -837,7 +837,7 @@ pub fn runs_cut[&s](st: &!s [int], m1: int, m2: int) -> [] int {
     }
     i = m1;
     while i < st[46] {
-        emit.put(st, st[st[45] + i]);
+        emit.put(st, coderoom.get(st, 1, i));
         i = i + 1;
     }
     emit.str(st, "  ret i64 0\n}\n\n");
