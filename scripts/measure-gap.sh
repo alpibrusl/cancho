@@ -186,7 +186,9 @@ if wanted walk && [ -z "$failed" ]; then
       echo "case \"\$1\" in build|run|test) ;; *) exec \"$cancho\" \"\$@\" ;; esac"
       echo 'out=; prev=; emit=exe'
       echo 'for a in "$@"; do [ "$prev" = -o ] && out=$a; [ "$prev" = --emit ] && emit=$a; prev=$a; done'
-      echo "\"$cancho\" \"\$@\" --backend $b --host $host --clang \"$a64cc\" || exit \$?"
+      # `--link system` for the native backend: the programs are linked as the LLVM backend's are, as when this was measured (docs/native-link.md 9.5).
+      link=; [ "$b" = native ] && link="--link system"
+      echo "\"$cancho\" \"\$@\" --backend $b $link --host $host --clang \"$a64cc\" || exit \$?"
       if [ -n "$emu" ]; then
         echo 'if [ "$1" = build ] && [ "$emit" = exe ] && [ -n "$out" ]; then'
         echo "  prog=\"$work/walk-$b/bin/\$(basename \"\$out\").a64\""

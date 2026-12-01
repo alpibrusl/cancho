@@ -3,7 +3,8 @@ module selfhost.cliown;
 
 // cliown.cho -- `--link own` (`docs/native-link.md` section 8, slice 1; issue #917, N16): the object the native backend wrote for Linux made into the
 // executable by the compiler itself (`dynexe.cho`), with no linker started and no file of the C library read. What it cannot honour is refused by
-// `unsupported-by-backend` before anything is written: a library beyond the C library (`-l`, `-L`), macOS, and a program for no system.
+// `unsupported-by-backend` before anything is written: a library beyond the C library (`-l`, `-L`), macOS, and a program for no system. It is the default of
+// a native build for Linux that names no `--link` and no other library (`chosen`, section 9.5); elsewhere the default is the system's linker.
 
 import std.buffer;
 import std.bytes;
@@ -22,18 +23,34 @@ pub fn link_of[&a](args: &a Args, n: int) -> [args] int {
     return 0 - 1;
 }
 
-// Was `--link own` asked for? (The last `--link` given counts.)
-pub fn asked[&a](args: &a Args) -> [args] bool {
-    var own = false;
+// The `--link` given: 0 `system`, 1 `own`, -1 none. (The last `--link` given counts.)
+fn given[&a](args: &a Args) -> [args] int {
+    var link = 0 - 1;
     var n = 2;
     while n + 1 < arg_count(args) {
         if bytes.equal(arg(args, n), "--link") {
-            own = link_of(args, n + 1) == 1;
+            link = link_of(args, n + 1);
             n = n + 1;
         }
         n = n + 1;
     }
-    return own;
+    return link;
+}
+
+// Was `--link own` asked for?
+pub fn asked[&a](args: &a Args) -> [args] bool {
+    return given(args) == 1;
+}
+
+// Does the compiler write the executable of a native build for `target` (as `cliprog.program_command`'s host: 0 Linux on x86-64, 1 macOS, 2 Linux on
+// AArch64, 3 no system)? With `--link own`, yes; with `--link system`, no; with neither, where `own` can honour the build: Linux, with no library beyond
+// the C library (`-l`, `-L`), which only the system's linker links (`docs/native-link.md` section 9.5).
+pub fn chosen[&a](args: &a Args, target: int) -> [args] bool {
+    let link = given(args);
+    if link >= 0 {
+        return link == 1;
+    }
+    return (target == 0 || target == 2) && !other_libraries(args);
 }
 
 // Is a library beyond the C library named (`-l`, `-L`)?

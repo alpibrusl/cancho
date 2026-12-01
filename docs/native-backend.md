@@ -43,7 +43,7 @@ it changes what D1 costs but not D1.
 |---|---|---|---|
 | **D1** | Read the LLVM text; do not emit a second form | One front end, one text, two consumers. Every existing test becomes a test of the reader by a round trip (N1), and the two backends are compared on the same input (D4). A second emitter would be a second `emit.cho` and its eleven companions (section 3.1), to be kept in step by hand | The subset turning out too wide to read cheaply, or the text losing something a backend needs. Measured: 171 forms (section 3.2), and one thing lost, which D6 names (the constant-time mark is in the text only as a value barrier). Neither overturns it |
 | **D2** | AArch64 first; a target is a table of encodings, a calling convention and a list of system instructions. Nothing above selection names a processor | The first user is a Raspberry Pi; and the reader, the form in memory and the object writer are then shared by x86-64 (N14) | A second target that needs the form in memory changed. N14 is where that is found out. *Measured at N14:* x86-64 needed no change to the form in memory; what changed is listed in `native-x64.md` section 9 |
-| **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs. *At N16:* a hosted program on Linux needs no linker either (`--link own`, [`native-link.md`](native-link.md)); the system's linker stays the default |
+| **D3** | ELF relocatable objects first, linked by the system's linker | The backend is useful and tested (the whole suite, the self-build) before a linker of our own exists | Nothing found. The image writer (N7) is the first place where no outside tool runs. *At N16:* a hosted program on Linux needs no linker either (`--link own`, [`native-link.md`](native-link.md)), and that is the default there now (section 9.5 there); the system's linker stays the default on macOS, with `-l`/`-L`, and for `--link system` |
 | **D4** | Differential testing is the definition of correct: a program built by both backends prints the same bytes and exits with the same status | There is an oracle, and it is the backend every release has shipped with. `docs/differential.md` is how the compiler in cancho was held to the Rust one | A difference where LLVM is the one that is wrong; then it is recorded, with the program, in this document |
 | **D5** | Every value in memory first; no register allocation until the whole suite passes without it | The first code generator has one way to be wrong per instruction, not two | Nothing: it is an order of work |
 | **D6** | A function that must run in constant time is marked, and the mark survives every optimisation; until N12 the native backend optimises nothing. *Corrected at N12:* N9 to N11 optimised before N12 landed; the mark is the barrier itself, and section 23 is what keeps it | Today the mark reaches the text as `call i64 asm "", "=r,0"(i64 x)`, a value barrier for LLVM's optimiser (section 3.2). A backend that does nothing clever keeps constant time by construction; one that does needs the mark on the function | N12 designs the mark. If it cannot be carried in the text, D1 gains a comment line the reader keeps, which is still one text |
@@ -742,7 +742,7 @@ ciphers' tests pass with no vector and no cipher instruction in the program.
 - **A section for each function**, and so a link that drops what is not reached: N7.
 - **Debug information, and unwinding tables.** A debugger sees symbols and no lines.
 - **Vectors and the cipher instructions** in the generator (section 13.2 goes round them).
-- **The linker.** It is still the system's by default; N7 writes an image for no system without one, and N16 ([`native-link.md`](native-link.md)) a hosted program on Linux with `--link own`.
+- **The linker.** On Linux the compiler writes the executable itself by default (N16, [`native-link.md`](native-link.md) section 9.5; `--link system` asks for the system's linker, and `-l`/`-L` choose it); on macOS it is the system's; N7 writes an image for no system without one.
 - ~~macOS (N15)~~: [`native-macho.md`](native-macho.md). ~~x86-64 (N14)~~: `native-x64.md` section 11.
 
 ---
@@ -2762,7 +2762,8 @@ compiler writes a position-independent executable from its own one object, with 
 no system are refused by `unsupported-by-backend`). Through the driver, the 158 programs behave as the system's linker's builds on x86-64 and on AArch64
 under qemu; stage `native` of the gate builds every program with no linker and no C compiler on the `PATH`; and `scripts/build-standalone.sh --backend
 native --link own` makes the compiler that makes itself, byte for byte, with none installed, which a CI job does on linux-aarch64 (#917's acceptance;
-`native-link.md` section 10 says what only that job shows). The system's linker stays the default until `.symtab` is written (section 9.5 there).
+`native-link.md` section 10 says what only that job shows). `.symtab` is written (section 11 there), and `own` is the default of `--backend native` on
+Linux, with the system's linker where `own` cannot honour the build (section 9.5 there).
 
 ## 28. Wide arithmetic and the field code (after the epic)
 

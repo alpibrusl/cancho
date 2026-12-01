@@ -261,9 +261,9 @@ fn emit_module[&h, &i, &a, &f, &x, &r, &o, &c](heap: &!h Heap, io: &!i Io, args:
 
 // The object `made`, which the native backend wrote, made into what was asked for at `out`: itself (`obj`), or the executable the system's linker makes of
 // it, started through `clang` as it is for the LLVM backend, with the libraries and the paths after `-l` and `-L`. No compiler runs: `clang` is given an
-// object. 0, or 3 with what it said. With `--link own` the compiler writes the executable itself (`cliown.cho`) and starts nothing; `path` is the program's
-// first file, for what is said.
-fn link_object[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), made: &r [byte], out: &o [byte], clang: &c [byte], obj: bool, path: &p [byte]) -> [heap, err_write, args, fs_read(""), fs_write(""), dir_write, file_read, file_write, exec("")] int {
+// object. 0, or 3 with what it said. With `own` (`cliown.chosen`: `--link own`, or the default on Linux) the compiler writes the executable itself
+// (`cliown.cho`) and starts nothing; `path` is the program's first file, for what is said.
+fn link_object[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), made: &r [byte], out: &o [byte], clang: &c [byte], obj: bool, own: bool, path: &p [byte]) -> [heap, err_write, args, fs_read(""), fs_write(""), dir_write, file_read, file_write, exec("")] int {
     if obj {
         if filewrite.store(fs, out, made) != 0 {
             clibase.complain(heap, io, out, "cannot write the file");
@@ -271,8 +271,8 @@ fn link_object[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i Io, a
         }
         return 0;
     }
-    if cliown.asked(args) {
-        // `--link own`: the executable written here, with no linker (`docs/native-link.md` section 8).
+    if own {
+        // `--link own`, or no `--link` on Linux: the executable written here, with no linker (`docs/native-link.md` sections 8 and 9.5).
         return cliown.link(heap, io, fs, made, out, path);
     }
     var object = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + 16), out), ".native.o");
@@ -356,7 +356,7 @@ pub fn make_through[&h, &i, &a, &f, &x, &r, &o, &c, &p](heap: &!h Heap, io: &!i 
         status = emit_module(heap, io, args, fs, exec, ir, out, clang, obj, bare, true);
     } else if backend == llback.native() {
         borrow text as &tb in {
-            status = link_object(heap, io, args, fs, exec, buffer.bytes(tb), out, clang, obj, path);
+            status = link_object(heap, io, args, fs, exec, buffer.bytes(tb), out, clang, obj, cliown.chosen(args, target), path);
         }
     } else {
         borrow text as &tb in {
@@ -521,7 +521,7 @@ pub fn files_of_args[&h, &a](heap: &!h Heap, args: &a Args, build: bool, run: bo
         let word = arg(args, n);
         if clibase.takes_value(word, build) {
             n = n + 1;
-        } else if !(run && bytes.equal(word, "--stdin")) && !bytes.equal(word, "--std") && !bytes.equal(word, "--edges") && !bytes.equal(word, "--no-registers") && !bytes.equal(word, "--keep-checks") && !bytes.equal(word, "--report-checks") && !bytes.equal(word, "--program") {
+        } else if !(run && bytes.equal(word, "--stdin")) && !bytes.equal(word, "--std") && !bytes.equal(word, "--edges") && !bytes.equal(word, "--no-registers") && !bytes.equal(word, "--keep-checks") && !bytes.equal(word, "--report-checks") && !bytes.equal(word, "--program") && !(build && bytes.equal(word, "--progress")) {
             names = buffer.append(heap, buffer.append(heap, names, word), "\0");
         }
         n = n + 1;
@@ -801,6 +801,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     var no_registers = false;
     var program = false;
     var tuned = false;
+    var progress = false;
     var files = 0;
     var n = 2;
     while n < arg_count(args) {
@@ -876,6 +877,10 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             } else if n >= arg_count(args) || !bytes.equal(arg(args, n), "exe") {
                 return clibase.usage_error(heap, io, "`--emit` needs exe, obj, ll or image");
             }
+        } else if build && !run && bytes.equal(word, "--progress") {
+            // How far the build has got, said on the way (`driver.progress`): a system whose programs give it the processor back only when they call it
+            // (cancho-os) is given it while the program is checked and written.
+            progress = true;
         } else if build && !run && bytes.equal(word, "--program") {
             // A program for a system that keeps it apart: every call of a system is an `svc` (`docs/program-target.md`).
             program = true;
@@ -899,7 +904,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             }
             clang_at = n;
         } else if build && bytes.equal(word, "--link") {
-            // Who makes the executable of a native build: the system's linker (`system`, the default) or the compiler (`own`, `docs/native-link.md`).
+            // Who makes the executable of a native build: the system's linker (`system`) or the compiler (`own`, `docs/native-link.md`); with neither, `cliown.chosen`.
             n = n + 1;
             if cliown.link_of(args, n) < 0 {
                 return clibase.usage_error(heap, io, "`--link` needs system or own");
@@ -1026,6 +1031,10 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             if program {
                 // (bit 128 of the target: a program whose calls of a system are `svc`s, `docs/program-target.md`)
                 written_for = written_for + 128;
+            }
+            if progress && mode == 5 {
+                // (bit 256: the build's progress on the standard output, `driver.progress`)
+                written_for = written_for + 256;
             }
             let built = driver.run_many(heap, io, buffer.bytes(r), mode, written_for);
             borrow built as &b in {

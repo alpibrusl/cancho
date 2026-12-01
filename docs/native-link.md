@@ -1,6 +1,6 @@
 # The self-build with no linker installed (N16)
 
-> **Status: built; the driver writes the executable itself (`--link own`), stage `native` of the gate builds every program with no linker on Linux, and the
+> **Status: built; the driver writes the executable itself (`--link own`, and the default of `--backend native` on Linux since section 9.5), stage `native` of the gate builds every program with no linker on Linux, and the
 > self-build with no linker installed is a CI job on linux-aarch64 (section 9).** Epic #840, issue #917. Sections 1 to 7 were measured on linux-x86_64 (Ubuntu,
 > glibc 2.39, GNU ld 2.42, clang 18.1.3, `aarch64-linux-gnu-gcc` 13 as the AArch64 linker, `qemu-aarch64` 8.2.2 as the AArch64 machine, its C library the
 > cross package's) at the commit that added this document, by the commands next to them. The compiler measured is the one `scripts/build-standalone.sh`
@@ -201,18 +201,18 @@ also keeps the writer apart from the generator, which is being changed.
 
 ## 5. What was built: `compiler/native/dynexe.cho`
 
-[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table; pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
+[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table, 1,352 with section 12's RELRO; pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
 or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native/dynexe_link.cho) runs it on a file. The file it writes:
 
 | part | file offset = address | holds |
 |---|---|---|
 | read and run | from 0 | ELF header (`ET_DYN`, entry `_start`); 6 program headers; `.interp`; `.dynsym` (one undefined `GLOBAL` symbol a name, `FUNC` if a call reaches it, else `OBJECT`); `.dynstr`; `.hash` (System V, `n/2 + 1` buckets); `.gnu.version`/`.gnu.version_r` only when `posix_spawn` is imported on x86-64; `.rela.dyn` (RELATIVE, then GLOB_DAT); `_start`; the stubs; the object's `.text`, every relocation resolved; `.rodata` |
-| read and written | the next 16 bytes of the file, one page higher in memory (4 KB on x86-64, 64 KB on AArch64) | `.dynamic` (15 entries, the last two empty; 18 with versions); the GOT; `.data` with each address made its address at base 0; `.bss` |
+| read and written | the next 16 bytes of the file, one page higher in memory (4 KB on x86-64, 64 KB on AArch64) | `.dynamic` (15 entries, the last two empty; 18 with versions); the GOT; `.data` with each address made its address at base 0; `.bss`. Since section 12, two parts: `.dynamic` and the GOT (`PT_GNU_RELRO`), and from the next page in memory `.data` and `.bss` |
 | for readers | after them | `.shstrtab` and 13 or 15 section headers, so that `readelf`, `llvm-readobj` and `objdump -d` read it; the loader reads none. Since section 11, `.symtab` and `.strtab` too, and 15 or 17 headers |
 
 Refusals (`why_text`): not an object of the backend's shape; a section, name or relocation outside the file; a relocation of a kind it has not, or a
 library name reached as an address of the object (`PC32`, `ADR_PREL_PG_HI21`) or a name of the object reached through the GOT; a distance that does not
-fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names; written since, section 11), no `PT_GNU_RELRO`, and headers and constants are in the part that
+fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names; written since, section 11), no `PT_GNU_RELRO` (written since, section 12), and headers and constants are in the part that
 runs (a linker with `-z separate-code` gives them their own); no `-l`. The driver calls it since the slice of section 9.
 
 ---
@@ -264,7 +264,7 @@ takes 42 s against 3 min 54 s under qemu, and a debugger works. The **acceptance
 
 ## 8. The slices, to #917's acceptance on linux-aarch64
 
-Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the functions' names (section 11); 6 is not.
+Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the functions' names (section 11) and `PT_GNU_RELRO` (section 12); 6 is not.
 
 1. **The driver** (built): `cancho build --backend native` on Linux takes `--link own`, with which `link_object` (`compiler/cliprog.cho`) hands the
    object it has to `cliown.link` (`compiler/cliown.cho`), which calls `dynexe.make` and writes the program, starting nothing; `-l`/`-L` with it are
@@ -278,7 +278,8 @@ Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the f
    stage 3: #917's acceptance.
 4. **The names held to the library** (built): a test runs `nm -D` over the machine's `libc.so.6` and finds every name the compiler's object asks of it, and
    the version the writer asks for, so that a runtime change that adds a name a library lacks fails before a program does.
-5. **For people**: `.symtab` with the functions' names (built, section 11), `PT_GNU_RELRO` over the GOT, and constants out of the part that runs (not built).
+5. **For people**: `.symtab` with the functions' names (built, section 11), `PT_GNU_RELRO` over the GOT (built, section 12), and constants out of the part
+   that runs (not built: section 12.4 says why).
 6. **`extern fn` with `-l`**, if wanted: reading each library's `.so` for its `DT_SONAME` and names (`libssl.so` is itself a `-dev` package's link).
 
 Slices 1 to 3 are #917's acceptance; 4 is what keeps it; 5 and 6 are not needed for it. macOS (`dyld`, `LC_*` commands, signing on Apple silicon) is not
@@ -293,8 +294,8 @@ the gate and the self-build after it.
 
 ### 9.1 `--link own`
 
-The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` (the default) names what was there before,
-so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
+The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` names what was there before (the
+default until section 9.5 made `own` the default on Linux), so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
 `test` share it through `cliprog.make_through`), `refused` says what it cannot honour, and `link` calls `dynexe.make` and writes the file.
 
 - **What it writes, and how.** The file is made whole under `NAME.cancho-tmp-0`, with mode `0755` asked of `dir_open_new_mode` (`vcsworktree.write_file`, as a checkout writes a file) (the umask applies, as it does to
@@ -369,21 +370,78 @@ its undefined names read with `llvm-nm -u` (or `nm`), `__libc_start_main` added,
 on both machines here. On x86-64 `posix_spawn@GLIBC_2.15` must be in the library, the version `dynexe.cho` asks for (section 2). **Shown able to fail:**
 the test builds `tests/accept/bytes_to_c.cho` with its `write` renamed `writq` and must find `writq`, and only it, missing.
 
-### 9.5 Whether `--link own` becomes the default
+### 9.5 `--link own` is the default on Linux
 
-**Recommended, not done.** Every program measured behaves the same (section 9.1, on both machines), stage `native` passes with it, and the compiler
-reaches the same fixed point; but three things would change for someone who builds with `--backend native` and names no `--link`:
+**Done** (the owner's decision). This section said first that `own` was recommended as the default once slice 5's `.symtab` was written, with `-l`/`-L`
+choosing `system` by themselves, and that the rest was a choice and not a gap; `.symtab` is written (section 11), and the owner has chosen. With
+`--backend native`, a build for Linux (x86-64 or AArch64) that names no `--link` is written by the compiler itself, as `--link own` writes it; wherever
+`own` cannot honour the build, the default is the system's linker, as before. No build that worked before is refused. The rule is one function,
+`cliown.chosen` ([`compiler/cliown.cho`](../compiler/cliown.cho)), which `cliprog.make_through` asks once the host is known (`build`, `run` and `test`):
 
-- a build with `-l` or `-L` would be refused, where it links today (the default could fall back to the system's linker when either is given, and should);
-- a function the C library lacks would be found when the program starts, not when it is built;
-- the program has no `.symtab`: a debugger, `perf` and a backtrace see no function names (slice 5). **No longer so** (section 11): the program names
-  every function and value the system's linker's program names, with the same size, kind and binding, and `gdb`'s backtrace reads the same.
+| the command line (with `--backend native` unless it says otherwise) | who makes the executable |
+|---|---|
+| a program for Linux, x86-64 or AArch64 (`--host linux`, `--host linux-aarch64`, or the machine's own), no `--link` | **the compiler** (`own`), starting no program but `uname` |
+| the same with `-l` or `-L` | the system's linker, through `--clang`, with the libraries: it falls back, it does not refuse |
+| macOS (`--host darwin`, or a Mac with no `--host`), no `--link` | the system's linker, as before |
+| `--target aarch64-none-elf`, no `--link` | as before: an object (`--emit obj`, `--emit ll`), or the image of `--layout`; there is no executable to link |
+| `--backend llvm` (the default backend), no `--link` | clang, as before |
+| `--link system` | the system's linker, wherever it was before |
+| `--link own` | the compiler; `-l`, `-L`, macOS and a program for no system refused by `unsupported-by-backend`, as before (section 9.1) |
+| `--emit obj`, `--emit ll` | no link step: unchanged |
 
-So the default stays `system`. The recommendation was to make `own` the default for `--backend native` on Linux once slice 5's `.symtab` is written, with
-`-l`/`-L` choosing `system` by themselves; the evidence above is then the measure that it changes nothing else. That `.symtab` is written now and the
-measures were taken again with it (section 11.3), so what is left between `--link own` and the default is the first two points, a choice and not a gap:
-**whether to make it the default is the owner's decision**, and this slice does not make it. `PT_GNU_RELRO` and constants out of the part that runs (the
-rest of slice 5) harden the program; neither changes what it does, and neither was asked for by the default.
+(The host is what `--host` says, or what `uname -sm` says when it is not given: a machine that `uname` names neither `Darwin` nor `Linux ... aarch64` is
+taken for Linux on x86-64, as it always was (`cliprog.detect_host`); the native backend writes code for no other system.)
+
+**What changed for someone who builds with `--backend native` on Linux and names no `--link`:**
+
+- No linker and no clang is started, and none needs to be installed; `--clang` is not used, and no `OUT.native.o` or `OUT.link.log` is written in
+  passing. The program is the one section 9.1 measured: the same output and status as the linked build, and the functions' names of section 11.
+- **A name the C library lacks is found when the program starts, not when it is built.** The system's linker reads `libc.so.6` and refuses a program
+  that calls a function it does not define; the compiler reads no file of the library, so such a build succeeds, and the dynamic loader stops the program
+  before `main`, with status 127 and `symbol lookup error` (section 3.1). The runtime's own names are held to the library by section 9.4's test; what
+  this changes is an `extern fn` of the program's own with a name the library lacks (a misspelt one, or one of a newer library than the machine's).
+  `--link system` still finds it at build time.
+- The program has no `PT_GNU_RELRO`, and its constants are in the part that runs (the rest of slice 5): this hardens a program and changes nothing it
+  does; the default did not wait for it. (`PT_GNU_RELRO` is written since, section 12; the constants are still in the part that runs, 12.4.)
+
+The gate's stage `native`, `build-standalone.sh --link own` and the CI job keep saying `--link own`: each of them is there to show that no linker is
+started, which must not depend on what the default is (a default changed back would otherwise make them pass by linking).
+
+Measured in section 9.6.
+
+### 9.6 What was measured for the default
+
+On the machine of section 1 (x86-64, 4 cores), with the compiler `build-standalone.sh` stamps at this change (built from the seed).
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), three checks added, eleven in all). `no_link_on_linux_is_own`: with
+an empty `PATH` and a `--clang` that leaves a mark, `build` with no `--link` writes `hello` with the same bytes as `--link own`, which prints `Hello, world!`;
+`run` prints it and `test` passes `map_test.cho`'s 5; `--host linux-aarch64` writes the same bytes as `--link own` on any machine; and no mark is left.
+`no_link_with_a_library_or_for_macos_is_the_system_linker`: with `-l m`, with `-L /usr/lib` and with `--host darwin`, and no `--link`, the linker given
+(a second marker, which fails) is started with the object, `-o` and the library or the path, and the build ends with status 3 (the linker's failure), not
+1 (a refusal); where `/usr/bin/clang` is, `-l m` builds and the program runs. `link_system_starts_the_linker`: `--link system`, `--link own --link system`
+(the last counts) and `run --link system` start it. The check that compared `--link own` with the linked build now says `--link system` for the linked
+one, which it meant (with no `--link` it would compare `own` with itself). **Shown able to fail**, each with a compiler built of the change below and the
+test run:
+
+| the compiler | what failed |
+|---|---|
+| origin/main (the old default, `system`) | `no_link_on_linux_is_own`: 8 steps (the status 3, the bytes, the program, `run`, `test`, AArch64's status and bytes, the mark), and `no_linker_was_started` |
+| `chosen` answering `own` whenever no `--link` is given (no fallback) | `no_link_with_a_library_or_for_macos_is_the_system_linker`: 6 steps (`-l` and `-L` built with status 0 and no linker started; macOS refused with 1, by `dynexe`) |
+| `chosen` ignoring `--link system` | `link_system_starts_the_linker`: 5 steps (status 0 and no linker for `--link system`, for `--link own --link system`, and for `run`) |
+
+**The self-build with no `--link`.** `build-standalone.sh --backend native` with no `--link own` still asks for clang (stage 1 is built by the LLVM
+backend), so its three stages were run by hand as it runs them, with `--backend native` and no `--link`, stage 0 the stamped compiler, under
+`strace -f -e trace=execve` with `PATH` the directory of `no-linker.sh`: 2 min 15 s, **stages 1, 2 and 3 the same 9,396,792 bytes**, and the same bytes
+as stage 0's build with `--link own`. The programs started: `sh`, `mkdir`, stage 0, stage 1, stage 2, and `uname` three times; no linker and no C
+compiler. `build-standalone.sh --backend native` (the CI job's first step) now writes its stages 2 and 3 with no linker on Linux by itself; the script,
+the gate's stage `native` and the CI job keep `--link own` where they say it (section 9.5, the end).
+
+**Equivalence** (9.1's 176 programs, x86-64): each built with `--backend native` and no `--link` (`PATH=/nonexistent`, `--clang /nonexistent`) and with
+`--backend native --link system` (`clang`), both run with no arguments, `/dev/null` in and 30 s: **158 the same output and status** (153 exit 0; one 2,
+three 7, one 244), 0 differ, and 18 built by neither (16 refused with status 1 and 2 with status 3 by both, as in 9.1).
+
+**Left as it was.** `scripts/measure-gap.sh` builds its native walk with `--link system`, so that the two backends' programs are linked the same way, as
+when [`native-gap.md`](native-gap.md) was measured.
 
 ---
 
@@ -402,7 +460,7 @@ last row of the first condition is "shown under qemu", not "shown on the machine
 
 ## 11. The functions' names in the program (slice 5, its first part)
 
-Section 9.5 names one thing that blocks making `--link own` the default for people: the program it writes has no `.symtab`, so `gdb`, `perf`, `addr2line`
+Section 9.5 named one thing that blocked making `--link own` the default for people (it is the default now): the program it writes has no `.symtab`, so `gdb`, `perf`, `addr2line`
 and a backtrace see addresses and no names. This is the design for the table, and then what was measured.
 
 ### 11.1 What the system's linker writes, and what the object already has
@@ -429,7 +487,7 @@ version in the name (`puts@GLIBC_2.2.5`). 125 entries for hello, of which 91 are
   has none, since it has no PLT; the name given is the one they make up, so a disassembly and a backtrace read as they do for a linked program.
 - **`.strtab`**: the object's `.strtab` copied whole, so every name keeps its offset, then `_start`, `__libc_start_main` when it is added, and the stubs'
   names.
-- Both are sections with no `SHF_ALLOC` and no address, written after `.shstrtab` and before the section headers, past the end of the second `PT_LOAD`'s
+- Both are sections with no `SHF_ALLOC` and no address, written after `.shstrtab` and before the section headers, past the end of the last `PT_LOAD`'s
   bytes: **no byte that is loaded changes** but three fields of the ELF header that the loader does not read (`e_shoff`, `e_shnum`, `e_shstrndx`), and
   neither does any program header, the entry or the dynamic part. The section headers gain two entries,
   `.symtab` and `.strtab`, before `.shstrtab` (where `ld` puts them), so `.shstrtab` stays the last and the headers before them keep their numbers.
@@ -493,5 +551,122 @@ system's linker does not name the same way. **Shown able to fail**, each mistake
 | `sh_info` 1 | `readelf --all` (`local symbol 1 found at index >= .symtab's sh_info`), both machines |
 | the stubs' names 4 bytes on | the calls (`call <__errno_location@plt+0x4>`), both machines |
 
-Before this slice the check failed on every step (no `.symtab`). **Left of slice 5:** `PT_GNU_RELRO` over the GOT and `.dynamic`, and the headers and
-constants out of the part that runs; neither was started.
+Before this slice the check failed on every step (no `.symtab`). **Left of slice 5:** `PT_GNU_RELRO` over the GOT and `.dynamic` (built since, section
+12), and the headers and constants out of the part that runs (not built, section 12.4).
+
+---
+
+## 12. RELRO: the GOT made read-only after the start (slice 5, its second part)
+
+The program `--link own` writes kept `.dynamic` and the GOT writable for its whole life: the loader fills them before `_start` and nothing writes them
+after, but a stray write (or an attacker's) into the GOT redirects every later call to the library. The system's linker marks such a part with
+`PT_GNU_RELRO`, and the loader, once it has relocated the program, takes the right to write it away (`mprotect` to read-only). This is the design for the
+same, what the linkers write, and what was measured.
+
+### 12.1 What the system's linkers write
+
+`readelf -lW` and `-SW` of the programs `ld` (GNU ld 2.42; `aarch64-linux-gnu-gcc` 13 for AArch64) and `ld.lld` (18.1.3, `clang -fuse-ld=lld`) make of
+the same objects, the backend's of `examples/hello.cho` (no `--std`) and of the compiler:
+
+| | the part that is written (`PT_LOAD` RW): offset / address | `PT_GNU_RELRO`: address, size, end | what it covers | the file spent on it |
+|---|---|---|---|---:|
+| `ld`, hello, x86-64 | `0x4dc8` / `0x5dc8` | `0x5dc8`, `0x238`, **`0x6000`** | crt's `.init_array`, `.fini_array`; `.dynamic`; `.got` (`.got.plt` and `.data` after it, writable) | 3,184 bytes |
+| `ld`, the compiler, x86-64 | `0x87ddc0` / `0x87ddc0` | `0x87ddc0`, `0x240`, **`0x87e000`** | the same | 3,792 |
+| `ld`, hello, AArch64 | `0xfc60` / `0x1fc60` | `0x1fc60`, `0x3a0`, **`0x20000`** | the same, with the whole `.got` (no `.got.plt`) | 53,448 |
+| `ld`, the compiler, AArch64 | `0x54faf0` / `0x55faf0` | `0x55faf0`, `0x510`, **`0x560000`** | the same | 19,760 |
+| `ld.lld`, hello, x86-64 | two: `0x35c0` / `0x55c0` (`.dynamic`, `.got`, then `.relro_padding`, no bytes, to `0x6000`), and `0x37a0` / `0x67a0` (`.data`, `.got.plt`, `.bss`) | `0x55c0`, `0x1e0` in the file and `0xa40` in memory, **`0x6000`** | `.dynamic`, `.got` | 0 |
+
+- **Where it ends.** The loader rounds the start of `PT_GNU_RELRO` down to a page and its end **down** too (glibc's `_dl_protect_relro`), so a part of
+  its last page is left writable unless the region ends on a page. Both linkers end it on one: 4 KB on x86-64, and on AArch64 `ld` uses its largest page,
+  **64 KB** (`-z max-page-size`), so that a kernel of 64 KB pages protects all of it too.
+- **What it costs.** `ld` keeps one `PT_LOAD` for what is written and moves its **start in the file** until the RELRO part ends on a page there as well
+  (a `PT_LOAD`'s offset and address are the same modulo its alignment), which spends up to a page of zeros in the file: up to 64 KB on AArch64, and 53,448
+  bytes of hello's 74,088. `ld.lld` spends nothing: the RELRO part is a `PT_LOAD` of its own, whose size **in memory** runs to the end of its page, and
+  the values are a second `PT_LOAD` from the next page, at the same place in a page as their bytes are in the file.
+- **Binding.** On x86-64 Ubuntu's `ld` binds lazily (`FLAGS_1 PIE` alone): `.got.plt`, filled as each function is first called, stays outside the RELRO
+  part and writable ("partial RELRO"). The cross `gcc` for AArch64 passes `-z now` (`FLAGS BIND_NOW`, `FLAGS_1 NOW PIE`): no `.got.plt`, every entry in
+  the RELRO part ("full RELRO"). The program `--link own` writes binds every name at the start already (section 3.1: `BIND_NOW`, `NOW`; there is no PLT
+  and no lazy binding), so its RELRO is full on both machines, as AArch64's `ld` makes it.
+- **What it covers of ours.** Neither linker puts a byte of the object's `.data` in it: the backend's `.data` (section 13.1 of `native-backend.md`) is
+  one section that holds what the program writes and the addresses the loader relocates (`R_*_RELATIVE`) together, and only a section named
+  `.data.rel.ro` tells a linker that its values are not written after the start. So the linkers' RELRO, for our objects, is `.dynamic`, the GOT and crt's
+  two arrays, which this program has not.
+
+### 12.2 The layout
+
+`.dynamic` and the GOT become the RELRO part, as `ld.lld` lays it out, so that no byte of the file is spent and the end is on a page on both machines:
+
+| part | file offset | address | flags |
+|---|---|---|---|
+| the code and the tables (unchanged) | 0 | the offset | read and run |
+| **the RELRO part**: `.dynamic`, the GOT | the next 16 bytes (`X`) | `X` + one page (as before) | read and written; `PT_GNU_RELRO` over it |
+| the values: `.data`, `.bss` | the next 16 bytes after the GOT (`Y`) | the first page after the RELRO part's, + `Y` modulo the page | read and written |
+
+- The RELRO part's `PT_LOAD` has `p_filesz` its bytes and `p_memsz` to the end of its last page (the page: 4 KB on x86-64, 64 KB on AArch64, as the
+  `PT_LOAD`s' alignment already is, section 5); `PT_GNU_RELRO` has the same offset, address and sizes. The loader zero-fills what is past the bytes, as for
+  any `.bss`, and then makes all of it read-only.
+- The values' `PT_LOAD` starts on the next page, so the protected pages hold nothing the program writes; their addresses (in `.text`'s relocations, the
+  RELATIVE relocations and `.symtab`) all come from `address2`, which says which of the two parts an offset is in.
+- Eight program headers (two more: the third `PT_LOAD` and `PT_GNU_RELRO`, last, where `ld` puts it). A program with no `.data` and no `.bss` (none of the
+  158 built) has `PT_NULL` for the third `PT_LOAD`, which every loader passes over, where a `PT_LOAD` of no bytes is not mapped the same way by every kernel.
+- What `.symtab` names, the entry, the code and the tables before `.dynamic` are as they were; the file grows by the two headers, 112 bytes.
+
+### 12.3 What was measured
+
+On the machine of section 1, with the compiler of this slice: `scripts/build-standalone.sh --rev` (the LLVM backend, 4 min 17 s), and natively with
+`--link own`.
+
+**What it writes**, `readelf -lW` (`PT_LOAD` RW, offset / address, size in the file / in memory; `PT_GNU_RELRO` the same as the first):
+
+| | the RELRO part | its end | the values | `ld`'s end |
+|---|---|---|---|---|
+| hello, x86-64 | `0x3170` / `0x4170`, `0x260` / `0xe90` | `0x5000` | `0x33d0` / `0x53d0`, 0 / `0x20` | `0x6000` |
+| hello, AArch64 | `0x2710` / `0x12710`, `0x230` / `0xd8f0` | `0x20000` | `0x2940` / `0x22940`, 0 / `0x20` | `0x20000` |
+| the compiler, x86-64 | `0x87aa10` / `0x87ba10`, `0x3d0` / `0x5f0` | `0x87c000` | `0x87ade0` / `0x87cde0`, `0x380` / `0x2403b0` | `0x87e000` |
+| the compiler, AArch64 | `0x54a9b0` / `0x55a9b0`, `0x3a0` / `0x5650` | `0x560000` | `0x54ad50` / `0x56ad50`, `0x380` / `0x2403b0` | `0x560000` |
+
+So the RELRO part covers what `ld`'s does of these programs (`.dynamic` and the GOT; crt's arrays are not in them), ends on the page `ld`'s ends on
+(4 KB, and 64 KB on AArch64), and adds the x86-64 entries `ld` leaves writable in `.got.plt`; and it spends no byte of the file, where `ld` spends up to a page.
+
+**While it runs** (`/proc/PID/maps` of `tally`, x86-64, waiting on its input): `r-xp` the code, **`r--p` the pages of `.dynamic` and the GOT** (two for tally),
+`rw-p` the page of `.data` and `.bss`. Before this slice the GOT's page was `rw-p`.
+
+| check | result |
+|---|---|
+| `readelf --all -W`, `llvm-readobj --all` (and `aarch64-linux-gnu-readelf`) of hello, tally and the compiler, both machines | no warning |
+| hello and tally run (x86-64; AArch64 under `qemu-aarch64`) | they print what they printed |
+| **the self-build with no linker** (9.3's command, `PATH` the directory of `no-linker.sh`, from the compiler of this slice built natively with `--link own`) | stages 1, 2 and 3 **the same 9,396,512 bytes**, 3 min 21 s; origin/main's fixed point, made the same way, is 9,396,376 (136 bytes more: the two headers and this slice's code); after the merge of section 9.5's default, 9,396,928 against the 9,396,792 of 9.6 (2 min 57 s) |
+| the same, AArch64 under `qemu-aarch64` (as in 9.3: written by the x86-64 compiler, then by itself twice) | the three **the same 6,053,904 bytes** (5 min 36 s and 5 min 51 s under qemu, beside the gate); the RELRO part as in the table above |
+| **equivalence** (9.1's 176 programs, system-linked against `--link own` with `PATH=/nonexistent`), x86-64 | **158 the same** (153 exit 0; 2, 7, 244 alike), 0 differ, 18 built by neither; every one of the 158 has `PT_GNU_RELRO` and no warning from `readelf` |
+| the same, AArch64 under `qemu-aarch64` | 157 the same; `process_group_kill` differed because **the linked build** timed out under qemu (status 124), as in sections 6 and 11.3; run three times more, both the same each time |
+| `native_dynexe.sh` | the kept objects' sums changed for the two headers (10,584 and 9,304 bytes); the damaged objects are each refused or made, none traps |
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), check `the_loader_makes_the_got_read_only`, its twelfth): for hello and
+tally (x86-64) and AArch64's hello (with `readelf` and, where it is, `aarch64-linux-gnu-readelf`): one `PT_GNU_RELRO`; `.dynamic` and `.got` inside it; its
+end on a page (the `PT_LOAD`s' alignment); `.data` and `.bss` at or after its end; its start in a `PT_LOAD` that is written; `BIND_NOW` and `NOW`. And,
+where `/proc` is, `tally` is started on a fifo held open and, while it waits, the page of its GOT must be `r--p` and the page of its `.bss` `rw-p` in
+`/proc/PID/maps` (the base is its first mapping), and it must end with status 0. **Shown able to fail**, each mistake put into `dynexe.cho` alone, a
+compiler built of it, and the test run:
+
+| the mistake | caught by |
+|---|---|
+| `PT_GNU_RELRO` written as `PT_NULL` | the count of headers, all three programs; the GOT's page `rw-p` while tally runs |
+| `PT_GNU_RELRO` a page longer in memory, over `.data` and `.bss` | `.data` and `.bss` inside it, all three; and every program it writes **crashes on its first write to a value** (hello, tally, `run`, `test`: `SIGSEGV`; AArch64's loader under qemu refuses it: `cannot apply additional memory protection after relocation`) |
+| its end 16 bytes short of the page | where it ends, all three |
+| the RELRO part's `PT_LOAD` read-only | its start not in a part that is written, all three; every program crashes (the loader cannot fill the GOT) |
+| `BIND_NOW` and `NOW` not written | the flags, all three (the programs still run: the loader fills a `GLOB_DAT` at the start whatever the flags say) |
+
+### 12.4 Constants out of the part that runs: not done
+
+The rest of slice 5 was to give `.rodata` (and the headers and tables) a `PT_LOAD` that is not run, as `ld -z separate-code` does on x86-64 (section 1.3:
+read; read and run; read; written). It is not done, and this is why:
+
+- **It does not fall out of RELRO.** RELRO is in the part that is written, after every byte of the code; separating the constants changes the first part,
+  whose every byte the 158 programs run, and the distances from the code to them.
+- **It costs the file a page or two, or it is not what it says.** A part's mapping is whole pages, so the constants are out of the part that runs only if
+  the code starts and ends on a page **in the file**: `ld` spends up to 4 KB at each end on x86-64 (hello's first part ends at `0xfc0` and its code starts at
+  `0x1000`; its code ends at `0x3555` and `.rodata` starts at `0x4000`). `ld.lld` moves the addresses instead and spends nothing, and then the page the code
+  shares with the constants in the file is mapped once to be run, with them in it. On AArch64 a page is 64 KB, and the system's linker there does not
+  separate them at all (one `PT_LOAD` read and run, section 12.1), so the program `--link own` writes is laid out as `ld`'s already.
+- What it would give is what `-z separate-code` gives: no constant byte that can be run as code. It is a choice for x86-64 alone, a page or two of file a
+  program, and it is left for a slice of its own.

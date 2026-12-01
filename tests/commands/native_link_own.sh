@@ -5,6 +5,9 @@
 # absolute path would leave one. What `--link own` cannot honour is refused by `unsupported-by-backend` (status 1) and writes nothing; a bad command line is
 # status 2. The programs run where the machine is Linux on x86-64 or AArch64 (and the AArch64 one under qemu-aarch64 where there is one); elsewhere only the
 # refusals are checked. The `-l`/`-L` checks name `--host linux`, since on macOS the host is refused first.
+# `own` is also the default of `--backend native` for Linux (docs/native-link.md section 9.5): a build that names no `--link` is held to the same bytes and
+# starts nothing; one with `-l` or `-L`, or for macOS, or with `--link system`, starts the system's linker, which is then a second marker (`sysmarker`,
+# whose lines go to `system-linker`), so that the check `no_linker_was_started` still says that no build meant to be written by the compiler started one.
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
@@ -12,6 +15,8 @@ mkdir -p "$work/empty"
 printf '#!/bin/sh\necho "$0 $*" >> "%s/linker-started"\nexit 1\n' "$work" > "$work/marker"
 chmod +x "$work/marker"
 own() { PATH="$work/empty" "$cancho" "$@" --backend native --link own --clang "$work/marker"; }
+printf '#!/bin/sh\necho "$0 $*" >> "%s/system-linker"\nexit 1\n' "$work" > "$work/sysmarker"
+chmod +x "$work/sysmarker"
 machine=$(uname -sm)
 here=
 case $machine in "Linux x86_64") here=linux ;; "Linux aarch64") here=linux-aarch64 ;; esac
@@ -44,7 +49,7 @@ if [ -n "$here" ] && [ -x /usr/bin/clang ]; then
     for p in examples/hello.cho examples/tally.cho; do
         stem=$(basename "$p" .cho)
         own build "$p" --std -o "$work/own-$stem" > /dev/null 2>&1 || fail "$p did not build with --link own"
-        "$cancho" build "$p" --std --backend native -o "$work/sys-$stem" > /dev/null 2>&1 || fail "$p did not build with the linker"
+        "$cancho" build "$p" --std --backend native --link system -o "$work/sys-$stem" > /dev/null 2>&1 || fail "$p did not build with the linker"
         echo "a line" | "$work/own-$stem" > "$work/own-$stem.out" 2>&1; echo "status $?" >> "$work/own-$stem.out"
         echo "a line" | "$work/sys-$stem" > "$work/sys-$stem.out" 2>&1; echo "status $?" >> "$work/sys-$stem.out"
         same "$(cmp -s "$work/own-$stem.out" "$work/sys-$stem.out"; echo $?)" 0 "what $p printed, against the linked build"
@@ -132,6 +137,127 @@ if [ -n "$here" ]; then
 fi
 # AArch64's, read with the cross tools where they are.
 names_hold "$work/hello-a64" aarch64-linux-gnu-readelf aarch64-linux-gnu-nm aarch64-linux-gnu-addr2line aarch64-linux-gnu-objdump bl
+end
+
+# RELRO (docs/native-link.md section 12): `.dynamic` and the GOT, which the loader fills before `_start` and nothing writes after, are made read-only by it.
+# relro_holds FILE READELF: one `PT_GNU_RELRO`, which covers `.dynamic` and `.got`, ends on a page (the `PT_LOAD`s' alignment: the loader rounds its end down
+# to a page, so a part page is left writable), starts in a `PT_LOAD` that is written, and ends at or before `.data` and `.bss`, which the program writes; and
+# every name is bound at the start (`BIND_NOW`, `NOW`), so the GOT is whole before the loader takes the right to write it away.
+relro_holds() {
+    f=$1
+    command -v "$2" > /dev/null 2>&1 || return 0
+    same "$($2 -lW "$f" | grep -c 'GNU_RELRO')" 1 "$f: GNU_RELRO headers"
+    relro=$($2 -lW "$f" | awk '$1 == "GNU_RELRO" { print $3, $6 }')
+    page=$($2 -lW "$f" | awk '$1 == "LOAD" { print $NF; exit }')
+    [ -n "$relro" ] && [ -n "$page" ] || return 0
+    start=$((${relro% *})); stop=$((${relro% *} + ${relro#* }))
+    same "$((stop % page))" 0 "$f: where RELRO ends ($stop), in a page of $((page))"
+    for s in .dynamic .got; do
+        at=$($2 -SW "$f" | awk -v s="$s" '$2 == s { print "0x" $4, "0x" $6 } $3 == s { print "0x" $5, "0x" $7 }' | head -1)
+        [ -n "$at" ] || { fail "$f: no $s"; continue; }
+        [ "$((${at% *}))" -ge "$start" ] && [ "$((${at% *} + ${at#* }))" -le "$stop" ] || fail "$f: $s at $at, outside RELRO [$start, $stop)"
+    done
+    for s in .data .bss; do
+        at=$($2 -SW "$f" | awk -v s="$s" '$2 == s { print "0x" $4 } $3 == s { print "0x" $5 }' | head -1)
+        [ -n "$at" ] && [ "$((at))" -ge "$stop" ] || fail "$f: $s at $at, inside RELRO [$start, $stop)"
+    done
+    written=$($2 -lW "$f" | awk -v a="$start" '$1 == "LOAD" && $7 == "RW" { print $3, $6 }' | while read -r v m; do
+        [ "$((v))" -le "$start" ] && [ "$start" -lt "$((v + m))" ] && echo yes; done)
+    same "$written" yes "$f: RELRO starts in a PT_LOAD that is written"
+    same "$($2 -dW "$f" | grep -cE '\(FLAGS\) +BIND_NOW|\(FLAGS_1\) +Flags: NOW PIE')" 2 "$f: every name bound at the start"
+}
+# page_of PID ADDRESS-IN-FILE FILE: the rights of the mapping that holds the address, the program's base read from /proc/PID/maps (its first mapping).
+page_of() {
+    [ -r "/proc/$1/maps" ] || return 0
+    awk -v f="$3" '$6 == f { print $1, $2 }' "/proc/$1/maps" > "$work/maps.$1" 2> /dev/null
+    base=$(head -1 "$work/maps.$1" | cut -d- -f1)
+    [ -n "$base" ] || return 0
+    want=$((0x$base + $2))
+    while read -r range rights; do
+        lo=$((0x${range%-*})); hi=$((0x${range#*-}))
+        [ "$want" -ge "$lo" ] && [ "$want" -lt "$hi" ] && echo "$rights"
+    done < "$work/maps.$1"
+}
+begin the_loader_makes_the_got_read_only
+if [ -n "$here" ]; then
+    relro_holds "$work/hello" readelf
+    [ ! -x "$work/own-tally" ] || relro_holds "$work/own-tally" readelf
+    # While it runs: `tally` waits on standard input (a fifo held open), and the pages of its GOT and of its values are read from /proc.
+    if [ -r /proc/self/maps ] && [ -x "$work/own-tally" ] && command -v readelf > /dev/null 2>&1; then
+        rm -f "$work/tally-in"
+        mkfifo "$work/tally-in"
+        "$work/own-tally" < "$work/tally-in" > "$work/tally-run.out" 2>&1 &
+        pid=$!
+        exec 4> "$work/tally-in"
+        got=$(readelf -SW "$work/own-tally" | awk '$2 == ".got" { print $4 } $3 == ".got" { print $5 }')
+        bss=$(readelf -SW "$work/own-tally" | awk '$2 == ".bss" { print $4 } $3 == ".bss" { print $5 }')
+        # The program is started once the fifo is open at both ends, and the loader has taken the right to write away before `main` reads: up to 5 s
+        # for both on a slow machine.
+        n=0
+        while [ "$n" -lt 50 ] && kill -0 "$pid" 2> /dev/null && [ "$(page_of "$pid" "0x$got" "$work/own-tally")" != "r--p" ]; do sleep 0.1; n=$((n + 1)); done
+        same "$(page_of "$pid" "0x$got" "$work/own-tally")" "r--p" "the rights of the GOT's page while tally runs"
+        same "$(page_of "$pid" "0x$bss" "$work/own-tally")" "rw-p" "the rights of .bss's page while tally runs"
+        exec 4>&-
+        wait "$pid"
+        same "$?" 0 "tally's status"
+    fi
+fi
+# AArch64's, written on any machine, read with the machine's tools and the cross ones.
+relro_holds "$work/hello-a64" readelf
+relro_holds "$work/hello-a64" aarch64-linux-gnu-readelf
+end
+
+# No `--link`, for Linux: the compiler writes the program (section 9.5), the same bytes as `--link own`, with nothing started; `run` and `test` the same.
+begin no_link_on_linux_is_own
+if [ -n "$here" ]; then
+    PATH="$work/empty" "$cancho" build examples/hello.cho --backend native --clang "$work/marker" -o "$work/default-hello" > "$work/default.txt" 2>&1
+    same "$?" 0 "the status with no --link ($(head -c 300 "$work/default.txt"))"
+    same "$(cmp -s "$work/default-hello" "$work/hello"; echo $?)" 0 "the same bytes as --link own"
+    same "$(PATH="$work/empty" "$work/default-hello")" "Hello, world!" "what it printed"
+    same "$(cd "$work" && PATH="$work/empty" "$cancho" run "$OLDPWD/examples/hello.cho" --backend native --clang "$work/marker" 2>&1)" "Hello, world!" "what run printed with no --link"
+    said=$(PATH="$work/empty" "$cancho" test --std tests/lex/map_test.cho --backend native --clang "$work/marker" 2>&1)
+    echo "$said" | grep -q "test result: ok. 5 passed; 0 failed" || fail "test with no --link said: $(echo "$said" | tail -3)"
+fi
+# AArch64's, named by `--host`, on any machine.
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux-aarch64 --backend native --clang "$work/marker" -o "$work/default-a64" > "$work/default-a64.txt" 2>&1
+same "$?" 0 "the status for AArch64 with no --link ($(head -c 300 "$work/default-a64.txt"))"
+same "$(cmp -s "$work/default-a64" "$work/hello-a64"; echo $?)" 0 "AArch64's: the same bytes as --link own"
+[ ! -e "$work/linker-started" ] || fail "a build with no --link started: $(head -3 "$work/linker-started")"
+end
+
+# No `--link`, with `-l` or `-L`, or for macOS: the system's linker, as before, and no refusal. The linker here is `sysmarker`, which fails (status 3);
+# where the machine has a linker the build with `-l m` is also made, and runs.
+begin no_link_with_a_library_or_for_macos_is_the_system_linker
+rm -f "$work/system-linker"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux --backend native -l m --clang "$work/sysmarker" -o "$work/with-l" > "$work/with-l.txt" 2>&1
+same "$?" 3 "the status with -l and no --link (the linker started, and failing): $(head -c 300 "$work/with-l.txt")"
+grep -q "with-l.native.o -o $work/with-l -lm\$" "$work/system-linker" 2> /dev/null || fail "with -l, the linker was not started with the library: $(cat "$work/system-linker" 2> /dev/null)"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux --backend native -L /usr/lib --clang "$work/sysmarker" -o "$work/with-big-l" > /dev/null 2>&1
+same "$?" 3 "the status with -L and no --link"
+grep -q "with-big-l -L/usr/lib\$" "$work/system-linker" 2> /dev/null || fail "with -L, the linker was not started with the path: $(cat "$work/system-linker" 2> /dev/null)"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host darwin --backend native --clang "$work/sysmarker" -o "$work/for-mac" > /dev/null 2>&1
+same "$?" 3 "the status for macOS with no --link"
+grep -q "for-mac.native.o -o $work/for-mac\$" "$work/system-linker" 2> /dev/null || fail "for macOS, the linker was not started: $(cat "$work/system-linker" 2> /dev/null)"
+if [ -n "$here" ] && [ -x /usr/bin/clang ]; then
+    "$cancho" build examples/hello.cho --backend native -l m -o "$work/linked-l" > "$work/linked-l.txt" 2>&1
+    same "$?" 0 "the status with -l m and a linker ($(head -c 300 "$work/linked-l.txt"))"
+    same "$("$work/linked-l")" "Hello, world!" "what the program linked with -l m printed"
+fi
+end
+
+# `--link system` names the system's linker as before: `build` and `run` start it.
+begin link_system_starts_the_linker
+rm -f "$work/system-linker"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux --backend native --link system --clang "$work/sysmarker" -o "$work/sys-asked" > /dev/null 2>&1
+same "$?" 3 "the status with --link system (the linker started, and failing)"
+grep -q "sys-asked.native.o -o $work/sys-asked\$" "$work/system-linker" 2> /dev/null || fail "with --link system, the linker was not started: $(cat "$work/system-linker" 2> /dev/null)"
+PATH="$work/empty" "$cancho" build examples/hello.cho --host linux-aarch64 --backend native --link own --link system --clang "$work/sysmarker" -o "$work/sys-last" > /dev/null 2>&1
+same "$?" 3 "the status with --link own --link system (the last counts)"
+grep -q "sys-last.native.o -o $work/sys-last\$" "$work/system-linker" 2> /dev/null || fail "with --link own --link system, the linker was not started: $(cat "$work/system-linker" 2> /dev/null)"
+if [ -n "$here" ]; then
+    (cd "$work" && PATH="$work/empty" "$cancho" run "$OLDPWD/examples/hello.cho" --backend native --link system --clang "$work/sysmarker" > /dev/null 2>&1)
+    grep -q "hello.cancho-run" "$work/system-linker" 2> /dev/null || fail "run with --link system did not start the linker: $(cat "$work/system-linker" 2> /dev/null)"
+fi
 end
 
 begin what_it_cannot_honour_is_refused

@@ -1,0 +1,24 @@
+edition 7;
+module selfhost.progress;
+
+// progress.cho -- the lines of `cancho build --progress` (`driver.said_progress`): how far the build has got, on the standard output, each flushed as it
+// is written. A system whose programs give it the processor back only when they call it (cancho-os, its docs/build.md 3d) has its turn at each line, so
+// a line must reach the system when it is written, not when a buffer fills. (A module of its own because `flush_out` is of edition 7, and the driver's
+// file is older.)
+
+import std.io as console;
+
+// The line for `written` functions, flushed.
+pub fn line[&i](io: &!i Io, written: int) -> [io_write] int {
+    console.write_all(io, "progress: ");
+    console.print_nat(io, written);
+    console.write_all(io, " functions\n");
+    match flush_out(io) {
+        Done::Ok(n) => {
+            return 0;
+        }
+        Done::Failed(e) => {
+            return e;
+        }
+    }
+}
