@@ -409,7 +409,8 @@ fn p_end1() -> [] int {
     return 13;
 }
 
-// The second part, written and read: where it starts in the file, and how far its addresses are from its offsets (one page, so the two parts never share one).
+// The second part, written and read: where it starts in the file. Its first piece (`.dynamic`, the GOT) is the RELRO part, one page above its offsets
+// in memory so that the two parts never share a page; the values after it are further up, from the page after the RELRO part ends (section 12 of the doc).
 fn p_seg2() -> [] int {
     return 14;
 }
@@ -446,6 +447,16 @@ fn p_sections() -> [] int {
     return 22;
 }
 
+// How far the values' addresses (`.data`, `.bss`) are from their offsets: more than a page, so that they start on the page after the RELRO part's last.
+fn p_shift() -> [] int {
+    return 23;
+}
+
+// The RELRO part's size in memory: `.dynamic` and the GOT, then nothing to the end of their last page, so that the loader makes all of it read-only.
+fn p_relro() -> [] int {
+    return 24;
+}
+
 fn interp[&r](r: &r [int]) -> [] &static [byte] {
     if r[r_x64()] == 1 {
         return "/lib64/ld-linux-x86-64.so.2\0";
@@ -465,9 +476,9 @@ fn stub_size[&r](r: &r [int]) -> [] int {
     return 16;
 }
 
-// The number of program headers: PHDR, INTERP, two LOADs, DYNAMIC, GNU_STACK.
+// The number of program headers: PHDR, INTERP, three LOADs (the code; the RELRO part; the values), DYNAMIC, GNU_STACK, GNU_RELRO.
 fn headers() -> [] int {
-    return 6;
+    return 8;
 }
 
 fn layout[&b, &r, &p](b: &b [byte], r: &r [int], p: &!p [int]) -> [] int {
@@ -531,7 +542,12 @@ fn layout[&b, &r, &p](b: &b [byte], r: &r [int], p: &!p [int]) -> [] int {
     at = at + 16 * dyn;
     p[p_got()] = at;
     at = up(at + 8 * imports, 16);
+    // The RELRO part ends at `at`; in memory, its last page is all its own (the loader rounds the end of `PT_GNU_RELRO` down to a page), and the values
+    // start on the next one, at the same place in a page as in the file, which is all a `PT_LOAD` asks: no byte of the file is spent on it.
+    let relro_end = up(at + page, page);
+    p[p_relro()] = relro_end - (p[p_seg2()] + page);
     p[p_data()] = at;
+    p[p_shift()] = relro_end + at % page - at;
     at = up(at + section_size(r, 3), 16);
     p[p_end2()] = at;
     p[p_bss()] = at;
@@ -539,9 +555,12 @@ fn layout[&b, &r, &p](b: &b [byte], r: &r [int], p: &!p [int]) -> [] int {
     return 0;
 }
 
-// The address of a file offset of the second part, which is one page above it.
+// The address of a file offset of the second part: one page above it in the RELRO part, `p_shift` above it in the values.
 fn address2[&p](p: &p [int], offset: int) -> [] int {
-    return offset + p[p_page()];
+    if offset < p[p_data()] {
+        return offset + p[p_page()];
+    }
+    return offset + p[p_shift()];
 }
 
 fn import_symbol[&r](r: &r [int], k: int) -> [] int {
@@ -1247,16 +1266,28 @@ fn write[&h, &b, &r, &p, &c, &v](heap: &!h Heap, f: buffer.Buffer, b: &b [byte],
     o = le(heap, o, 64, 2);
     o = le(heap, o, sections, 2);
     o = le(heap, o, sections - 1, 2);
-    // PHDR 6, INTERP 3, LOAD 1 (read and run, then read and written), DYNAMIC 2, GNU_STACK (not run).
+    // PHDR 6, INTERP 3, LOAD 1 (read and run; the RELRO part, read and written until the loader has filled it; the values, read and written), DYNAMIC 2,
+    // GNU_STACK (not run), GNU_RELRO (the RELRO part again, to the end of its last page: section 12 of the doc).
     let n_interp = len(interp(r));
     let seg2 = p[p_seg2()];
     let dyn_size = 16 * p[p_dyn_count()];
     o = program_header(heap, o, 6, 4, 64, 64, 56 * headers(), 56 * headers(), 8);
     o = program_header(heap, o, 3, 4, p[p_interp()], p[p_interp()], n_interp, n_interp, 1);
     o = program_header(heap, o, 1, 5, 0, 0, p[p_end1()], p[p_end1()], page);
-    o = program_header(heap, o, 1, 6, seg2, address2(p, seg2), p[p_end2()] - seg2, p[p_bss()] + section_size(r, 4) - seg2, page);
+    let data = p[p_data()];
+    let relro_size = data - seg2;
+    o = program_header(heap, o, 1, 6, seg2, address2(p, seg2), relro_size, p[p_relro()], page);
+    // A program with no values has no third part: its header is PT_NULL (0), which every loader passes over, where a `PT_LOAD` of no bytes is not
+    // one that each kernel maps the same way.
+    let values = p[p_bss()] + section_size(r, 4) - data;
+    var kind = 1;
+    if values == 0 {
+        kind = 0;
+    }
+    o = program_header(heap, o, kind, 6, data, address2(p, data), p[p_end2()] - data, values, page);
     o = program_header(heap, o, 2, 6, seg2, address2(p, seg2), dyn_size, dyn_size, 8);
     o = program_header(heap, o, 0x6474e551, 6, 0, 0, 0, 0, 16);
+    o = program_header(heap, o, 0x6474e552, 4, seg2, address2(p, seg2), relro_size, p[p_relro()], 1);
     o = tables(heap, o, b, r, p);
     o = pad_to(heap, o, p[p_start()]);
     o = start_code(heap, o, r, p);

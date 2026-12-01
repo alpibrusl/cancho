@@ -3,6 +3,7 @@ ok it_runs_as_the_linked_build_does
 ok run_and_test_take_it
 ok the_aarch64_program
 ok the_program_names_its_functions
+ok the_loader_makes_the_got_read_only
 ok no_link_on_linux_is_own
 ok no_link_with_a_library_or_for_macos_is_the_system_linker
 ok link_system_starts_the_linker
