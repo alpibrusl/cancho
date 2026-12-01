@@ -453,11 +453,21 @@ fn oldest_same[&h, &i, &d, &s, &b, &p, &k, &w](heap: &!h Heap, io: &!i Io, vcs: 
                 buffer.drop(heap, pparent);
                 if pls != 0 {
                     code = pls;
+                    // The parent is the change that is missing: the walk's position is its id on a failure.
+                    buffer.drop(heap, cur);
+                    cur = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(pb2));
                 } else {
                     borrow ptree as &tb in {
                         let (t2, kind, ts) = text_at(heap, vcs, scratch, buffer.bytes(tb), path, true);
                         if ts != 0 {
                             code = ts;
+                            if ts == 11 {
+                                // The tree of the parent is missing: `text_at` answers with its id.
+                                borrow t2 as &tx in {
+                                    buffer.drop(heap, cur);
+                                    cur = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(tx));
+                                }
+                            }
                         } else if kind == 1 {
                             borrow t2 as &xb in {
                                 let (view, ok) = vcsdecl.view(heap, io, buffer.bytes(xb));
@@ -630,7 +640,13 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                         } else {
                             let (oldest, os) = oldest_same(heap, io, vcs, scratch, buffer.bytes(sb), path, decl, want);
                             if os != 0 {
-                                let (d2, s2, e2) = settle(heap, doc, vcsrepo.failed(heap, os));
+                                // The missing object is the walk's position on a failure (`oldest_same`): a copy of it names the refusal.
+                                var named = buffer.empty(heap, 0);
+                                borrow oldest as &oq in {
+                                    buffer.drop(heap, named);
+                                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(oq));
+                                }
+                                let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, os, 0));
                                 doc = d2;
                                 st = s2;
                                 er = e2;

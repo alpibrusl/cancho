@@ -130,3 +130,18 @@ same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$ptid" "
 r replay HEAD --onto main; exits 1 "replay over a missing parent tree"; has '"tag": "object-missing"' "replay over a missing parent tree is object-missing"
 same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$ptid" "replay names the missing parent tree"
 end
+
+begin vcs_read_blame_decl_names_a_missing_parent_tree
+rm -rf "$work/vd"; mkdir -p "$work/vd"; cd "$work/vd" || exit 1
+r init; exits 0 "init"
+printf 'module a;\npub fn f() -> [] int {\n    return 1;\n}\n' > a.cho
+r record --all --intent-prompt one --time 2; exits 0 "the first change"
+printf 'module a;\npub fn f() -> [] int {\n    return 2;\n}\n' > a.cho
+r record --all --intent-prompt two --time 3; exits 0 "the second change"
+r show HEAD~1; exits 0 "show of the parent"
+ptid=$(sed -n 's/.*"tree": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out" | head -1)
+[ ${#ptid} = 64 ] || fail "the tree of the parent is not an id: '$ptid'"
+rm -f ".cancho/vcs/objects/tree/$(printf %s "$ptid" | cut -c1-2)/$(printf %s "$ptid" | cut -c3-)"
+r blame a.cho --decl 'fn a.f'; exits 1 "blame --decl over a missing parent tree"; has '"tag": "object-missing"' "blame --decl over a missing parent tree is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$ptid" "blame --decl names the missing parent tree"
+end
