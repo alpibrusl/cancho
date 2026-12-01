@@ -137,6 +137,37 @@ way. Linux on a real AArch64 machine, at one commit, would separate the two. Bui
 `-O2` over the whole compiler; `build-standalone.sh`'s stages (seed, stage 1 by clang, then stages 2 and 3) took 78 s with clang and 67 s
 with the native backend.
 
+## 2c. cancho-os after wide arithmetic and the inliner (2026-12-01)
+
+Candidate 2 (section 5) was expected to help the SSH login on the board, which is mostly cryptography in software. Measured in QEMU on the
+machine of section 1, part `os` of `measure-gap.sh` with five rounds. The cancho-os build was ac74c63, with cancho-ssh e2e8386 and
+cancho-tools cc18da9. Two compilers were measured, each from its own checkout (`--only os --rounds 5`):
+- **before**: 3f48eb5, without #920, #924 and #926;
+- **after**: 1406c4c, main with all three.
+
+LLVM's column is the reference between the two runs. Every answer was checked as in section 2. Times are medians of five rounds, in
+seconds:
+
+| | before: native / LLVM | after: native / LLVM |
+|---|---|---|
+| one SSH login, the first (virt) | 0.183 / 0.214 | 0.169 / 0.215 |
+| one SSH login, again (virt) | 0.160 / 0.166 | 0.192 / 0.168 |
+| `sum` of 2 MiB, virtio disk | 0.795 / 0.665 (1.20) | 0.780 / 0.649 (1.20) |
+| `sum` of 2 MiB, SD card (raspi3b) | 1.794 / 1.616 | 1.710 / 1.514 |
+| `arm pose` (raspi3b) | 0.015 / 0.015 | 0.020 / 0.015 |
+| native `kernel8.img` | 1,208,560 bytes | 1,220,848 bytes |
+
+**Nothing moved in QEMU.**
+- **`sum`** is SHA-256, a hash of 32-bit words, which neither change was aimed at. Wide arithmetic is the 64-by-64 product, and #926's
+  large gain was SHA-384's 64-bit rotations. `sum` is 1.20 times LLVM's in both runs.
+- **The login** is under 0.2 s either way, in ranges that overlap and that move in opposite directions between the two runs. Here its
+  time is OpenSSH's client and QEMU's network, not the kernel's X25519.
+- **The image** grew 12 KB, the copies the inliner makes.
+
+Whether the login on the board gains, where the cryptography is a larger share, is not measured: that needs the board on the serial
+link (section 3). The image sizes are not comparable with section 2's row: that row is an older cancho-os (a936551) built by an older
+compiler.
+
 ## 3. What was not measured, and how it would be
 
 - **The board (measured 2026-11-30, the rows "on the real Raspberry Pi 4" above).** The native image booted the owner's Pi 4, logged in
@@ -186,7 +217,7 @@ guesses, and the order is by what they would buy the users above.
 | # | task | where it was left | what it would buy (a guess) |
 |---|---|---|---|
 | 1 | **The hardware ciphers**: vectors in the reader and the generator, so that `crypto_aarch64_linux.ll` (AES, GHASH, SHA-256) is built natively too | 3.3, 12.7 | the AES-GCM rows from 33-59 times to near 1, SHA-256 and HMAC from 12 to near the software rows of LLVM or better; the TLS record layer. The largest single item for TLS, nothing for the kernel or the tools (they hash in software). *Done for AArch64* ([`native-ciphers.md`](native-ciphers.md)): the 16 operations from 16.1 to 2.32 times in qemu, AES-GCM about 3, SHA-256 of 16 KiB 1.37, with every vector in memory. *Done for x86-64* (its section 13): measured natively, from 86.4 to 6.03 times, AES-GCM about 7.5, SHA-256 of 16 KiB 3.19 |
-| 2 | **Wide arithmetic and the field code**: what the native code does with the 64-by-64 multiplications, carries and rotations of `field25519`, `p256`, `bigmod` and SHA-384, found by counting instructions per primitive against clang's (23.6 has the means) | not looked at (22.10: "why so much code buys so little time" was not measured) | most of the 8 to 24 times of the cryptography in software, which is the SSH login on the board. *Measured* ([`native-wide.md`](native-wide.md)): the guess named the code but not the cause. Counted in instructions, most of X25519, P-256 and Poly1305 is one small function, `mac` (56 instructions natively on AArch64, 124 on x86-64, against clang's 4 inlined), and in it not the multiplication but the 128-bit value and the pairs of words around it kept in memory and the call itself; SHA-384 and ChaCha20 are mostly rotations by a constant that are calls of functions with checks, which the inliner's limit does not copy. *Done for the first part, both machines*: `mac` 14 instructions on AArch64 and 51 on x86-64; X25519 8.4 times LLVM's time in qemu (was 10.8) and 7.0 on x86-64 (was 11.8), the 16 software operations 7.54 and 9.30 (were 8.62 and 11.10); SHA-384 and ChaCha20's rotations, the inliner's, are left. *Done for the second part* ([`native-backend.md`](native-backend.md) 21.10): copied at the default limit, SHA-384 5.1 times LLVM's instructions on AArch64 (was 11.6), X25519 3.3 (4.7); `ror` is left |
+| 2 | **Wide arithmetic and the field code**: what the native code does with the 64-by-64 multiplications, carries and rotations of `field25519`, `p256`, `bigmod` and SHA-384, found by counting instructions per primitive against clang's (23.6 has the means) | not looked at (22.10: "why so much code buys so little time" was not measured) | most of the 8 to 24 times of the cryptography in software, which is the SSH login on the board. *Measured* ([`native-wide.md`](native-wide.md)): the guess named the code but not the cause. Counted in instructions, most of X25519, P-256 and Poly1305 is one small function, `mac` (56 instructions natively on AArch64, 124 on x86-64, against clang's 4 inlined), and in it not the multiplication but the 128-bit value and the pairs of words around it kept in memory and the call itself; SHA-384 and ChaCha20 are mostly rotations by a constant that are calls of functions with checks, which the inliner's limit does not copy. *Done for the first part, both machines*: `mac` 14 instructions on AArch64 and 51 on x86-64; X25519 8.4 times LLVM's time in qemu (was 10.8) and 7.0 on x86-64 (was 11.8), the 16 software operations 7.54 and 9.30 (were 8.62 and 11.10); SHA-384 and ChaCha20's rotations, the inliner's, are left. *Done for the second part* ([`native-backend.md`](native-backend.md) 21.10): copied at the default limit, SHA-384 5.1 times LLVM's instructions on AArch64 (was 11.6), X25519 3.3 (4.7); `ror` is left. cancho-os in QEMU did not move (section 2c): its `sum` is SHA-256 and its login is not the kernel's time there |
 | 3 | **A call's arguments as one parallel copy** | 20.4, 20.5 ("the largest share of the `mov`s"; 22,858 register moves in the kernel then) | a few per cent of instructions everywhere; the compiler, which is mostly calls, the most |
 | 4 | **An interval split at a call**, rather than a value kept whole in a register a callee keeps | 20.5, 22.10 (it may make common subexpressions pay, which were taken out) | a few per cent of time in call-heavy code (the compiler), more if it brings back 22.5 and 22.6 |
 | 5 | **Lengths the text does not show**, and a check moved out of a loop | 21.8 | the inner loops of `hash` and `seek` (a check per byte), perhaps a tenth to a third of their time |
