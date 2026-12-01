@@ -2775,3 +2775,83 @@ by instructions per primitive against clang's on both machines. Most of the nati
 it the 128-bit product of two words, kept in memory, and the pairs of words made and taken apart through slots; SHA-384 and ChaCha20 are mostly their
 rotations by a constant, which are calls the inliner does not copy. Folding is given the pair taken apart and the overflow check with an identity
 operand (both machines), the product as two words (`mul` and `umulh` on AArch64, `mul` of `rcx` on x86-64), and AArch64's `ret` a pair in `x0` and `x1`.
+
+## 29. A call's arguments as one parallel copy (after the epic): the design
+
+Candidate 3 of [`native-gap.md`](native-gap.md), left by 20.4. Written before the code; what was measured is 29.6, and where building showed a claim here
+wrong it is corrected in place and says so.
+
+### 29.1 Where it starts
+
+Today a call's arguments are put where the callee expects them one at a time, in their order (`a64gen.call`, `x64gen.direct_call`). That is right only
+because the allocator makes it right (20.2, rule 2): a value that ends at a call, and is read there, may have of the registers a caller keeps **only the
+one it is passed in**, so no move of an argument writes a register another argument still has to be read from. Every other value read at the call is in a
+register a callee keeps or in its slot. The price is the `mov`s of 20.5: a value that is passed in `x1` but could not have `x1` (another value had it while
+this one was live, or it is a parameter that arrived in `x0`, rule 4) goes to a register a callee keeps, which is saved at the entry, restored at the end,
+and moved into `x1` at the call.
+
+Counted at origin/main (5f2a9e6) in the compiler's own object for linux-aarch64 (`--backend native --emit obj`, `llvm-objdump -d`): 921,394 instructions,
+106,340 of them a move between two registers, and 61,814 of those in the run of moves just before a `bl` or `blr` that writes `x0` to `x7` or `d0` to `d7`
+(the sources: `x19` 16,786 times, `x20` 12,547, down to `x28` 1,276; `x8` 2,902, `x0` 2,252). How many of those are values that die at the call (which this
+change can reach) and how many are live after it (which only an interval split at the call, candidate 4, can) the disassembly does not say; 29.6 says what
+the change moved.
+
+### 29.2 The copy
+
+The arguments of a call, in the generator with registers, are put in three steps:
+
+1. **What goes to the stack** (an argument past the registers of its kind, or every one past the named ones of a function of `...` on Apple's
+   convention): stored from its register, its slot or a constant, through the generator's own registers (`x15`/`x16`/`d17`; `rax`). These read and write
+   no register an argument goes in, so they come first, while every source is still where it was.
+2. **The scalars that go in a register**: one move each, from what the argument is (a register, a slot, a constant) into the register it is passed in,
+   made **as one parallel copy**: a move is made when no move left reads the register it writes; a move whose source already is its destination is not a
+   move at all; when every move left is read by another, they are cycles of registers only (the proof of 17.3: each register is written by one move at most,
+   so in-degree and out-degree are both one, and a move that reads a slot or a constant has no move before it, so it is on no cycle), and the register of the
+   first is copied to the generator's own register, which the move that read it then reads. An argument passed twice is two moves from one source.
+3. **What is read from memory** (an aggregate in parts, a value in a slot the walk reads through `x14` or `r11`): each part into its register, after the
+   copy, since these read nothing a move writes and write only their own registers.
+
+The registers each argument is passed in are counted exactly as before (`a64call.walk`, `x64call.arrival`), in one pass that makes step 1 and lists step 2's
+moves, and a second that counts again and makes step 3. The callee's address (`x16` on AArch64, `r10` on x86-64), `x8` for a result in memory and `al` on
+x86-64 are written after the three, as now.
+
+The temporary of a cycle is `x17` or `d17` on AArch64, which no argument goes in. On x86-64 it is `r10` for the general registers; for the `xmm` ones it
+cannot be `xmm1`, the phi copy's, because `xmm0` and `xmm1` are arguments' registers and may already have been written by the copy: an `xmm` register of a
+cycle is kept in `rax` (`movq`), which no argument goes in and `al` is written into only after.
+
+The moves are the five cells of the phi copy (`llvalue.add_move`, the output's room for them, free during a call), so both generators share the cells and
+the test of what a move reads (`lv.read_by`); each has its own `call_copy`, which makes a move in its own instructions.
+
+### 29.3 What the allocator may then do (rule 2, again)
+
+With the copy, rule 2 of 20.2 becomes: **an interval that meets one call, at its last position, and is read there as an argument, may have any register a
+caller keeps**, and is best in the one it is passed in (when it was told of no other: a call's result stays best in `x0`, a parameter in the register it
+arrives in). The copy puts it where it goes, whichever that is; nothing between its definition and the call writes the register (20.1: only a call that calls,
+the entry and a `ret` write them). A value read at the call **as the callee's address** keeps today's rule (none a caller keeps), since the address is
+loaded after the copy has written the arguments' registers. Rule 4 is unchanged: a parameter is moved from where it arrives one at a time at the entry, so of
+the registers arguments are passed in it may have only its own; a parameter passed on in another position now keeps it, and the copy moves it.
+
+On x86-64 the registers a caller keeps that the allocator gives are only `rdi` and `xmm2` to `xmm15` (`regs.cho`: `rsi`, `rdx`, `rcx`, `r8`, `r9`, `xmm0`
+and `xmm1` are the generator's), so there the change can move little but values of floating point; it is made there for the same rule on both machines,
+and because the copy, once the rule is relaxed, is what keeps x86-64's arguments right.
+
+### 29.4 Not in this slice
+
+The entry as a parallel copy (rule 4 relaxed: a parameter in any register a caller keeps); a value live after the call split at it (candidate 4: the
+callee-saved sources above that are read again after the call); the allocator steered so that a value is *made* in its argument register when that
+register is taken by another at its definition but free at the call (it would need the interval cut, which is 4 again).
+
+### 29.5 What will say it is right
+
+- A module of the cases (`tests/native/gen/pcopy.ll`): two arguments swapped, three rotated, a chain in which a move must wait for the one that reads its
+  register, an argument passed twice and in a cycle, a parameter passed on in another register, arguments past the registers on the stack whose sources are
+  registers the copy writes, `double`s and `float`s swapped and mixed, `i1` and `i8`, an indirect call through a parameter. Its `.run` is what clang's
+  build of it prints; the AArch64 code is run under qemu and the x86-64 object natively by the command tests, each against that file.
+- Each shown able to fail, on each machine: a cycle broken wrongly (the temporary not read), a move made while another still reads its register (the
+  order), a stack argument stored after the copy.
+- `tricky.ll`, `vars.ll`, `narrow.ll`, `flag.ll` with registers still print what clang's build prints; the random differentials; the 176 programs against
+  LLVM's builds on both machines; the self-build's fixed point with no linker on both.
+
+### 29.6 What was measured
+
+(Filled in after the code.)
