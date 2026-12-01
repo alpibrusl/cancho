@@ -1,7 +1,7 @@
 # native_libc_names.sh -- the script of tests/commands/script_tests.cho that holds the names a native program asks of the C library to the machine's
 # `libc.so.6` (docs/native-link.md section 8, slice 4; issue #917, N16).
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository.
-# A program written by `--link own` names no library file at build time: a function the C library lacks is found missing by the dynamic loader when the
+# A program written by `--link own` (the default on Linux) names no library file at build time: a function the C library lacks is found missing by the dynamic loader when the
 # program starts, and it exits 127 before `main`. So the names are held to the library here, before a program meets them: every undefined name of the object
 # of the compiler (which has the whole runtime: a program built with `--std` has only what it imports), and `__libc_start_main`, which `_start` calls, must be defined by the `libc.so.6` of each machine
 # found (x86-64 here, AArch64 here or the cross library), and `posix_spawn` must have the version `dynexe.cho` asks for on x86-64, GLIBC_2.15. Where there

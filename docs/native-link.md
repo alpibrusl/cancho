@@ -1,6 +1,6 @@
 # The self-build with no linker installed (N16)
 
-> **Status: built; the driver writes the executable itself (`--link own`), stage `native` of the gate builds every program with no linker on Linux, and the
+> **Status: built; the driver writes the executable itself (`--link own`, and the default of `--backend native` on Linux since section 9.5), stage `native` of the gate builds every program with no linker on Linux, and the
 > self-build with no linker installed is a CI job on linux-aarch64 (section 9).** Epic #840, issue #917. Sections 1 to 7 were measured on linux-x86_64 (Ubuntu,
 > glibc 2.39, GNU ld 2.42, clang 18.1.3, `aarch64-linux-gnu-gcc` 13 as the AArch64 linker, `qemu-aarch64` 8.2.2 as the AArch64 machine, its C library the
 > cross package's) at the commit that added this document, by the commands next to them. The compiler measured is the one `scripts/build-standalone.sh`
@@ -294,8 +294,8 @@ the gate and the self-build after it.
 
 ### 9.1 `--link own`
 
-The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` (the default) names what was there before,
-so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
+The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` names what was there before (the
+default until section 9.5 made `own` the default on Linux), so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
 `test` share it through `cliprog.make_through`), `refused` says what it cannot honour, and `link` calls `dynexe.make` and writes the file.
 
 - **What it writes, and how.** The file is made whole under `NAME.cancho-tmp-0`, with mode `0755` asked of `dir_open_new_mode` (`vcsworktree.write_file`, as a checkout writes a file) (the umask applies, as it does to
@@ -370,21 +370,78 @@ its undefined names read with `llvm-nm -u` (or `nm`), `__libc_start_main` added,
 on both machines here. On x86-64 `posix_spawn@GLIBC_2.15` must be in the library, the version `dynexe.cho` asks for (section 2). **Shown able to fail:**
 the test builds `tests/accept/bytes_to_c.cho` with its `write` renamed `writq` and must find `writq`, and only it, missing.
 
-### 9.5 Whether `--link own` becomes the default
+### 9.5 `--link own` is the default on Linux
 
-**Recommended, not done.** Every program measured behaves the same (section 9.1, on both machines), stage `native` passes with it, and the compiler
-reaches the same fixed point; but three things would change for someone who builds with `--backend native` and names no `--link`:
+**Done** (the owner's decision). This section said first that `own` was recommended as the default once slice 5's `.symtab` was written, with `-l`/`-L`
+choosing `system` by themselves, and that the rest was a choice and not a gap; `.symtab` is written (section 11), and the owner has chosen. With
+`--backend native`, a build for Linux (x86-64 or AArch64) that names no `--link` is written by the compiler itself, as `--link own` writes it; wherever
+`own` cannot honour the build, the default is the system's linker, as before. No build that worked before is refused. The rule is one function,
+`cliown.chosen` ([`compiler/cliown.cho`](../compiler/cliown.cho)), which `cliprog.make_through` asks once the host is known (`build`, `run` and `test`):
 
-- a build with `-l` or `-L` would be refused, where it links today (the default could fall back to the system's linker when either is given, and should);
-- a function the C library lacks would be found when the program starts, not when it is built;
-- the program has no `.symtab`: a debugger, `perf` and a backtrace see no function names (slice 5). **No longer so** (section 11): the program names
-  every function and value the system's linker's program names, with the same size, kind and binding, and `gdb`'s backtrace reads the same.
+| the command line (with `--backend native` unless it says otherwise) | who makes the executable |
+|---|---|
+| a program for Linux, x86-64 or AArch64 (`--host linux`, `--host linux-aarch64`, or the machine's own), no `--link` | **the compiler** (`own`), starting no program but `uname` |
+| the same with `-l` or `-L` | the system's linker, through `--clang`, with the libraries: it falls back, it does not refuse |
+| macOS (`--host darwin`, or a Mac with no `--host`), no `--link` | the system's linker, as before |
+| `--target aarch64-none-elf`, no `--link` | as before: an object (`--emit obj`, `--emit ll`), or the image of `--layout`; there is no executable to link |
+| `--backend llvm` (the default backend), no `--link` | clang, as before |
+| `--link system` | the system's linker, wherever it was before |
+| `--link own` | the compiler; `-l`, `-L`, macOS and a program for no system refused by `unsupported-by-backend`, as before (section 9.1) |
+| `--emit obj`, `--emit ll` | no link step: unchanged |
 
-So the default stays `system`. The recommendation was to make `own` the default for `--backend native` on Linux once slice 5's `.symtab` is written, with
-`-l`/`-L` choosing `system` by themselves; the evidence above is then the measure that it changes nothing else. That `.symtab` is written now and the
-measures were taken again with it (section 11.3), so what is left between `--link own` and the default is the first two points, a choice and not a gap:
-**whether to make it the default is the owner's decision**, and this slice does not make it. `PT_GNU_RELRO` and constants out of the part that runs (the
-rest of slice 5) harden the program; neither changes what it does, and neither was asked for by the default.
+(The host is what `--host` says, or what `uname -sm` says when it is not given: a machine that `uname` names neither `Darwin` nor `Linux ... aarch64` is
+taken for Linux on x86-64, as it always was (`cliprog.detect_host`); the native backend writes code for no other system.)
+
+**What changed for someone who builds with `--backend native` on Linux and names no `--link`:**
+
+- No linker and no clang is started, and none needs to be installed; `--clang` is not used, and no `OUT.native.o` or `OUT.link.log` is written in
+  passing. The program is the one section 9.1 measured: the same output and status as the linked build, and the functions' names of section 11.
+- **A name the C library lacks is found when the program starts, not when it is built.** The system's linker reads `libc.so.6` and refuses a program
+  that calls a function it does not define; the compiler reads no file of the library, so such a build succeeds, and the dynamic loader stops the program
+  before `main`, with status 127 and `symbol lookup error` (section 3.1). The runtime's own names are held to the library by section 9.4's test; what
+  this changes is an `extern fn` of the program's own with a name the library lacks (a misspelt one, or one of a newer library than the machine's).
+  `--link system` still finds it at build time.
+- The program has no `PT_GNU_RELRO`, and its constants are in the part that runs (the rest of slice 5): this hardens a program and changes nothing it
+  does; the default did not wait for it. (`PT_GNU_RELRO` is written since, section 12; the constants are still in the part that runs, 12.4.)
+
+The gate's stage `native`, `build-standalone.sh --link own` and the CI job keep saying `--link own`: each of them is there to show that no linker is
+started, which must not depend on what the default is (a default changed back would otherwise make them pass by linking).
+
+Measured in section 9.6.
+
+### 9.6 What was measured for the default
+
+On the machine of section 1 (x86-64, 4 cores), with the compiler `build-standalone.sh` stamps at this change (built from the seed).
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), three checks added, eleven in all). `no_link_on_linux_is_own`: with
+an empty `PATH` and a `--clang` that leaves a mark, `build` with no `--link` writes `hello` with the same bytes as `--link own`, which prints `Hello, world!`;
+`run` prints it and `test` passes `map_test.cho`'s 5; `--host linux-aarch64` writes the same bytes as `--link own` on any machine; and no mark is left.
+`no_link_with_a_library_or_for_macos_is_the_system_linker`: with `-l m`, with `-L /usr/lib` and with `--host darwin`, and no `--link`, the linker given
+(a second marker, which fails) is started with the object, `-o` and the library or the path, and the build ends with status 3 (the linker's failure), not
+1 (a refusal); where `/usr/bin/clang` is, `-l m` builds and the program runs. `link_system_starts_the_linker`: `--link system`, `--link own --link system`
+(the last counts) and `run --link system` start it. The check that compared `--link own` with the linked build now says `--link system` for the linked
+one, which it meant (with no `--link` it would compare `own` with itself). **Shown able to fail**, each with a compiler built of the change below and the
+test run:
+
+| the compiler | what failed |
+|---|---|
+| origin/main (the old default, `system`) | `no_link_on_linux_is_own`: 8 steps (the status 3, the bytes, the program, `run`, `test`, AArch64's status and bytes, the mark), and `no_linker_was_started` |
+| `chosen` answering `own` whenever no `--link` is given (no fallback) | `no_link_with_a_library_or_for_macos_is_the_system_linker`: 6 steps (`-l` and `-L` built with status 0 and no linker started; macOS refused with 1, by `dynexe`) |
+| `chosen` ignoring `--link system` | `link_system_starts_the_linker`: 5 steps (status 0 and no linker for `--link system`, for `--link own --link system`, and for `run`) |
+
+**The self-build with no `--link`.** `build-standalone.sh --backend native` with no `--link own` still asks for clang (stage 1 is built by the LLVM
+backend), so its three stages were run by hand as it runs them, with `--backend native` and no `--link`, stage 0 the stamped compiler, under
+`strace -f -e trace=execve` with `PATH` the directory of `no-linker.sh`: 2 min 15 s, **stages 1, 2 and 3 the same 9,396,792 bytes**, and the same bytes
+as stage 0's build with `--link own`. The programs started: `sh`, `mkdir`, stage 0, stage 1, stage 2, and `uname` three times; no linker and no C
+compiler. `build-standalone.sh --backend native` (the CI job's first step) now writes its stages 2 and 3 with no linker on Linux by itself; the script,
+the gate's stage `native` and the CI job keep `--link own` where they say it (section 9.5, the end).
+
+**Equivalence** (9.1's 176 programs, x86-64): each built with `--backend native` and no `--link` (`PATH=/nonexistent`, `--clang /nonexistent`) and with
+`--backend native --link system` (`clang`), both run with no arguments, `/dev/null` in and 30 s: **158 the same output and status** (153 exit 0; one 2,
+three 7, one 244), 0 differ, and 18 built by neither (16 refused with status 1 and 2 with status 3 by both, as in 9.1).
+
+**Left as it was.** `scripts/measure-gap.sh` builds its native walk with `--link system`, so that the two backends' programs are linked the same way, as
+when [`native-gap.md`](native-gap.md) was measured.
 
 ---
 
@@ -403,7 +460,7 @@ last row of the first condition is "shown under qemu", not "shown on the machine
 
 ## 11. The functions' names in the program (slice 5, its first part)
 
-Section 9.5 names one thing that blocks making `--link own` the default for people: the program it writes has no `.symtab`, so `gdb`, `perf`, `addr2line`
+Section 9.5 named one thing that blocked making `--link own` the default for people (it is the default now): the program it writes has no `.symtab`, so `gdb`, `perf`, `addr2line`
 and a backtrace see addresses and no names. This is the design for the table, and then what was measured.
 
 ### 11.1 What the system's linker writes, and what the object already has
@@ -584,7 +641,7 @@ So the RELRO part covers what `ld`'s does of these programs (`.dynamic` and the 
 | the same, AArch64 under `qemu-aarch64` | 157 the same; `process_group_kill` differed because **the linked build** timed out under qemu (status 124), as in sections 6 and 11.3; run three times more, both the same each time |
 | `native_dynexe.sh` | the kept objects' sums changed for the two headers (10,584 and 9,304 bytes); the damaged objects are each refused or made, none traps |
 
-**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), check `the_loader_makes_the_got_read_only`): for hello and
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), check `the_loader_makes_the_got_read_only`, its twelfth): for hello and
 tally (x86-64) and AArch64's hello (with `readelf` and, where it is, `aarch64-linux-gnu-readelf`): one `PT_GNU_RELRO`; `.dynamic` and `.got` inside it; its
 end on a page (the `PT_LOAD`s' alignment); `.data` and `.bss` at or after its end; its start in a `PT_LOAD` that is written; `BIND_NOW` and `NOW`. And,
 where `/proc` is, `tally` is started on a fifo held open and, while it waits, the page of its GOT must be `r--p` and the page of its `.bss` `rw-p` in

@@ -44,7 +44,7 @@ fn usage_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
     b = buffer.append(heap, b, "    --layout <file>  (build, with `--target aarch64-none-elf --backend native`) where the parts of an image for no system go; the compiler writes the image itself, with no linker (docs/native-backend.md section 16)\n");
     b = buffer.append(heap, b, "    --std           make the standard library's source available\n");
     b = buffer.append(heap, b, "    --clang <path>  (build) the clang that compiles the generated LLVM IR and links it (default: /usr/bin/clang)\n");
-    b = buffer.append(heap, b, "    --link system|own  (with `--backend native`, on Linux) who makes the executable: the system's linker, started through `--clang` (the default), or the compiler itself, with no linker and no file of the C library read; `own` takes no `-l` or `-L` (docs/native-link.md)\n");
+    b = buffer.append(heap, b, "    --link system|own  (with `--backend native`, on Linux) who makes the executable: the system's linker, started through `--clang`, or the compiler itself, with no linker and no file of the C library read; `own` takes no `-l` or `-L`. With neither, `own`, but the system's linker when `-l` or `-L` is given (docs/native-link.md section 9.5)\n");
     return b;
 }
 
