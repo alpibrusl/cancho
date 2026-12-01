@@ -313,7 +313,8 @@ pub fn system_glue[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "  %bad = icmp ne i64 %r, 0\n  %f = zext i1 %bad to i64\n  store i64 %f, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 0, ptr %o1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %r, ptr %o2\n  ret void\n}\n");
     } else {
         // the argument's bytes go to a place of their own, with a zero after them: `arg` measures it as a C string
-        emit.str(st, "  %far = icmp uge i64 %n, 64\n  br i1 %far, label %bad, label %near\nbad:\n  call void @cancho_trap()\n  unreachable\nnear:\n  %own = load ptr, ptr @cancho_args_at\n  %noown = icmp eq ptr %own, null\n  %args = select i1 %noown, ptr @cancho_sys_args, ptr %own\n  %buf = getelementptr inbounds [64 x [256 x i8]], ptr %args, i64 0, i64 %n, i64 0\n");
+        // (a program in a block has 1024 of them there, from its byte 1024: 11f; with no block, the 64 of `@cancho_sys_args`)
+        emit.str(st, "  %own = load ptr, ptr @cancho_args_at\n  %noown = icmp eq ptr %own, null\n  %most = select i1 %noown, i64 64, i64 1024\n  %far = icmp uge i64 %n, %most\n  br i1 %far, label %bad, label %near\nbad:\n  call void @cancho_trap()\n  unreachable\nnear:\n  %args = select i1 %noown, ptr @cancho_sys_args, ptr %own\n  %at = mul i64 %n, 256\n  %buf = getelementptr inbounds i8, ptr %args, i64 %at\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %n, ptr %buf, i64 255)\n");
         system_later(st, "took");
@@ -606,7 +607,7 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
 //
 // The block `at .. at + size` is the program's. From `at`: 0 the state (0 fresh, 1 running, 2 ended, 3 failed, 4 waiting: 11f), 8
 // the value it ended with or why it failed, 16 where, 24 its 21 saved registers, 192 its allocator's record (52 words), 608 the whole
-// numbers and booleans the body copies, 1024 its arguments (64 of 256 bytes: 11f); its heap from 17408 to the stack's end, three
+// numbers and booleans the body copies, 1024 its arguments (1024 of 256 bytes: 11f); its heap from 263168 to the stack's end, three
 // quarters in; its stack from there to the top. The kernel's registers, while a program runs, are in `@cancho_sys_back`.
 
 // The 25 instructions of the switch, one a line: what the processor's calling rules keep (x19 to x30, the stack pointer, d8 to d15) stored at
@@ -665,7 +666,7 @@ pub fn runs_functions[&s](st: &!s [int]) -> [] int {
     // the kernel enters the block, and is back when the program has ended, failed or waits. The stack's end is 4 KiB above the
     // heap's, so that a frame taken before its check writes nothing below the stack; 16 KiB with the backend of cancho's own, whose
     // frames are larger (docs/native-backend.md section 19.3)
-    emit.str(st, "define internal void @cancho_runs_enter(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 0, ptr %vp\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 0, ptr %ap\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  call void @llvm.memset.p0.i64(ptr %rec, i8 0, i64 416, i1 false)\n  %heap = add i64 %a, 17408\n  %h50 = getelementptr i64, ptr %rec, i64 50\n  store i64 %heap, ptr %h50\n  %h51 = getelementptr i64, ptr %rec, i64 51\n  store i64 %low, ptr %h51\n  %regs = getelementptr i8, ptr %b, i64 24\n  call void @llvm.memset.p0.i64(ptr %regs, i8 0, i64 168, i1 false)\n  %lr = getelementptr i64, ptr %regs, i64 11\n  store ptr @cancho_runs_start, ptr %lr\n  %sp = getelementptr i64, ptr %regs, i64 12\n  store i64 %top, ptr %sp\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, ");
+    emit.str(st, "define internal void @cancho_runs_enter(ptr %b, i64 %size) noinline {\nentry:\n  %a = ptrtoint ptr %b to i64\n  store i64 1, ptr %b\n  %vp = getelementptr i64, ptr %b, i64 1\n  store i64 0, ptr %vp\n  %ap = getelementptr i64, ptr %b, i64 2\n  store i64 0, ptr %ap\n  %top = add i64 %a, %size\n  %q = lshr i64 %size, 2\n  %low = sub i64 %top, %q\n  %rec = getelementptr i8, ptr %b, i64 192\n  call void @llvm.memset.p0.i64(ptr %rec, i8 0, i64 416, i1 false)\n  %heap = add i64 %a, 263168\n  %h50 = getelementptr i64, ptr %rec, i64 50\n  store i64 %heap, ptr %h50\n  %h51 = getelementptr i64, ptr %rec, i64 51\n  store i64 %low, ptr %h51\n  %regs = getelementptr i8, ptr %b, i64 24\n  call void @llvm.memset.p0.i64(ptr %regs, i8 0, i64 168, i1 false)\n  %lr = getelementptr i64, ptr %regs, i64 11\n  store ptr @cancho_runs_start, ptr %lr\n  %sp = getelementptr i64, ptr %regs, i64 12\n  store i64 %top, ptr %sp\n  store ptr %b, ptr @cancho_sys_block\n  store ptr %rec, ptr @cancho_bare_arena\n  %end = add i64 %low, ");
     if st[55] & nativert.bit() != 0 {
         emit.str(st, "16384");
     } else {
