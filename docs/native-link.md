@@ -288,7 +288,8 @@ started.
 
 ## 9. What was built in the driver, and measured
 
-Measured on the machine of section 1 (4 cores), with the compiler of the commit that adds this section.
+Measured on the machine of section 1 (4 cores), with the compiler of this branch: the equivalence and the tests before its last merge of origin/main,
+the gate and the self-build after it.
 
 ### 9.1 `--link own`
 
@@ -347,15 +348,16 @@ fail:** with `--link own` left out of the wrapper (the linker is then `MARK`), t
 and 3 the same way; clang is not looked for. `--link own` without `--backend native` or without `--cancho0` is refused (the seed and the LLVM backend need
 clang). Stage 0 must be a compiler that has `--link own`; the CI job uses the stage 2 of `--seed --backend native` of the same commit.
 
-Measured here, x86-64: from a stage 0 that `build-standalone.sh --seed --backend native` made (2 min 23 s, with the linker), the script with `--link own`
-ran under `strace -f -e trace=execve` with `PATH` the directory of `no-linker.sh`: 2 min 15 s, **stage 2 and stage 3 the same 8,809,096 bytes**, and stage 1
-the same bytes as both (stage 0 makes the same code; only its own executable was linked by `ld`). The programs started, every one: the script's shell
-tools (`awk`, `cat`, `cmp`, `cp`, `cut`, `dirname`, `mkdir`, `sh`, `sha256sum`, `uname`), stage 0, stage 1, stage 2, and `/usr/bin/uname` three times (each
-compiler asking what machine it is on); no linker and no compiler but cancho. The same again inside a mount namespace whose `/usr/bin` had every linker and C
-compiler moved out by `no-linker.sh --remove` (the CI job's step, tried here without touching the machine's own `/usr/bin`): the same.
+Measured here, x86-64, at the merge of origin/main this branch ends with: from a stage 0 that `build-standalone.sh --seed --backend native` made (2 min 29 s,
+with the linker), the script with `--link own` ran under `strace -f -e trace=execve` with `PATH` the directory of `no-linker.sh`: 2 min 24 s, **stage 2 and
+stage 3 the same 8,807,560 bytes**, and stage 1 the same bytes as both (stage 0 makes the same code; only its own executable was linked by `ld`). The
+programs started, every one: the script's shell tools (`awk`, `cat`, `cmp`, `cp`, `cut`, `dirname`, `mkdir`, `sh`, `sha256sum`), stage 0, stage 1, stage 2,
+and `uname` five times (the script twice; each compiler once, asking what machine it is on); no linker and no compiler but cancho. Before the merge (8,809,096 bytes), the same again inside a mount
+namespace whose `/usr/bin` had every linker and C compiler moved out by `no-linker.sh --remove` (the CI job's step, tried here without touching the
+machine's own `/usr/bin`): the same fixed point.
 
-AArch64 under `qemu-aarch64`: the compiler above wrote an AArch64 compiler (`--host linux-aarch64 --backend native --link own`, 44 s), which under qemu
-built the compiler (3 min 7 s), which built it again (3 min 9 s), each with `--link own` and the `PATH` of `no-linker.sh`: **the three the same 5,511,288
+AArch64 under `qemu-aarch64`: the compiler above wrote an AArch64 compiler (`--host linux-aarch64 --backend native --link own`, 46 s), which under qemu
+built the compiler (3 min 40 s), which built it again (3 min 34 s), each with `--link own` and the `PATH` of `no-linker.sh`: **the three the same 5,510,696
 bytes**. (`build-standalone.sh` itself is not run under qemu: a compiler under `qemu-aarch64` starts the machine's own `uname`, which says x86-64, so each
 build there is given `--host linux-aarch64`.)
 
