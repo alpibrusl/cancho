@@ -4,7 +4,7 @@
 # Every build with `--link own` runs with a PATH that has no program in it and is given, as `--clang`, a program that leaves a mark: a linker started by its
 # absolute path would leave one. What `--link own` cannot honour is refused by `unsupported-by-backend` (status 1) and writes nothing; a bad command line is
 # status 2. The programs run where the machine is Linux on x86-64 or AArch64 (and the AArch64 one under qemu-aarch64 where there is one); elsewhere only the
-# refusals are checked.
+# refusals are checked. The `-l`/`-L` checks name `--host linux`, since on macOS the host is refused first.
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
@@ -73,11 +73,11 @@ fi
 end
 
 begin what_it_cannot_honour_is_refused
-own build examples/hello.cho -l m -o "$work/no-l" > "$work/l.txt" 2>&1
+own build examples/hello.cho --host linux -l m -o "$work/no-l" > "$work/l.txt" 2>&1
 same "$?" 1 "the status with -l"
 grep -q 'cannot build this program' "$work/l.txt" || fail "with -l: $(head -c 300 "$work/l.txt")"
 grep -q '`--link own` links the C library alone' "$work/l.txt" || fail "with -l, the reason: $(head -c 300 "$work/l.txt")"
-own build examples/hello.cho -L /usr/lib -o "$work/no-l" > /dev/null 2>&1
+own build examples/hello.cho --host linux -L /usr/lib -o "$work/no-l" > /dev/null 2>&1
 same "$?" 1 "the status with -L"
 own build examples/hello.cho --host darwin -o "$work/no-l" > "$work/mac.txt" 2>&1
 same "$?" 1 "the status for macOS"
