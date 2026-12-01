@@ -89,9 +89,11 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
 ## 6. Slices
 
 1. This design (documents only). Index row in `docs/README.md`; correction in `docs/vcs.md` §8.
-2. The decisions of §3 over the declaration views of `vcsdecl.view` (one line per key, `KEY`, the signature id and the
-   body id), with fixtures for A to D above. The planned module is `vcsmerge.cho`, not yet in the tree. Slice 2 decides
-   *which* declarations are taken or conflicting; it does not write text.
+2. **Built.** The decisions of §3 over the declaration views of `vcsdecl.view` (one line per key, `KEY`, the signature id
+   and the body id): `compiler/vcsmerge.cho`, `decide`. Measured by `tests/commands/vcs_merge.sh` on
+   `tests/vcs_fixtures/merge/driver.cho`: A (both changes taken), C (a conflict on the changed declaration, the other
+   taken), B (both taken with an unchanged key between them), D (a conflict on the name added twice), a removal, and no
+   change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
 3. Writing the merged program text: the source span of each declaration is needed, which a view does not carry, so
    this slice adds it (planned), then the gate on the merged result, the command, and the op records. Measured against
    the examples of §2.
