@@ -55,6 +55,7 @@ import selfhost.bare;
 import selfhost.testscan;
 import selfhost.layoutrep;
 import selfhost.authority;
+import selfhost.progress;
 
 // The line `ERR rule-tag start end`.
 fn err_line[&i](io: &!i Io, rule: int, from: int, to: int) -> [io_write] int {
@@ -329,7 +330,9 @@ fn check_learning[&s, &x](st: &!s [int], text: &x [byte], item: int) -> [] int {
     return body.check_function(st, text, item);
 }
 
-fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
+// The module of the program, checked and written into `st`. `every` above 0 says on the standard output how far it has got, one line each time that many more
+// functions are written (`progress`): nothing else of what is printed or written changes with it.
+fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: int) -> [io_write] int {
     emit.aim(st, 0);
     emit.str(st, "declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)\n");
     emit.str(st, "declare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)\n");
@@ -398,6 +401,8 @@ fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
     // program learns of it. Its place is said in a comment of the module.
     var left_out = 0;
     var has_main = false;
+    // the functions written so far, for `--progress`
+    var written = 0;
     scope.shape_clear(st);
     while item >= 0 {
         if ast.is_kind(st, item, kinds.NK::IStatic) {
@@ -413,6 +418,7 @@ fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
             }
         }
         if ast.is_kind(st, item, kinds.NK::IFn) {
+            written = said_progress(io, written, every);
             let mark = st[44];
             if pass1.is_word(st, text, ast.get(st, item, 4), "main") {
                 has_main = true;
@@ -455,6 +461,7 @@ fn build_module[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
     var instance = 0;
     while instance < instances.count(st) {
         if instances.item_of(st, instance) >= 0 {
+            written = said_progress(io, written, every);
             let mark = st[44];
             instances.begin(st, instance);
             let status = check_learning(st, text, instances.item_of(st, instance));
@@ -624,7 +631,7 @@ fn print_module[&i, &s](io: &!i Io, st: &!s [int]) -> [io_write] int {
 
 // Mode 3: the module on the standard output.
 fn compile[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte]) -> [io_write] int {
-    if build_module(st, text) != 0 {
+    if build_module(io, st, text, 0) != 0 {
         return refusal(io, st);
     }
     print_module(io, st);
@@ -635,11 +642,11 @@ fn compile[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte]) -> [io_write]
 // `st[3]`, `st[4]` and `st[5]`. What the code is not written for is let through, since it cannot be judged, and the program is not asked for a `main`, nor
 // for the shape of one (`cancho ids` is not). (It was a loop of its own over the functions, which missed a refusal the build makes -- a binding that holds a
 // reference into a block it outlives through a type that is still a hole -- and the build is what is run now.)
-fn check_quiet[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
+fn check_quiet[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte]) -> [io_write] int {
     if ast.parse(st, text) != 0 || checker.check(st, text) != 0 {
         return 1;
     }
-    let status = build_module(st, text);
+    let status = build_module(io, st, text, 0);
     if status != 0 && (st[3] == rules.r_program_shape() || st[3] == rules.r_skip()) {
         // Not asked for a `main`, nor to write what the code is not written for.
         st[2] = 0;
@@ -648,13 +655,28 @@ fn check_quiet[&s, &x](st: &!s [int], text: &x [byte]) -> [] int {
     return status;
 }
 
+// How many functions are written between two lines of `--progress`: a line is the program's call of the system it runs on, which is that system's turn
+// (cancho-os's docs/build.md, 3d), so the lines must come often enough on the slowest machine that runs a build.
+pub fn progress_every() -> [] int {
+    return 64;
+}
+
+// One more function about to be written: with `every` above 0, a line of `--progress` before the first and after each `every` more (the functions and the
+// generic functions at each of their types, in the order they are written). Answers how many have been, this one with them.
+fn said_progress[&i](io: &!i Io, written: int, every: int) -> [io_write] int {
+    if every > 0 && written % every == 0 {
+        progress.line(io, written);
+    }
+    return written + 1;
+}
+
 fn answer[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], mode: int) -> [io_write] int {
     if mode == 5 {
         // The build keeps what it finds and prints nothing.
         if ast.parse(st, text) != 0 || checker.check(st, text) != 0 {
             return 1;
         }
-        return build_module(st, text);
+        return build_module(io, st, text, 0);
     }
     if ast.parse(st, text) != 0 {
         if mode == 4 || mode == 7 {
@@ -1001,7 +1023,7 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
                         status = st[63];
                     }
                 } else if mode == 10 {
-                    status = check_quiet(st, text);
+                    status = check_quiet(io, st, text);
                 } else if mode == 12 {
                     // The layout of the types of the program, when it is built as the build builds it, so that a program with no `main` is refused as it is (`layoutrep.cho`).
                     status = answer(io, st, text, 5);
@@ -1046,6 +1068,12 @@ pub fn run_many[&h, &i, &x](heap: &!h Heap, io: &!i Io, raw: &x [byte], mode: in
                     buffer.drop(heap, written);
                     written = scanned(heap, st, text);
                     status = st[63];
+                } else if mode == 5 && target / 256 % 2 == 1 {
+                    // with the progress of the build said on the way (bit 256 of the target, `cancho build --progress`)
+                    status = 1;
+                    if ast.parse(st, text) == 0 && checker.check(st, text) == 0 {
+                        status = build_module(io, st, text, progress_every());
+                    }
                 } else {
                     status = answer(io, st, text, mode);
                 }
