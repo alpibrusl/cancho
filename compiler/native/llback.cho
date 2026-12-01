@@ -65,15 +65,30 @@ fn limit_of(asked: int) -> [] int {
 // The module `ir` written again with the calls of functions of at most `limit` instructions written as their bodies (section 21.2): nothing (an empty text)
 // when the module is refused or nothing is copied; and how many calls were.
 fn inlined[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int) -> [heap] (buffer.Buffer, int) {
+    if limit <= 0 {
+        return (buffer.empty(heap, 0), 0);
+    }
+    // the table `lm.room_first` gives, and if its records do not fit, the one `lm.room` gives: the same text either way
+    let (first, copied, short) = inlined_in(heap, ir, strict, limit, lm.room_first(ir));
+    if !short {
+        return (first, copied);
+    }
+    buffer.drop(heap, first);
+    let (text, copies, again) = inlined_in(heap, ir, strict, limit, lm.room(ir));
+    return (text, copies);
+}
+
+// `inlined` with a table of `size` cells; and whether the reader ran out of room in it.
+fn inlined_in[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int, size: int) -> [heap] (buffer.Buffer, int, bool) {
     var text = buffer.empty(heap, 0);
     var copies = 0;
-    if limit <= 0 {
-        return (text, 0);
-    }
-    let table = box_slice(heap, lm.room(ir), 0);
+    var short = false;
+    let table = box_slice(heap, size, 0);
     borrow mut table as &!tw in {
         let m = contents(tw);
-        if lt.read(ir, m, strict) == 0 {
+        if lt.read(ir, m, strict) != 0 {
+            short = lm.cell(m, lm.h_fail_why()) == lm.why_room();
+        } else {
             let plan = box_slice(heap, inl.room(m), 0);
             borrow mut plan as &!pw in {
                 let p = contents(pw);
@@ -87,7 +102,7 @@ fn inlined[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int) -> [h
         }
     }
     unbox_slice(heap, table);
-    return (text, copies);
+    return (text, copies, short);
 }
 
 // The module `ir`, written for the target `target` of the driver (0 Linux on x86-64, 1 Darwin, 2 Linux on AArch64, 3 AArch64 with no system), through the
@@ -284,8 +299,27 @@ pub fn bare_image[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte]
     return imaged(heap, ir, plan, page, boot, executable, registers, keep, passes);
 }
 
+// The image, made in the tables `lm.room_first` and `out.room_first` size, and again in those `lm.room` and `out.room` size if one of them was too small: the
+// same file either way, in the room a module of the size of cancho-os's kernel takes on a system with no paging (cancho-os's docs/build.md).
 fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, keep: bool, passes: int) -> [heap] Imaged {
-    let table = box_slice(heap, lm.room(ir), 0);
+    let (first, short) = imaged_in(heap, ir, plan, page, boot, executable, registers, keep, passes, false);
+    if !short {
+        return first;
+    }
+    let Imaged { file, stage, line, why, space, from, size, number } = first;
+    buffer.drop(heap, file);
+    let (whole, again) = imaged_in(heap, ir, plan, page, boot, executable, registers, keep, passes, true);
+    return whole;
+}
+
+// `imaged` in the tables `room_first` (`whole` false) or `room` (true) size; and whether the module or its code ran out of room in them.
+fn imaged_in[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: &s [byte], boot: bool, executable: bool, registers: bool, keep: bool, passes: int, whole: bool) -> [heap] (Imaged, bool) {
+    var tsize = lm.room_first(ir);
+    if whole {
+        tsize = lm.room(ir);
+    }
+    var short = false;
+    let table = box_slice(heap, tsize, 0);
     var result = buffer.empty(heap, 0);
     var stage = 0;
     var line = 0;
@@ -303,8 +337,13 @@ fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: 
             if reason == 0 {
                 reason = lm.why_room();
             }
+            short = reason == lm.why_room();
         } else {
-            let code = box_slice(heap, out.room(m), 0);
+            var csize = out.room_first(m);
+            if whole {
+                csize = out.room(m);
+            }
+            let code = box_slice(heap, csize, 0);
             let side = box_slice(heap, side_room(m, registers), 0);
             let lines = box_slice(heap, la.room(plan), 0);
             let labels = box_slice(heap, asm.room(page), 0);
@@ -326,6 +365,7 @@ fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: 
                             if reason == 0 {
                                 reason = out.why_room();
                             }
+                            short = reason == out.why_room();
                         } else if la.read(plan, l) != 0 {
                             stage = 2;
                             line = lm.cell(l, la.h_fail_line());
@@ -363,5 +403,5 @@ fn imaged[&h, &r, &q, &s](heap: &!h Heap, ir: &r [byte], plan: &q [byte], page: 
         }
     }
     unbox_slice(heap, table);
-    return Imaged { file: result, stage: stage, line: line, why: reason, space: where_space, from: where_from, size: where_size, number: amount };
+    return (Imaged { file: result, stage: stage, line: line, why: reason, space: where_space, from: where_from, size: where_size, number: amount }, short);
 }
