@@ -108,8 +108,9 @@ if [ -n "$a64" ]; then
 fi
 end
 
-# hello.cho, built here by the backend as an object (no clang is started for that), made a program the same way: it reaches the C library's `stdout` through
-# the GOT and calls forty of its functions.
+# hello.cho, built here by the backend as an object (no clang is started for that), made a program the same way. It called forty of the C library's
+# functions until the writer left out what `main` does not reach (docs/native-link.md section 13): two are left, so the table of names is read again of
+# tour.cho's program, which calls twenty, so that the hash has buckets that hold more than one.
 begin hello_runs_with_no_linker
 if [ "$(uname -s)" != Linux ]; then
     :
@@ -118,7 +119,13 @@ elif "$cancho" build examples/hello.cho --backend native --emit obj -o "$work/he
     same "$?" 0 "the status"
     chmod +x "$work/hello"
     same "$(PATH=/nonexistent "$work/hello")" "Hello, world!" "what it printed"
-    same "$(python3 -I tests/native/dynexe_check.py "$work/hello")" "ok: 40 names" "its names, by a second reading"
+    same "$(python3 -I tests/native/dynexe_check.py "$work/hello")" "ok: 2 names" "its names, by a second reading"
+    if "$cancho" build examples/tour.cho --std --backend native --emit obj -o "$work/tour.o" > "$work/tour.txt" 2>&1; then
+        "$work/link" "$work/tour.o" > "$work/tour" 2> /dev/null
+        same "$(python3 -I tests/native/dynexe_check.py "$work/tour")" "ok: 20 names" "tour's names, by a second reading"
+    else
+        fail "building tour.cho said: $(head -c 300 "$work/tour.txt")"
+    fi
 else
     fail "building hello.cho said: $(head -c 300 "$work/hello.txt")"
 fi

@@ -87,7 +87,7 @@ if [ -n "$here" ] && command -v readelf > /dev/null 2>&1; then
     for p in hello reach; do
         [ -f "$work/$p" ] || continue
         same "$(readelf -a -W "$work/$p" 2>&1 | grep -iE 'warning|corrupt' | head -3)" "" "what readelf says of $p"
-        readelf -W --dyn-syms "$work/$p" | awk '$7 == "UND" && $8 != "" { print $8 }' | LC_ALL=C sort > "$work/$p.dyn"
+        readelf -W --dyn-syms "$work/$p" | awk '$7 == "UND" && $8 != "" { sub(/@.*/, "", $8); print $8 }' | LC_ALL=C sort > "$work/$p.dyn"
         readelf -W -s "$work/$p" | awk '/Symbol table .\.symtab./ { t = 1 } t && $7 == "UND" && $8 != "" { print $8 }' | LC_ALL=C sort > "$work/$p.und"
         same "$(cmp -s "$work/$p.dyn" "$work/$p.und"; echo $?)" 0 "the library's names in .dynsym and .symtab of $p ($(tr '\n' ' ' < "$work/$p.dyn") against $(tr '\n' ' ' < "$work/$p.und"))"
         same "$(readelf -lW "$work/$p" | grep -c GNU_RELRO)" 1 "one PT_GNU_RELRO in $p"
