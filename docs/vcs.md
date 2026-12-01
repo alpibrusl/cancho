@@ -282,10 +282,14 @@ into `.cancho/` as plain text: `ids.txt`, one sorted line per declaration
 — `fn <module> <name> <sig> <body>` — and the op records for what moved
 against the committed index, in the same loose-file `OpLog` shape
 `vcs publish` writes. Because the index is line-oriented and
-key-sorted, an ordinary `git merge` of two branches that touched
-different functions resolves as text, and a conflict lands on exactly
-the declarations that genuinely collided — no custom driver, no new
-store to visit. `--check` writes nothing and exits 1 on any semantic
+key-sorted, an ordinary `git merge` of two branches resolves as text
+only when the declarations they touched are not neighbours in key
+order: measured, two changed functions `f` and `g` (neighbours) conflict
+in `ids.txt` though nothing collided, while `a` and `z` with an unchanged
+`k` between them merge clean. Two branches that add a declaration under
+one name conflict textually, not by name (`vcs-merge.md` §2 has the four
+measurements). So a structural merge by declaration is still needed
+(`vcs-merge.md`, #520); the text merge is not a substitute for it. `--check` writes nothing and exits 1 on any semantic
 change: added, body-changed (`ModifyBody`, `SigId` untouched),
 signature-changed (callers by `SigId` affected), or removed
 (`RemoveFunction`) — the CI shape, so a PR that changes what a caller
