@@ -117,9 +117,21 @@ fn text_at[&h, &d, &s, &t, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
                     buffer.drop(heap, data);
                     if !lenient {
                         code = gs;
+                        if gs == 11 {
+                            // The blob is missing: its id answers the refusal.
+                            buffer.drop(heap, text);
+                            text = buffer.append(heap, buffer.empty(heap, 66), vcsobj.entry_blob(buffer.bytes(tb), at));
+                        }
                     }
                 }
             }
+        }
+    }
+    if ts == 11 {
+        // The tree is missing: `tree_text` answers with its id.
+        borrow tree as &tr in {
+            buffer.drop(heap, text);
+            text = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tr));
         }
     }
     buffer.drop(heap, tree);
@@ -236,12 +248,19 @@ fn owners[&h, &d, &s, &b, &p, &x](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int
         var ptext = buffer.empty(heap, 0);
         if ls != 0 {
             code = ls;
+            // The change that is missing answers the refusal with its id (the chain is that answer on a failure).
+            borrow cur as &cu in {
+                buffer.drop(heap, chain);
+                chain = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(cu));
+            }
         } else if has_parent {
             borrow parent as &pb2 in {
                 let (ptree, pparent, pls) = vcsrepo.change_links(heap, vcs, scratch, buffer.bytes(pb2));
                 buffer.drop(heap, pparent);
                 if pls != 0 {
                     code = pls;
+                    buffer.drop(heap, chain);
+                    chain = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(pb2));
                 } else {
                     borrow ptree as &tb in {
                         let (t2, kind, ts) = text_at(heap, vcs, scratch, buffer.bytes(tb), path, false);
@@ -249,6 +268,13 @@ fn owners[&h, &d, &s, &b, &p, &x](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int
                         ptext = t2;
                         if ts != 0 {
                             code = ts;
+                            if ts == 11 {
+                                // The blob or the tree of the parent is missing: `text_at` answers with its id.
+                                borrow ptext as &pt in {
+                                    buffer.drop(heap, chain);
+                                    chain = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(pt));
+                                }
+                            }
                         } else if kind == 2 {
                             code = 23;
                         } else if kind == 1 {
@@ -541,11 +567,17 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
         }
         buffer.drop(heap, tree);
         if code != 0 {
-            // The change `rev` names is the one that is missing when its links could not be read (`ls`): its id answers the refusal.
+            // The object that is missing answers the refusal with its id: the change `rev` names when its links could not be read (`ls`), else the
+            // tree or blob `text_at` read (its text is the id then).
             var named = buffer.empty(heap, 0);
             if ls != 0 {
                 buffer.drop(heap, named);
                 named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(sb));
+            } else {
+                buffer.drop(heap, named);
+                borrow top as &tp in {
+                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tp));
+                }
             }
             let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, code, 0));
             doc = d2;
@@ -629,7 +661,13 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                     }
                     buffer.drop(heap, msg);
                 } else if os != 0 {
-                    let (d2, s2, e2) = settle(heap, doc, vcsrepo.failed(heap, os));
+                    // The missing object is the chain's answer on a failure (`owners`): a copy of it names the refusal.
+                    var named = buffer.empty(heap, 0);
+                    borrow chain as &cb in {
+                        buffer.drop(heap, named);
+                        named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(cb));
+                    }
+                    let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, os, 0));
                     doc = d2;
                     st = s2;
                     er = e2;

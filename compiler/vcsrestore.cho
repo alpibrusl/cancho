@@ -158,7 +158,13 @@ fn walk_changes[&h, &r, &d, &s, &o, &w, &x](heap: &!h Heap, root: &r Dir, vcs: &
             }
             if len(was) > 0 {
                 let (it, st, er, listed) = change(heap, root, vcs, scratch, want, j, true, vcsobj.entry_path(want, j), was, items, count == 0, selected, dry);
-                items = it;
+                if st == 11 {
+                    // The blob of the entry is missing: its id answers the refusal (`apply` reads it).
+                    buffer.drop(heap, it);
+                    items = buffer.append(heap, buffer.empty(heap, 66), vcsobj.entry_blob(want, j));
+                } else {
+                    items = it;
+                }
                 status = st;
                 errno = er;
                 if listed {
@@ -271,8 +277,8 @@ pub fn restore_command[&h, &r, &d, &s, &p, &x](heap: &!h Heap, root: &r Dir, vcs
                 let (old, os, oe) = vcsstore.parts(answer);
                 buffer.drop(heap, old);
                 if ks != 0 {
-                    buffer.drop(heap, items);
-                    answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: ks, errno: ke };
+                    // The missing blob of an entry answers with its id (`walk_changes`).
+                    answer = vcsstore.keep_id(heap, items, ks, ke);
                 } else {
                     borrow items as &ib in {
                         borrow from as &fb in {

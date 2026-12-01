@@ -777,7 +777,9 @@ fn prepared[&h, &i, &r, &d, &s, &x, &t, &g, &p, &u, &z](heap: &!h Heap, io: &!i 
             } else {
                 let (parent_tree, target_tree, ts) = vcsrepo.change_trees(heap, vcs, scratch, target);
                 if ts != 0 {
-                    answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: ts, errno: 0 };
+                    // The missing object (the change, its tree or the parent's) answers with its id (`change_trees`).
+                    buffer.drop(heap, parent_tree);
+                    answer = vcsstore.keep_id(heap, target_tree, ts, 0);
                 } else {
                     borrow parent_tree as &pt in {
                         borrow target_tree as &tt in {
@@ -788,9 +790,9 @@ fn prepared[&h, &i, &r, &d, &s, &x, &t, &g, &p, &u, &z](heap: &!h Heap, io: &!i 
                             }
                         }
                     }
+                    buffer.drop(heap, parent_tree);
+                    buffer.drop(heap, target_tree);
                 }
-                buffer.drop(heap, parent_tree);
-                buffer.drop(heap, target_tree);
             }
         }
         unbox_slice(heap, jm);

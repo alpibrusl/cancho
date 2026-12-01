@@ -103,3 +103,30 @@ rm -f ".cancho/vcs/objects/tree/$(printf %s "$tid" | cut -c1-2)/$(printf %s "$ti
 r tree HEAD; exits 1 "tree of a missing tree"; has '"tag": "object-missing"' "tree of a missing tree is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$tid" "tree names the missing tree, not the change"
 r diff; exits 1 "diff with a missing tree"; has '"tag": "object-missing"' "diff with a missing tree is object-missing"; same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$tid" "diff names the missing tree, not the change"
 end
+
+begin vcs_read_blame_and_restore_name_a_missing_blob
+rm -rf "$work/vb"; mkdir -p "$work/vb"; cp -R "$fx/." "$work/vb/"; cd "$work/vb" || exit 1
+r tree HEAD a.cho; exits 0 "tree of a.cho at HEAD"
+bid=$(sed -n 's/.*"blob": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out" | head -1)
+[ ${#bid} = 64 ] || fail "the blob of a.cho is not an id: '$bid'"
+rm -f ".cancho/vcs/objects/blob/$(printf %s "$bid" | cut -c1-2)/$(printf %s "$bid" | cut -c3-)"
+r blame a.cho; exits 1 "blame over a missing blob"; has '"tag": "object-missing"' "blame over a missing blob is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$bid" "blame names the missing blob"
+r tree HEAD~2 a.cho; exits 0 "tree of a.cho at HEAD~2"
+oid=$(sed -n 's/.*"blob": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out" | head -1)
+rm -f ".cancho/vcs/objects/blob/$(printf %s "$oid" | cut -c1-2)/$(printf %s "$oid" | cut -c3-)"
+r restore . --from HEAD~2; exits 1 "restore of a missing blob"; has '"tag": "object-missing"' "restore of a missing blob is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$oid" "restore names the missing blob"
+end
+
+begin vcs_read_blame_and_replay_name_a_missing_parent_tree
+rm -rf "$work/vq"; mkdir -p "$work/vq"; cp -R "$fx/." "$work/vq/"; cd "$work/vq" || exit 1
+r show HEAD~1; exits 0 "show of the parent"
+ptid=$(sed -n 's/.*"tree": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out" | head -1)
+[ ${#ptid} = 64 ] || fail "the tree of the parent is not an id: '$ptid'"
+rm -f ".cancho/vcs/objects/tree/$(printf %s "$ptid" | cut -c1-2)/$(printf %s "$ptid" | cut -c3-)"
+r blame a.cho; exits 1 "blame over a missing parent tree"; has '"tag": "object-missing"' "blame over a missing parent tree is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$ptid" "blame names the missing parent tree"
+r replay HEAD --onto main; exits 1 "replay over a missing parent tree"; has '"tag": "object-missing"' "replay over a missing parent tree is object-missing"
+same "$(sed -n 's/.*"object": "\([0-9a-f]*\)".*/\1/p' "$work/vr.out")" "$ptid" "replay names the missing parent tree"
+end
