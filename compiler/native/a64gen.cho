@@ -1023,7 +1023,7 @@ fn overflow[&t, &o](text: &t [byte], o: &!o [int], from: int, a: int, b: int, d:
 
 // The overflow check at `rec` and the two `extractvalue`s after it as one (section 18.4): the sum, difference or product straight into the place of `value`
 // (the first part), and the second part, `flag`, set from the flags; or, when `branch` (it is the condition of the `br` after it and nothing else), left
-// in the flags for that branch.
+// in the flags for that branch. A `flag` of -1 is a second part the clean-ups removed (nothing uses it, `dead.cho`): only the value is written.
 pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, value: int, flag: int, branch: bool) -> [] int {
     let from = lv.overflow_name(text, m, rec);
     let a = fr.source(m, o, opnd(m, rec, 1), 9, false);
@@ -1052,6 +1052,9 @@ pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec
         return 0;
     }
     fr.set_result(m, o, value, lm.ty_i64(), d, true);
+    if flag < 0 {
+        return 0;
+    }
     if branch {
         o[out.h_cond_kind()] = 1;
         o[out.h_cond_code()] = cond;

@@ -1099,7 +1099,8 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
 
 // With registers: the overflow check at `rec` and the two `extractvalue`s of its result written as one (`share.overflow_parts`, `native-backend.md`
 // section 18.4): the operation, its value straight to the local `value`, and its flag to the local `flag`, or, when the flag is the condition of the `br`
-// right after (`branch`), left in the flags for it (`llout.h_cond_kind` and the others). The moves after the operation change no flag.
+// right after (`branch`), left in the flags for it (`llout.h_cond_kind` and the others). The moves after the operation change no flag. A `flag` of -1 is a
+// second part the clean-ups removed (nothing uses it, `dead.cho`): only the value is written.
 pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, value: int, flag: int, branch: bool) -> [] int {
     let from = lv.overflow_name(text, m, rec);
     let unsigned = lm.at(text, from) == 'u';
@@ -1138,6 +1139,9 @@ pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec
         return out.fail(o, out.why_intrinsic());
     }
     fr.set_result(m, o, value, lm.ty_i64(), fr.ra());
+    if flag < 0 {
+        return 0;
+    }
     if branch {
         o[out.h_cond_kind()] = 1;
         o[out.h_cond_code()] = cond;
