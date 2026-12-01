@@ -2,7 +2,7 @@ name: gate parts
 
 # The gate (scripts/gate.sh) of one machine, in parts on several runners at once (docs/gate.md section 6). ci.yml calls this once per machine, and its job
 # `gate (TARGET)` passes only if every job here did: that is the name `main` requires. The parts are the gate's own stages, cut where gate.sh cuts them:
-# `--skip tests` runs every other stage, and `--only tests --shard I/N` the I-th of N parts of stage tests (each test is in exactly one part, dealt by tests/gate-times.txt;
+# `--skip tests --skip native` runs every other stage (stage native is a job of its own in ci.yml, on each machine the native backend has), and `--only tests --shard I/N` the I-th of N parts of stage tests (each test is in exactly one part, dealt by tests/gate-times.txt;
 # the tests of tests/gate-serial.txt run alone at the end of their part). Together they are `scripts/gate.sh`, which any one machine can still run whole.
 on:
   workflow_call:
@@ -44,7 +44,7 @@ jobs:
       matrix:
         include:
           - part: stages
-            args: --skip tests
+            args: --skip tests --skip native
           - part: tests 1/4
             args: --only tests --shard 1/4 --jobs 2 --keep-going
           - part: tests 2/4
@@ -58,7 +58,7 @@ jobs:
       # docs/native-backend.md section 16: tests/commands/native_image.sh boots the image the compiler wrote, where there is a machine to boot it on.
       - name: qemu-system-aarch64, for the image test, and ld.lld, for the block that runs (docs/bare-system.md, 11e)
         if: runner.os == 'Linux' && matrix.part != 'stages'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm lld
+        run: sh scripts/apt-install.sh --no-install-recommends qemu-system-arm lld
       - uses: actions/download-artifact@v4
         with:
           name: cancho-${{ inputs.target }}

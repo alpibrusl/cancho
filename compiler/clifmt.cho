@@ -8,6 +8,7 @@ import std.bytes;
 import std.io as console;
 import std.process;
 import selfhost.ast;
+import selfhost.coderoom;
 import selfhost.printing;
 import selfhost.jsonprint;
 import selfhost.driver;
@@ -53,10 +54,10 @@ pub fn print_text[&h, &i, &x](heap: &!h Heap, io: &!i Io, src: &x [byte], how: i
     // The room the code would be written in has 200 integers a token; a long string literal is one token and as many bytes, so the count
     // is raised by the length of the text, which makes the room enough for the printed text of anything but a degenerate layout.
     let tokens = ast.count_tokens(src) + len(src) / 100 + 1;
-    let state = box_slice(heap, ast.size_for(tokens, 1) + ast.emit_size(tokens), 0);
+    let state = box_slice(heap, ast.size_for(tokens, 1) + coderoom.emit_size(tokens), 0);
     borrow mut state as &!b in {
         let st = contents(b);
-        ast.layout_emit(st, tokens, 1);
+        coderoom.layout_emit(st, tokens, 1);
         ast.set_file(st, 0, 0, len(src));
         if ast.parse(st, src) != 0 {
             status = 1;
@@ -81,7 +82,7 @@ pub fn print_text[&h, &i, &x](heap: &!h Heap, io: &!i Io, src: &x [byte], how: i
             } else {
                 var k = 0;
                 while k < st[54] {
-                    out = buffer.push(heap, out, byte_of(st[st[43] + k]));
+                    out = buffer.push(heap, out, byte_of(coderoom.get(st, 0, k)));
                     k = k + 1;
                 }
             }

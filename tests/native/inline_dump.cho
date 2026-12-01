@@ -7,9 +7,11 @@ module inline_dump;
 //
 //     cancho build tests/native/inline_dump.cho compiler/native/{llmod,llread,llbody,lltop,llprint,inline}.cho --std -o EXE
 //     EXE MODULE.ll LIMIT > OUT.ll
+//     EXE MODULE.ll LIMIT costs > TABLE
 //
 // On the standard error: `ok: copied C functions F`, the calls written as copies and the functions that may be, or `read:` with the line and the reason
-// and status 1. A module where nothing is copied is written as the printer writes it.
+// and status 1. A module where nothing is copied is written as the printer writes it. With `costs`, what is written is instead a line for each function:
+// its size, its cost and its mask (section 21.9), `leaf` and `copied` when it is, and its first line.
 
 import std.buffer;
 import std.io as console;
@@ -17,7 +19,31 @@ import std.bytes;
 import selfhost.llmod as lm;
 import selfhost.lltop as lt;
 import selfhost.llprint as lp;
+import selfhost.llread as lr;
 import selfhost.inline as inl;
+
+// A line for each function of the module, as `inl.about` says of it.
+fn costs[&h, &t, &m, &p](heap: &!h Heap, text: &t [byte], m: &m [int], p: &p [int]) -> [heap] buffer.Buffer {
+    var b = buffer.empty(heap, 4096);
+    var at = m[lm.h_rec()];
+    while at < m[lm.h_top()] {
+        if lm.cell(m, at) == lr.r_func() {
+            let (size, cost, mask, what) = inl.about(p, at);
+            b = buffer.push_nat(heap, buffer.append(heap, b, "size "), size);
+            b = buffer.push_nat(heap, buffer.append(heap, b, " cost "), cost);
+            b = buffer.push_nat(heap, buffer.append(heap, b, " mask "), mask);
+            if what & 1 != 0 {
+                b = buffer.append(heap, b, " leaf");
+            }
+            if what & 2 != 0 {
+                b = buffer.append(heap, b, " copied");
+            }
+            b = lp.function(heap, buffer.append(heap, b, " "), text, m, at);
+        }
+        at = lm.next_record(m, at);
+    }
+    return b;
+}
 
 fn number_of[&w](word: &w [byte]) -> [] int {
     var value = 0;
@@ -99,7 +125,11 @@ fn main(world: World) -> [] int {
                                 borrow mut plan as &!pw in {
                                     let p = contents(pw);
                                     var written = buffer.empty(h, 0);
-                                    if inl.plan(t, m, p, limit) > 0 {
+                                    let planned = inl.plan(t, m, p, limit);
+                                    if arg_count(a) > 3 && bytes.equal(arg(a, 3), "costs") {
+                                        buffer.drop(h, written);
+                                        written = costs(h, t, m, p);
+                                    } else if planned > 0 {
                                         buffer.drop(h, written);
                                         written = inl.write(h, t, m, p);
                                     } else {

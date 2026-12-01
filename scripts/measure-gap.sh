@@ -3,12 +3,14 @@
 # with the machine, the date and the command that produced each. Not a test of the gate: it measures, and fails only when a run gives a
 # wrong answer (two backends that disagree, a program that does not end as it should).
 #
-#   scripts/measure-gap.sh --cancho PATH [--os DIR --ssh DIR --tools DIR] [--rounds N] [--size MIB] [--work DIR] [--only PART]...
+#   scripts/measure-gap.sh --cancho PATH [--machine aarch64|x86-64] [--os DIR --ssh DIR --tools DIR] [--rounds N] [--size MIB] [--work DIR] [--only PART]...
 #
 #   --cancho PATH  the compiler, built by clang (scripts/build-standalone.sh) for this machine. It builds everything below, and the two
 #                  compilers for linux-aarch64 the parts `self` and `walk` compare (one by --backend llvm, one by --backend native)
 #   --os DIR       a checkout of cancho-os (its HEAD is copied, the tree is not touched); --ssh, --tools: cancho-ssh and cancho-tools,
 #                  at the commits cancho-os's workflow pins (SSH_REF, TOOLS_REF). Without all three, parts `os` and `tools` are skipped
+#   --machine M    the processor the programs are built for: aarch64 (the default, as below), or x86-64 (docs/native-x64.md section 14), which
+#                  needs Linux on x86-64 and runs every program natively; part `os` is AArch64's only and is skipped for it
 #   --rounds N     timed rounds of each part (default 3); the two backends run in turn in every round, the order reversed every other one
 #   --size MIB     the file `hash` and `seek` read (default 256)
 #   --work DIR     where everything is built and the raw logs kept (default /tmp/measure-gap); emptied first
@@ -19,7 +21,8 @@
 # AArch64 they run as they are; on another machine (Linux on x86-64) under qemu-aarch64 user mode, and each part also prints the
 # figure of the same work done by the x86-64 build (clang -O2, run natively), which is a separate row and not a comparison. cancho-os
 # runs in qemu-system-aarch64 on every machine (scripts/measure_gap_os.py). Nothing here can reach a real board: the board's rows
-# are "not measured".
+# are "not measured". With --machine x86-64 every program is built for Linux on x86-64 instead (`--host linux`) and run natively, which
+# is docs/native-x64.md section 14.4's table.
 #
 # Needs: clang with the AArch64 target and an AArch64 C library (on x86-64: aarch64-linux-gnu's, and qemu-aarch64); for `os`,
 # qemu-system-aarch64, mkfs.fat and mtools, ssh and ssh-keygen; python3. Prints `== PART` headers, `+ COMMAND` before every command
@@ -31,10 +34,11 @@ os=
 ssh=
 tools=
 rounds=3
+machine=aarch64
 size=256
 work=/tmp/measure-gap
 only=" "
-usage="usage: measure-gap.sh --cancho PATH [--os DIR --ssh DIR --tools DIR] [--rounds N] [--size MIB] [--work DIR] [--only compilers|self|walk|tls|tools|os]..."
+usage="usage: measure-gap.sh --cancho PATH [--machine aarch64|x86-64] [--os DIR --ssh DIR --tools DIR] [--rounds N] [--size MIB] [--work DIR] [--only compilers|self|walk|tls|tools|os]..."
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || { echo "measure-gap: $1 needs a value" >&2; echo "$usage" >&2; exit 2; }
   case $1 in
@@ -43,6 +47,7 @@ while [ $# -gt 0 ]; do
     --ssh) ssh=$2 ;;
     --tools) tools=$2 ;;
     --rounds) rounds=$2 ;;
+    --machine) machine=$2 ;;
     --size) size=$2 ;;
     --work) work=$2 ;;
     --only) only="$only$2 " ;;
@@ -52,6 +57,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$cancho" ] && [ -x "$cancho" ] || { echo "measure-gap: --cancho names no compiler" >&2; echo "$usage" >&2; exit 2; }
 case $rounds$size in ''|*[!0-9]*) echo "measure-gap: --rounds and --size take whole numbers" >&2; exit 2 ;; esac
+case $machine in aarch64|x86-64) ;; *) echo "measure-gap: --machine takes aarch64 or x86-64" >&2; exit 2 ;; esac
 for p in $only; do
   case $p in compilers|self|walk|tls|tools|os) ;; *) echo "measure-gap: no part called $p" >&2; exit 2 ;; esac
 done
@@ -61,8 +67,17 @@ if [ "$only" != " " ] && { wanted self || wanted walk; }; then only="$only compi
 rm -rf "$work" && mkdir -p "$work" || exit 2
 work=$(cd "$work" && pwd)
 
-# The machine, and how a program for linux-aarch64 is linked and run here.
-if [ "$(uname -sm)" = "Linux aarch64" ]; then
+# The machine, and how a program for linux-aarch64 (or Linux on x86-64, `--host linux`) is linked and run here.
+host=linux-aarch64
+triple=aarch64-unknown-linux-gnu
+if [ "$machine" = x86-64 ]; then
+  [ "$(uname -sm)" = "Linux x86_64" ] || { echo "measure-gap: --machine x86-64 runs on Linux on x86-64" >&2; exit 2; }
+  host=linux
+  triple=x86_64-unknown-linux-gnu
+  emu=
+  printf '#!/bin/sh\nexec clang "$@"\n' > "$work/a64cc"
+  os=
+elif [ "$(uname -sm)" = "Linux aarch64" ]; then
   emu=
   printf '#!/bin/sh\nexec clang "$@"\n' > "$work/a64cc"
 else
@@ -85,6 +100,7 @@ for r in os ssh tools; do
   [ -n "$d" ] && echo "cancho-$r: $(git -C "$d" rev-parse HEAD) ($d)"
 done
 echo "rounds: $rounds"
+echo "programs for: $host"
 
 failed=
 # seconds COMMAND...: run it, its output into $work/last.log, and print how many seconds it took (status 1 if it failed)
@@ -112,8 +128,8 @@ order() { if [ $(($1 % 2)) = 1 ]; then echo "llvm native"; else echo "native llv
 bytes() { wc -c < "$1" | tr -d ' '; }
 text_of() { { llvm-size "$1" 2>/dev/null || size "$1"; } | awk 'NR == 2 { print $1 }'; }
 
-# The compiler's own sources, with version.cho stamped for linux-aarch64.
-VERSION_CHO="$work/version.cho" sh "$here/scripts/stamp-version.sh" "$(git -C "$here" rev-parse HEAD)" aarch64-unknown-linux-gnu || exit 2
+# The compiler's own sources, with version.cho stamped for the machine the programs are for.
+VERSION_CHO="$work/version.cho" sh "$here/scripts/stamp-version.sh" "$(git -C "$here" rev-parse HEAD)" "$triple" || exit 2
 files=
 while IFS= read -r name; do
   [ -n "$name" ] || continue
@@ -121,12 +137,12 @@ while IFS= read -r name; do
 done < "$here/compiler/cancho.files"
 
 if wanted compilers; then
-  echo "== compilers: the compiler, from its sources to a linked program for linux-aarch64, by $cancho with each backend (on this machine, not emulated)"
+  echo "== compilers: the compiler, from its sources to a linked program for $host, by $cancho with each backend (on this machine, not emulated)"
   r=1
   while [ $r -le "$rounds" ]; do
     for b in $(order $r); do
       # shellcheck disable=SC2086
-      timed "build-compiler-$b" "$cancho" build $files --std --backend $b --host linux-aarch64 --clang "$a64cc" -o "$work/cancho-$b" || { failed="$failed compilers"; break 2; }
+      timed "build-compiler-$b" "$cancho" build $files --std --backend $b --host $host --clang "$a64cc" -o "$work/cancho-$b" || { failed="$failed compilers"; break 2; }
     done
     r=$((r + 1))
   done
@@ -138,12 +154,12 @@ if wanted compilers; then
 fi
 
 if wanted self && [ -z "$failed" ]; then
-  echo "== self: each compiler for linux-aarch64 builds the compiler to an object with --backend native (the same work, the same object, its own code differs)"
+  echo "== self: each compiler for $host builds the compiler to an object with --backend native (the same work, the same object, its own code differs)"
   r=1
   while [ $r -le "$rounds" ]; do
     for b in $(order $r); do
       # shellcheck disable=SC2086
-      timed "self-$b" $emu "$work/cancho-$b" build $files --std --backend native --host linux-aarch64 --emit obj -o "$work/self-$b.o" || { failed="$failed self"; break 2; }
+      timed "self-$b" $emu "$work/cancho-$b" build $files --std --backend native --host $host --emit obj -o "$work/self-$b.o" || { failed="$failed self"; break 2; }
     done
     r=$((r + 1))
   done
@@ -152,14 +168,14 @@ if wanted self && [ -z "$failed" ]; then
   summary "self-build to an object, the compiler built natively" "$work/times.self-native"
   if [ -n "$emu" ]; then
     # shellcheck disable=SC2086
-    timed self-x86 "$cancho" build $files --std --backend native --host linux-aarch64 --emit obj -o "$work/self-x86.o" || failed="$failed self"
+    timed self-x86 "$cancho" build $files --std --backend native --host $host --emit obj -o "$work/self-x86.o" || failed="$failed self"
     cmp -s "$work/self-x86.o" "$work/self-native.o" || { echo "measure-gap: the x86-64 compiler wrote another object" >&2; failed="$failed self"; }
     summary "the same work by the compiler for this machine (clang -O2, not emulated; a separate row)" "$work/times.self-x86"
   fi
 fi
 
 if wanted walk && [ -z "$failed" ]; then
-  echo "== walk: stage walk of the gate (tests/run.cho over reject, accept, examples), every program built for linux-aarch64 by one backend and run${emu:+ under qemu-aarch64}"
+  echo "== walk: stage walk of the gate (tests/run.cho over reject, accept, examples), every program built for $host by one backend and run${emu:+ under qemu-aarch64}"
   "$cancho" build "$here/tests/run.cho" "$here/tests/support/harness.cho" --std -o "$work/fixtures-run" || exit 1
   for b in llvm native; do
     # A `cancho` that builds for linux-aarch64 with backend $b (as stage native's wrapper adds --backend native), and leaves at -o a script that
@@ -170,7 +186,7 @@ if wanted walk && [ -z "$failed" ]; then
       echo "case \"\$1\" in build|run|test) ;; *) exec \"$cancho\" \"\$@\" ;; esac"
       echo 'out=; prev=; emit=exe'
       echo 'for a in "$@"; do [ "$prev" = -o ] && out=$a; [ "$prev" = --emit ] && emit=$a; prev=$a; done'
-      echo "\"$cancho\" \"\$@\" --backend $b --host linux-aarch64 --clang \"$a64cc\" || exit \$?"
+      echo "\"$cancho\" \"\$@\" --backend $b --host $host --clang \"$a64cc\" || exit \$?"
       if [ -n "$emu" ]; then
         echo 'if [ "$1" = build ] && [ "$emit" = exe ] && [ -n "$out" ]; then'
         echo "  prog=\"$work/walk-$b/bin/\$(basename \"\$out\").a64\""
@@ -213,8 +229,8 @@ fi
 if wanted tls; then
   echo "== tls: tests/programs/tls_prims_bench.cho (the primitives tls-perf guards), each line nanoseconds a call, the least of 3 of at least 300 ms"
   for b in llvm native; do
-    echo "+ $cancho build --std tests/programs/tls_prims_bench.cho --backend $b --host linux-aarch64 --clang $a64cc -o $work/tls-$b"
-    "$cancho" build --std "$here/tests/programs/tls_prims_bench.cho" --backend $b --host linux-aarch64 --clang "$a64cc" -o "$work/tls-$b" || { failed="$failed tls"; }
+    echo "+ $cancho build --std tests/programs/tls_prims_bench.cho --backend $b --host $host --clang $a64cc -o $work/tls-$b"
+    "$cancho" build --std "$here/tests/programs/tls_prims_bench.cho" --backend $b --host $host --clang "$a64cc" -o "$work/tls-$b" || { failed="$failed tls"; }
     echo "row: size of tls_prims_bench, --backend $b: $(bytes "$work/tls-$b") bytes, text $(text_of "$work/tls-$b")"
   done
   r=1
@@ -234,13 +250,16 @@ if wanted tls; then
     [ -f "$work/tls-$b" ] || continue
     if [ $b = x86 ]; then "$work/tls-x86" 1 1 0 4 0; else $emu "$work/tls-$b" 1 1 0 4 0; fi | grep '^checksum' > "$work/tls-$b.sum"
   done
-  # (aes128gcm_prepare adds the first byte of the hardware path's table, which the native build does not make: 28 for 4 calls with the
-  # instructions, 0 without. So the native checksum is compared with LLVM's less those 28.)
+  # (aes128gcm_prepare adds the first byte of the hardware path's table, which a build without the instructions does not make: 28 for 4 calls
+  # with them, 0 without. So each checksum is compared less its own build's part of it: since docs/native-ciphers.md the native build for AArch64
+  # has the instructions too and the two parts are the same, and since its section 13 so does the native build for x86-64.)
   hw=$($emu "$work/tls-llvm" 1 1 17 4 0 | sed -n 's/^checksum //p')
+  hwn=$($emu "$work/tls-native" 1 1 17 4 0 | sed -n 's/^checksum //p')
   want=$(($(sed -n 's/^checksum //p' "$work/tls-llvm.sum") - hw))
-  [ "checksum $want" = "$(cat "$work/tls-native.sum")" ] || { echo "measure-gap: tls: the native checksum is not LLVM's less the hardware table's" >&2; failed="$failed tls"; }
+  got=$(($(sed -n 's/^checksum //p' "$work/tls-native.sum") - hwn))
+  [ "$want" = "$got" ] || { echo "measure-gap: tls: the native checksum is not LLVM's (each less its hardware table's)" >&2; failed="$failed tls"; }
   [ ! -f "$work/tls-x86.sum" ] || cmp -s "$work/tls-llvm.sum" "$work/tls-x86.sum" || { echo "measure-gap: tls: the x86-64 checksum differs" >&2; failed="$failed tls"; }
-  echo "row: tls checksum of 4 calls of each operation: LLVM $(cat "$work/tls-llvm.sum"), native $(cat "$work/tls-native.sum") (the same less $hw)"
+  echo "row: tls checksum of 4 calls of each operation: LLVM $(cat "$work/tls-llvm.sum") (hardware table $hw), native $(cat "$work/tls-native.sum") (hardware table $hwn)"
   # Each operation's median over the rounds, the ratio native / LLVM, and their geometric mean.
   python3 - "$work" "$rounds" <<'EOF' || failed="$failed tls"
 import math, os, statistics, sys
@@ -261,13 +280,13 @@ def rows(name):
 l, ls = rows("tls-llvm")
 n, ns = rows("tls-native")
 x, xs = rows("tls-x86") if os.path.exists(os.path.join(work, "tls-x86.1")) else ({}, set())
-# With LLVM, AES-GCM and SHA-256 are the processor's instructions (compiler/runtime/crypto_aarch64_linux.ll); the native backend leaves
-# that file out and the software paths run (docs/native-backend.md 3.3). So the rows are in three groups, and only the first compares
-# the same code: both backends in software; LLVM with the instructions (AES, GHASH, SHA-256, and HMAC and HKDF over SHA-256); mixed
-# (ECDSA signing, which hashes with HMAC-SHA-256 beside the arithmetic).
+# With LLVM, AES-GCM and SHA-256 are the processor's instructions (compiler/runtime/crypto_aarch64_linux.ll). The native backend left
+# that file out (docs/native-backend.md 3.3) until docs/native-ciphers.md, and still does for x86-64, where the software paths run. So the
+# rows are in three groups: both backends in software; the processor's instructions where the build has them (AES, GHASH, SHA-256, and HMAC
+# and HKDF over SHA-256: both on AArch64, LLVM only on x86-64); mixed (ECDSA signing, which hashes with HMAC-SHA-256 beside the arithmetic).
 def group(k):
     if k.startswith(("aes128gcm", "sha256", "hmac_sha256", "hkdf_extract_32", "hkdf_expand_label_32", "hkdf_expand_label_prepared_32")):
-        return "LLVM with the processor's AES and SHA-256 instructions"
+        return "the processor's AES and SHA-256 instructions where the build has them"
     if k.startswith("ecdsa_p256_sign"):
         return "mixed (ECDSA signing: arithmetic and HMAC-SHA-256)"
     return "both in software"
@@ -288,8 +307,8 @@ if wanted tools && [ -n "$tools" ]; then
   echo "== tools: cancho-tools' hash and seek on a file of $size MiB (seeded text: lines of 1 to 12 of ten words, as its scripts/toolbench.py makes)"
   for t in hash seek; do
     for b in llvm native; do
-      echo "+ $cancho build $tools/contract/*.cho $tools/tools/$t/*.cho $tools/generated/$t/*.cho --std --backend $b --host linux-aarch64 --clang $a64cc -o $work/$t-$b"
-      "$cancho" build "$tools"/contract/*.cho "$tools"/tools/$t/*.cho "$tools"/generated/$t/*.cho --std --backend $b --host linux-aarch64 --clang "$a64cc" -o "$work/$t-$b" || failed="$failed tools"
+      echo "+ $cancho build $tools/contract/*.cho $tools/tools/$t/*.cho $tools/generated/$t/*.cho --std --backend $b --host $host --clang $a64cc -o $work/$t-$b"
+      "$cancho" build "$tools"/contract/*.cho "$tools"/tools/$t/*.cho "$tools"/generated/$t/*.cho --std --backend $b --host $host --clang "$a64cc" -o "$work/$t-$b" || failed="$failed tools"
       echo "row: size of $t, --backend $b: $(bytes "$work/$t-$b") bytes, text $(text_of "$work/$t-$b")"
     done
     [ -n "$emu" ] && "$cancho" build "$tools"/contract/*.cho "$tools"/tools/$t/*.cho "$tools"/generated/$t/*.cho --std -o "$work/$t-x86"

@@ -39,8 +39,8 @@ failure and printing which stage it was:
 5. **reject**: `scripts/reject-golden.cho check` (built with `tests/support/harness.cho`) against `tests/reject.golden` (rules; `--exact` is the Rust front end's wording and goes with it).
 
 6. **native** (epic #840, N4; `native-backend.md` section 13): the programs of stage 4 that are run, and the runs of `tests/cancho-tests.txt`, built with
-   `--backend native`, the compiler's own backend, and held to the same expectations. It runs where that backend has a machine (Linux on AArch64, a job of
-   its own in CI, `gate-native`); on another machine it says so and passes, so a person on a Mac is told nothing false and waits for nothing.
+   `--backend native`, the compiler's own backend, and held to the same expectations. It runs where that backend has a machine (Linux on AArch64 and, since N14, on x86-64: `native-x64.md` section 12; a job of
+   its own in CI for each, `gate-native`); on another machine it says so and passes, so a person on a Mac is told nothing false and waits for nothing.
 
 There is no clippy stage: with no Rust there is no Rust lint. The cancho equivalent of "warnings are errors" is that `cancho check` refuses
 a program (every refusal has a rule tag), and stage 1 (`fmt --check`) holds the layout.
@@ -183,6 +183,10 @@ The serial gate stopped in stage `tests` on six scripts: the three that fail in 
 `conn_peer_sock`); `api` and `http_server`, whose failing case gives a read 500 ms and which passed when the same scripts ran with the machine less
 loaded (6.3); and `cli_vcs_publish`, whose report is cut short in the log, so why is not known (it ran in a `git clone --shared` of `main`, the later
 runs in the worktree, and it passed in every later run). `api` and `http_server` are why some tests must not share a machine's time with others.
+(Corrected 2026-11-30: for `http_server` the load was very likely not the cause. Its held cases had a race of the test's own, a `listening`
+left in a file by the previous case and read before the next peer had emptied it, which fails one case or another with an empty transcript,
+the case's 500 ms read included, more often on a busy machine but on a quiet one too: 7 runs of 55 in a loop. It is fixed in the test;
+`docs/http-server.md` section 10 has the cause and the counts. The script stays in `tests/gate-serial.txt`: it still measures time.)
 
 `history.py --explain` on a full clone (833 commits): 1,165 revisions replayed (109 generated ones not), **78 min 43 s** (73 min of CPU),
 "plateau holds". About 2 to 4 s a revision, nearly all of it `cancho check` and the `git grep` of `with_imports`.
@@ -288,3 +292,13 @@ pipeline uses only POSIX forms and `FILENAME`/`ARGV` (no `NR == FNR` with a file
 
 **A decision left to the owner:** branch protection names `gate (linux-x86_64)` and `gate (darwin-aarch64)`; they keep existing, as the jobs that
 pass only when every part did. The parts' own names (`gate-linux-parts / linux-x86_64, tests 1/4`, ...) are new and need not be required.
+
+### 6.5 Packages from Ubuntu's mirror (2026-11-30)
+
+Each job that installs packages does it with [`scripts/apt-install.sh`](../scripts/apt-install.sh): `apt-get update` and `apt-get install`,
+the pair tried again after 20, 40, 60 and 80 seconds, five tries at most. On #914, `tls-assurance` failed twice before any of the PR's code ran,
+because security.ubuntu.com answered `503 Service Unavailable` for some packages. apt does not try a 503 again by itself, with `Acquire::Retries`
+or without. Measured with apt 2.8 against a local repository whose `.deb` answered 503 twice: one request, then failure, both ways. Against the
+same server, the script with three tries got the package on its third request, and with two tries it gave up after two. That test is not
+in the gate; it needs root and a free port, and is in the PR that added the script. A mirror that is down for longer than the 3 minutes 20
+seconds the pauses add up to still fails the job.

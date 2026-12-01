@@ -1,0 +1,7 @@
+ok a_program_is_written_with_no_linker_and_runs
+ok it_runs_as_the_linked_build_does
+ok run_and_test_take_it
+ok the_aarch64_program
+ok what_it_cannot_honour_is_refused
+ok a_file_that_cannot_be_written
+ok no_linker_was_started

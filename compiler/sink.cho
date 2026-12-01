@@ -8,6 +8,7 @@ module selfhost.sink;
 // region is the buffer that code would be written in, from `st[43]` for `st[50]` integers, one byte to an integer.
 
 import std.io as console;
+import selfhost.coderoom;
 
 pub fn write[&i, &s, &r](io: &!i Io, st: &!s [int], text: &r [byte]) -> [io_write] int {
     if st[53] == 0 {
@@ -59,7 +60,7 @@ fn byte[&s](st: &!s [int], c: int) -> [] int {
         st[55] = 1;
         return 0;
     }
-    st[st[43] + st[54]] = c;
+    coderoom.set(st, 0, st[54], c);
     st[54] = st[54] + 1;
     return 0;
 }

@@ -10,7 +10,7 @@ import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
-import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.elf;
 import selfhost.layout as la;
 import selfhost.a64asm as asm;
@@ -318,7 +318,7 @@ fn reach_value[&m, &x](m: &m [int], x: &!x [int], at: int, depth: int) -> [] int
         }
     }
     if address {
-        let c = fr.constant(m, at, 0);
+        let c = lv.constant(m, at, 0);
         if c.good && c.slot >= 0 {
             push(m, x, c.slot);
         }

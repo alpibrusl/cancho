@@ -4,6 +4,9 @@ module selfhost.nativert;
 // nativert.cho -- what a module carries when it is written for the native backend (`docs/native-backend.md` section 13): support the LLVM backend has as
 // vectors and as the processor's cipher instructions, written here with neither, because the native code generator has no vectors.
 
+import std.buffer;
+import std.bytes;
+
 // The bit of the feature cell (`st[55]`) that says the module is for the native backend.
 pub fn bit() -> [] int {
     return 1048576;
@@ -15,7 +18,88 @@ pub fn helpers() -> [] &static [byte] {
 }
 
 // The hardware AES, GHASH and SHA-256 of `runtime/crypto_*.ll`, as a processor that has none of them: the two questions answer no, so the library takes its
-// own paths, and the functions that would have used the instructions are traps nobody reaches.
+// own paths, and the functions that would have used the instructions are traps nobody reaches. Written in place of the hardware file only by `settle`, when
+// nothing calls it: the native backend is given `runtime/crypto_*.ll` itself (`docs/native-ciphers.md`).
 pub fn ciphers() -> [] &static [byte] {
     return "define internal i8 @cancho_hw_aes_gcm() {\nentry:\n  ret i8 0\n}\ndefine internal i8 @cancho_hw_sha256() {\nentry:\n  ret i8 0\n}\ndefine internal void @cancho_aes_encrypt_block(ptr %rk, i64 %rounds, ptr %blk, ptr %out) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_aes_ctr32(ptr %rk, i64 %rounds, ptr %nonce, i64 %counter, ptr %in, ptr %out, i64 %len) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_ghash_update(ptr %h, ptr %y, ptr %data, i64 %n) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_ghash_powers(ptr %rk, i64 %rounds, ptr %table) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_gcm_tag(ptr %rk, i64 %rounds, ptr %tab, ptr %nonce, ptr %aad, i64 %aadlen, ptr %text, i64 %textlen, ptr %out) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal i64 @cancho_gcm_tag_diff(ptr %rk, i64 %rounds, ptr %tab, ptr %nonce, ptr %aad, i64 %aadlen, ptr %text, i64 %textlen, ptr %expected) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_sha256_blocks(ptr %state, ptr %data, i64 %n) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\ndefine internal void @cancho_sha256_block_words(ptr %state, ptr %block) {\nentry:\n  call void @cancho_trap()\n  unreachable\n}\n";
+}
+
+// The ten functions of the hardware file a program calls (`cryptocode.cho` writes the calls), each as a call names it.
+fn entry(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "@cancho_hw_aes_gcm(";
+    }
+    if k == 1 {
+        return "@cancho_hw_sha256(";
+    }
+    if k == 2 {
+        return "@cancho_aes_encrypt_block(";
+    }
+    if k == 3 {
+        return "@cancho_aes_ctr32(";
+    }
+    if k == 4 {
+        return "@cancho_ghash_update(";
+    }
+    if k == 5 {
+        return "@cancho_ghash_powers(";
+    }
+    if k == 6 {
+        return "@cancho_gcm_tag(";
+    }
+    if k == 7 {
+        return "@cancho_gcm_tag_diff(";
+    }
+    if k == 8 {
+        return "@cancho_sha256_blocks(";
+    }
+    return "@cancho_sha256_block_words(";
+}
+
+// Is `name` written in `text` anywhere but from `from` to `to`?
+fn named_outside[&t](text: &t [byte], name: &static [byte], from: int, to: int) -> [] bool {
+    var i = 0;
+    while i < len(text) {
+        let k = bytes.find(text[i..len(text)], name);
+        if k < 0 {
+            return false;
+        }
+        if i + k < from || i + k >= to {
+            return true;
+        }
+        i = i + k + 1;
+    }
+    return false;
+}
+
+// The module `whole` once the functions nothing reaches are left out of it (`prune.cho`), for the native backend on a hosted target, which is given the hardware
+// file `hardware` itself (`docs/native-ciphers.md` section 4): when no function that is left calls one of the file's functions, the file is put back as
+// `ciphers()`, what it was before the native backend lowered it. The support code is kept whether or not it is called (`prune.cho`), and LLVM drops what
+// is not called where this backend would write all of it (`native-gap.md` candidate 7): so a program that never reaches the ciphers is the object it was.
+pub fn settle[&h](heap: &!h Heap, whole: buffer.Buffer, hardware: &static [byte]) -> [heap] buffer.Buffer {
+    var at = 0 - 1;
+    var called = false;
+    var size = 0;
+    borrow whole as &mb in {
+        let text = buffer.bytes(mb);
+        size = len(text);
+        at = bytes.find(text, hardware);
+        var k = 0;
+        while at >= 0 && k < 10 && !called {
+            called = named_outside(text, entry(k), at, at + len(hardware));
+            k = k + 1;
+        }
+    }
+    if at < 0 || called {
+        return whole;
+    }
+    var out = buffer.empty(heap, size);
+    borrow whole as &mb in {
+        let text = buffer.bytes(mb);
+        out = buffer.append(heap, out, text[0..at]);
+        out = buffer.append(heap, out, ciphers());
+        out = buffer.append(heap, out, text[at + len(hardware)..len(text)]);
+    }
+    buffer.drop(heap, whole);
+    return out;
 }

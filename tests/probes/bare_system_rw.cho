@@ -1,0 +1,61 @@
+edition 7;
+
+// bare_system_rw.cho -- a program for no system that opens a file to change it in place (`docs/bare-system.md`, 11i): `open_rw`,
+// then two bytes at an offset and the file cut shorter. What answers is the module `probe_fs`, which has `open`, `folder`,
+// `write`, `write_at` and `cut`, so the block discharges `fs_write` as it does `fs_read`, and `lend` performs nothing for no
+// system. tests/commands/freestanding.sh checks it.
+import probe_fs;
+
+fn lend[&f, &u](fs: &f Fs(""), at: &!u [int]) -> [] int {
+    var status = 1;
+    system probe_fs(at) in {
+        match open_rw(fs, "/note") {
+            Opened::Ok(o) => {
+                var file = o;
+                borrow mut file as &!w in {
+                    match file_pwrite(w, 2, "EV") {
+                        Done::Ok(n) => {
+                            status = 0;
+                        }
+                        Done::Failed(e) => {
+                            status = 2;
+                        }
+                    }
+                    match file_truncate(w, 9) {
+                        Done::Ok(n) => {
+                        }
+                        Done::Failed(e) => {
+                            status = 3;
+                        }
+                    }
+                }
+                file_close(file);
+            }
+            Opened::Failed(e) => {
+                status = 4;
+            }
+        }
+    }
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(signals);
+    release(exec);
+    release(ffi);
+    release(io);
+    release(heap);
+    release(net);
+    release(clock);
+    release(args);
+    var status = 0;
+    region r {
+        let at = alloc_slice[r](6, 0);
+        borrow fs as &f in {
+            status = lend(f, at);
+        }
+    }
+    release(fs);
+    return status;
+}

@@ -18,9 +18,10 @@
 # tests/accept and every example built and run, every fixture of tests/reject refused by its rule; `--selfhost`, since the compiler is the one in cancho), reject
 # (scripts/reject-golden.cho check against tests/reject.golden), tests (every `cancho test` run listed in tests/cancho-tests.txt, with the number of tests it must pass; the scripts of
 # tests/commands run through tests/commands/script_tests.cho, which are what the Rust conformance suite was, G4).
-# Stage native (docs/native-backend.md sections 13 and 14): the programs of stage walk, the `cancho test` runs and the command tests of stage tests again, built by the native backend
-# (`--backend native`: no clang and no LLVM between the program and its object), each held to what its fixture says it prints. On a machine the native backend
-# writes no code for (it has Linux on AArch64) the stage says so and passes.
+# Stage native (docs/native-backend.md sections 13 and 14, docs/native-x64.md section 12, docs/native-macho.md): the programs of stage walk, the `cancho test` runs and the command tests of stage tests again, built by the native backend
+# (`--backend native`: no clang and no LLVM between the program and its object), each held to what its fixture says it prints. On Linux the programs are made
+# executables by the compiler itself (`--link own`, docs/native-link.md) with no linker and no C compiler on the PATH. On a machine the native backend
+# writes no code for (it has Linux on AArch64 and on x86-64, and macOS on AArch64) the stage says so and passes.
 # Run from anywhere; it works from the root of the repository. Exit status: 0 if every stage ran and passed, 1 if one failed, 2 for a bad call.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -255,13 +256,29 @@ if wanted reject; then
 fi
 
 if wanted native; then
-  if [ "$(uname -sm)" = "Linux aarch64" ]; then
+  if [ "$(uname -sm)" = "Linux aarch64" ] || [ "$(uname -sm)" = "Linux x86_64" ] || [ "$(uname -sm)" = "Darwin arm64" ]; then
     stage "native: the fixtures and the cancho test runs, built by the native backend"
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/gate-native.XXXXXX") || exit 2
     # The compiler under test, asked for the native backend whenever it builds: the walker and the list know nothing of backends.
-    printf '#!/bin/sh\ncase "$1" in build|run|test) exec "%s" "$@" --backend native ;; *) exec "%s" "$@" ;; esac\n' "$cancho" "$cancho" > "$scratch/cancho"
+    # On Linux every program of the stage, the walker and the command tests' own included, is made an executable by the compiler (`--link own`,
+    # docs/native-link.md), with a PATH that has no linker and no C compiler (scripts/no-linker.sh shows that it has none). The compiler starts its linker by
+    # an absolute path, so it is also given, as `--clang`, a program that leaves a mark and fails: the stage fails if one was started.
+    own=
+    helper=$cancho
+    if [ "$(uname -s)" = Linux ]; then
+      helper=$scratch/cancho
+      sh scripts/no-linker.sh "$scratch/path" > /dev/null || { rm -rf "$scratch"; fail native; }
+      printf '#!/bin/sh\necho "$0 $*" >> "%s/linker-started"\nexit 1\n' "$scratch" > "$scratch/no-linker"
+      chmod +x "$scratch/no-linker"
+      own="--link own --clang $scratch/no-linker"
+      stage "  every program made by --link own, with no ld, ld.lld, gcc, cc or clang on the PATH (scripts/no-linker.sh $scratch/path)"
+      before=$PATH
+      PATH=$scratch/path
+      export PATH
+    fi
+    printf '#!/bin/sh\ncase "$1" in build|run|test) exec "%s" "$@" --backend native %s ;; *) exec "%s" "$@" ;; esac\n' "$cancho" "$own" "$cancho" > "$scratch/cancho"
     chmod +x "$scratch/cancho"
-    "$cancho" build tests/run.cho tests/support/harness.cho --std -o "$scratch/fixtures-run" || { rm -rf "$scratch"; fail native; }
+    "$helper" build tests/run.cho tests/support/harness.cho --std -o "$scratch/fixtures-run" || { rm -rf "$scratch"; fail native; }
     for kind in accept examples; do
       "$scratch/fixtures-run" "$scratch/cancho" "$kind" --selfhost --cache "$scratch/cache" || { rm -rf "$scratch"; fail native; }
     done
@@ -273,22 +290,26 @@ if wanted native; then
       echo "$result" | grep -q "test result: ok. $passed passed; 0 failed" || { echo "$result" >&2; echo "gate: $name: expected $passed passed" >&2; rm -rf "$scratch"; fail native; }
       stage "  $name: $passed passed"
     done < "$scratch/list"
-    # The command tests that use the runtime hardest (tests/native/commands.txt says which, and why not all): each test's own program is built as always, and
-    # is given the wrapper, so every program it builds and runs is the native backend's. Each is named before it runs and has twenty minutes: a test that
+    # The command tests that use the runtime hardest (tests/native/commands.txt says which, and why not all): each test's own program is built as always (on
+    # Linux by the wrapper, with no linker), and is given the wrapper, so every program it builds and runs is the native backend's. Each is named before it runs and has twenty minutes: a test that
     # takes the machine down, or never ends, is then known by its name.
+    # macOS has no `timeout`: there each test runs with no limit but the job's (CI's `timeout-minutes`).
+    limit() { if command -v timeout > /dev/null 2>&1; then timeout "$@"; else shift; "$@"; fi; }
     count=0
     for name in $(grep -v '^#' tests/native/commands.txt); do
       source=tests/commands/$name.cho
       [ -e "$source" ] || { echo "gate: tests/native/commands.txt names $name, and there is no $source" >&2; rm -rf "$scratch"; fail native; }
       stage "  $name ($(date -u +%H:%M:%S))"
-      "$cancho" build "$source" tests/support/harness.cho --std -o "$scratch/$name" || { rm -rf "$scratch"; fail native; }
-      timeout 1200 "$scratch/$name" "$scratch/cancho" --cache "$scratch/command-cache" || { echo "gate: $name failed or did not end in twenty minutes, its programs built by the native backend" >&2; rm -rf "$scratch"; fail native; }
+      "$helper" build "$source" tests/support/harness.cho --std -o "$scratch/$name" || { rm -rf "$scratch"; fail native; }
+      limit 1200 "$scratch/$name" "$scratch/cancho" --cache "$scratch/command-cache" || { echo "gate: $name failed or did not end in twenty minutes, its programs built by the native backend" >&2; rm -rf "$scratch"; fail native; }
       count=$((count + 1))
     done
     stage "  $count command tests"
+    [ -z "$own" ] || PATH=$before
+    [ ! -e "$scratch/linker-started" ] || { cat "$scratch/linker-started" >&2; echo "gate: a linker was started with --link own" >&2; rm -rf "$scratch"; fail native; }
     rm -rf "$scratch"
   else
-    stage "native: the native backend writes no code for $(uname -sm): not run here (it runs on Linux on AArch64)"
+    stage "native: the native backend writes no code for $(uname -sm): not run here (it runs on Linux on AArch64 and on x86-64, and on macOS on AArch64)"
   fi
 fi
 

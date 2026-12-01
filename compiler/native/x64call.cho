@@ -1,0 +1,289 @@
+edition 7;
+module selfhost.x64call;
+
+// x64call.cho -- how a value crosses a call on x86-64 (`docs/native-x64.md` section 10.3), as LLVM lowers the types of the text, since the code this meets
+// (the C library) was compiled by it: a value in parts is its scalars, one after another, each as if it were an argument of its own; integers and pointers
+// take `rdi rsi rdx rcx r8 r9`, floating-point values `xmm0` to `xmm7`, then eight bytes of the stack each, in order; an integer of 128 bits takes two
+// registers, or sixteen bytes of the stack at a multiple of sixteen. A result is in `rax` and `rdx`, `xmm0` and `xmm1`; one that needs more of either is
+// written where a pointer passed as a first argument says (and the callee gives that pointer back in `rax`). A call of a function that takes any number of
+// arguments says in `al` how many vector registers it used (System V AMD64 ABI, 3.5.7); every call says it, since `rax` is free then.
+//
+// One walk does all of it, as on AArch64 (`a64call.walk`): over the parts of a type, at an address in `r11`, in one of five ways. A part going through the
+// stack goes through `rax`. Nothing else is touched, so that the registers already given arguments keep them.
+
+import selfhost.llmod as lm;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.x64frame as fr;
+import selfhost.x64emit as e;
+import selfhost.llvector as vf;
+
+// How many values of a kind have been given a register, how many bytes of the stack are taken, where the scratch bytes are and the number of the block
+// being written: the cells of the output's header every generator's call walk has (`llout.h_call_gp` and the others).
+pub fn h_gp() -> [] int {
+    return out.h_call_gp();
+}
+
+pub fn h_fp() -> [] int {
+    return out.h_call_fp();
+}
+
+pub fn h_stack() -> [] int {
+    return out.h_call_stack();
+}
+
+pub fn h_scratch() -> [] int {
+    return out.h_scratch();
+}
+
+pub fn h_block() -> [] int {
+    return out.h_block();
+}
+
+// Nothing given yet: no register of either kind, no byte of the stack.
+pub fn reset[&o](o: &!o [int]) -> [] int {
+    o[h_stack()] = 0;
+    o[h_fp()] = 0;
+    o[h_gp()] = 0;
+    return 0;
+}
+
+pub fn w_count() -> [] int {
+    return 0;
+}
+
+pub fn w_argument() -> [] int {
+    return 1;
+}
+
+pub fn w_parameter() -> [] int {
+    return 2;
+}
+
+pub fn w_result_out() -> [] int {
+    return 3;
+}
+
+pub fn w_result_in() -> [] int {
+    return 4;
+}
+
+// The general register of argument `k` (0 to 5), and of result `k` (0, 1).
+fn argument_register(k: int) -> [] int {
+    if k == 0 {
+        return 7;
+    }
+    if k == 1 {
+        return 6;
+    }
+    if k == 2 {
+        return 2;
+    }
+    if k == 3 {
+        return 1;
+    }
+    return 4 + k;
+}
+
+fn result_register(k: int) -> [] int {
+    if k == 0 {
+        return 0;
+    }
+    return 2;
+}
+
+// How many registers of a kind the parts of `ty` take.
+pub fn registers[&m](m: &m [int], ty: int, floating: bool, depth: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    if depth > lm.deepest() {
+        return 0;
+    }
+    if kind == lm.k_struct() {
+        var n = 0;
+        var k = 0;
+        while k < lm.type_count(m, t) {
+            n = n + registers(m, lm.type_part(m, t, k), floating, depth + 1);
+            k = k + 1;
+        }
+        return n;
+    }
+    if kind == lm.k_array() {
+        let each = registers(m, lm.type_part(m, t, 0), floating, depth + 1);
+        if each > 0 && lm.type_count(m, t) > 1000 {
+            return 1000;
+        }
+        return each * lm.type_count(m, t);
+    }
+    if lv.float_kind(m, t) >= 0 || vf.is_q(m, t) && vf.is_vector(m, t) {
+        // A vector of sixteen bytes is in one `xmm` register, counted with the floating-point values (System V AMD64 ABI 3.2.3: class SSE).
+        if floating {
+            return 1;
+        }
+        return 0;
+    }
+    if floating {
+        return 0;
+    }
+    if lv.is_wide(m, t) {
+        return 2;
+    }
+    if lv.word_size(m, t) >= 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Is a result of type `ty` written where the hidden first argument says, and not answered in registers? More than two of a kind (`rax rdx`, `xmm0 xmm1`).
+pub fn in_memory[&m](m: &m [int], ty: int) -> [] bool {
+    return registers(m, ty, false, 0) > 2 || registers(m, ty, true, 0) > 2;
+}
+
+fn limit(way: int, floating: bool) -> [] int {
+    if way == w_result_out() || way == w_result_in() {
+        return 2;
+    }
+    if floating {
+        return 8;
+    }
+    return 6;
+}
+
+// The register a parameter or an argument of type `ty` is in when it is the next to be walked: a general one, or `32 + x` for `xmm<x>`; -1 for a type
+// that is not one scalar (in parts, 128 bits) or for one that goes through the stack. Nothing is counted.
+pub fn arrival[&m, &o](m: &m [int], o: &o [int], ty: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    if lv.float_kind(m, t) >= 0 && o[h_fp()] < 8 {
+        return 32 + o[h_fp()];
+    }
+    if fr.width(m, t) > 0 && o[h_gp()] < 6 {
+        return argument_register(o[h_gp()]);
+    }
+    return 0 - 1;
+}
+
+// One scalar of `w` bytes at `r11 + offset`, in the way `way`: `floating` for one in an `xmm` register (`double` says which), `bit` for an `i1`, kept as 0
+// or 1 in memory whatever the other bits of the register were.
+fn scalar[&o](o: &!o [int], w: int, floating: bool, double: int, bit: bool, offset: int, way: int) -> [] int {
+    var counter = h_gp();
+    if floating {
+        counter = h_fp();
+    }
+    let k = o[counter];
+    if way != w_count() && k < limit(way, floating) {
+        o[counter] = k + 1;
+        var r = argument_register(k);
+        if way == w_result_out() || way == w_result_in() {
+            r = result_register(k);
+        }
+        let reading = way == w_argument() || way == w_result_out();
+        if floating {
+            if reading {
+                return fr.access_fp(o, double, 1, k, fr.dst(), offset);
+            }
+            return fr.access_fp(o, double, 0, k, fr.dst(), offset);
+        }
+        if reading {
+            return fr.access(o, w, 1, r, fr.dst(), offset);
+        }
+        if bit {
+            e.alu_ri(o, 4, 4, r, 1);
+        }
+        return fr.access(o, w, 0, r, fr.dst(), offset);
+    }
+    if way == w_count() && k < limit(w_argument(), floating) {
+        o[counter] = k + 1;
+        return 0;
+    }
+    if way == w_result_out() || way == w_result_in() {
+        // More than the registers of a result: such a result is in memory, and this is not reached.
+        return out.fail(o, out.why_operand());
+    }
+    let place = o[h_stack()];
+    o[h_stack()] = place + 8;
+    if way == w_argument() {
+        // Eight bytes of the stack: the value with zeros above it, as a load of its slot gives it.
+        fr.access(o, w, 1, fr.ra(), fr.dst(), offset);
+        return fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
+    }
+    if way == w_parameter() {
+        // The caller's stack is above the frame pointer the caller's `rbp` was pushed at, and the return address.
+        fr.access(o, w, 1, fr.ra(), fr.fp(), 16 + place);
+        if bit {
+            e.alu_ri(o, 4, 4, fr.ra(), 1);
+        }
+        return fr.access(o, w, 0, fr.ra(), fr.dst(), offset);
+    }
+    return 0;
+}
+
+// A vector of sixteen bytes at `r11 + offset`, in the way `way`: the next `xmm` register, counted with the floating-point values (`movdqu`), which an
+// argument or a result of the cipher module's always has (`docs/native-ciphers.md` section 13). Any other vector, or one past the registers of its way, is
+// refused.
+fn vector_part[&m, &o](m: &m [int], o: &!o [int], t: int, offset: int, way: int) -> [] int {
+    let x = o[h_fp()];
+    var room = 8;
+    if way == w_result_out() || way == w_result_in() {
+        room = 2;
+    }
+    if !vf.is_q(m, t) || x >= room {
+        return out.fail(o, out.why_vector());
+    }
+    o[h_fp()] = x + 1;
+    if way == w_argument() || way == w_result_out() {
+        return e.vector_move(o, 1, x, fr.place_at(o, fr.dst(), offset));
+    }
+    if way == w_parameter() || way == w_result_in() {
+        return e.vector_move(o, 0, x, fr.place_at(o, fr.dst(), offset));
+    }
+    return 0;
+}
+
+// The parts of a value of type `ty` at `r11 + offset`, in the way `way`.
+pub fn walk[&m, &o](m: &m [int], o: &!o [int], ty: int, offset: int, way: int, depth: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    if depth > lm.deepest() || out.failed(o) {
+        return 0;
+    }
+    if kind == lm.k_struct() {
+        var k = 0;
+        while k < lm.type_count(m, t) {
+            walk(m, o, lm.type_part(m, t, k), offset + ly.offset_of(m, t, k), way, depth + 1);
+            k = k + 1;
+        }
+        return 0;
+    }
+    if kind == lm.k_array() {
+        let element = lm.type_part(m, t, 0);
+        let each = ly.size_of(m, element);
+        var k = 0;
+        while k < lm.type_count(m, t) && !out.failed(o) {
+            walk(m, o, element, offset + k * each, way, depth + 1);
+            k = k + 1;
+        }
+        return 0;
+    }
+    if kind == lm.k_vector() {
+        return vector_part(m, o, t, offset, way);
+    }
+    let double = lv.float_kind(m, t);
+    if double >= 0 {
+        return scalar(o, 4 + 4 * double, true, double, false, offset, way);
+    }
+    if lv.is_wide(m, t) {
+        // Two registers, or sixteen bytes of the stack at a multiple of sixteen (LLVM 18, as GCC).
+        if o[h_gp()] + 2 > limit(way, false) && way != w_result_out() && way != w_result_in() {
+            o[h_gp()] = limit(way, false);
+            o[h_stack()] = (o[h_stack()] + 15) / 16 * 16;
+        }
+        scalar(o, 8, false, 0, false, offset, way);
+        return scalar(o, 8, false, 0, false, offset + 8, way);
+    }
+    let w = fr.width(m, t);
+    if w > 0 {
+        return scalar(o, w, false, 0, lv.int_bits(m, t) == 1, offset, way);
+    }
+    return 0;
+}

@@ -1,0 +1,316 @@
+// wide_test.cho -- the wide arithmetic of the native backend (`docs/native-wide.md` section 5): a pair made and taken apart is the values put in it, an
+// overflow check with an identity operand is that operand and no overflow, the product of two words taken apart is `mul` and `umulh` in registers and
+// nothing in memory (on x86-64 `mul` of `rcx`, its high word from `rdx`), a pair returned is put in `x0` and `x1` from where its parts are, and none of it where the shape is another or the passes are off.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho tests/native/wide_test.cho
+
+import std.test;
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.x64fn;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+import selfhost.wide;
+
+fn declarations() -> [] &static [byte] {
+    return "declare {i64, i1} @llvm.uadd.with.overflow.i64(i64, i64)\ndeclare {i64, i1} @llvm.usub.with.overflow.i64(i64, i64)\ndeclare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)\ndeclare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)\ndeclare {i64, i1} @llvm.umul.with.overflow.i64(i64, i64)\ndeclare {i64, i1} @llvm.smul.with.overflow.i64(i64, i64)\n";
+}
+
+// What the native backend made of the module's last function: what its `ret` returns (`kind` 2 a number, 1 a local, 0 else, and which), how many
+// instructions of the table are `umulh` and how many `mul` of 128 bits are left, and of its code: the words, the `umulh`s, the loads and stores of a
+// 64-bit register at an offset (the slots), and the moves of `x9` into `x1`.
+pub struct Seen {
+    kind: int,
+    value: int,
+    highs: int,
+    wide: int,
+    words: int,
+    umulh: int,
+    memory: int,
+    via9: int,
+    loads: int,
+}
+
+fn generated[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] Seen {
+    let table = box_slice(heap, lm.room(text), 0);
+    var seen = Seen { kind: 0 - 1, value: 0, highs: 0, wide: 0, words: 0, umulh: 0, memory: 0, via9: 0, loads: 0 };
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 1), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let code = box_slice(heap, out.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                let s = contents(sw);
+                test.assert_eq(a64fn.generate_cleaned(text, m, s, o, true, passes), 0);
+                var kind = 0;
+                var value = 0;
+                var highs = 0;
+                var wide = 0;
+                var i = 0;
+                while i < m2.instructions(s) {
+                    let rec = m2.record_of(s, i);
+                    let op = lm.cell(m, rec + 2);
+                    if op == lr.op_ret() && lm.cell(m, rec + 9) == 1 && m2.action(s, i) == m2.a_keep() {
+                        let at = rec + lb.instr_head();
+                        if lm.cell(m, at + 1) == lr.o_int() {
+                            kind = 2;
+                            value = opt.canon(lm.cell(m, at + 2), opt.width_of(m, lm.cell(m, at)));
+                        } else if lm.cell(m, at + 1) == lr.o_local() {
+                            kind = 1;
+                            value = lm.cell(m, at + 2);
+                        }
+                    }
+                    if op == wide.op_umulh() && m2.action(s, i) == m2.a_keep() {
+                        highs = highs + 1;
+                    }
+                    let t = lm.resolved(m, lm.cell(m, rec + 6));
+                    if op == 3 && lm.type_kind(m, t) == lm.k_int() && lm.type_count(m, t) == 128 && m2.action(s, i) == m2.a_keep() {
+                        wide = wide + 1;
+                    }
+                    i = i + 1;
+                }
+                var umulh = 0;
+                var memory = 0;
+                var via9 = 0;
+                var loads = 0;
+                var k = 0;
+                while k < out.here(o) {
+                    let w = out.word(o, k);
+                    if w & 0xffe0fc00 == 0x9bc07c00 {
+                        umulh = umulh + 1;
+                    }
+                    if w & 0xffc00000 == 0xf9000000 || w & 0xffc00000 == 0xf9400000 {
+                        memory = memory + 1;
+                    }
+                    if w & 0xffc00000 == 0xf9400000 {
+                        loads = loads + 1;
+                    }
+                    if w == 0xaa0903e1 {
+                        via9 = via9 + 1;
+                    }
+                    k = k + 1;
+                }
+                seen = Seen { kind: kind, value: value, highs: highs, wide: wide, words: out.here(o), umulh: umulh, memory: memory, via9: via9, loads: loads };
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return seen;
+}
+
+// `define <ty> @f(i64 %x, i64 %y)` of one block, `body` then `ret <ty> <result>`, with the passes `passes`. `%x` is local 0 and `%y` local 1.
+fn made[&h](heap: &!h Heap, body: &static [byte], ty: &static [byte], result: &static [byte], passes: int) -> [heap] Seen {
+    var b = buffer.append(heap, buffer.empty(heap, 1024), "define ");
+    b = buffer.append(heap, b, ty);
+    b = buffer.append(heap, b, " @f(i64 %x, i64 %y) {\nentry:\n");
+    b = buffer.append(heap, b, body);
+    b = buffer.append(heap, b, "  ret ");
+    b = buffer.append(heap, b, ty);
+    b = buffer.append(heap, b, " ");
+    b = buffer.append(heap, b, result);
+    b = buffer.append(heap, b, "\n}\n");
+    b = buffer.append(heap, b, declarations());
+    var seen = Seen { kind: 0 - 1, value: 0, highs: 0, wide: 0, words: 0, umulh: 0, memory: 0, via9: 0, loads: 0 };
+    borrow b as &bb in {
+        seen = generated(heap, buffer.bytes(bb), passes);
+    }
+    buffer.drop(heap, b);
+    return seen;
+}
+
+fn returned[&h](heap: &!h Heap, body: &static [byte], result: &static [byte]) -> [heap] Seen {
+    return made(heap, body, "i64", result, opt.p_all());
+}
+
+fn pair() -> [] &static [byte] {
+    return "  %p = insertvalue {i64, i64} undef, i64 %x, 0\n  %q = insertvalue {i64, i64} %p, i64 %y, 1\n  %r = insertvalue {i64, i64} %q, i64 7, 0\n";
+}
+
+fn test_a_pair_taken_apart_is_what_was_put_in[&h](heap: &!h Heap) -> [heap] int {
+    // Part 1 of `%r` passes over the `insertvalue` at 0 to `%y`; part 0 is the last one put there, a number.
+    let one = returned(heap, "  %p = insertvalue {i64, i64} undef, i64 %x, 0\n  %q = insertvalue {i64, i64} %p, i64 %y, 1\n  %r = insertvalue {i64, i64} %q, i64 7, 0\n  %a = extractvalue {i64, i64} %r, 1\n", "%a");
+    test.assert_eq(one.kind, 1);
+    test.assert_eq(one.value, 1);
+    let zero = returned(heap, "  %p = insertvalue {i64, i64} undef, i64 %x, 0\n  %q = insertvalue {i64, i64} %p, i64 %y, 1\n  %r = insertvalue {i64, i64} %q, i64 7, 0\n  %a = extractvalue {i64, i64} %r, 0\n", "%a");
+    test.assert_eq(zero.kind, 2);
+    test.assert_eq(zero.value, 7);
+    let first = returned(heap, "  %p = insertvalue {i64, i64} undef, i64 %x, 0\n  %q = insertvalue {i64, i64} %p, i64 %y, 1\n  %a = extractvalue {i64, i64} %q, 0\n", "%a");
+    test.assert_eq(first.kind, 1);
+    test.assert_eq(first.value, 0);
+    // A part never put in (`undef`'s) is not known, and the pair stays.
+    let unset = returned(heap, "  %p = insertvalue {i64, i64} undef, i64 %x, 0\n  %a = extractvalue {i64, i64} %p, 1\n", "%a");
+    test.assert_eq(unset.kind, 1);
+    test.assert(unset.value > 1);
+    return 0;
+}
+
+fn test_an_overflow_check_of_an_identity_is_its_operand[&h](heap: &!h Heap) -> [heap] int {
+    // `add_carry(x, y, 0)`'s second sum: the carry out of `x + 0` is 0, so the result is `x` itself.
+    let carry = returned(heap, "  %c = call {i64, i1} @llvm.uadd.with.overflow.i64(i64 %x, i64 0)\n  %v = extractvalue {i64, i1} %c, 0\n  %o = extractvalue {i64, i1} %c, 1\n  %z = zext i1 %o to i64\n  %r = add i64 %v, %z\n", "%r");
+    test.assert_eq(carry.kind, 1);
+    test.assert_eq(carry.value, 0);
+    test.assert_eq(returned(heap, "  %c = call {i64, i1} @llvm.uadd.with.overflow.i64(i64 0, i64 %y)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v").value, 1);
+    test.assert_eq(returned(heap, "  %c = call {i64, i1} @llvm.usub.with.overflow.i64(i64 %y, i64 0)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v").value, 1);
+    test.assert_eq(returned(heap, "  %c = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %x, i64 0)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v").value, 0);
+    test.assert_eq(returned(heap, "  %c = call {i64, i1} @llvm.ssub.with.overflow.i64(i64 %x, i64 0)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v").value, 0);
+    test.assert_eq(returned(heap, "  %c = call {i64, i1} @llvm.umul.with.overflow.i64(i64 1, i64 %y)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v").value, 1);
+    test.assert_eq(returned(heap, "  %c = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %x, i64 1)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v").value, 0);
+    let zero = returned(heap, "  %c = call {i64, i1} @llvm.smul.with.overflow.i64(i64 %x, i64 0)\n  %v = extractvalue {i64, i1} %c, 0\n  %o = extractvalue {i64, i1} %c, 1\n  %z = zext i1 %o to i64\n  %r = add i64 %v, %z\n", "%r");
+    test.assert_eq(zero.kind, 2);
+    test.assert_eq(zero.value, 0);
+    // Not identities: `0 - y` overflows, `x + 1` may.
+    let sub = returned(heap, "  %c = call {i64, i1} @llvm.usub.with.overflow.i64(i64 0, i64 %y)\n  %v = extractvalue {i64, i1} %c, 0\n", "%v");
+    test.assert_eq(sub.kind, 1);
+    test.assert(sub.value > 1);
+    let one = returned(heap, "  %c = call {i64, i1} @llvm.uadd.with.overflow.i64(i64 %x, i64 1)\n  %o = extractvalue {i64, i1} %c, 1\n  %z = zext i1 %o to i64\n", "%z");
+    test.assert_eq(one.kind, 1);
+    test.assert(one.value > 1);
+    return 0;
+}
+
+fn product() -> [] &static [byte] {
+    return "  %wa = zext i64 %x to i128\n  %wb = zext i64 %y to i128\n  %p = mul i128 %wa, %wb\n  %lo = trunc i128 %p to i64\n  %t = lshr i128 %p, 64\n  %hi = trunc i128 %t to i64\n  %s = xor i64 %lo, %hi\n";
+}
+
+fn test_the_product_of_two_words_is_mul_and_umulh_in_registers[&h](heap: &!h Heap) -> [heap] int {
+    let seen = returned(heap, "  %wa = zext i64 %x to i128\n  %wb = zext i64 %y to i128\n  %p = mul i128 %wa, %wb\n  %lo = trunc i128 %p to i64\n  %t = lshr i128 %p, 64\n  %hi = trunc i128 %t to i64\n  %s = xor i64 %lo, %hi\n", "%s");
+    test.assert_eq(seen.highs, 1);
+    test.assert_eq(seen.wide, 0);
+    test.assert_eq(seen.umulh, 1);
+    test.assert_eq(seen.memory, 0);
+    // The high word alone (and `%y` used, so that no parameter is kept in its slot), of a product by a power of two: the high word stays a product (no shift of strength reduction).
+    let alone = returned(heap, "  %wa = zext i64 %x to i128\n  %wb = zext i64 8 to i128\n  %p = mul i128 %wa, %wb\n  %t = lshr i128 %p, 64\n  %hi = trunc i128 %t to i64\n  %r = add i64 %hi, %y\n", "%r");
+    test.assert_eq(alone.highs, 1);
+    test.assert_eq(alone.umulh, 1);
+    test.assert_eq(alone.memory, 0);
+    return 0;
+}
+
+fn test_another_shape_of_product_stays_wide[&h](heap: &!h Heap) -> [heap] int {
+    // The product used whole, a shift by other than 64, an operand not from 64 bits: each left as it was, in memory.
+    let used = returned(heap, "  %wa = zext i64 %x to i128\n  %wb = zext i64 %y to i128\n  %p = mul i128 %wa, %wb\n  %u = lshr i128 %p, 1\n  %lo = trunc i128 %u to i64\n", "%lo");
+    test.assert_eq(used.highs, 0);
+    test.assert_eq(used.wide, 1);
+    test.assert(used.memory > 0);
+    let shifted = returned(heap, "  %wa = zext i64 %x to i128\n  %wb = zext i64 %y to i128\n  %p = mul i128 %wa, %wb\n  %t = lshr i128 %p, 64\n  %u = lshr i128 %t, 1\n  %hi = trunc i128 %u to i64\n", "%hi");
+    test.assert_eq(shifted.highs, 0);
+    test.assert_eq(shifted.wide, 1);
+    let narrow = returned(heap, "  %n = trunc i64 %x to i32\n  %wa = zext i32 %n to i128\n  %wb = zext i64 %y to i128\n  %p = mul i128 %wa, %wb\n  %lo = trunc i128 %p to i64\n", "%lo");
+    test.assert_eq(narrow.highs, 0);
+    test.assert_eq(narrow.wide, 1);
+    // With the clean-ups off (`--without fold`), nothing is made two words.
+    let off = made(heap, product(), "i64", "%s", opt.p_dead());
+    test.assert_eq(off.highs, 0);
+    test.assert_eq(off.wide, 1);
+    return 0;
+}
+
+fn test_a_pair_returned_goes_to_x0_and_x1[&h](heap: &!h Heap) -> [heap] int {
+    // `%x` arrives in `x0` and `%y` in `x1`, and the pair is `(y, x)`: each in the other's register, so one goes through `x9`; nothing in memory.
+    let swapped = made(heap, "  %p = insertvalue {i64, i64} undef, i64 %y, 0\n  %q = insertvalue {i64, i64} %p, i64 %x, 1\n", "{i64, i64}", "%q", opt.p_all());
+    test.assert_eq(swapped.memory, 0);
+    test.assert_eq(swapped.via9, 1);
+    let straight = made(heap, "  %a = add i64 %x, 1\n  %p = insertvalue {i64, i64} undef, i64 %a, 1\n  %q = insertvalue {i64, i64} %p, i64 %y, 0\n", "{i64, i64}", "%q", opt.p_all());
+    test.assert_eq(straight.memory, 0);
+    test.assert_eq(straight.via9, 0);
+    // Without the clean-ups, through its slot as before; and a pair whose first part is not `undef`'s, or one part put twice, the same.
+    let off = made(heap, "  %p = insertvalue {i64, i64} undef, i64 %y, 0\n  %q = insertvalue {i64, i64} %p, i64 %x, 1\n", "{i64, i64}", "%q", 0);
+    test.assert(off.memory > 0);
+    let twice = made(heap, "  %p = insertvalue {i64, i64} undef, i64 %y, 0\n  %q = insertvalue {i64, i64} %p, i64 %x, 0\n", "{i64, i64}", "%q", opt.p_all());
+    test.assert(twice.memory > 0);
+    let three = made(heap, "  %p = insertvalue {i64, i64} undef, i64 %y, 0\n  %q = insertvalue {i64, i64} %p, i64 %x, 1\n  %r = insertvalue {i64, i64} %q, i64 %x, 0\n", "{i64, i64}", "%r", opt.p_all());
+    test.assert(three.memory > 0);
+    // An instruction between the two `insertvalue`s: its value may take the register of the first part, so the pair goes through its slot, and the
+    // `ret` loads both parts from there.
+    let between = made(heap, "  %p = insertvalue {i64, i64} undef, i64 %y, 0\n  %z = mul i64 %x, %y\n  %q = insertvalue {i64, i64} %p, i64 %z, 1\n", "{i64, i64}", "%q", opt.p_all());
+    test.assert_eq(between.loads, 2);
+    return 0;
+}
+
+fn test_no_damaged_module_reaches_a_trap[&h](heap: &!h Heap) -> [heap] int {
+    // Every truncation of a module with the three shapes, read and (when it reads) generated with every pass: no trap, whatever is refused.
+    var b = buffer.append(heap, buffer.empty(heap, 2048), "define {i64, i64} @f(i64 %x, i64 %y) {\nentry:\n");
+    b = buffer.append(heap, b, product());
+    b = buffer.append(heap, b, "  %c = call {i64, i1} @llvm.uadd.with.overflow.i64(i64 %s, i64 0)\n  %v = extractvalue {i64, i1} %c, 0\n");
+    b = buffer.append(heap, b, pair());
+    b = buffer.append(heap, b, "  %e = extractvalue {i64, i64} %r, 1\n  %f = insertvalue {i64, i64} undef, i64 %e, 0\n  %g = insertvalue {i64, i64} %f, i64 %v, 1\n  ret {i64, i64} %g\n}\n");
+    b = buffer.append(heap, b, declarations());
+    borrow b as &bb in {
+        let whole = buffer.bytes(bb);
+        var cut = 0;
+        while cut <= len(whole) {
+            let text = whole[0..cut];
+            let table = box_slice(heap, lm.room(text), 0);
+            borrow mut table as &!tw in {
+                let m = contents(tw);
+                if lt.read(text, m, 1) == 0 {
+                    let side = box_slice(heap, m2.room(m), 0);
+                    let code = box_slice(heap, out.room(m), 0);
+                    borrow mut side as &!sw in {
+                        borrow mut code as &!cw in {
+                            a64fn.generate_cleaned(text, m, contents(sw), contents(cw), true, opt.p_all());
+                        }
+                    }
+                    unbox_slice(heap, side);
+                    unbox_slice(heap, code);
+                }
+            }
+            unbox_slice(heap, table);
+            cut = cut + 7;
+        }
+    }
+    buffer.drop(heap, b);
+    return 0;
+}
+
+// x86-64 (`x64fn`, with the passes `passes`): how many times the code has `mul rcx` (`48 f7 e1`), which only the high word of a product writes.
+fn x64_highs[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] int {
+    let table = box_slice(heap, lm.room(text), 0);
+    var found = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let room = box_slice(heap, x64fn.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut room as &!ow in {
+                let o = contents(ow);
+                test.assert_eq(x64fn.generate_cleaned(text, m, contents(sw), o, true, passes), 0);
+                found = 0;
+                let fns = out.functions(o);
+                let to = out.function(o, fns - 1, 2);
+                var k = out.function(o, fns - 1, 1);
+                while k + 2 < to {
+                    if out.word(o, k) == 0x48 && out.word(o, k + 1) == 0xf7 && out.word(o, k + 2) == 0xe1 {
+                        found = found + 1;
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, room);
+    }
+    unbox_slice(heap, table);
+    return found;
+}
+
+fn product_module() -> [] &static [byte] {
+    return "define i64 @f(i64 %x, i64 %y) {\nentry:\n  %wa = zext i64 %x to i128\n  %wb = zext i64 %y to i128\n  %p = mul i128 %wa, %wb\n  %lo = trunc i128 %p to i64\n  %t = lshr i128 %p, 64\n  %hi = trunc i128 %t to i64\n  %s = xor i64 %lo, %hi\n  ret i64 %s\n}\n";
+}
+
+fn test_on_x86_64_the_high_word_is_mul_of_rcx[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(x64_highs(heap, product_module(), opt.p_all()), 1);
+    // Without folding the product stays 128 bits, through its slots (`x64gen`'s path for it), with no `mul rcx`.
+    test.assert_eq(x64_highs(heap, product_module(), opt.p_dead()), 0);
+    return 0;
+}

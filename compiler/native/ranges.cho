@@ -10,7 +10,7 @@ import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.llbody as lb;
 import selfhost.llout as out;
-import selfhost.a64gen as gen;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
@@ -145,7 +145,7 @@ pub fn kind_of[&t, &m](text: &t [byte], m: &m [int], func: int, rec: int) -> [] 
     }
     if op_of(m, def) == lr.op_extractvalue() && lm.cell(m, def + 9) == 2 && lm.cell(m, opnd(def, 1) + 1) == lr.o_index() && lm.cell(m, opnd(def, 1) + 2) == 1 && lm.cell(m, opnd(def, 0) + 1) == lr.o_local() {
         let pair = definition(m, func, lm.cell(m, opnd(def, 0) + 2));
-        if pair != 0 && lm.cell(m, pair) == lr.r_instr() && gen.overflow_name(text, m, pair) >= 0 {
+        if pair != 0 && lm.cell(m, pair) == lr.r_instr() && lv.overflow_name(text, m, pair) >= 0 {
             return k_overflow();
         }
     }
@@ -922,7 +922,7 @@ fn computed[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: Room, rec:
     if op == lr.op_extractvalue() && n == 2 && lm.cell(m, opnd(rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(rec, 1) + 2) == 0 {
         // The value of an overflow check: what the operation is when it does not overflow.
         let pair = defining(s, value_at(m, s, opnd(rec, 0)));
-        let from = gen.overflow_name(text, m, pair);
+        let from = lv.overflow_name(text, m, pair);
         if pair != 0 && from >= 0 {
             let pb = block_of_record(s, w, pair, lm.cell(m, pair + 4));
             let a = operand_at(m, s, w, opnd(pair, 1), pb);
@@ -1099,7 +1099,7 @@ fn index_proven[&m, &s](m: &m [int], s: &s [int], w: Room, rec: int, u: int) -> 
 
 // Is the overflow check of the call at `pair` (in block `u`) one that cannot fail?
 fn overflow_proven[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: Room, pair: int, u: int) -> [] bool {
-    let from = gen.overflow_name(text, m, pair);
+    let from = lv.overflow_name(text, m, pair);
     let a = operand_at(m, s, w, opnd(pair, 1), u);
     let c = operand_at(m, s, w, opnd(pair, 2), u);
     if from < 0 || !a.some || !c.some || lm.cell(m, opnd(pair, 1)) != lm.ty_i64() {

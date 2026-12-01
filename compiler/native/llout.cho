@@ -63,7 +63,7 @@ pub fn h_fn_end() -> [] int {
 
 // What is known of each local of the function being written, by its number, five cells: where its slot is in the frame (-1: it has none), where the slot a
 // `phi` is given its next value in is (-1: it is no `phi`), for a label the word its block begins at (-1 until it is written), the register it lives in
-// (-1: its slot; `x<r>` or `d<r>` by its type), and the local whose place an aggregate shares (`a64share.cho`, section 18.2; -1: its own).
+// (-1: its slot; `x<r>` or `d<r>` by its type), and the local whose place an aggregate shares (`share.cho`, section 18.2; -1: its own).
 pub fn h_loc() -> [] int {
     return 12;
 }
@@ -112,6 +112,29 @@ pub fn h_func() -> [] int {
     return 22;
 }
 
+// What a call's walk over the parts of a type counts (`a64call.walk`, `x64call.walk`): how many values of a kind have been given a register, how many bytes
+// of the stack are taken; and where the scratch bytes of the function being written are, from the stack pointer, and the number of the block being written.
+// Every code generator's (`docs/native-x64.md` section 9: x86-64's had borrowed cells of AArch64's allocator for them).
+pub fn h_call_gp() -> [] int {
+    return 23;
+}
+
+pub fn h_call_fp() -> [] int {
+    return 24;
+}
+
+pub fn h_call_stack() -> [] int {
+    return 25;
+}
+
+pub fn h_scratch() -> [] int {
+    return 26;
+}
+
+pub fn h_block() -> [] int {
+    return 27;
+}
+
 // With the variables made values (`mem2reg.cho`): how many allocas were promoted, and how many functions with one to promote were left as they were.
 pub fn h_promoted() -> [] int {
     return 28;
@@ -153,7 +176,7 @@ pub fn moves_room() -> [] int {
     return 128;
 }
 
-// What `a64share.cho` works with (section 18.2): eight cells for each local, from here.
+// What `share.cho` works with (section 18.2): eight cells for each local, from here.
 pub fn h_share() -> [] int {
     return 36;
 }
@@ -168,7 +191,7 @@ pub fn h_registers() -> [] int {
     return 37;
 }
 
-// How many aggregates were given another's place (`a64share.cho`).
+// How many aggregates were given another's place (`share.cho`).
 pub fn h_shared() -> [] int {
     return 38;
 }
@@ -324,8 +347,64 @@ pub fn marked[&o](o: &o [int]) -> [] int {
     return o[h_marked()];
 }
 
-pub fn header() -> [] int {
+// What a cell of the code is (`docs/native-x64.md` section 9, the first thing D2 got wrong): how many bytes of an instruction a cell holds, 4 for an AArch64
+// word and 1 for a byte of x86-64; and the processor the code is for, 0 AArch64 and 1 x86-64, which the object writer names. `layout` sets AArch64's.
+pub fn h_unit() -> [] int {
     return 63;
+}
+
+pub fn h_machine() -> [] int {
+    return 64;
+}
+
+pub fn unit[&o](o: &o [int]) -> [] int {
+    if len(o) < header() || o[h_unit()] < 1 {
+        return 4;
+    }
+    return o[h_unit()];
+}
+
+pub fn machine[&o](o: &o [int]) -> [] int {
+    if len(o) < header() {
+        return 0;
+    }
+    return o[h_machine()];
+}
+
+// The code of `o` made x86-64's: a cell a byte.
+pub fn for_x64[&o](o: &!o [int]) -> [] int {
+    if len(o) >= header() {
+        o[h_unit()] = 1;
+        o[h_machine()] = 1;
+    }
+    return 0;
+}
+
+// The system the code is for, which says the calling convention's variant and the object's format (`docs/native-macho.md`): 0 AAPCS64 and ELF (Linux, and
+// no system), 1 Apple's AArch64 convention and Mach-O (macOS). Set by the driver after `layout` (`a64fn.generate_for`); a call's walk reads it, and so
+// does nothing else. And while a call's arguments are walked, 1 from its first argument that is past the named ones of a function of `...` on Apple's
+// convention (`a64call.argument_begins`).
+pub fn h_system() -> [] int {
+    return 65;
+}
+
+pub fn h_call_variadic() -> [] int {
+    return 66;
+}
+
+pub fn apple() -> [] int {
+    return 1;
+}
+
+pub fn system[&o](o: &o [int]) -> [] int {
+    if len(o) < header() {
+        return 0;
+    }
+    return o[h_system()];
+}
+
+pub fn header() -> [] int {
+    return 67;
 }
 
 // ---- why a module is refused by the code generator (after `llmod`'s reasons) ----
@@ -376,7 +455,7 @@ pub fn why_constant_time() -> [] int {
 
 pub fn why_text(why: int) -> [] &static [byte] {
     if why == 30 {
-        return "a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system (x86-64 and macOS are later)";
+        return "a machine the native backend writes no code for: it has AArch64 on Linux, on macOS and with no system, and x86-64 on Linux";
     }
     if why == 21 {
         return "more code than the room the code generator was given";
@@ -449,6 +528,21 @@ pub fn r_got_lo12() -> [] int {
     return 5;
 }
 
+// x86-64's (`docs/native-x64.md` section 11): four bytes that are the distance from the end of the field, plus the number, to a name; the same to a
+// function, through the linker's table of jumps if it is another object's (`call`); and to the name's cell of the table of addresses. The cell of the
+// relocation is the field's first byte, and the number already counts the field's own four bytes (it is the addend the object says).
+pub fn r_pc32() -> [] int {
+    return 6;
+}
+
+pub fn r_plt32() -> [] int {
+    return 7;
+}
+
+pub fn r_gotpcrel() -> [] int {
+    return 8;
+}
+
 // ---- writing ----
 
 // One instruction, or a refusal if the encoder refused it (`word` -1) or there is no room. Answers the number of the word (from the start of the code).
@@ -464,6 +558,26 @@ pub fn emit[&o](o: &!o [int], word: int) -> [] int {
     }
     o[top] = word;
     o[h_top()] = top + 1;
+    return top - o[h_code()];
+}
+
+// `n` bytes of `b` (an instruction of x86-64, `x64.cho`), a cell each; `n` -1 is the encoder's refusal. Answers the cell of the first.
+pub fn emit_bytes[&b, &o](o: &!o [int], b: &b [byte], n: int) -> [] int {
+    let top = o[h_top()];
+    if n < 1 || n > len(b) {
+        fail(o, why_frame());
+        return top - o[h_code()];
+    }
+    if top + n > o[h_code_end()] {
+        fail(o, why_room());
+        return top - o[h_code()];
+    }
+    var k = 0;
+    while k < n {
+        o[top + k] = int_of(b[k]);
+        k = k + 1;
+    }
+    o[h_top()] = top + n;
     return top - o[h_code()];
 }
 
@@ -586,7 +700,7 @@ pub fn set_shares[&o](o: &!o [int], id: int, other: int) -> [] int {
     return set_loc(o, id, 4, other);
 }
 
-// Cell `c` of local `id` of `a64share.cho`'s room, 0 for one outside it.
+// Cell `c` of local `id` of `share.cho`'s room, 0 for one outside it.
 pub fn share_cell[&o](o: &o [int], id: int, c: int) -> [] int {
     if id < 0 || id >= o[h_loc_cap()] || c < 0 || c >= share_cells() {
         return 0;
@@ -717,5 +831,6 @@ pub fn layout[&m, &o](m: &m [int], o: &!o [int]) -> [] int {
     o[h_top()] = next;
     o[h_code_end()] = len(o);
     o[h_sret()] = 0 - 1;
+    o[h_unit()] = 4;
     return 0;
 }

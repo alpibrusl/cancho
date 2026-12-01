@@ -8,7 +8,7 @@ module selfhost.folding;
 
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
-import selfhost.a64gen as gen;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 import selfhost.opt;
 
@@ -115,17 +115,17 @@ fn comparison(p: int, a: opt.Val, b: opt.Val, bits: int) -> [] opt.Val {
 
 // `extractvalue` part `k` of the overflow check at `call` (`llvm.{s,u}{add,sub,mul}.with.overflow.i64`) of two numbers.
 fn overflow_part[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: opt.Room, call: int, k: int) -> [] opt.Val {
-    let from = gen.overflow_name(text, m, call);
+    let from = lv.overflow_name(text, m, call);
     if from < 0 || k < 0 || k > 1 {
         return opt.unknown();
     }
     let a = opt.value_at(m, s, w, opt.opnd(call, 1));
     let b = opt.value_at(m, s, w, opt.opnd(call, 2));
-    if a.kind != 2 || b.kind != 2 {
-        return opt.unknown();
-    }
     let signed = lm.at(text, from) == 's';
     let what = lm.at(text, from + 1);
+    if a.kind != 2 || b.kind != 2 {
+        return identity_part(what, a, b, k);
+    }
     var r = 0;
     var over = false;
     if what == 'a' {
@@ -164,6 +164,54 @@ fn overflow_part[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: opt.R
         return opt.number(0 - 1);
     }
     return opt.number(0);
+}
+
+// Part `k` of an overflow check (`what` `a`, `s` or `m`) one of whose operands is an identity (`docs/native-wide.md` section 5, F1): `x + 0`, `0 + x`,
+// `x - 0`, `x * 1`, `1 * x` are `x` and never overflow, signed or not; `x * 0` and `0 * x` are 0 and never overflow. The value may be a local: what
+// `add_carry` with a carry in of 0 writes (`compiler/wordcode.cho`).
+fn identity_part(what: int, a: opt.Val, b: opt.Val, k: int) -> [] opt.Val {
+    var v = opt.unknown();
+    var known = false;
+    if what == 'a' && is_number(b, 0) || what == 's' && is_number(b, 0) || what == 'm' && is_number(b, 1) {
+        v = a;
+        known = true;
+    } else if what == 'a' && is_number(a, 0) || what == 'm' && is_number(a, 1) {
+        v = b;
+        known = true;
+    } else if what == 'm' && (is_number(a, 0) || is_number(b, 0)) {
+        v = opt.number(0);
+        known = true;
+    }
+    if !known {
+        return opt.unknown();
+    }
+    if k == 1 {
+        return opt.number(0);
+    }
+    return v;
+}
+
+// `extractvalue` of the local at operand `at`, at the one index `index`: the value an `insertvalue` of the chain that made it put there
+// (`docs/native-wide.md` section 5, F1), passing over those that put a value at another index; anything else is not known.
+fn inserted[&m, &s](m: &m [int], s: &s [int], w: opt.Room, at: int, index: int) -> [] opt.Val {
+    var agg = at;
+    var steps = 0;
+    while steps < 64 && lm.cell(m, agg + 1) == lr.o_local() {
+        let i = m2.instruction_of(s, lm.cell(m, agg + 2));
+        if i < 0 || m2.action(s, i) != m2.a_keep() {
+            return opt.unknown();
+        }
+        let rec = m2.record_of(s, i);
+        if opt.op_of(m, rec) != lr.op_insertvalue() || opt.count_of(m, rec) != 3 || lm.cell(m, opt.opnd(rec, 2) + 1) != lr.o_index() {
+            return opt.unknown();
+        }
+        if lm.cell(m, opt.opnd(rec, 2) + 2) == index {
+            return opt.value_at(m, s, w, opt.opnd(rec, 1));
+        }
+        agg = opt.opnd(rec, 0);
+        steps = steps + 1;
+    }
+    return opt.unknown();
 }
 
 // What the instruction at `rec` (number `i`) is, when this pass can say: a number, or another value.
@@ -228,6 +276,9 @@ fn value_of[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: opt.Room, 
         let i = m2.instruction_of(s, lm.cell(m, opt.opnd(rec, 0) + 2));
         if i < 0 || m2.action(s, i) != m2.a_keep() {
             return opt.unknown();
+        }
+        if opt.op_of(m, m2.record_of(s, i)) == lr.op_insertvalue() {
+            return inserted(m, s, w, opt.opnd(rec, 0), lm.cell(m, opt.opnd(rec, 1) + 2));
         }
         return overflow_part(text, m, s, w, m2.record_of(s, i), lm.cell(m, opt.opnd(rec, 1) + 2));
     }

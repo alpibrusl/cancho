@@ -1,7 +1,7 @@
 edition 7;
-module selfhost.a64share;
+module selfhost.share;
 
-// a64share.cho -- aggregates that share a place (`docs/native-backend.md` section 18.2). A value in parts lives in memory, and the code generator copies it
+// share.cho -- aggregates that share a place (`docs/native-backend.md` section 18.2). A value in parts lives in memory, and the code generator copies it
 // word by word from one place of the frame to another: a `load` of an `alloca` into the load's slot, a value into the `alloca` a `store` names, an aggregate
 // into the slot of the `insertvalue` that changes one part of it. Here, per function and before its frame is laid out, a value is given another's place where
 // the two can be one: the copy is then of bytes onto themselves, which the generator does not write. Three rules, each with the reason it is sound in the text:
@@ -22,8 +22,9 @@ import selfhost.llread as lr;
 import selfhost.llbody as lb;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
-import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
+import selfhost.ranges as rg;
 
 // The cells of a local in the output's room for this pass.
 fn c_uses() -> [] int {
@@ -126,7 +127,7 @@ fn alloca_size[&m](m: &m [int], def: int) -> [] int {
         return 0 - 1;
     }
     let of = lm.cell(m, opnd(m, def, 0));
-    if !fr.is_aggregate(m, of) {
+    if !lv.is_aggregate(m, of) {
         return 0 - 1;
     }
     if lm.cell(m, def + 3) & lr.f_counted() != 0 {
@@ -154,7 +155,7 @@ fn whole_access[&m, &o](m: &m [int], o: &o [int], names: int, n: int, rec: int, 
         return 0 - 1;
     }
     let a = local_at(m, rec, k, n);
-    if a < 0 || get(o, a, c_kind()) < 0 || !fr.is_aggregate(m, ty) || ly.size_of(m, ty) != alloca_size(m, def_of(m, names, a)) {
+    if a < 0 || get(o, a, c_kind()) < 0 || !lv.is_aggregate(m, ty) || ly.size_of(m, ty) != alloca_size(m, def_of(m, names, a)) {
         return 0 - 1;
     }
     return a;
@@ -164,26 +165,15 @@ fn whole_access[&m, &o](m: &m [int], o: &o [int], names: int, n: int, rec: int, 
 pub fn share[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
     let names = lm.cell(m, func + 9);
     let n = lm.cell(m, names + 2);
-    if lm.cell(m, names) != lr.r_locals() || n < 0 || n > o[out.h_loc_cap()] {
+    if !count(m, o, func) {
         return 0;
     }
-    var id = 0;
-    while id < n {
-        put(o, id, c_uses(), 0);
-        var c = 1;
-        while c < out.share_cells() {
-            put(o, id, c, 0 - 1);
-            c = c + 1;
-        }
-        id = id + 1;
-    }
-    count_uses(m, o, func, n);
     escapes(m, o, func, names, n);
     chains(m, o, func, n);
     stored(m, o, func, names, n);
     loaded(m, o, func, names, n);
     // The members of a chain whose first member keeps its own place have that place.
-    id = 0;
+    var id = 0;
     while id < n {
         if get(o, id, c_prev()) >= 0 && out.shares(o, id) < 0 {
             var root = id;
@@ -202,6 +192,28 @@ pub fn share[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] int {
         id = id + 1;
     }
     return 0;
+}
+
+// Walk 1 alone, for a code generator that shares no place (x86-64's, `docs/native-x64.md` section 14) but asks how many uses a local has (`uses`):
+// false, and nothing counted, for a function it cannot read.
+pub fn count[&m, &o](m: &m [int], o: &!o [int], func: int) -> [] bool {
+    let names = lm.cell(m, func + 9);
+    let n = lm.cell(m, names + 2);
+    if lm.cell(m, names) != lr.r_locals() || n < 0 || n > o[out.h_loc_cap()] {
+        return false;
+    }
+    var id = 0;
+    while id < n {
+        put(o, id, c_uses(), 0);
+        var c = 1;
+        while c < out.share_cells() {
+            put(o, id, c, 0 - 1);
+            c = c + 1;
+        }
+        id = id + 1;
+    }
+    count_uses(m, o, func, n);
+    return true;
 }
 
 // Walk 1: the position and block of each definition, and how many uses each local has, where they are and the last of them. An `alloca` of an aggregate is
@@ -266,14 +278,25 @@ fn escapes[&m, &o](m: &m [int], o: &!o [int], func: int, names: int, n: int) -> 
     return 0;
 }
 
-// Rule 1: `%b = insertvalue %a, ...` with `%a` a value of the function used once. `%a` is marked as the member of a chain before another.
+// Sixteen bytes that are a vector or an integer of 128 bits, which the code generator keeps in memory whatever the allocation (`docs/native-ciphers.md`).
+fn sixteen[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    return (kind == lm.k_vector() || kind == lm.k_int() && lm.type_count(m, t) == 128) && ly.size_of(m, t) == 16;
+}
+
+// Rule 1: `%b = insertvalue %a, ...` with `%a` a value of the function used once. `%a` is marked as the member of a chain before another. The same for
+// `%b = bitcast %a` between two values of sixteen bytes in memory (the hardware ciphers' vectors, `docs/native-ciphers.md` section 11): the bytes are the
+// same, and `%a` is never read after `%b` is.
 fn chains[&m, &o](m: &m [int], o: &!o [int], func: int, n: int) -> [] int {
     var at = m2.next(m, func);
     while at < lm.cell(m, lm.h_top()) && lm.cell(m, at) != lr.r_end() {
-        if lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() {
+        let joins = lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() && lv.is_aggregate(m, lm.cell(m, at + 6));
+        let casts = lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_bitcast() && sixteen(m, lm.cell(m, at + 6)) && sixteen(m, lm.cell(m, opnd(m, at, 0)));
+        if joins || casts {
             let b = lm.cell(m, at + 4);
             let a = local_at(m, at, 0, n);
-            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 && fr.is_aggregate(m, lm.cell(m, at + 6)) {
+            if b >= 0 && b < n && a >= 0 && a != b && get(o, a, c_uses()) == 1 && get(o, a, c_kind()) < 0 {
                 put(o, b, c_prev(), a);
                 put(o, a, c_kind(), 2);
             }
@@ -444,11 +467,36 @@ pub fn has_bit[&m](m: &m [int], ty: int, depth: int) -> [] bool {
     if kind == lm.k_array() {
         return has_bit(m, lm.type_part(m, t, 0), depth + 1);
     }
-    return fr.int_bits(m, t) == 1;
+    return lv.int_bits(m, t) == 1;
 }
 
 // How many uses the local `id` has in the function being written, as the pass counted them (the code generator asks it of a condition and of an overflow
 // check, section 18.4). Only with registers: `--no-registers` runs no pass.
 pub fn uses[&o](o: &o [int], id: int) -> [] int {
     return get(o, id, c_uses());
+}
+
+// ---- what a code generator with registers writes as one (`docs/native-backend.md` section 18.4; both generators) ----
+
+// The overflow check at `rec` (`llvm.*.with.overflow.i64`) when the two `extractvalue`s of its result are written right after it, in order, and nothing else
+// uses it: the record of the second; else 0.
+pub fn overflow_parts[&t, &m, &o](text: &t [byte], m: &m [int], o: &o [int], rec: int) -> [] int {
+    let id = lm.cell(m, rec + 4);
+    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || uses(o, id) != 2 || lv.overflow_name(text, m, rec) < 0 {
+        return 0;
+    }
+    let first = rg.instruction_at(m, m2.next(m, rec));
+    if first == 0 || !part_of(m, first, id, 0) {
+        return 0;
+    }
+    let second = rg.instruction_at(m, m2.next(m, first));
+    if second == 0 || !part_of(m, second, id, 1) {
+        return 0;
+    }
+    return second;
+}
+
+// Is the instruction at `rec` `extractvalue` of the local `id`, part `k`?
+pub fn part_of[&m](m: &m [int], rec: int, id: int, k: int) -> [] bool {
+    return op_of(m, rec) == lr.op_extractvalue() && lm.cell(m, rec + 9) == 2 && lm.cell(m, opnd(m, rec, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, rec, 0) + 2) == id && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(m, rec, 1) + 2) == k;
 }

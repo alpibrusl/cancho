@@ -5,6 +5,7 @@ module selfhost.syscode;
 // hosted builtins call are written here, each passing what was lent, and its own arguments, to the function of the
 // program's module.
 
+import selfhost.coderoom;
 import selfhost.emit;
 import selfhost.mmio;
 import selfhost.nativert;
@@ -21,7 +22,7 @@ pub fn system_seen[&s](st: &!s [int]) -> [] bool {
     var at = 0;
     while at + len(mark) <= st[57] {
         var k = 0;
-        while k < len(mark) && st[st[56] + at + k] == int_of(mark[k]) {
+        while k < len(mark) && coderoom.get(st, 3, at + k) == int_of(mark[k]) {
             k = k + 1;
         }
         if k == len(mark) {
@@ -38,7 +39,7 @@ pub fn runs_seen[&s](st: &!s [int]) -> [] bool {
     var at = 0;
     while at + len(mark) <= st[57] {
         var k = 0;
-        while k < len(mark) && st[st[56] + at + k] == int_of(mark[k]) {
+        while k < len(mark) && coderoom.get(st, 3, at + k) == int_of(mark[k]) {
             k = k + 1;
         }
         if k == len(mark) {
@@ -91,8 +92,66 @@ pub fn system_count[&s](st: &!s [int], count: int) -> [] int {
     return emit.str(st, ", ptr @cancho_argc\n");
 }
 
+// ---- a program for a system that keeps it apart (`docs/program-target.md`) ----------------------------------------------------
+// A module built with `--program` (bit 128 of the target) has the same functions of the runtime as a lent system's, the same code
+// around the call, and in the place of the call of the program's function an `svc`: `@cancho_svc`, given the operation's number
+// first and its arguments after, moves the number to x8 and the arguments down to x0..x6. Nothing is lent, so nothing is loaded
+// and no "later" is waited for here: a call that must wait is the system's to make wait, since the program is stopped until it
+// is answered.
+
+pub fn program_bit() -> [] int {
+    return 2097152;
+}
+
+pub fn is_program[&s](st: &!s [int]) -> [] bool {
+    return st[55] & program_bit() != 0;
+}
+
+// The one function that leaves the program: the number in x0 to x8, the arguments down by one, the system asked, its answer in x0.
+// For AArch64 with no system the arguments of a variadic call are where a named one's are (AAPCS64), so one function serves every
+// operation. Its text is known to the native backend (`native/a64gen.cho`, `svc_text`) as `@cancho_switch`'s is.
+pub fn svc_text() -> [] &static [byte] {
+    return "mov x8, x0\\0Amov x0, x1\\0Amov x1, x2\\0Amov x2, x3\\0Amov x3, x4\\0Amov x4, x5\\0Amov x5, x6\\0Amov x6, x7\\0Asvc #0\\0Aret";
+}
+
+// What a program's module has that a lent system's does not: `@cancho_svc`, every function of the runtime a system answers (each
+// asking by number: the operation's of `system_files` and `system_glue`), and the entry, which asks how many arguments there are
+// (1001), runs `main`, and says the program has ended with its value (1000). Written once, after the program's functions.
+pub fn program_functions[&s](st: &!s [int]) -> [] int {
+    system_globals(st);
+    let keep = st[49];
+    st[49] = 3;
+    emit.str(st, "define i64 @cancho_svc(i64 %op, ...) naked noinline {\nentry:\n  call void asm sideeffect \"");
+    emit.str(st, svc_text());
+    emit.str(st, "\", \"\"()\n  unreachable\n}\n");
+    emit.str(st, "define void @cancho_program_start() noreturn {\nentry:\n  %count = call i64 (i64, ...) @cancho_svc(i64 1001)\n  %c = trunc i64 %count to i32\n  %r = call i32 @main(i32 %c, ptr null)\n  %w = sext i32 %r to i64\n  %end = call i64 (i64, ...) @cancho_svc(i64 1000, i64 %w)\n  call void @cancho_trap()\n  unreachable\n}\n");
+    st[49] = keep;
+    var op = 6;
+    while op <= 34 {
+        // (15, a listing closed, is asked as `close`, 12; 22, a directory kept, as `sync`, 18: as a lent system's module answers them)
+        var asked = op;
+        if op == 15 {
+            asked = 12;
+        } else if op == 22 {
+            asked = 18;
+        }
+        system_files(st, op, asked, 0);
+        op = op + 1;
+    }
+    op = 1;
+    while op <= 5 {
+        system_glue(st, op, op, 0);
+        op = op + 1;
+    }
+    return 0;
+}
+
 // The start of one of the functions: nothing lent is a trap; then what is lent, loaded.
 fn system_open[&s](st: &!s [int], n: int) -> [] int {
+    if is_program(st) {
+        // (`none`, the trap, is kept: a path outside its capability goes there before the system is asked)
+        return emit.str(st, "  br label %lent\nnone:\n  call void @cancho_trap()\n  unreachable\nlent:\n");
+    }
     emit.str(st, "  %on = load i64, ptr @cancho_sys_on\n  %off = icmp eq i64 %on, 0\n  br i1 %off, label %none, label %lent\nnone:\n  call void @cancho_trap()\n  unreachable\nlent:\n");
     let first = st[52] - n;
     var i = 0;
@@ -120,6 +179,15 @@ fn system_asks[&s](st: &!s [int], callee: int, n: int, more: bool, turn: int) ->
     emit.str(st, "  %r");
     if turn >= 0 {
         emit.nat(st, turn);
+    }
+    if is_program(st) {
+        // the operation's number, then its arguments: `@cancho_svc`
+        emit.str(st, " = call i64 (i64, ...) @cancho_svc(i64 ");
+        emit.nat(st, callee);
+        if more {
+            emit.str(st, ", ");
+        }
+        return 0;
     }
     emit.str(st, " = call i64 @lexs_");
     emit.nat(st, callee);
@@ -152,6 +220,15 @@ fn system_later[&s](st: &!s [int], label: &static [byte]) -> [] int {
 
 // The same for the answer in `%r<turn>`, when the function is asked more than once (`turn` at least 0): its labels are numbered.
 fn system_later_at[&s](st: &!s [int], label: &static [byte], turn: int) -> [] int {
+    if is_program(st) {
+        emit.str(st, "  br label %");
+        emit.str(st, label);
+        later_n(st, turn);
+        emit.str(st, "\n");
+        emit.str(st, label);
+        later_n(st, turn);
+        return emit.str(st, ":\n");
+    }
     emit.str(st, "  %later");
     later_n(st, turn);
     emit.str(st, " = icmp eq i64 %r");
@@ -274,6 +351,7 @@ fn system_triple[&s](st: &!s [int]) -> [] int {
 // pairs, minus why, or "later", the least whole number, when a program is to wait for it: section 11f). A poller is closed by
 // `close`, as a file is. And listening (11h): 31 `listener` (a port, a backlog, and an address or 0: the listener's handle), 32
 // `take` (a listener: a connection's handle, or "later" when nobody is waiting). A listener is watched by `watch` and closed by `close`.
+// And a file changed where it is (11i): 33 `write_at` (bytes at an offset: how many were taken) and 34 `cut` (a file cut or grown to a length).
 // Each of the program's functions answers a whole number: a handle or a count, or minus the reason it failed, which is
 // what the runtime's own answer. A path was held to the capability's prefix, and a name to being one component, before
 // the program's function is asked: those are the language's promises, not the system's.
@@ -334,6 +412,10 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "define void @cancho_net_tcp_listen(i64 %port, i64 %backlog, i64 %flags, ptr %bound, i64 %bound_len, i64 %host, ptr %out) {\nentry:\n  call void @cancho_sys_listen_check(i64 %port, ptr %bound, i64 %bound_len)\n");
     } else if op == 32 {
         emit.str(st, "define void @cancho_net_tcp_accept(ptr %listener, ptr %out) {\nentry:\n");
+    } else if op == 33 {
+        emit.str(st, "define i64 @cancho_fd_pwrite(i64 %fd, ptr %p, i64 %n, i64 %at) {\nentry:\n");
+    } else if op == 34 {
+        emit.str(st, "define i64 @cancho_fd_truncate(i64 %fd, i64 %len) {\nentry:\n");
     } else {
         emit.str(st, "define i64 @cancho_fd_close(i64 %fd) {\nentry:\n");
     }
@@ -500,9 +582,14 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "i64 %fd, ptr %p, i64 %n)\n");
         system_later(st, "took");
         emit.str(st, "  ret i64 %r\n}\n");
-    } else if op == 10 {
+    } else if op == 10 || op == 33 {
         system_call(st, callee, n, true);
         emit.str(st, "i64 %fd, i64 %at, ptr %p, i64 %n)\n");
+        system_later(st, "took");
+        emit.str(st, "  ret i64 %r\n}\n");
+    } else if op == 34 {
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %fd, i64 %len)\n");
         system_later(st, "took");
         emit.str(st, "  ret i64 %r\n}\n");
     } else {
@@ -619,7 +706,7 @@ fn line_begins[&s](st: &!s [int], at: int, end: int, s: &static [byte]) -> [] bo
     }
     var k = 0;
     while k < len(s) {
-        if st[st[56] + at + k] != int_of(s[k]) {
+        if coderoom.get(st, 3, at + k) != int_of(s[k]) {
             return false;
         }
         k = k + 1;
@@ -641,7 +728,7 @@ fn line_has[&s](st: &!s [int], at: int, end: int, s: &static [byte]) -> [] bool 
 fn place_text[&s](st: &!s [int], at: int, s: &static [byte]) -> [] int {
     var k = 0;
     while k < len(s) {
-        st[st[56] + at + k] = int_of(s[k]);
+        coderoom.set(st, 3, at + k, int_of(s[k]));
         k = k + 1;
     }
     return 0;
@@ -658,7 +745,7 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
     var at = from;
     while at < end {
         var e = at;
-        while e < end && st[st[56] + e] != 10 {
+        while e < end && coderoom.get(st, 3, e) != 10 {
             e = e + 1;
         }
         if e < end {
@@ -672,16 +759,16 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
         }
         at = e;
     }
-    if end + extra > st[50] {
+    if end + extra > coderoom.room_of(st, 3) {
         // too long for its buffer: `emit.overflowed` says the code is no good
-        st[57] = st[50] + 1;
+        st[57] = coderoom.room_of(st, 3) + 1;
         return 0;
     }
     var src = end;
     var dst = end + extra;
     while src > from {
         var start = src - 1;
-        while start > from && st[st[56] + start - 1] != 10 {
+        while start > from && coderoom.get(st, 3, start - 1) != 10 {
             start = start - 1;
         }
         let is_ret = line_begins(st, start, src, "  ret ");
@@ -690,7 +777,7 @@ pub fn runs_wrap[&s](st: &!s [int], from: int) -> [] int {
         while i > start {
             i = i - 1;
             dst = dst - 1;
-            st[st[56] + dst] = st[st[56] + i];
+            coderoom.set(st, 3, dst, coderoom.get(st, 3, i));
         }
         src = start;
         if is_ret {
@@ -715,7 +802,7 @@ pub fn runs_cut[&s](st: &!s [int], m1: int, m2: int) -> [] int {
     emit.str(st, "define internal i64 @cancho_runs_body(ptr %copies) {\nentry:\n");
     var i = m2;
     while i < st[48] {
-        emit.put(st, st[st[47] + i]);
+        emit.put(st, coderoom.get(st, 2, i));
         i = i + 1;
     }
     var k = 0;
@@ -750,7 +837,7 @@ pub fn runs_cut[&s](st: &!s [int], m1: int, m2: int) -> [] int {
     }
     i = m1;
     while i < st[46] {
-        emit.put(st, st[st[45] + i]);
+        emit.put(st, coderoom.get(st, 1, i));
         i = i + 1;
     }
     emit.str(st, "  ret i64 0\n}\n\n");

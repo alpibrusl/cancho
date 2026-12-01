@@ -88,8 +88,34 @@ fn main(world: World) -> [] int {
     return bytes.find("hello, world", "world");
 }
 EOF
+# (that the check below can see a vector at all: a module for the LLVM backend that has them, one that asks for the processor's AES. This
+# was the program's own module until `--std` brought only the library it imports, alpibrusl/cancho#916: its vectors were the AES
+# support every module of the library switched on, which the program never used)
+cat > "$work/aes.cho" << 'EOF'
+edition 9;
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    if hw_aes_gcm() {
+        return 1;
+    }
+    return 0;
+}
+EOF
+"$cancho" build "$work/aes.cho" --std --emit ll --host linux-aarch64 -o "$work/aes.ll" > /dev/null 2>&1
+case "$(grep -c '<16 x i8>' "$work/aes.ll")" in 0) fail "a module for the LLVM backend that asks for AES has no vector: the next check shows nothing" ;; esac
 "$cancho" build "$work/finds.cho" --std --emit ll --host linux-aarch64 -o "$work/finds.ll" > /dev/null 2>&1
-case "$(grep -c '<16 x i8>' "$work/finds.ll")" in 0) fail "the module for the LLVM backend has no vector: the next check shows nothing" ;; esac
+case "$(grep -c '@memchr' "$work/finds.ll")" in 0) fail "the search for the LLVM backend is not by memchr" ;; esac
 "$cancho" build "$work/finds.cho" --std --emit ll --backend native --host linux-aarch64 -o "$work/finds.native.ll" > "$work/finds.txt" 2>&1
 same "$?" 0 "the status for the native backend's module"
 same "$(grep -c '<[0-9]* x ' "$work/finds.native.ll")" 0 "vectors in it"

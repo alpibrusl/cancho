@@ -5,7 +5,7 @@ module a64_check;
 // `compiler/native/a64.cho`, its operands, and the word clang's assembler made of the same instruction (`tests/native/a64_vectors.py` wrote the file); here the
 // form is called with the operands and must answer that word. A system register that is named is also looked up in `a64sys.cho`'s table.
 //
-//     cancho build tests/native/a64_check.cho tests/native/a64_forms.cho compiler/native/a64.cho compiler/native/a64sys.cho --std -o EXE && EXE tests/native/a64.vectors
+//     cancho build tests/native/a64_check.cho tests/native/a64_forms.cho compiler/native/a64.cho compiler/native/a64simd.cho compiler/native/a64sys.cho --std -o EXE && EXE tests/native/a64.vectors
 //
 // Prints `vectors N forms F registers R wrong W` and, for the first ten that are wrong, the line and what the encoder answered. Exit 1 if any is wrong, or if
 // a form of the file is not one this program knows, 2 if the file cannot be read.

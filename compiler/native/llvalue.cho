@@ -1,0 +1,357 @@
+edition 7;
+module selfhost.llvalue;
+
+// llvalue.cho -- what a type of the module is to a code generator, and what a constant operand comes to, for any processor (`docs/native-x64.md`
+// section 9): moved out of `a64frame.cho` when x86-64 needed the same answers (decision D2 of `docs/native-backend.md`: nothing above selection names a
+// processor). Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.mem2reg as m2;
+
+// ---- what a type is to the code generator ----
+// A value a general register holds: the size of its access (0 to 3 for 1 to 8 bytes), or -1 for a type that is none (floating point, wider, in parts).
+pub fn word_size[&m](m: &m [int], ty: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    if kind == lm.k_ptr() {
+        return 3;
+    }
+    if kind != lm.k_int() {
+        return 0 - 1;
+    }
+    let bits = lm.type_count(m, t);
+    if bits <= 8 {
+        return 0;
+    }
+    if bits <= 16 {
+        return 1;
+    }
+    if bits <= 32 {
+        return 2;
+    }
+    if bits <= 64 {
+        return 3;
+    }
+    return 0 - 1;
+}
+
+// The bits of an integer type (64 for a pointer), or 0.
+pub fn int_bits[&m](m: &m [int], ty: int) -> [] int {
+    let t = lm.resolved(m, ty);
+    if lm.type_kind(m, t) == lm.k_ptr() {
+        return 64;
+    }
+    if lm.type_kind(m, t) == lm.k_int() {
+        return lm.type_count(m, t);
+    }
+    return 0;
+}
+
+// 1 for `double`, 0 for `float`, -1 for a type that is neither.
+pub fn float_kind[&m](m: &m [int], ty: int) -> [] int {
+    let kind = lm.type_kind(m, lm.resolved(m, ty));
+    if kind == lm.k_double() {
+        return 1;
+    }
+    if kind == lm.k_float() {
+        return 0;
+    }
+    return 0 - 1;
+}
+
+pub fn is_wide[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    return lm.type_kind(m, t) == lm.k_int() && lm.type_count(m, t) > 64;
+}
+
+// A value that is its bytes in memory and never in a register: a struct or an array.
+pub fn is_aggregate[&m](m: &m [int], ty: int) -> [] bool {
+    let kind = lm.type_kind(m, lm.resolved(m, ty));
+    return kind == lm.k_struct() || kind == lm.k_array();
+}
+
+// ---- names ----
+
+// Is the name in `slot` one this module gives a body or a value to? Another object's (a declaration, an `external` global) is reached through the table of
+// addresses the linker makes.
+pub fn defined_here[&m](m: &m [int], slot: int) -> [] bool {
+    let record = lm.cell(m, slot + 2);
+    let kind = lm.cell(m, record);
+    if kind == lr.r_func() {
+        return true;
+    }
+    if kind == lr.r_global() {
+        return lm.cell(m, record + 4) & 4 == 0;
+    }
+    return false;
+}
+
+// ---- constants ----
+
+// What a constant operand comes to when it is an address or a number: a name's slot (-1 for none) and a number added to it. `good` is false for an operand
+// that is neither (a local, a constant with parts that are not these).
+pub struct Address {
+    slot: int,
+    offset: int,
+    good: bool,
+}
+
+fn no_address() -> [] Address {
+    return Address { slot: 0 - 1, offset: 0, good: false };
+}
+
+// The operand at `at` (four cells of the module) as an address or a number.
+pub fn constant[&m](m: &m [int], at: int, depth: int) -> [] Address {
+    let kind = lm.cell(m, at + 1);
+    let a = lm.cell(m, at + 2);
+    if kind == lr.o_int() {
+        return Address { slot: 0 - 1, offset: a, good: true };
+    }
+    if kind == lr.o_word() {
+        if a == 5 {
+            return Address { slot: 0 - 1, offset: 1, good: true };
+        }
+        return Address { slot: 0 - 1, offset: 0, good: true };
+    }
+    if kind == lr.o_global() {
+        return Address { slot: a, offset: 0, good: true };
+    }
+    if kind != lr.o_const() || lm.cell(m, a + 2) != lr.c_expr() || depth > lm.deepest() {
+        return no_address();
+    }
+    // A constant expression: a conversion is its operand; `getelementptr` is its base and the offsets its indices come to.
+    let op = lm.cell(m, a + 5);
+    let n = lm.cell(m, a + 4);
+    let parts = a + lr.const_head();
+    if op != lr.op_gep() {
+        return constant(m, parts, depth + 1);
+    }
+    let base = constant(m, parts + 4, depth + 1);
+    if !base.good {
+        return no_address();
+    }
+    var ty = lm.cell(m, parts);
+    var offset = base.offset;
+    var k = 2;
+    while k < n {
+        let index = constant(m, parts + 4 * k, depth + 1);
+        if !index.good || index.slot >= 0 {
+            return no_address();
+        }
+        if k == 2 {
+            offset = wrapping_add(offset, wrapping_mul(index.offset, ly.size_of(m, ty)));
+        } else {
+            let t = lm.resolved(m, ty);
+            if lm.type_kind(m, t) == lm.k_struct() {
+                let field = ly.offset_of(m, t, index.offset);
+                if field < 0 {
+                    return no_address();
+                }
+                offset = wrapping_add(offset, field);
+                ty = ly.part_of(m, t, index.offset);
+            } else if lm.type_kind(m, t) == lm.k_array() {
+                ty = ly.part_of(m, t, 0);
+                offset = wrapping_add(offset, wrapping_mul(index.offset, ly.size_of(m, ty)));
+            } else {
+                return no_address();
+            }
+        }
+        k = k + 1;
+    }
+    return Address { slot: base.slot, offset: offset, good: true };
+}
+
+// What a hexadecimal digit is worth (the object writer reads the escapes of a text with it too).
+pub fn hex(c: int) -> [] int {
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    return c - '0' & 15;
+}
+
+// ---- the module's records ----
+
+// Where the name of the overflow check the call at `rec` makes begins (after `@llvm.`), or -1 when it makes none: a question of the module that the
+// clean-ups and every code generator ask (moved from `a64gen.cho`, `docs/native-x64.md` section 9).
+pub fn overflow_name[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] int {
+    let callee = rec + lb.instr_head();
+    if lm.cell(m, rec + 2) != lr.op_call() || lm.cell(m, callee + 1) != lr.o_global() || lm.cell(m, rec + 9) != 3 {
+        return 0 - 1;
+    }
+    let name = lm.cell(m, callee + 3);
+    if !lm.spells(text, name, name + 6, "@llvm.") {
+        return 0 - 1;
+    }
+    let from = name + 6;
+    let to = lm.name_end(text, name);
+    if to - from == 22 && lm.spells(text, from + 4, to, ".with.overflow.i64") {
+        return from;
+    }
+    return 0 - 1;
+}
+
+// The record of the block whose label is local `id` of the function at `func`.
+pub fn block_of[&m](m: &m [int], func: int, id: int) -> [] int {
+    let names = lm.cell(m, func + 9);
+    if id < 0 || id >= lm.cell(m, names + 2) {
+        return 0;
+    }
+    return lm.cell(m, names + 3 + 4 * id + 1);
+}
+
+// Where the indices of an `extractvalue` or `insertvalue` (operands `from` on) lead in a value of type `ty`: the offset, and the type there.
+pub fn part[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, from: int) -> [] (int, int) {
+    var at = 0;
+    var t = lm.resolved(m, ty);
+    var k = from;
+    while k < lm.cell(m, rec + 9) {
+        let index = lm.cell(m, rec + lb.instr_head() + 4 * k + 2);
+        let offset = ly.offset_of(m, t, index);
+        if offset < 0 {
+            out.fail(o, out.why_operand());
+            return (0, t);
+        }
+        at = at + offset;
+        t = lm.resolved(m, ly.part_of(m, t, index));
+        k = k + 1;
+    }
+    return (at, t);
+}
+
+// ---- registers ----
+
+// The operand at `at` when it is a number and the code is written with registers (constants become immediates only then, so that `--no-registers` is the
+// code of every value in memory): the number at its type's width, zero-extended or sign-extended (`signed`); else not `good`.
+pub fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] Address {
+    let kind = lm.cell(m, at + 1);
+    let value = constant(m, at, 0);
+    if o[out.h_registers()] != 1 || kind != lr.o_int() && kind != lr.o_word() || !value.good || value.slot >= 0 {
+        return Address { slot: 0 - 1, offset: 0, good: false };
+    }
+    var n = value.offset;
+    let bits = int_bits(m, lm.cell(m, at));
+    if bits <= 0 {
+        return Address { slot: 0 - 1, offset: 0, good: false };
+    }
+    if bits < 64 {
+        n = n & (1 << bits) - 1;
+        if signed && n >> bits - 1 & 1 == 1 {
+            n = n | 0 - (1 << bits);
+        }
+    }
+    return Address { slot: 0 - 1, offset: n, good: true };
+}
+
+// The register of the operand at `at` when it is a local that has one, else -1.
+pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    return out.reg(o, lm.cell(m, at + 2));
+}
+
+// ---- what the variables made values leave (`mem2reg.cho`), for every code generator ----
+
+// Is local `id` one that has no slot of its own once the variables are values (`promoted`): a promoted `alloca`, or a promoted `load` that is another local,
+// whose slot it shares (section 17.2)?
+pub fn shared[&s](s: &s [int], id: int, promoted: bool) -> [] bool {
+    if !promoted {
+        return false;
+    }
+    let i = m2.instruction_of(s, id);
+    if i < 0 {
+        return false;
+    }
+    let what = m2.action(s, i);
+    return what == m2.a_removed() || what == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local();
+}
+
+// A number the clean-ups found (`mem2reg.v_int`, kept sign-extended from its width) as a register of type `ty` holds it: zero-extended (section 17.3).
+pub fn held_number[&m](m: &m [int], ty: int, n: int) -> [] int {
+    let bits = int_bits(m, ty);
+    if bits > 0 && bits < 64 {
+        return n & wrapping_sub(1 << bits, 1);
+    }
+    return n;
+}
+
+// ---- the moves of a jump into the `phi`s that have registers ----
+//
+// Five cells a move, in the output's room for them (`llout.h_moves`): the register it writes (floating-point ones 32 on, so that the two kinds are one set
+// of numbers), the register it reads (the same way; -1: what it reads is in memory or a constant), the type, and what it reads: 0 and an operand of the
+// module, 1 and a value of the side table (`mem2reg.cho`), or 2 and a number. Every generator with registers makes them as one parallel copy
+// (`a64fn.parallel_copy`, `x64fn.parallel_copy`).
+
+pub fn move_cell[&o](o: &o [int], k: int, c: int) -> [] int {
+    return lm.cell(o, o[out.h_moves()] + 5 * k + c);
+}
+
+pub fn set_move[&o](o: &!o [int], k: int, c: int, value: int) -> [] int {
+    if k < 0 || 5 * k + c >= out.moves_room() {
+        return out.fail(o, out.why_room());
+    }
+    o[o[out.h_moves()] + 5 * k + c] = value;
+    return 0;
+}
+
+// The register `r` of a value of type `ty` as a number of the moves.
+pub fn numbered[&m](m: &m [int], ty: int, r: int) -> [] int {
+    if r >= 0 && float_kind(m, ty) >= 0 {
+        return r + 32;
+    }
+    return r;
+}
+
+// A move into the register of `phi`, of type `ty`, from what `kind` and `what` say, which is in the register `r` (-1: not one): how many moves there are now.
+pub fn add_move[&m, &o](m: &m [int], o: &!o [int], moves: int, phi: int, ty: int, kind: int, what: int, r: int) -> [] int {
+    let d = numbered(m, ty, out.reg(o, phi));
+    let from = numbered(m, ty, r);
+    if d == from {
+        return moves;
+    }
+    set_move(o, moves, 0, d);
+    set_move(o, moves, 1, from);
+    set_move(o, moves, 2, ty);
+    set_move(o, moves, 3, kind);
+    set_move(o, moves, 4, what);
+    return moves + 1;
+}
+
+// Is a register any of the first `moves` moves still has to read?
+pub fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
+    var k = 0;
+    while k < moves {
+        if move_cell(o, k, 1) == r && move_cell(o, k, 0) >= 0 {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// The operand of the call at `rec` that is its `k`-th argument (from 1; 0 is the callee), an `align N` not counted: where its four cells are, or of the
+// last operand when there are fewer. `call void @llvm.memset.p0.i64(ptr align 8 %p, ...)` is how macOS's runtime writes one (`docs/native-macho.md`
+// section 6), and an intrinsic reads its arguments by their number.
+pub fn argument_operand[&m](m: &m [int], rec: int, k: int) -> [] int {
+    let n = lm.cell(m, rec + 9);
+    var i = 0;
+    var seen = 0;
+    while i < n {
+        let at = rec + lb.instr_head() + 4 * i;
+        if i == 0 || lm.cell(m, at + 1) != lr.o_align() {
+            if seen == k {
+                return at;
+            }
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    return rec + lb.instr_head() + 4 * (n - 1);
+}

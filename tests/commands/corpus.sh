@@ -15,10 +15,12 @@ end
 
 # `docs/agent-errors.md` section 3.2: every rule in the catalogue (tests/rules.golden) is a rule some fixture of tests/reject reaches, and no fixture names a rule the catalogue has not. `not-public` and `internal` are the
 # two the single-file harness cannot reach by construction (`pub` is about reaching another module, and `internal` names the compiler's own failures); `ingest-*` are the three a `.cho` fixture cannot reach at all, which
-# name the refusals of the JSON ingest path (docs/structured-ingest.md section 3).
+# name the refusals of the JSON ingest path (docs/structured-ingest.md section 3). `unsupported-by-backend` is reached by no program alone since N15 (docs/native-macho.md
+# section 8): every machine the compiler builds for has the native backend's code, and what it refuses is a module outside its subset or a layout of an image,
+# which tests/commands/native_subset.sh and native_image.sh hold.
 begin every_rule_has_a_fixture
 fresh rules
-covered_elsewhere="not-public internal ingest-arity ingest-json ingest-node"
+covered_elsewhere="not-public internal ingest-arity ingest-json ingest-node unsupported-by-backend"
 sed -n 's/^\/\/~ RULE //p' tests/reject/*.cho | sed 's/ *$//' | sort -u > "$d/declared.txt"
 sort -u tests/rules.golden > "$d/catalogue.txt"
 missing=

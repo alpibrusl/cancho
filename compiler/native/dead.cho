@@ -7,7 +7,7 @@ module selfhost.dead;
 
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
-import selfhost.a64gen as gen;
+import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 import selfhost.opt;
 
@@ -94,7 +94,7 @@ fn pure[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
     if op == lr.op_load() {
         return lm.cell(m, rec + 3) & (lr.f_volatile() | lr.f_atomic()) == 0;
     }
-    return op == lr.op_call() && gen.overflow_name(text, m, rec) >= 0;
+    return op == lr.op_call() && lv.overflow_name(text, m, rec) >= 0;
 }
 
 // The local a use of local `u` is a use of: `u`, or what it is the alias of.

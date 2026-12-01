@@ -9,7 +9,7 @@ work=$2
 . tests/commands/script_lib.sh
 # The bytes of a file, sixteen to a line, written the same way whatever `od` this machine has (they space their columns differently).
 hex() { od -An -v -tx1 "$1" | tr -s ' \n' '\n\n' | grep . | awk '{ printf "%s%s", $0, (NR % 16 == 0 ? "\n" : " ") } END { if (NR % 16) print "" }'; }
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/elf.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/elf.cho"
 
 begin the_writer_writes_the_object_that_was_run
 # shellcheck disable=SC2086
@@ -51,19 +51,34 @@ same "$(ls "$work" | grep -c 'native.o$\|link.log$')" 0 "nothing is left beside 
 same "$?" 3 "the LLVM backend with no clang"
 end
 
-# The hashes and the ciphers (docs/native-backend.md sections 13.2 and 14): for the native backend the module has no vector and none of the processor's
-# instructions, and the question "has this processor SHA-256?" is a function that answers no, so the library's own code is what runs. That the answers are
-# then the published ones is tests/accept/sha256.cho and its kin, which stage `native` of the gate builds and runs.
-begin a_program_that_hashes_asks_no_processor_for_the_native_backend
+# The hashes and the ciphers (docs/native-backend.md sections 13.2 and 14, and docs/native-ciphers.md since): that the answers are the published ones is
+# tests/accept/sha256.cho and its kin, which stage `native` of the gate builds and runs, and tests/commands/native_ciphers.sh.
+# A program that hashes asks the processor for its SHA-256 instructions, as LLVM's does, on AArch64 and on x86-64 (docs/native-ciphers.md sections 4 and
+# 13): the module the native backend is given has the hardware file itself. A program that reaches none of the ciphers has the few functions that say there
+# are no instructions (`nativert.settle`), so its object is what it was before the ciphers were lowered.
+begin a_program_that_hashes_asks_the_processor
 "$cancho" build tests/accept/sha256.cho --std --emit ll --host linux-aarch64 -o "$work/sha.ll" > /dev/null 2>&1
 case "$(grep -c 'sha256h\|<4 x i32>' "$work/sha.ll")" in 0) fail "the module for the LLVM backend has none of the instructions: the next check shows nothing" ;; esac
 "$cancho" build tests/accept/sha256.cho --std --emit ll --host linux-aarch64 --backend native -o "$work/sha.native.ll" > "$work/sha.txt" 2>&1
 same "$?" 0 "the status for the native backend's module"
-same "$(grep -c 'sha256h\|<[0-9]* x ' "$work/sha.native.ll")" 0 "vectors and hash instructions in it"
-same "$(awk '/^define internal i8 @cancho_hw_sha256\(\) \{$/ { on = 1; next } on && /^}/ { exit } on { printf "%s;", $0 }' "$work/sha.native.ll")" "entry:;  ret i8 0;" "what the question answers"
+same "$(grep -c 'llvm.aarch64.crypto.sha256h(' "$work/sha.native.ll")" "$(grep -c 'llvm.aarch64.crypto.sha256h(' "$work/sha.ll")" "the hash instructions in it, as in LLVM's"
+question() { awk '/^define internal i8 @cancho_hw_sha256\(\) \{$/ { on = 1; next } on && /^}/ { exit } on { printf "%s;", $0 }' "$1"; }
+same "$(question "$work/sha.native.ll")" "$(question "$work/sha.ll")" "what the question asks, as in LLVM's"
 "$cancho" build tests/accept/sha256.cho --std --emit obj --host linux-aarch64 --backend native -o "$work/sha.o" > /dev/null 2>&1
 same "$?" 0 "the status for its object"
 same "$(od -An -tx1 -j16 -N4 "$work/sha.o" 2> /dev/null | tr -d ' \n')" "0100b700" "what the object is for"
+"$cancho" build tests/accept/sha256.cho --std --emit ll --host linux -o "$work/sha.x64.llvm.ll" > /dev/null 2>&1
+"$cancho" build tests/accept/sha256.cho --std --emit ll --host linux --backend native -o "$work/sha.x64.ll" > /dev/null 2>&1
+case "$(grep -c 'llvm.x86.sha256rnds2(' "$work/sha.x64.llvm.ll")" in 0) fail "the module for x86-64 and the LLVM backend has none of the instructions" ;; esac
+same "$(grep -c 'llvm.x86.sha256rnds2(' "$work/sha.x64.ll")" "$(grep -c 'llvm.x86.sha256rnds2(' "$work/sha.x64.llvm.ll")" "the hash instructions for x86-64, as in LLVM's"
+same "$(question "$work/sha.x64.ll")" "$(question "$work/sha.x64.llvm.ll")" "what the question asks on x86-64, as in LLVM's"
+"$cancho" build examples/hello.cho --std --emit ll --host linux --backend native -o "$work/hello.x64.ll" > /dev/null 2>&1
+# (since `--std` brings only the library a program imports, alpibrusl/cancho#916, a program that reaches no cipher has no question at all: the few
+# functions that said "no instructions" were there because a module of the library it never imported had switched the ciphers' support on)
+same "$(grep -c 'cancho_hw_' "$work/hello.x64.ll")" 0 "the questions of a program that reaches no cipher, on x86-64"
+"$cancho" build examples/hello.cho --std --emit ll --host linux-aarch64 --backend native -o "$work/hello.ll" > /dev/null 2>&1
+same "$(grep -c '<[0-9]* x ' "$work/hello.ll")" 0 "vectors in a program that reaches no cipher"
+same "$(grep -c 'cancho_hw_' "$work/hello.ll")" 0 "its questions"
 end
 
 # A program the front end refuses is refused the same way whichever backend is asked for: the backend is not reached. So tests/reject needs no native run.
@@ -81,14 +96,13 @@ done
 [ "$n" -ge 1 ] || fail "none of the fixtures named here exists"
 end
 
-# For a machine the native backend writes no code for, it says so, and writes nothing.
-begin another_machine_is_refused_by_the_rule
+# Every machine the compiler builds for has the native backend's code since N15 (docs/native-macho.md section 8): macOS's is a Mach-O object, which
+# native_macho.sh reads; this machine's linker cannot link it.
+begin every_machine_has_code
 printf 'fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world);\n    release(io);\n    release(ffi);\n    release(fs);\n    release(heap);\n    release(args);\n    return 0;\n}\n' > "$work/plain.cho"
 mkdir "$work/out"
-for host in linux darwin; do
-    "$cancho" build "$work/plain.cho" --backend native --host $host -o "$work/out/plain" > "$work/$host.txt" 2>&1
-    same "$?" 1 "the status for $host"
-    same "$(sed -n 2p "$work/$host.txt")" "    a machine the native backend writes no code for yet: it has AArch64 on Linux and with no system (x86-64 and macOS are later)" "what is said for $host"
-done
-same "$(ls "$work/out" | wc -l | tr -d ' ')" 0 "what was written"
+"$cancho" build "$work/plain.cho" --backend native --host darwin --emit obj -o "$work/out/plain.o" > "$work/darwin.txt" 2>&1
+same "$?" 0 "the status for darwin"
+same "$(od -An -tx1 -N4 "$work/out/plain.o" 2> /dev/null | tr -d ' \n')" "cffaedfe" "the magic of its object"
+same "$(ls "$work/out" | wc -l | tr -d ' ')" 1 "what was written"
 end

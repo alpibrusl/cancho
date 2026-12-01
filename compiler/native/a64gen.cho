@@ -13,9 +13,12 @@ import selfhost.llout as out;
 import selfhost.a64;
 import selfhost.a64sys;
 import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.reduce;
 import selfhost.a64call as cc;
-import selfhost.a64share as sh;
+import selfhost.share as sh;
+import selfhost.a64vec as vec;
+import selfhost.wide;
 
 // The cells of an instruction's record: its number, flags, the local it defines, the type of its result, its number of the instruction's own, how many
 // operands, and operand `k` (four cells).
@@ -68,11 +71,7 @@ fn target[&m, &o](m: &m [int], o: &o [int], rec: int, scratch: int) -> [] int {
 
 // Where the result of the instruction at `rec` lives, from the stack pointer: its slot, or the scratch bytes if nothing names it.
 fn result_place[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = result_of(m, rec);
-    if id >= 0 && out.slot(o, id) >= 0 {
-        return out.slot(o, id);
-    }
-    return o[cc.h_scratch()];
+    return vec.place(m, o, rec);
 }
 
 // `w<r> = 1` if the condition holds, else 0.
@@ -91,24 +90,8 @@ fn mov[&o](o: &!o [int], rd: int, rm: int) -> [] int {
 
 // The operand at `at` as a number the instruction may take as its immediate, cut to its type's width as `a64frame.operand` would load it (sign-extended for
 // `signed`): `good` false when it is not a number, or when the code is written with `--no-registers`, which loads every constant into a register.
-fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] fr.Address {
-    let kind = lm.cell(m, at + 1);
-    let value = fr.constant(m, at, 0);
-    if o[out.h_registers()] != 1 || kind != lr.o_int() && kind != lr.o_word() || !value.good || value.slot >= 0 {
-        return fr.Address { slot: 0 - 1, offset: 0, good: false };
-    }
-    var n = value.offset;
-    let bits = fr.int_bits(m, lm.cell(m, at));
-    if bits <= 0 {
-        return fr.Address { slot: 0 - 1, offset: 0, good: false };
-    }
-    if bits < 64 {
-        n = n & (1 << bits) - 1;
-        if signed && n >> bits - 1 & 1 == 1 {
-            n = n | 0 - (1 << bits);
-        }
-    }
-    return fr.Address { slot: 0 - 1, offset: n, good: true };
+fn number[&m, &o](m: &m [int], o: &o [int], at: int, signed: bool) -> [] lv.Address {
+    return lv.number(m, o, at, signed);
 }
 
 // `add` (`sub` 0) or `sub` (1) of `n` to `a` into `d`, setting the flags or not (`s`), in one instruction if `n` (or its negation, with the other
@@ -214,12 +197,60 @@ fn reduced[&m, &o](m: &m [int], o: &!o [int], rec: int, op: int, ty: int) -> [] 
         }
         let a = fr.source(m, o, opnd(m, rec, 0), 9, true);
         let d = target(m, o, rec, 9);
-        reduce.signed_division(o, a, c.offset, d, op == 5);
+        signed_division(o, a, c.offset, d, op == 5);
         put(m, o, rec, ty, d);
         o[out.h_reduced()] = o[out.h_reduced()] + 1;
         return true;
     }
     return false;
+}
+
+// `sdiv` (`rem` false) or `srem` of the value in `a` (64 bits, or sign-extended to them) by the constant `c` (`reduce.divides`), into `d`: the shifts of a
+// power of two, or the multiplication by `reduce.magic`'s number; it uses `x12` and `x13`, and writes the result last.
+fn signed_division[&o](o: &!o [int], a: int, c: int, d: int, rem: bool) -> [] int {
+    var ac = c;
+    if c < 0 {
+        ac = 0 - c;
+    }
+    let k = reduce.power(ac);
+    if k > 0 {
+        // a + (2^k - 1 when a < 0), shifted: the quotient rounded toward zero.
+        out.emit(o, a64.shift_imm(1, 2, 12, a, 63));
+        out.emit(o, a64.addsub_shift(1, 0, 0, 12, a, 12, 1, 64 - k));
+        if rem {
+            // The quotient times 2^k is that with its low bits cleared; the remainder what is left of `a`.
+            out.emit(o, a64.logic_imm(1, 0, 12, 12, 0 - (1 << k)));
+            out.emit(o, a64.addsub_shift(1, 1, 0, d, a, 12, 0, 0));
+            return 0;
+        }
+        if c < 0 {
+            out.emit(o, a64.shift_imm(1, 2, 12, 12, k));
+            out.emit(o, a64.addsub_shift(1, 1, 0, d, 31, 12, 0, 0));
+            return 0;
+        }
+        out.emit(o, a64.shift_imm(1, 2, d, 12, k));
+        return 0;
+    }
+    let (mult, shift) = reduce.magic(c);
+    fr.mov_imm(o, 12, mult);
+    out.emit(o, a64.mulh(0, 12, a, 12));
+    if c > 0 && mult < 0 {
+        out.emit(o, a64.addsub_shift(1, 0, 0, 12, 12, a, 0, 0));
+    } else if c < 0 && mult > 0 {
+        out.emit(o, a64.addsub_shift(1, 1, 0, 12, 12, a, 0, 0));
+    }
+    if shift > 0 {
+        out.emit(o, a64.shift_imm(1, 2, 12, 12, shift));
+    }
+    if !rem {
+        // One more when the quotient so far is below zero: rounded toward zero.
+        out.emit(o, a64.addsub_shift(1, 0, 0, d, 12, 12, 1, 63));
+        return 0;
+    }
+    out.emit(o, a64.addsub_shift(1, 0, 0, 12, 12, 12, 1, 63));
+    fr.mov_imm(o, 13, c);
+    out.emit(o, a64.madd(1, 1, d, 12, 13, a));
+    return 0;
 }
 
 // `cmp` of the operand in `a` and the operand at `at` (`signed`: both sign-extended), with the constant as the immediate when it is one.
@@ -241,11 +272,14 @@ pub fn compare_with[&m, &o](m: &m [int], o: &!o [int], a: int, at: int, signed: 
 
 // The integer operations 1 to 12, on values of at most 64 bits: both operands extended to 64 bits (by sign for the three that read it), one instruction of
 // 64 bits, and the result stored at its own width, which cuts it.
-fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+fn binary[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     let ty = type_of(m, rec);
+    if vec.is_vector(m, ty) {
+        return vec.binary(text, m, o, rec);
+    }
     if fr.is_wide(m, ty) {
-        return wide(m, o, rec);
+        return wide(text, m, o, rec);
     }
     if fr.word_size(m, ty) < 0 {
         return out.fail(o, out.why_operand());
@@ -292,8 +326,8 @@ fn binary[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
 }
 
 // An integer of 128 bits is two words in memory, the low one first. What the compiler writes of them is the multiply of two that were 64 bits, and the shift
-// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. Anything else is refused.
-fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
+// that takes the high half out: `mul` and `lshr` by a constant of 64 or more. The hardware ciphers' few others are `a64vec.wide`'s; anything else is refused.
+fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     let ty = type_of(m, rec);
     let a = opnd(m, rec, 0);
@@ -333,7 +367,7 @@ fn wide[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     if scratch < 0 || ty < 0 {
         return out.fail(o, out.why_wide());
     }
-    return out.fail(o, out.why_wide());
+    return vec.wide(text, m, o, rec);
 }
 
 // The floating-point operations 13 to 16, and `fneg`.
@@ -496,6 +530,10 @@ fn convert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
     let op = op_of(m, rec);
     let to = type_of(m, rec);
     let from = lm.cell(m, opnd(m, rec, 0));
+    if vec.is_vector(m, from) || vec.is_vector(m, to) || op == 23 && fr.is_wide(m, to) && fr.is_wide(m, from) {
+        // The hardware ciphers' conversions (`a64vec.cho`).
+        return vec.convert(text, m, o, rec);
+    }
     if op == 25 || op == 26 {
         // fptrunc, fpext: to the other precision.
         let a = fr.source_fp(m, o, opnd(m, rec, 0), 16);
@@ -642,8 +680,8 @@ fn load[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         out.emit(o, a64.load_store(2 + fr.float_kind(m, ty), 1, 1, d, a, 0));
         return put_fp(m, o, rec, ty, d);
     }
-    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-        return out.fail(o, out.why_vector());
+    if vec.load(m, o, rec) {
+        return 0;
     }
     if sh.bytes_of(m, o, opnd(m, rec, 0)) == result_place(m, o, rec) {
         // The value has the bytes it is loaded from as its place (section 18.2): nothing to copy.
@@ -660,6 +698,9 @@ fn store[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> []
     let ty = lm.cell(m, value);
     let ordering = flags_of(m, rec) >> lr.ordering_shift() & 7;
     let size = fr.word_size(m, ty);
+    if vec.store(text, m, o, rec) {
+        return 0;
+    }
     if size >= 0 && ordering >= 3 {
         let v = fr.source(m, o, value, 9, false);
         let a = fr.source(m, o, opnd(m, rec, 1), 14, false);
@@ -763,29 +804,10 @@ fn element[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     return put_clean(m, o, rec, lm.ty_ptr(), d);
 }
 
-// Where the indices of an `extractvalue` or `insertvalue` (operands `from` on) lead in a value of type `ty`: the offset, and the type there.
-fn part[&m, &o](m: &m [int], o: &!o [int], rec: int, ty: int, from: int) -> [] (int, int) {
-    var at = 0;
-    var t = lm.resolved(m, ty);
-    var k = from;
-    while k < count_of(m, rec) {
-        let index = lm.cell(m, opnd(m, rec, k) + 2);
-        let offset = ly.offset_of(m, t, index);
-        if offset < 0 {
-            out.fail(o, out.why_operand());
-            return (0, t);
-        }
-        at = at + offset;
-        t = lm.resolved(m, ly.part_of(m, t, index));
-        k = k + 1;
-    }
-    return (at, t);
-}
-
 // `extractvalue`: the bytes of a part.
 fn extract[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let whole = lm.cell(m, opnd(m, rec, 0));
-    let (offset, ty) = part(m, o, rec, whole, 1);
+    let (offset, ty) = lv.part(m, o, rec, whole, 1);
     let source = fr.in_frame(text, m, o, opnd(m, rec, 0), whole, o[cc.h_scratch()]);
     if result_of(m, rec) < 0 || out.failed(o) {
         return 0;
@@ -806,7 +828,7 @@ fn extract[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> 
 // `insertvalue`: the whole value, and then the part written over it.
 fn insert[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let whole = lm.cell(m, opnd(m, rec, 0));
-    let (offset, ty) = part(m, o, rec, whole, 2);
+    let (offset, ty) = lv.part(m, o, rec, whole, 2);
     if result_of(m, rec) < 0 || out.failed(o) {
         return 0;
     }
@@ -907,9 +929,9 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
     }
     if is(text, from, to, "memset.p0.i64") {
         // Byte by byte: the place, the byte, how many.
-        fr.operand(m, o, opnd(m, rec, 1), 13, false);
-        fr.operand(m, o, opnd(m, rec, 2), 10, false);
-        fr.operand(m, o, opnd(m, rec, 3), 12, false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 1), 13, false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 2), 10, false);
+        fr.operand(m, o, lv.argument_operand(m, rec, 3), 12, false);
         out.emit(o, a64.compare_branch(1, 0, 12, 4));
         out.emit(o, a64.load_store_offset(0, 0, 0, 1, 10, 13, 1));
         out.emit(o, a64.addsub_imm(1, 1, 1, 12, 12, 1, 0));
@@ -946,6 +968,9 @@ fn intrinsic[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, f
         out.emit(o, a64.madd(1, 0, 9, 9, 10, 31));
         out.emit(o, a64.shift_imm(1, 1, 9, 9, 56));
         return put(m, o, rec, ty, 9);
+    }
+    if vec.knows(text, from, to) {
+        return vec.intrinsic(text, m, o, rec, from, to);
     }
     if is(text, from, to, "trap") {
         out.emit(o, a64.udf(0xc11f));
@@ -996,29 +1021,11 @@ fn overflow[&t, &o](text: &t [byte], o: &!o [int], from: int, a: int, b: int, d:
     return 0 - 1;
 }
 
-// Where the name of the overflow check the call at `rec` makes begins (after `@llvm.`), or -1 when it makes none.
-pub fn overflow_name[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] int {
-    let callee = opnd(m, rec, 0);
-    if op_of(m, rec) != lr.op_call() || lm.cell(m, callee + 1) != lr.o_global() || count_of(m, rec) != 3 {
-        return 0 - 1;
-    }
-    let name = lm.cell(m, callee + 3);
-    if !lm.spells(text, name, name + 6, "@llvm.") {
-        return 0 - 1;
-    }
-    let from = name + 6;
-    let to = lm.name_end(text, name);
-    if to - from == 22 && lm.spells(text, from + 4, to, ".with.overflow.i64") {
-        return from;
-    }
-    return 0 - 1;
-}
-
 // The overflow check at `rec` and the two `extractvalue`s after it as one (section 18.4): the sum, difference or product straight into the place of `value`
 // (the first part), and the second part, `flag`, set from the flags; or, when `branch` (it is the condition of the `br` after it and nothing else), left
 // in the flags for that branch.
 pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, value: int, flag: int, branch: bool) -> [] int {
-    let from = overflow_name(text, m, rec);
+    let from = lv.overflow_name(text, m, rec);
     let a = fr.source(m, o, opnd(m, rec, 1), 9, false);
     let d = fr.target(o, value, 11);
     let c = number(m, o, opnd(m, rec, 2), false);
@@ -1093,6 +1100,9 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
     if is(text, from, to, switch_text()) {
         return switch_words(o);
     }
+    if is(text, from, to, svc_text()) {
+        return svc_words(o);
+    }
     if to - from > 16 && lm.spells(text, from, from + 9, "\"mrs $0, ") && lm.spells(text, to - 7, to, "\", \"=r\"") {
         let register = a64sys.encoding(text[from + 9..to - 7]);
         if register < 0 {
@@ -1147,6 +1157,25 @@ fn switch_half[&o](o: &!o [int], load: int) -> [] int {
 fn switch_words[&o](o: &!o [int]) -> [] int {
     switch_half(o, 0);
     switch_half(o, 1);
+    out.emit(o, a64.branch_reg(2, 30));
+    return 0;
+}
+
+// The text of `@cancho_svc`, the one function of a program built with `--program` that leaves it (`compiler/syscode.cho`, `svc_text`;
+// `docs/program-target.md`): the operation's number to x8, the arguments down by one register, the system asked, and the return.
+fn svc_text() -> [] &static [byte] {
+    return "\"mov x8, x0\\0Amov x0, x1\\0Amov x1, x2\\0Amov x2, x3\\0Amov x3, x4\\0Amov x4, x5\\0Amov x5, x6\\0Amov x6, x7\\0Asvc #0\\0Aret\", \"\"";
+}
+
+// Those ten instructions: `mov` is `orr` with the zero register.
+fn svc_words[&o](o: &!o [int]) -> [] int {
+    out.emit(o, a64.logic_shift(1, 1, 0, 8, 31, 0, 0, 0));
+    var k = 0;
+    while k < 7 {
+        out.emit(o, a64.logic_shift(1, 1, 0, k, 31, k + 1, 0, 0));
+        k = k + 1;
+    }
+    out.emit(o, a64.exception(0, 0));
     out.emit(o, a64.branch_reg(2, 30));
     return 0;
 }
@@ -1222,9 +1251,12 @@ fn call[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
     }
     cc.reset(o);
     var k = 1;
+    var j = 0;
     while k < n && !out.failed(o) {
         let a = opnd(m, rec, k);
         if lm.cell(m, a + 1) != lr.o_align() {
+            cc.argument_begins(m, o, lm.cell(m, callee), j);
+            j = j + 1;
             let of = lm.cell(m, a);
             let r = fr.register_of(m, o, a);
             let constant = lm.cell(m, a + 1) == lr.o_int() || lm.cell(m, a + 1) == lr.o_word();
@@ -1279,9 +1311,12 @@ pub fn call_stack[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     }
     cc.reset(o);
     var k = 1;
+    var j = 0;
     while k < count_of(m, rec) {
         let a = opnd(m, rec, k);
         if lm.cell(m, a + 1) != lr.o_align() {
+            cc.argument_begins(m, o, lm.cell(m, callee), j);
+            j = j + 1;
             cc.walk(m, o, lm.cell(m, a), 0, cc.w_count(), 0);
         }
         k = k + 1;
@@ -1293,7 +1328,7 @@ pub fn call_stack[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
 pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] int {
     let op = op_of(m, rec);
     if op >= 1 && op <= 12 {
-        return binary(m, o, rec);
+        return binary(text, m, o, rec);
     }
     if op >= 13 && op <= 17 {
         return binary_fp(m, o, rec);
@@ -1338,8 +1373,16 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
         out.emit(o, a64.udf(0));
         return 0;
     }
+    if op == wide.op_umulh() {
+        // The high word of the product of two words (`wide.cho`).
+        let a = fr.source(m, o, opnd(m, rec, 0), 9, false);
+        let b = fr.source(m, o, opnd(m, rec, 1), 10, false);
+        let d = target(m, o, rec, 9);
+        out.emit(o, a64.mulh(1, d, a, b));
+        return put(m, o, rec, type_of(m, rec), d);
+    }
     if op >= 45 {
-        return out.fail(o, out.why_vector());
+        return vec.element(text, m, o, rec);
     }
     return out.fail(o, out.why_operand());
 }

@@ -46,8 +46,7 @@ jobs:
       - name: A clang that can read it (22.04 only)
         if: matrix.os == 'ubuntu-22.04'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-15
+          sh scripts/apt-install.sh clang-15
           echo "CLANG=clang-15" >> "$GITHUB_ENV"
 
       # The `cancho` of the release is built by cancho, from the seed: clang builds `cancho0` from seed/<target>.ll.gz, which builds stage 1;

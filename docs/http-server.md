@@ -260,6 +260,29 @@ One flake was found and fixed on the way: a release byte written before the serv
 the request it was meant for was read and lost, so the request was never released. The test
 application now keeps a byte as a credit until there is a held request to spend it on.
 
+A second flake was the test's, not the server's (2026-11-30). In CI the held cases failed now and then, each time a
+different one, and each with nothing in the transcript: `got '0', wanted '2'` for the twelve `/instant` answers, no answer
+after twelve seconds held, the full-buffer case failing all three of its checks. `held` in `tests/commands/http_server.sh`
+started the peer with `2> held.err` and then waited for `listening` in that file; but the file is emptied by the child the
+shell forks, and when the child ran after the shell's first `grep`, that grep read the `listening` the *previous* case's
+peer had written. The server was started at once, dialled a peer that was not listening yet, and ended (status 4); the peer
+waited at `accept 9` until `held` killed it 40 s later, having said nothing. Nothing in the server was involved, and no
+timeout was too short. With the child's start delayed by 0.3 s (as a loaded runner can delay it), every held case
+failed, with exactly CI's messages. `held` now empties both files itself before it starts the peer, waits until the peer listens or ends (and starts it again on other ports if it ended: a
+taken port), and fails, saying so, if the server ends by itself, which it does only when it could not listen or dial. With
+the same 0.3 s delay every case passes. Measured on a 4-core Linux machine shared with another agent's builds, the script
+run in a loop with its programs built once, before and after the fix under the same conditions:
+
+| condition | before: runs with a held case failing | after |
+|---|---|---|
+| no added load (load 0.6 to 2.8) | 7 of 55 | 0 of 30 |
+| four busy loops beside it (load 3.3 to 6.2) | 15 of 20 | 0 of 20 |
+| the whole script on one core (`taskset -c 0`), four busy loops beside it (load 6 to 14) | 14 of 15 | 0 of 30 |
+
+Every failure before was this one: in each where the statuses were recorded (all but the first 25 runs), the server had
+ended with status 4 and the peer had been killed having said nothing. (The loop kept its scratch directory from run to
+run, so there even the first held case could read a stale `listening`; in the gate only the later five can.) The full-buffer case failed most, probably because its peer's script of 2,500 lines makes its child the slowest
+to reach the redirection (not measured).
 
 ## 11. Serving it over TLS: the byte-fed mode
 

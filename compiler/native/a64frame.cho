@@ -14,6 +14,7 @@ import selfhost.llread as lr;
 import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.a64;
+import selfhost.llvalue as lv;
 
 pub fn sp() -> [] int {
     return 31;
@@ -103,67 +104,26 @@ pub fn access[&o](o: &!o [int], size: int, v: int, opc: int, rt: int, base: int,
     return 0;
 }
 
-// ---- what a type is to the code generator ----
+// ---- what a type is to the code generator: `llvalue.cho`, where x86-64 has it too (`docs/native-x64.md` section 9) ----
 
-// A value a general register holds: the size of its access (0 to 3 for 1 to 8 bytes), or -1 for a type that is none (floating point, wider, in parts).
 pub fn word_size[&m](m: &m [int], ty: int) -> [] int {
-    let t = lm.resolved(m, ty);
-    let kind = lm.type_kind(m, t);
-    if kind == lm.k_ptr() {
-        return 3;
-    }
-    if kind != lm.k_int() {
-        return 0 - 1;
-    }
-    let bits = lm.type_count(m, t);
-    if bits <= 8 {
-        return 0;
-    }
-    if bits <= 16 {
-        return 1;
-    }
-    if bits <= 32 {
-        return 2;
-    }
-    if bits <= 64 {
-        return 3;
-    }
-    return 0 - 1;
+    return lv.word_size(m, ty);
 }
 
-// The bits of an integer type (64 for a pointer), or 0.
 pub fn int_bits[&m](m: &m [int], ty: int) -> [] int {
-    let t = lm.resolved(m, ty);
-    if lm.type_kind(m, t) == lm.k_ptr() {
-        return 64;
-    }
-    if lm.type_kind(m, t) == lm.k_int() {
-        return lm.type_count(m, t);
-    }
-    return 0;
+    return lv.int_bits(m, ty);
 }
 
-// 1 for `double`, 0 for `float`, -1 for a type that is neither.
 pub fn float_kind[&m](m: &m [int], ty: int) -> [] int {
-    let kind = lm.type_kind(m, lm.resolved(m, ty));
-    if kind == lm.k_double() {
-        return 1;
-    }
-    if kind == lm.k_float() {
-        return 0;
-    }
-    return 0 - 1;
+    return lv.float_kind(m, ty);
 }
 
 pub fn is_wide[&m](m: &m [int], ty: int) -> [] bool {
-    let t = lm.resolved(m, ty);
-    return lm.type_kind(m, t) == lm.k_int() && lm.type_count(m, t) > 64;
+    return lv.is_wide(m, ty);
 }
 
-// A value that is its bytes in memory and never in a register: a struct or an array.
 pub fn is_aggregate[&m](m: &m [int], ty: int) -> [] bool {
-    let kind = lm.type_kind(m, lm.resolved(m, ty));
-    return kind == lm.k_struct() || kind == lm.k_array();
+    return lv.is_aggregate(m, ty);
 }
 
 // ---- copies ----
@@ -267,20 +227,10 @@ pub fn zero[&o](o: &!o [int], size: int, unit: int) -> [] int {
     return 0;
 }
 
-// ---- names ----
+// ---- names: `llvalue.cho` ----
 
-// Is the name in `slot` one this module gives a body or a value to? Another object's (a declaration, an `external` global) is reached through the table of
-// addresses the linker makes.
 pub fn defined_here[&m](m: &m [int], slot: int) -> [] bool {
-    let record = lm.cell(m, slot + 2);
-    let kind = lm.cell(m, record);
-    if kind == lr.r_func() {
-        return true;
-    }
-    if kind == lr.r_global() {
-        return lm.cell(m, record + 4) & 4 == 0;
-    }
-    return false;
+    return lv.defined_here(m, slot);
 }
 
 // The address of the name in `slot`, plus `addend`, into `rd`.
@@ -311,79 +261,10 @@ pub fn address_of[&m, &o](m: &m [int], o: &!o [int], rd: int, slot: int, addend:
     return 0;
 }
 
-// ---- constants ----
+// ---- constants: `llvalue.cho` ----
 
-// What a constant operand comes to when it is an address or a number: a name's slot (-1 for none) and a number added to it. `good` is false for an operand
-// that is neither (a local, a constant with parts that are not these).
-pub struct Address {
-    slot: int,
-    offset: int,
-    good: bool,
-}
-
-fn no_address() -> [] Address {
-    return Address { slot: 0 - 1, offset: 0, good: false };
-}
-
-// The operand at `at` (four cells of the module) as an address or a number.
-pub fn constant[&m](m: &m [int], at: int, depth: int) -> [] Address {
-    let kind = lm.cell(m, at + 1);
-    let a = lm.cell(m, at + 2);
-    if kind == lr.o_int() {
-        return Address { slot: 0 - 1, offset: a, good: true };
-    }
-    if kind == lr.o_word() {
-        if a == 5 {
-            return Address { slot: 0 - 1, offset: 1, good: true };
-        }
-        return Address { slot: 0 - 1, offset: 0, good: true };
-    }
-    if kind == lr.o_global() {
-        return Address { slot: a, offset: 0, good: true };
-    }
-    if kind != lr.o_const() || lm.cell(m, a + 2) != lr.c_expr() || depth > lm.deepest() {
-        return no_address();
-    }
-    // A constant expression: a conversion is its operand; `getelementptr` is its base and the offsets its indices come to.
-    let op = lm.cell(m, a + 5);
-    let n = lm.cell(m, a + 4);
-    let parts = a + lr.const_head();
-    if op != lr.op_gep() {
-        return constant(m, parts, depth + 1);
-    }
-    let base = constant(m, parts + 4, depth + 1);
-    if !base.good {
-        return no_address();
-    }
-    var ty = lm.cell(m, parts);
-    var offset = base.offset;
-    var k = 2;
-    while k < n {
-        let index = constant(m, parts + 4 * k, depth + 1);
-        if !index.good || index.slot >= 0 {
-            return no_address();
-        }
-        if k == 2 {
-            offset = wrapping_add(offset, wrapping_mul(index.offset, ly.size_of(m, ty)));
-        } else {
-            let t = lm.resolved(m, ty);
-            if lm.type_kind(m, t) == lm.k_struct() {
-                let field = ly.offset_of(m, t, index.offset);
-                if field < 0 {
-                    return no_address();
-                }
-                offset = wrapping_add(offset, field);
-                ty = ly.part_of(m, t, index.offset);
-            } else if lm.type_kind(m, t) == lm.k_array() {
-                ty = ly.part_of(m, t, 0);
-                offset = wrapping_add(offset, wrapping_mul(index.offset, ly.size_of(m, ty)));
-            } else {
-                return no_address();
-            }
-        }
-        k = k + 1;
-    }
-    return Address { slot: base.slot, offset: offset, good: true };
+pub fn constant[&m](m: &m [int], at: int, depth: int) -> [] lv.Address {
+    return lv.constant(m, at, depth);
 }
 
 // ---- values into registers ----
@@ -423,10 +304,7 @@ pub fn held[&o](o: &!o [int], size: int, rd: int, r: int, clean: bool) -> [] int
 
 // The register of the operand at `at` when it is a local that has one, else -1.
 pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
-    if lm.cell(m, at + 1) != lr.o_local() {
-        return 0 - 1;
-    }
-    return out.reg(o, lm.cell(m, at + 2));
+    return lv.register_of(m, o, at);
 }
 
 // The local `id`, of type `ty`, from its slot (or its register) into the general register `rd`: zero-extended, or sign-extended to 64 bits (`signed`).
@@ -590,16 +468,14 @@ pub fn operand_fp[&m, &o](m: &m [int], o: &!o [int], at: int, rd: int) -> [] int
 
 // ---- values into memory ----
 
-// The operand at `at`, of type `ty`, written at `x14 + offset`: whatever it is, a number, an address, a local, or a constant with parts. `x14` is kept.
+// The operand at `at`, of type `ty`, written at `x14 + offset`: whatever it is, a number, an address, a local, or a constant with parts (a vector is its
+// bytes, as an array is). `x14` is kept.
 pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, offset: int, depth: int) -> [] int {
     let kind = lm.cell(m, at + 1);
     let a = lm.cell(m, at + 2);
     let size = ly.size_of(m, ty);
     if size == 0 || depth > lm.deepest() {
         return 0;
-    }
-    if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-        return out.fail(o, out.why_vector());
     }
     if word_size(m, ty) >= 0 {
         let r = source(m, o, at, 9, false);
@@ -655,7 +531,8 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
     let n = lm.cell(m, a + 4);
     let parts = a + lr.const_head();
     let t = lm.resolved(m, ty);
-    if which == lr.c_struct() || which == lr.c_array() {
+    if which == lr.c_struct() || which == lr.c_array() || which == lr.c_vector() {
+        // A vector's lanes as an array's elements (the hardware ciphers' constants, `docs/native-ciphers.md`).
         var k = 0;
         while k < n && !out.failed(o) {
             let part = ly.offset_of(m, t, k);
@@ -703,15 +580,9 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
     return out.fail(o, out.why_constant());
 }
 
-// What a hexadecimal digit is worth (the object writer reads the escapes of a text with it too).
+// What a hexadecimal digit is worth: `llvalue.cho`.
 pub fn hex(c: int) -> [] int {
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    return c - '0' & 15;
+    return lv.hex(c);
 }
 
 // The operand at `at`, of type `ty`, as bytes in the frame: where they are from the stack pointer. A local is where it lives; anything else is written to the

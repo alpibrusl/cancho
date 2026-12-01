@@ -14,34 +14,82 @@ import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.a64;
 import selfhost.a64frame as fr;
+import selfhost.a64vec as vec;
 
 // How many values of a kind have been given a register, how many bytes of the stack are taken: cells of the output's header.
 pub fn h_gp() -> [] int {
-    return 23;
+    return out.h_call_gp();
 }
 
 pub fn h_fp() -> [] int {
-    return 24;
+    return out.h_call_fp();
 }
 
 pub fn h_stack() -> [] int {
-    return 25;
+    return out.h_call_stack();
 }
 
 // Where the scratch bytes of the function being written are, from the stack pointer, and the number of the block being written.
 pub fn h_scratch() -> [] int {
-    return 26;
+    return out.h_scratch();
 }
 
 pub fn h_block() -> [] int {
-    return 27;
+    return out.h_block();
 }
 
 pub fn reset[&o](o: &!o [int]) -> [] int {
     o[h_gp()] = 0;
     o[h_fp()] = 0;
     o[h_stack()] = 0;
+    o[out.h_call_variadic()] = 0;
     return 0;
+}
+
+// ---- Apple's variant of the convention (`docs/native-macho.md` section 2), which `llout.system` says is the one: the only place it is read ----
+
+fn apple[&o](o: &o [int]) -> [] bool {
+    return out.system(o) == out.apple();
+}
+
+// Before the argument `j` (counted from 0, an `align` not counted) of a call whose callee's operand has the type `ty`: on Apple's convention, an argument
+// past the named ones of a function of `...` goes on the stack, eight bytes each, so from it on every register of both kinds is taken. Elsewhere, and for
+// a call that names no function type (a function of `...` is called with one), nothing.
+pub fn argument_begins[&m, &o](m: &m [int], o: &!o [int], ty: int, j: int) -> [] int {
+    if !apple(o) || ty < 0 || lm.type_kind(m, ty) != lm.k_function() {
+        return 0;
+    }
+    let named = lm.type_count(m, ty);
+    if j >= named && lm.type_part(m, ty, named + 1) != 0 {
+        o[h_gp()] = 8;
+        o[h_fp()] = 8;
+        o[out.h_call_variadic()] = 1;
+    }
+    return 0;
+}
+
+// The bytes of the stack the next scalar of `1 << size` bytes takes, where they begin: eight at a multiple of eight (AAPCS64, and a variadic argument on
+// Apple's), or on Apple's convention its own size at a multiple of it, as clang's object for macOS puts a ninth `i32` at `[sp]` and a tenth `i8` at
+// `[sp, #4]`. The second answer is the size of the store, as `access` counts it.
+fn stack_place[&o](o: &!o [int], size: int) -> [] (int, int) {
+    var each = 3;
+    if apple(o) && o[out.h_call_variadic()] == 0 {
+        each = size;
+    }
+    let bytes = 1 << each;
+    let place = (o[h_stack()] + bytes - 1) / bytes * bytes;
+    o[h_stack()] = place + bytes;
+    return (place, each);
+}
+
+// A `float` past the named arguments on Apple's convention, which LLVM would make a `double` (C has made every one so before the call): refused, since the
+// text never writes one.
+fn variadic_single[&o](o: &!o [int], size: int, v: int) -> [] bool {
+    if v == 1 && size == 2 && o[out.h_call_variadic()] != 0 {
+        out.fail(o, out.why_operand());
+        return true;
+    }
+    return false;
 }
 
 // The ways of the walk: only count; an argument from memory to where the callee expects it; a parameter from where the caller put it to memory; a result
@@ -90,7 +138,8 @@ pub fn registers[&m](m: &m [int], ty: int, fp: bool, depth: int) -> [] int {
         }
         return each * count;
     }
-    if fr.float_kind(m, t) >= 0 {
+    if fr.float_kind(m, t) >= 0 || vec.is_q(m, t) && vec.is_vector(m, t) {
+        // A vector of sixteen bytes is in one register `v` (AAPCS64 5.4.2: a short vector), counted with the floating-point ones.
         if fp {
             return 1;
         }
@@ -134,8 +183,10 @@ fn scalar[&o](o: &!o [int], size: int, v: int, bit: bool, offset: int, way: int)
         }
         return 0;
     }
-    let place = o[h_stack()];
-    o[h_stack()] = place + 8;
+    if variadic_single(o, size, v) {
+        return 0;
+    }
+    let (place, each) = stack_place(o, size);
     // On its way through the stack a value is in `x15`, or in `d17` (`d15` is one a callee must keep).
     var through = 15;
     if v == 1 {
@@ -143,7 +194,7 @@ fn scalar[&o](o: &!o [int], size: int, v: int, bit: bool, offset: int, way: int)
     }
     if way == w_argument() {
         fr.access(o, size, v, 1, through, 14, offset);
-        return fr.access(o, 3, v, 0, through, fr.sp(), place);
+        return fr.access(o, each, v, 0, through, fr.sp(), place);
     }
     if way == w_parameter() {
         // The caller's stack is above the two saved registers the frame pointer points at.
@@ -214,11 +265,14 @@ pub fn from_register[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int, way: in
         }
         return 0;
     }
-    let place = o[h_stack()];
-    o[h_stack()] = place + 8;
+    if variadic_single(o, size, v) {
+        return 0;
+    }
+    let (place, each) = stack_place(o, size);
     if way == w_argument() {
-        // Eight bytes of the stack: what the register holds is the value with zeros above it, as a load of its slot would have made it.
-        return fr.access(o, 3, v, 0, r, fr.sp(), place);
+        // Eight bytes of the stack (or its own, on Apple's convention): what the register holds is the value with zeros above it, as a load of its slot
+        // would have made it.
+        return fr.access(o, each, v, 0, r, fr.sp(), place);
     }
     if way == w_parameter() {
         fr.access(o, size, v, 1, r, 29, 16 + place);
@@ -229,6 +283,23 @@ pub fn from_register[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int, way: in
     }
     if way != w_count() {
         return out.fail(o, out.why_operand());
+    }
+    return 0;
+}
+
+// A vector of sixteen bytes at `x14 + offset`, in the way `way`: the next register `v` (`q` as it is loaded and stored), which an argument of the cipher
+// module's always has (`docs/native-ciphers.md`). Any other vector, or one past the eighth register, is refused.
+fn vector_part[&m, &o](m: &m [int], o: &!o [int], t: int, offset: int, way: int) -> [] int {
+    let r = o[h_fp()];
+    if !vec.is_q(m, t) || r >= 8 {
+        return out.fail(o, out.why_vector());
+    }
+    o[h_fp()] = r + 1;
+    if way == w_argument() || way == w_result_out() {
+        return vec.q_access(o, 1, r, 14, offset);
+    }
+    if way == w_parameter() || way == w_result_in() {
+        return vec.q_access(o, 0, r, 14, offset);
     }
     return 0;
 }
@@ -266,7 +337,7 @@ pub fn walk[&m, &o](m: &m [int], o: &!o [int], ty: int, offset: int, way: int, d
         return 0;
     }
     if kind == lm.k_vector() {
-        return out.fail(o, out.why_vector());
+        return vector_part(m, o, t, offset, way);
     }
     if fr.float_kind(m, t) >= 0 {
         return scalar(o, 2 + fr.float_kind(m, t), 1, false, offset, way);

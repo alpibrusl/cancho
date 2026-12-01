@@ -16,14 +16,18 @@ import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.a64;
 import selfhost.a64frame as fr;
+import selfhost.llvalue as lv;
 import selfhost.a64call as cc;
 import selfhost.a64gen as gen;
 import selfhost.mem2reg as m2;
 import selfhost.regalloc as ra;
-import selfhost.a64share as sh;
+import selfhost.regs;
+import selfhost.share as sh;
 import selfhost.ranges as rg;
 import selfhost.passes;
 import selfhost.ct;
+import selfhost.opt;
+import selfhost.wide;
 
 fn op_of[&m](m: &m [int], rec: int) -> [] int {
     return lm.cell(m, rec + 2);
@@ -44,20 +48,6 @@ fn instruction_at[&m](m: &m [int], rec: int) -> [] int {
 }
 
 // ---- the frame ----
-
-// Is local `id` one that has no slot of its own once the variables are values (`promoted`): a promoted `alloca`, or a promoted `load` that is another local,
-// whose slot it shares (section 17.2)?
-fn shared[&s](s: &s [int], id: int, promoted: bool) -> [] bool {
-    if !promoted {
-        return false;
-    }
-    let i = m2.instruction_of(s, id);
-    if i < 0 {
-        return false;
-    }
-    let what = m2.action(s, i);
-    return what == m2.a_removed() || what == m2.a_replaced() && m2.kind(m2.replacement(s, i)) == m2.v_local();
-}
 
 // The frame of the function at `func`: a slot for every value, the bytes of every `alloca`, the stack its calls need, and the scratch bytes, which are as
 // large as the largest value any instruction works on. With the variables made values (`promoted`, the side table `s`), a promoted `alloca` has neither, a
@@ -105,11 +95,7 @@ fn frame[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], func: int, promoted
         let info = names + 3 + 4 * id;
         let ty = lm.cell(m, info + 2);
         let def = lm.cell(m, info + 1);
-        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !shared(s, id, promoted) && out.shares(o, id) < 0 {
-            if lm.type_kind(m, lm.resolved(m, ty)) == lm.k_vector() {
-                o[out.h_line()] = lm.cell(m, def + 8);
-                return out.fail(o, out.why_vector());
-            }
+        if lm.cell(m, info + 3) == 0 && ty != lm.ty_void() && !lv.shared(s, id, promoted) && out.shares(o, id) < 0 {
             var align = ly.align_of(m, ty);
             out.set_slot(o, id, out.reserve(o, ly.size_of(m, ty), align));
             if lm.cell(m, def) == lr.r_instr() && op_of(m, def) == lr.op_phi() {
@@ -279,24 +265,6 @@ fn finish[&o](o: &!o [int]) -> [] int {
 
 // ---- blocks ----
 
-// The record of the block whose label is local `id` of the function at `func`.
-fn block_of[&m](m: &m [int], func: int, id: int) -> [] int {
-    let names = lm.cell(m, func + 9);
-    if id < 0 || id >= lm.cell(m, names + 2) {
-        return 0;
-    }
-    return lm.cell(m, names + 3 + 4 * id + 1);
-}
-
-// A number the clean-ups found (`mem2reg.v_int`, kept sign-extended from its width) as a register of type `ty` holds it: zero-extended (section 17.3).
-fn held_number[&m](m: &m [int], ty: int, n: int) -> [] int {
-    let bits = fr.int_bits(m, ty);
-    if bits > 0 && bits < 64 {
-        return n & wrapping_sub(1 << bits, 1);
-    }
-    return n;
-}
-
 // A value of the side table (`mem2reg.cho`) of type `ty`, a scalar, written at `x14`: a local's from its slot, an operand of the module, or zero.
 fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], value: int, ty: int) -> [] int {
     var size = fr.word_size(m, ty);
@@ -322,7 +290,7 @@ fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [
     }
     if m2.kind(value) == m2.v_int() && size <= 3 {
         // A number the clean-ups found (section 22.2).
-        fr.mov_imm(o, 9, held_number(m, ty, m2.int_value(s, value)));
+        fr.mov_imm(o, 9, lv.held_number(m, ty, m2.int_value(s, value)));
         return fr.access(o, size, 0, 0, 9, 14, 0);
     }
     if m2.kind(value) == m2.v_int() {
@@ -338,7 +306,7 @@ fn put_value[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [
 // A `phi` that has a register is given its value here, not through its second slot: the moves of all of them are one parallel copy (each reads what was there
 // before any is written), made after the `phi`s in memory have been given theirs, which read the same old values.
 fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], func: int, id: int, promoted: bool, from: int, last: bool) -> [] int {
-    let block = block_of(m, func, id);
+    let block = lv.block_of(m, func, id);
     if block == 0 || lm.cell(m, block) != lr.r_block() {
         return out.fail(o, out.why_operand());
     }
@@ -354,7 +322,7 @@ fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int],
             if lm.cell(m, opnd(m, at, k + 1) + 2) == o[cc.h_block()] {
                 found = true;
                 if out.reg(o, phi) >= 0 {
-                    moves = add_move(m, o, moves, phi, lm.cell(m, at + 6), 0, opnd(m, at, k), fr.register_of(m, o, opnd(m, at, k)));
+                    moves = lv.add_move(m, o, moves, phi, lm.cell(m, at + 6), 0, opnd(m, at, k), fr.register_of(m, o, opnd(m, at, k)));
                 } else {
                     fr.add_offset(o, 14, fr.sp(), out.phi_slot(o, phi));
                     fr.store_value(text, m, o, opnd(m, at, k), lm.cell(m, at + 6), 0, 0);
@@ -379,13 +347,13 @@ fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int],
             }
             let phi = m2.names(s) + k;
             if out.reg(o, phi) >= 0 && m2.kind(value) == m2.v_int() {
-                moves = add_move(m, o, moves, phi, m2.phi_type(s, k), 2, held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
+                moves = lv.add_move(m, o, moves, phi, m2.phi_type(s, k), 2, lv.held_number(m, m2.phi_type(s, k), m2.int_value(s, value)), 0 - 1);
             } else if out.reg(o, phi) >= 0 {
                 var r = 0 - 1;
                 if m2.kind(value) == m2.v_local() {
                     r = out.reg(o, m2.value_of(value));
                 }
-                moves = add_move(m, o, moves, phi, m2.phi_type(s, k), 1, value, r);
+                moves = lv.add_move(m, o, moves, phi, m2.phi_type(s, k), 1, value, r);
             } else {
                 fr.add_offset(o, 14, fr.sp(), out.phi_slot(o, phi));
                 put_value(text, m, s, o, value, m2.phi_type(s, k));
@@ -407,7 +375,7 @@ fn jump[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int],
 
 // Does a jump to the block of label `id` give a `phi` a value (the module's or a new one)? One that does is a jump after its moves.
 fn has_moves[&m, &s](m: &m [int], s: &s [int], func: int, id: int, promoted: bool) -> [] bool {
-    let block = block_of(m, func, id);
+    let block = lv.block_of(m, func, id);
     if block == 0 || lm.cell(m, block) != lr.r_block() {
         return true;
     }
@@ -508,102 +476,30 @@ fn feeds_branch[&m, &o](m: &m [int], o: &o [int], rec: int) -> [] bool {
     return after != 0 && op_of(m, after) == lr.op_br() && lm.cell(m, after + 9) == 3 && lm.cell(m, opnd(m, after, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, after, 0) + 2) == id;
 }
 
-// The overflow check at `rec` (`llvm.*.with.overflow.i64`) when the two `extractvalue`s of its result are written right after it, in order, and nothing else
-// uses it: the record of the second; else 0.
-fn overflow_parts[&t, &m, &o](text: &t [byte], m: &m [int], o: &o [int], rec: int) -> [] int {
-    let id = lm.cell(m, rec + 4);
-    if o[out.h_registers()] != 1 || op_of(m, rec) != lr.op_call() || id < 0 || sh.uses(o, id) != 2 || gen.overflow_name(text, m, rec) < 0 {
-        return 0;
-    }
-    let first = instruction_at(m, next(m, rec));
-    if first == 0 || !part_of(m, first, id, 0) {
-        return 0;
-    }
-    let second = instruction_at(m, next(m, first));
-    if second == 0 || !part_of(m, second, id, 1) {
-        return 0;
-    }
-    return second;
-}
-
-// Is the instruction at `rec` `extractvalue` of the local `id`, part `k`?
-fn part_of[&m](m: &m [int], rec: int, id: int, k: int) -> [] bool {
-    return op_of(m, rec) == lr.op_extractvalue() && lm.cell(m, rec + 9) == 2 && lm.cell(m, opnd(m, rec, 0) + 1) == lr.o_local() && lm.cell(m, opnd(m, rec, 0) + 2) == id && lm.cell(m, opnd(m, rec, 1) + 1) == lr.o_index() && lm.cell(m, opnd(m, rec, 1) + 2) == k;
-}
-
 // ---- the moves of a jump into the `phi`s that have registers ----
 //
-// Five cells a move, in the output's room for them: the register it writes (`d` ones 32 on, so that the two kinds are one set of numbers), the register it
-// reads (the same way; -1: what it reads is in memory or a constant), the type, and what it reads: 0 and an operand of the module, or 1 and a value of the
-// side table (`mem2reg.cho`).
-
-fn move_cell[&o](o: &o [int], k: int, c: int) -> [] int {
-    return lm.cell(o, o[out.h_moves()] + 5 * k + c);
-}
-
-fn set_move[&o](o: &!o [int], k: int, c: int, value: int) -> [] int {
-    if k < 0 || 5 * k + c >= out.moves_room() {
-        return out.fail(o, out.why_room());
-    }
-    o[o[out.h_moves()] + 5 * k + c] = value;
-    return 0;
-}
-
-// The register `r` of a value of type `ty` as a number of the moves.
-fn numbered[&m](m: &m [int], ty: int, r: int) -> [] int {
-    if r >= 0 && fr.float_kind(m, ty) >= 0 {
-        return r + 32;
-    }
-    return r;
-}
-
-// A move into the register of `phi`, of type `ty`, from what `kind` and `what` say, which is in the register `r` (-1: not one): how many moves there are now.
-fn add_move[&m, &o](m: &m [int], o: &!o [int], moves: int, phi: int, ty: int, kind: int, what: int, r: int) -> [] int {
-    let d = numbered(m, ty, out.reg(o, phi));
-    let from = numbered(m, ty, r);
-    if d == from {
-        return moves;
-    }
-    set_move(o, moves, 0, d);
-    set_move(o, moves, 1, from);
-    set_move(o, moves, 2, ty);
-    set_move(o, moves, 3, kind);
-    set_move(o, moves, 4, what);
-    return moves + 1;
-}
-
-// Is a register any of the first `moves` moves still has to read?
-fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
-    var k = 0;
-    while k < moves {
-        if move_cell(o, k, 1) == r && move_cell(o, k, 0) >= 0 {
-            return true;
-        }
-        k = k + 1;
-    }
-    return false;
-}
+// The moves are `llvalue.cho`'s five cells each (`lv.add_move`); what each is in AArch64's instructions, and the copy they make together, are here.
 
 // Move `k` made: what it reads into its register.
 fn make_move[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], k: int) -> [] int {
-    let d = move_cell(o, k, 0);
-    let from = move_cell(o, k, 1);
-    let ty = move_cell(o, k, 2);
-    let what = move_cell(o, k, 4);
+    let d = lv.move_cell(o, k, 0);
+    let from = lv.move_cell(o, k, 1);
+    let ty = lv.move_cell(o, k, 2);
+    let what = lv.move_cell(o, k, 4);
     if from >= 32 {
         return fr.fmov(o, d - 32, from - 32);
     }
     if from >= 0 {
         return fr.mov(o, d, from);
     }
-    if move_cell(o, k, 3) == 2 && d < 32 {
+    if lv.move_cell(o, k, 3) == 2 && d < 32 {
         // A number the clean-ups found.
         return fr.mov_imm(o, d, what);
     }
-    if move_cell(o, k, 3) == 2 {
+    if lv.move_cell(o, k, 3) == 2 {
         return out.fail(o, out.why_operand());
     }
-    if move_cell(o, k, 3) == 0 {
+    if lv.move_cell(o, k, 3) == 0 {
         if d >= 32 {
             return fr.operand_fp(m, o, what, d - 32);
         }
@@ -643,10 +539,10 @@ fn parallel_copy[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], moves: 
         var made = false;
         var k = 0;
         while k < moves {
-            let d = move_cell(o, k, 0);
-            if d >= 0 && !read_by(o, moves, d) {
+            let d = lv.move_cell(o, k, 0);
+            if d >= 0 && !lv.read_by(o, moves, d) {
                 make_move(text, m, o, k);
-                set_move(o, k, 0, 0 - 1);
+                lv.set_move(o, k, 0, 0 - 1);
                 left = left - 1;
                 made = true;
             }
@@ -655,10 +551,10 @@ fn parallel_copy[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], moves: 
         if !made && left > 0 {
             // A cycle: the first move left gives what its register holds to the scratch register, which those that read it read instead.
             k = 0;
-            while k < moves && move_cell(o, k, 0) < 0 {
+            while k < moves && lv.move_cell(o, k, 0) < 0 {
                 k = k + 1;
             }
-            let d = move_cell(o, k, 0);
+            let d = lv.move_cell(o, k, 0);
             var temp = 17;
             if d >= 32 {
                 temp = 49;
@@ -668,8 +564,8 @@ fn parallel_copy[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], moves: 
             }
             var j = 0;
             while j < moves {
-                if move_cell(o, j, 0) >= 0 && move_cell(o, j, 1) == d {
-                    set_move(o, j, 1, temp);
+                if lv.move_cell(o, j, 0) >= 0 && lv.move_cell(o, j, 1) == d {
+                    lv.set_move(o, j, 1, temp);
                 }
                 j = j + 1;
             }
@@ -738,7 +634,7 @@ fn replaced[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [i
         // Its register is given the constant.
         let ty = lm.cell(m, rec + 6);
         if m2.kind(value) == m2.v_int() && r < 32 && fr.float_kind(m, ty) < 0 {
-            return fr.mov_imm(o, r, held_number(m, ty, m2.int_value(s, value)));
+            return fr.mov_imm(o, r, lv.held_number(m, ty, m2.int_value(s, value)));
         }
         if m2.kind(value) == m2.v_int() {
             return out.fail(o, out.why_operand());
@@ -759,6 +655,109 @@ fn replaced[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [i
     return put_value(text, m, s, o, value, lm.cell(m, rec + 6));
 }
 
+// ---- a pair returned in `x0` and `x1` (`docs/native-wide.md` section 5, F3) ----
+
+// The `ret` that a chain of `insertvalue`s from `rec` runs into, each the next instruction of the block after the one before: its record, or 0.
+fn chain_ret[&m](m: &m [int], rec: int) -> [] int {
+    var at = rec;
+    var steps = 0;
+    while steps < 4 && at > 0 && lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_insertvalue() {
+        at = instruction_at(m, next(m, at));
+        steps = steps + 1;
+    }
+    if at > 0 && lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_ret() {
+        return at;
+    }
+    return 0;
+}
+
+// Is `ty` a struct of two words, each an `i64` or a pointer: what the convention returns in `x0` and `x1`?
+fn two_words[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    if lm.type_kind(m, t) != lm.k_struct() || lm.type_count(m, t) != 2 {
+        return false;
+    }
+    var k = 0;
+    while k < 2 {
+        let f = lm.resolved(m, lm.type_part(m, t, k));
+        if !(lm.type_kind(m, f) == lm.k_ptr() || lm.type_kind(m, f) == lm.k_int() && lm.type_count(m, f) == 64) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The `ret` at `ret` of a pair of words made by the `insertvalue`s right before it, into `undef` or `poison`, one for each part: the operands of the two
+// parts (0 when it is not, or when the clean-ups are off: `--no-registers` and `--without fold` write it as before). The chain's values are used by
+// nothing else: the block ends at the `ret`, which has no successor, so nothing after it can name them.
+fn returned_pair[&m, &o](m: &m [int], o: &o [int], func: int, ret: int) -> [] (int, int) {
+    if ret <= 0 || lm.cell(m, ret + 9) != 1 || o[out.h_passes()] & opt.p_fold() == 0 || o[out.h_sret()] >= 0 {
+        return (0, 0);
+    }
+    let r = opnd(m, ret, 0);
+    if lm.cell(m, r + 1) != lr.o_local() || !two_words(m, lm.cell(m, r)) {
+        return (0, 0);
+    }
+    let names = lm.cell(m, func + 9);
+    var id = lm.cell(m, r + 2);
+    var after = ret;
+    var p0 = 0;
+    var p1 = 0;
+    var steps = 0;
+    while steps < 2 {
+        if id < 0 || id >= lm.cell(m, names + 2) {
+            return (0, 0);
+        }
+        let def = lm.cell(m, names + 3 + 4 * id + 1);
+        if def <= 0 || lm.cell(m, def) != lr.r_instr() || op_of(m, def) != lr.op_insertvalue() || lm.cell(m, def + 9) != 3 || instruction_at(m, next(m, def)) != after {
+            return (0, 0);
+        }
+        let index = opnd(m, def, 2);
+        let k = lm.cell(m, index + 2);
+        if lm.cell(m, index + 1) != lr.o_index() || k < 0 || k > 1 || k == 0 && p0 != 0 || k == 1 && p1 != 0 {
+            return (0, 0);
+        }
+        if k == 0 {
+            p0 = opnd(m, def, 1);
+        } else {
+            p1 = opnd(m, def, 1);
+        }
+        let agg = opnd(m, def, 0);
+        if steps == 1 {
+            // The first of the two: into `undef` or `poison`.
+            if lm.cell(m, agg + 1) != lr.o_word() || lm.cell(m, agg + 2) != 2 && lm.cell(m, agg + 2) != 3 {
+                return (0, 0);
+            }
+        } else if lm.cell(m, agg + 1) != lr.o_local() {
+            return (0, 0);
+        } else {
+            id = lm.cell(m, agg + 2);
+        }
+        after = def;
+        steps = steps + 1;
+    }
+    return (p0, p1);
+}
+
+// The two parts at `first` and `second` into `x0` and `x1`, whichever registers they are in.
+fn return_pair[&m, &o](m: &m [int], o: &!o [int], first: int, second: int) -> [] int {
+    let r0 = fr.register_of(m, o, first);
+    let r1 = fr.register_of(m, o, second);
+    if r1 != 0 {
+        fr.operand(m, o, first, 0, false);
+        return fr.operand(m, o, second, 1, false);
+    }
+    if r0 != 1 {
+        fr.operand(m, o, second, 1, false);
+        return fr.operand(m, o, first, 0, false);
+    }
+    // Each in the other's register: through `x9`.
+    fr.operand(m, o, second, 9, false);
+    fr.operand(m, o, first, 0, false);
+    return fr.mov(o, 1, 9);
+}
+
 // The instruction that ends a block, or one whose meaning is the frame's.
 fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [int], func: int, rec: int, promoted: bool, b: int) -> [] int {
     let op = op_of(m, rec);
@@ -774,7 +773,19 @@ fn control[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &s [int], o: &!o [in
         fr.add_offset(o, 9, fr.sp(), out.phi_slot(o, id));
         return fr.access(o, 3, 0, 0, 9, fr.sp(), out.slot(o, id));
     }
+    if op == lr.op_insertvalue() {
+        let (first, second) = returned_pair(m, o, func, chain_ret(m, rec));
+        if first > 0 && second > 0 {
+            // A part of a pair the `ret` after it puts in `x0` and `x1` itself.
+            return 0;
+        }
+    }
     if op == lr.op_ret() {
+        let (first, second) = returned_pair(m, o, func, rec);
+        if first > 0 && second > 0 {
+            return_pair(m, o, first, second);
+            return finish(o);
+        }
         let r = fr.register_of(m, o, opnd(m, rec, 0));
         let kind = lm.cell(m, opnd(m, rec, 0) + 1);
         if n > 0 && o[out.h_passes()] & 1 != 0 && o[out.h_sret()] < 0 && (kind == lr.o_int() || kind == lr.o_word()) && fr.word_size(m, lm.cell(m, opnd(m, rec, 0))) >= 0 {
@@ -928,6 +939,11 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
         // The clean-ups before the checks (`docs/native-backend.md` section 22.2): what is a number is written so in `m`.
         cleaned = passes.before(text, m, s, o);
     }
+    if cleaned && o[out.h_passes()] & opt.p_fold() != 0 {
+        // The product of two words as two words, `mul` and `umulh` (`docs/native-wide.md` section 5, F2): before the checks, so that dead code removes the
+        // `zext`s it leaves.
+        wide.run(m, s, func);
+    }
     if promoted && o[out.h_ranges()] == 1 {
         // The checks that cannot fail, removed before the allocation reads what is used (`docs/native-backend.md` section 21.4).
         rg.decide(text, m, s, o, func);
@@ -937,7 +953,12 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
     }
     if len(s) > 0 && m2.status(s) == 0 {
         // The values given registers (`regalloc.cho`): each local's, and the registers to keep for the caller.
-        ra.allocate(text, m, s, func, promoted);
+        if lm.cell(m, func + 12) != 0 {
+            // A function with a vector: `v18` is the generator's too (`a64vec.cho`), so no value is given `d18`.
+            ra.allocate_for(text, m, s, func, promoted, regs.aarch64_vectors());
+        } else {
+            ra.allocate(text, m, s, func, promoted);
+        }
         if ra.status(s) == 1 {
             var id = 0;
             while id < locals {
@@ -973,7 +994,7 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
                 // A condition left for a `br` is for the one right after (section 18.4).
                 o[out.h_cond_kind()] = 0;
             }
-            var parts = overflow_parts(text, m, o, at);
+            var parts = sh.overflow_parts(text, m, o, at);
             let keep = !promoted || m2.action(s, i) == m2.a_keep();
             if promoted && parts != 0 && m2.action(s, i + 1) != m2.a_keep() {
                 // A sum the clean-ups found or removed (`docs/native-backend.md` section 22): the check is written alone, and each part as it is. (A flag
@@ -1023,30 +1044,37 @@ fn attempt[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [
 // value has its slot as in section 12 (`--no-registers`, section 17.5).
 pub fn generate[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] int {
     // A conditional branch reaches a mebibyte: 2^18 words either way.
-    return written(text, m, s, o, (1 << 18) - 1, false, 0);
+    return written(text, m, s, o, (1 << 18) - 1, false, 0, 0);
 }
 
 // `generate`, with the checks proven never to fail removed when `ranges` (and the side table is not empty: `docs/native-backend.md` section 21.4).
 pub fn generate_checked[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool) -> [] int {
-    return written(text, m, s, o, (1 << 18) - 1, ranges, 0);
+    return written(text, m, s, o, (1 << 18) - 1, ranges, 0, 0);
 }
 
 // `generate_checked`, with the clean-ups `passes` run (`opt.p_fold` and the others, `docs/native-backend.md` section 22), which rewrite operands of the
 // function being written in `m` to what they found.
 pub fn generate_cleaned[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool, passes: int) -> [] int {
-    return written(text, m, s, o, (1 << 18) - 1, ranges, passes);
+    return written(text, m, s, o, (1 << 18) - 1, ranges, passes, 0);
+}
+
+// `generate_cleaned` for the system `system` (`llout.h_system`: 0 Linux and no system, `llout.apple()` macOS, whose calls are Apple's variant of the
+// convention, `docs/native-macho.md` section 2).
+pub fn generate_for[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], ranges: bool, passes: int, system: int) -> [] int {
+    return written(text, m, s, o, (1 << 18) - 1, ranges, passes, system);
 }
 
 // `generate`, with conditional branches taken to reach `reach` words: a test makes it short, to see a function written again in the long form.
 pub fn generate_reaching[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], reach: int) -> [] int {
-    return written(text, m, s, o, reach, false, 0);
+    return written(text, m, s, o, reach, false, 0, 0);
 }
 
-fn written[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], reach: int, ranges: bool, passes: int) -> [] int {
+fn written[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], reach: int, ranges: bool, passes: int, system: int) -> [] int {
     out.layout(m, o);
     if len(o) < out.header() {
         return 1;
     }
+    o[out.h_system()] = system;
     if len(m) < lm.header() || lm.failed(m) || lm.cell(m, lm.h_ready()) == 0 {
         out.fail(o, out.why_room());
         return 1;

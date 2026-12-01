@@ -3,18 +3,20 @@ module x64_forms;
 
 // x64_forms.cho -- the forms of `compiler/native/x64.cho` by name and by number, and one way to call any of them with a list of operands: what the check of
 // the vectors (`x64_check.cho`) and the suite (`x64_test.cho`) share. A memory operand is four of the operands (base, index, scale, displacement), in the
-// place the function takes its `Mem`. A form added to the encoder is added here, and the count below with it.
+// place the function takes its `Mem`. A form added to the encoder is added here, and the count below with it. Forms 46 to 54 are `x64simd.cho`'s
+// (`docs/native-ciphers.md` section 13).
 
 import std.bytes;
 import selfhost.x64;
+import selfhost.x64simd as simd;
 
 pub fn count() -> [] int {
-    return 45;
+    return 54;
 }
 
 // How many operands form `form` takes.
 pub fn arity(form: int) -> [] int {
-    let each = " 4 7 7 4 7 3 3 3 6 6 3 6 2 5 8 6 3 6 4 3 6 4 3 2 2 4 7 3 2 1 2 5 2 1 7 4 4 7 6 4 4 4 4 4 4 ";
+    let each = " 4 7 7 4 7 3 3 3 6 6 3 6 2 5 8 6 3 6 4 3 6 4 3 2 2 4 7 3 2 1 2 5 2 1 7 4 4 7 6 4 4 4 4 4 4 6 3 4 3 3 2 5 0 4 ";
     if form < 1 || form > count() {
         return 0 - 1;
     }
@@ -23,7 +25,7 @@ pub fn arity(form: int) -> [] int {
 
 // The forms, by number: a space before each and after the last.
 pub fn names() -> [] &static [byte] {
-    return " alu_rr alu_rm alu_mr alu_ri alu_mi tst_rr tst_ri mov_rr mov_rm mov_mr mov_ri mov_mi movabs extend_rr extend_rm lea imul_rr imul_rm imul_rri unary_r unary_m shift_ri shift_rc sign_ax setcc cmov_rr cmov_rm jcc jmp call branch_r branch_m stack plain atomic bit_count sse_rr sse_rm sse_store sse_compare sse_cmp sse_logic cvt_from_int cvtt_to_int movq_xr ";
+    return " alu_rr alu_rm alu_mr alu_ri alu_mi tst_rr tst_ri mov_rr mov_rm mov_mr mov_ri mov_mi movabs extend_rr extend_rm lea imul_rr imul_rm imul_rri unary_r unary_m shift_ri shift_rc sign_ax setcc cmov_rr cmov_rm jcc jmp call branch_r branch_m stack plain atomic bit_count sse_rr sse_rm sse_store sse_compare sse_cmp sse_logic cvt_from_int cvtt_to_int movq_xr vector_move vector_rr vector_shift crypto clmul bswap double_shift cpuid vector_imm ";
 }
 
 // The number of the form `word` in `forms`, from 1, or 0.
@@ -182,6 +184,33 @@ pub fn encode[&b, &o](b: &!b [byte], at: int, form: int, o: &o [int], n: int) ->
     }
     if form == 45 && n == 4 {
         return x64.movq_xr(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 46 && n == 6 {
+        return simd.vector_move(b, at, o[0], o[1], x64.mem(o[2], o[3], o[4], o[5]));
+    }
+    if form == 47 && n == 3 {
+        return simd.vector_rr(b, at, o[0], o[1], o[2]);
+    }
+    if form == 48 && n == 4 {
+        return simd.vector_shift(b, at, o[0], o[1], o[2], o[3]);
+    }
+    if form == 49 && n == 3 {
+        return simd.crypto(b, at, o[0], o[1], o[2]);
+    }
+    if form == 50 && n == 3 {
+        return simd.clmul(b, at, o[0], o[1], o[2]);
+    }
+    if form == 51 && n == 2 {
+        return simd.bswap(b, at, o[0], o[1]);
+    }
+    if form == 52 && n == 5 {
+        return simd.double_shift(b, at, o[0], o[1], o[2], o[3], o[4]);
+    }
+    if form == 53 && n == 0 {
+        return simd.cpuid(b, at);
+    }
+    if form == 54 && n == 4 {
+        return simd.vector_imm(b, at, o[0], o[1], o[2], o[3]);
     }
     return 0 - 2;
 }

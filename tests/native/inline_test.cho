@@ -1,8 +1,10 @@
 // inline_test.cho -- small functions copied into their callers (`docs/native-backend.md` section 21.2): a copy inside a copy, its names renamed, its parameters
 // the call's arguments, its `alloca`s in the caller's first block, its `ret`s a store and a jump, no check of the stack, and a `phi` that names the block a
 // call was in naming where the copy ends; nothing copied of a function that is recursive (itself or with another), has an attribute, inline assembly or
-// `llvm.returnaddress`, or is larger than the limit; a plan smaller than its room plans nothing; and no damaged byte or truncation of a module that reads
-// reaches a trap in the plan or the writer, and what is written reads again.
+// `llvm.returnaddress`, or is larger than the limit; a leaf counted by what its copy leaves (section 21.9): the slots `mem2reg` makes values, the
+// values the parameters every call gives a number make numbers, the branches on them, the trap of a check only while its branch is not decided, and a
+// caller's parameter a number only when the caller may be copied; a plan smaller than its room plans nothing; and no damaged byte or truncation of a module
+// that reads reaches a trap in the plan or the writer, and what is written reads again.
 //
 //     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/llprint.cho compiler/native/inline.cho tests/native/inline_test.cho
 
@@ -10,6 +12,7 @@ import std.test;
 import std.buffer;
 import std.bytes;
 import selfhost.llmod as lm;
+import selfhost.llread as lr;
 import selfhost.lltop as lt;
 import selfhost.inline as inl;
 
@@ -72,24 +75,181 @@ fn test_what_is_recursive_has_an_attribute_assembly_or_a_return_address_is_not_c
     return 0;
 }
 
+// `nested` with `@h` calling a function the module does not define: no function of it is a leaf.
+fn nested_calling() -> [] &static [byte] {
+    return "define i64 @h(i64 %a) {\nentry:\n  call void @cancho_stack_check()\n  call void @ext()\n  %s = alloca i64\n  store i64 %a, ptr %s\n  %v = load i64, ptr %s\n  ret i64 %v\n}\ndefine i64 @g(i64 %a, i1 %c) {\nentry:\n  br i1 %c, label %yes, label %no\nyes:\n  %b = call i64 @h(i64 %a)\n  ret i64 %b\nno:\n  ret i64 7\n}\ndefine i64 @f(i64 %x) {\nentry:\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %entry ], [ %y, %loop ]\n  %y = call i64 @g(i64 %i, i1 true)\n  %d = icmp slt i64 %y, %x\n  br i1 %d, label %loop, label %out\nout:\n  ret i64 %y\n}\ndeclare void @cancho_stack_check()\ndeclare void @ext()\n";
+}
+
 fn test_a_function_larger_than_the_limit_is_not_copied[&h](heap: &!h Heap) -> [heap] int {
-    // `@h` is four instructions (its check of the stack is not one), `@g` with `@h` in it ten (its own three, `@h`'s four, and an `alloca`, a jump and a
-    // `load` for the copy).
-    let (a, none) = inlined(heap, nested(), 3, 0 - 1);
+    // `@h` is five instructions (its check of the stack is not one), `@g` four with a call of `@h` and eleven with `@h` in it (its own three, `@h`'s five,
+    // and an `alloca`, a jump and a `load` for the copy). Neither is a leaf, so their size is all that is counted.
+    let (a, none) = inlined(heap, nested_calling(), 3, 0 - 1);
     test.assert_eq(none, 0);
     buffer.drop(heap, a);
-    let (b, one) = inlined(heap, nested(), 4, 0 - 1);
+    let (f, g_only) = inlined(heap, nested_calling(), 4, 0 - 1);
+    test.assert_eq(g_only, 1);
+    buffer.drop(heap, f);
+    let (b, one) = inlined(heap, nested_calling(), 5, 0 - 1);
     test.assert_eq(one, 1);
     buffer.drop(heap, b);
-    let (c, still) = inlined(heap, nested(), 9, 0 - 1);
+    let (c, still) = inlined(heap, nested_calling(), 10, 0 - 1);
     test.assert_eq(still, 1);
     buffer.drop(heap, c);
-    let (e, three) = inlined(heap, nested(), 10, 0 - 1);
+    let (e, three) = inlined(heap, nested_calling(), 11, 0 - 1);
     test.assert_eq(three, 3);
     buffer.drop(heap, e);
-    let (d, zero) = inlined(heap, nested(), 0, 0 - 1);
+    let (d, zero) = inlined(heap, nested_calling(), 0, 0 - 1);
     test.assert_eq(zero, 0);
     buffer.drop(heap, d);
+    return 0;
+}
+
+fn test_a_leaf_is_counted_by_what_its_copy_leaves[&h](heap: &!h Heap) -> [heap] int {
+    // `@h`'s slot is made a value, so its copy is its `ret`: 1. `@g`'s branch is on a parameter its one call gives `true`, and its copy is `@h`'s and its
+    // two `ret`s: 3. So `@h` at 1, both at 3, against 4 and 10 by their size.
+    let (a, none) = inlined(heap, nested(), 0, 0 - 1);
+    test.assert_eq(none, 0);
+    buffer.drop(heap, a);
+    let (b, one) = inlined(heap, nested(), 1, 0 - 1);
+    test.assert_eq(one, 1);
+    buffer.drop(heap, b);
+    let (c, still) = inlined(heap, nested(), 2, 0 - 1);
+    test.assert_eq(still, 1);
+    buffer.drop(heap, c);
+    let (e, three) = inlined(heap, nested(), 3, 0 - 1);
+    test.assert_eq(three, 3);
+    buffer.drop(heap, e);
+    return 0;
+}
+
+// `@low` is `low_mask64` of `std.crypto` as the front end writes it, `@mid` gives it `64 - n`, and `@top` calls `@mid` with numbers for `n` (`MID` and
+// `CALL` stand for what the tests change).
+fn numbers() -> [] &static [byte] {
+    return "define i64 @low(i64 %k) {\nentry:\n  %s = alloca i64\n  store i64 %k, ptr %s\n  %t0 = load i64, ptr %s\n  %t1 = icmp eq i64 %t0, 63\n  br i1 %t1, label %then, label %else\nthen:\n  ret i64 9223372036854775807\nelse:\n  %t2 = icmp uge i64 %t0, 64\n  br i1 %t2, label %trap, label %ok\ntrap:\n  call void @cancho_trap()\n  unreachable\nok:\n  %t3 = shl i64 1, %t0\n  %t4 = call {i64, i1} @llvm.ssub.with.overflow.i64(i64 %t3, i64 1)\n  %t5 = extractvalue {i64, i1} %t4, 0\n  %t6 = extractvalue {i64, i1} %t4, 1\n  br i1 %t6, label %trap2, label %ok2\ntrap2:\n  call void @cancho_trap()\n  unreachable\nok2:\n  ret i64 %t5\n}\ndefine i64 @mid(i64 %x, i64 %n) MID{\nentry:\n  %d = sub i64 64, %n\n  %m = call i64 @low(i64 %d)\n  %r = and i64 %x, %m\n  ret i64 %r\n}\ndefine i64 @top(i64 %x) {\nentry:\n  %a = call i64 @mid(i64 %x, i64 14)\n  %b = call i64 @mid(i64 %a, i64 CALL)\n  ret i64 %b\n}\ndeclare void @cancho_trap()\ndeclare {i64, i1} @llvm.ssub.with.overflow.i64(i64, i64)\n";
+}
+
+// `numbers` with `MID` and `CALL` replaced.
+fn numbers_with[&h, &a, &b](heap: &!h Heap, mid: &a [byte], call: &b [byte]) -> [heap] buffer.Buffer {
+    let t = numbers();
+    var b = buffer.empty(heap, len(t) + 32);
+    var k = 0;
+    while k < len(t) {
+        if k + 3 <= len(t) && bytes.equal(t[k..k + 3], "MID") {
+            b = buffer.append(heap, b, mid);
+            k = k + 3;
+        } else if k + 4 <= len(t) && bytes.equal(t[k..k + 4], "CALL") {
+            b = buffer.append(heap, b, call);
+            k = k + 4;
+        } else {
+            b = buffer.push(heap, b, t[k]);
+            k = k + 1;
+        }
+    }
+    return b;
+}
+
+// What the plan of `text` at `limit` says of its `which`th function (from 0): its size, cost, mask, and leaf (1) and copied (2); all -1 if it did not read.
+fn about_nth[&h, &t](heap: &!h Heap, text: &t [byte], limit: int, which: int) -> [heap] (int, int, int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var said = (0 - 1, 0 - 1, 0 - 1, 0 - 1);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            let plan = box_slice(heap, inl.room(m), 0);
+            borrow mut plan as &!pw in {
+                let p = contents(pw);
+                inl.plan(text, m, p, limit);
+                var at = m[lm.h_rec()];
+                var k = 0;
+                while at < m[lm.h_top()] {
+                    if lm.cell(m, at) == lr.r_func() {
+                        if k == which {
+                            said = inl.about(p, at);
+                        }
+                        k = k + 1;
+                    }
+                    at = lm.next_record(m, at);
+                }
+            }
+            unbox_slice(heap, plan);
+        }
+    }
+    unbox_slice(heap, table);
+    return said;
+}
+
+fn test_a_parameter_every_call_gives_a_number_is_counted_as_one[&h](heap: &!h Heap) -> [heap] int {
+    // Both calls give `@mid` a number for `n`, so `@low` is given `64 - n`, a number: of `@low` only its two `ret`s are left; `@mid` is that, its `and`
+    // and its `ret`. `@top` no call names: no parameter of it is a number.
+    let given = numbers_with(heap, "", "50");
+    borrow given as &gb in {
+        let (size, cost, mask, what) = about_nth(heap, buffer.bytes(gb), 8, 0);
+        test.assert_eq(size, 18);
+        test.assert_eq(cost, 2);
+        test.assert_eq(mask, 1);
+        test.assert_eq(what, 3);
+        let (msize, mcost, mmask, mwhat) = about_nth(heap, buffer.bytes(gb), 8, 1);
+        test.assert_eq(mcost, 4);
+        test.assert_eq(mmask, 2);
+        test.assert_eq(mwhat, 3);
+        let (tsize, tcost, tmask, twhat) = about_nth(heap, buffer.bytes(gb), 8, 2);
+        test.assert_eq(tmask, 0);
+        // `@mid` twice into `@top`, each with `@low` in it, and `@low` into `@mid`'s own body.
+        let (text, copies) = inlined(heap, buffer.bytes(gb), 8, 0 - 1);
+        test.assert_eq(copies, 5);
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, given);
+    // One call gives `n` a value that is not a number: every instruction of `@low` but its jumps, `unreachable`s and the two `extractvalue`s costs one, and
+    // each trap after a branch that is not decided: 11, above 8; `@mid` is still copied, by its size.
+    let not_given = numbers_with(heap, "", "%x");
+    borrow not_given as &nb in {
+        let (size, cost, mask, what) = about_nth(heap, buffer.bytes(nb), 8, 0);
+        test.assert_eq(cost, 11);
+        test.assert_eq(mask, 0);
+        test.assert_eq(what, 1);
+        let (mcost_size, mcost, mmask, mwhat) = about_nth(heap, buffer.bytes(nb), 8, 1);
+        test.assert_eq(mmask, 0);
+        test.assert_eq(mwhat, 2);
+        let (text, copies) = inlined(heap, buffer.bytes(nb), 8, 0 - 1);
+        test.assert_eq(copies, 2);
+        buffer.drop(heap, text);
+    }
+    buffer.drop(heap, not_given);
+    return 0;
+}
+
+fn test_a_callers_parameter_is_a_number_only_when_the_caller_may_be_copied[&h](heap: &!h Heap) -> [heap] int {
+    // `@mid` has an attribute, so it is never copied: its own body calls `@low` with `64 - n` of an `n` it is given, and so does nothing else.
+    let kept = numbers_with(heap, "noinline ", "50");
+    borrow kept as &kb in {
+        let (size, cost, mask, what) = about_nth(heap, buffer.bytes(kb), 8, 0);
+        test.assert_eq(mask, 0);
+        test.assert_eq(cost, 11);
+        let (msize, mcost, mmask, mwhat) = about_nth(heap, buffer.bytes(kb), 8, 1);
+        test.assert_eq(mmask, 2);
+        test.assert_eq(mwhat & 2, 0);
+    }
+    buffer.drop(heap, kept);
+    return 0;
+}
+
+// A slot stored twice, one passed to a call, and one stored once, each loaded after a call gives the parameter a number.
+fn slots() -> [] &static [byte] {
+    return "define i64 @twice(i64 %n) {\nentry:\n  %s = alloca i64\n  store i64 %n, ptr %s\n  store i64 5, ptr %s\n  %v = load i64, ptr %s\n  %w = add i64 %v, 1\n  ret i64 %w\n}\ndefine i64 @gone(i64 %n) {\nentry:\n  %s = alloca i64\n  store i64 %n, ptr %s\n  call void @use(ptr %s)\n  %v = load i64, ptr %s\n  %w = add i64 %v, 1\n  ret i64 %w\n}\ndefine i64 @once(i64 %n) {\nentry:\n  %s = alloca i64\n  store i64 %n, ptr %s\n  %v = load i64, ptr %s\n  %w = add i64 %v, 1\n  ret i64 %w\n}\ndefine i64 @top() {\nentry:\n  %a = call i64 @twice(i64 3)\n  %b = call i64 @gone(i64 3)\n  %c = call i64 @once(i64 3)\n  ret i64 %c\n}\ndeclare void @use(ptr)\n";
+}
+
+fn test_a_slot_is_a_number_only_when_stored_once_and_never_lent[&h](heap: &!h Heap) -> [heap] int {
+    // `@twice`: the `add` and the `ret`. `@gone`: the slot is not made a value, so its `store`, the call, its `load`, the `add` and the `ret`; and it is no
+    // leaf. `@once`: the `ret`.
+    let (s1, twice, m1, w1) = about_nth(heap, slots(), 16, 0);
+    test.assert_eq(twice, 2);
+    test.assert_eq(m1, 1);
+    let (s2, gone, m2, w2) = about_nth(heap, slots(), 16, 1);
+    test.assert_eq(gone, 5);
+    test.assert_eq(w2 & 1, 0);
+    let (s3, once, m3, w3) = about_nth(heap, slots(), 16, 2);
+    test.assert_eq(once, 1);
     return 0;
 }
 

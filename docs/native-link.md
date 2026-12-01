@@ -1,0 +1,395 @@
+# The self-build with no linker installed (N16)
+
+> **Status: built; the driver writes the executable itself (`--link own`), stage `native` of the gate builds every program with no linker on Linux, and the
+> self-build with no linker installed is a CI job on linux-aarch64 (section 9).** Epic #840, issue #917. Sections 1 to 7 were measured on linux-x86_64 (Ubuntu,
+> glibc 2.39, GNU ld 2.42, clang 18.1.3, `aarch64-linux-gnu-gcc` 13 as the AArch64 linker, `qemu-aarch64` 8.2.2 as the AArch64 machine, its C library the
+> cross package's) at the commit that added this document, by the commands next to them. The compiler measured is the one `scripts/build-standalone.sh`
+> stamps at that commit; its native objects were written with `cancho build compiler/... --std --backend native --emit obj` (and `--host linux-aarch64` for
+> AArch64). **Answer:** option (a), a dynamically linked executable against the `libc.so.6` that is installed, written by the compiler from its own one
+> object, with a `_start` of its own and no file of the C library read at build time. `compiler/native/dynexe.cho` writes it, and `cancho build --backend
+> native --link own` calls it (section 9); on both machines the compiler makes the compiler that makes itself, byte for byte, with no linker on the path.
+> **#917's acceptance** is met by what this repository can show, and its last condition is what only CI's linux-aarch64 runner shows (section 10).
+
+The epic's first condition is that the compiler makes the same compiler on linux-aarch64 with no clang and no linker installed. N0 to N15 took clang out
+of compiling; by decision D3 of [`native-backend.md`](native-backend.md) every hosted native program is still handed, as one ELF relocatable object, to
+the system's linker (section 13 there), started through `--clang`. The bare target has not needed one since N7 (section 16 there). This is the design for
+the hosted one: what the linker does today (section 1), what our code asks of the C library (section 2), the three ways out (section 3), the choice and
+what was built (sections 4 to 7), and the slices left (section 8).
+
+---
+
+## 1. What the linker does today
+
+The driver (`make_binary`/`link_object` in [`compiler/cliprog.cho`](../compiler/cliprog.cho)) writes the object to `OUT.native.o` and starts
+`clang OUT.native.o -o OUT [-l X] [-L P]`. clang compiles nothing; it starts `ld`. Read with `clang -v` and `-Wl,--trace -Wl,-Map=...`:
+
+```
+ld -z relro --hash-style=gnu --build-id --eh-frame-hdr -m elf_x86_64 -pie -dynamic-linker /lib64/ld-linux-x86-64.so.2 -o OUT
+   Scrt1.o crti.o crtbeginS.o  OUT.native.o  -lgcc --as-needed -lgcc_s --no-as-needed -lc -lgcc --as-needed -lgcc_s --no-as-needed  crtendS.o crtn.o
+```
+
+and on AArch64 (`aarch64-linux-gnu-gcc`) the same files, with `-z now` added (Ubuntu's cross gcc binds every name at start) and
+`/lib/ld-linux-aarch64.so.1`.
+
+### 1.1 The files it adds, and what each gives
+
+| file | package | what it gives | what our object uses of it |
+|---|---|---|---|
+| `Scrt1.o` | `libc6-dev` | `_start`: clears the frame, takes `argc`/`argv` from the stack, calls `__libc_start_main(main, argc, argv, 0, 0, rtld_fini, stack_end)` (38 bytes of x86-64, 13 words of AArch64); `_IO_stdin_used`, `__data_start` | `_start` only |
+| `crti.o`, `crtn.o` | `libc6-dev` | the two ends of `_init` and `_fini` (`DT_INIT`, `DT_FINI`), empty | nothing |
+| `crtbeginS.o`, `crtendS.o` | `libgcc-13-dev` | `frame_dummy` and `__do_global_dtors_aux` in `.init_array`/`.fini_array`, the transactional-memory clone tables, `__dso_handle`; the 3 RELATIVE relocations of a hello program are all theirs | nothing: no `.init_array`, no `.eh_frame`, no `atexit` |
+| `libc.so` | `libc6-dev` | a linker script: `GROUP(libc.so.6 libc_nonshared.a AS_NEEDED(ld-linux-x86-64.so.2))` | the name `libc.so.6` |
+| `libc.so.6` | `libc6` | every function our object names (section 2): **all 85 of the compiler's, and all 103 of the 158 programs', are in it** | `DT_NEEDED`, and its symbols' versions |
+| `libc_nonshared.a`, `libgcc.a`, `libgcc_eh.a`, `libgcc_s.so` | `libc6-dev`, `libgcc-13-dev` | functions linked into the program | **nothing: the map files show no archive member taken**, for the compiler and for `hello`, on either machine; `libgcc_s.so` is `--as-needed` and is not in `DT_NEEDED` |
+| `ld-linux-x86-64.so.2` / `ld-linux-aarch64.so.1` | `libc6` | the interpreter, `PT_INTERP` | its path |
+
+So of everything the link reads, a program of ours needs **the path of the loader, the name `libc.so.6`, and `_start`'s dozen instructions**. The rest is for
+C and C++ (constructors, exceptions, transactional memory, profiling) that the native backend never writes.
+
+### 1.2 The relocations of ours it resolves
+
+The object is one `.text`, `.rodata`, `.data`, `.bss` (section 13.1 of `native-backend.md`). `llvm-readelf -r`, each relocation counted by whether its
+symbol is defined in the object:
+
+| object | relocation | against a name of the object | against a name of the C library |
+|---|---|---:|---:|
+| the compiler, x86-64 (9,959,896 bytes) | `R_X86_64_PLT32` (a call) | 53,450 | 1,012 |
+| | `R_X86_64_PC32` (an address) | 10,270 | 0 |
+| | `R_X86_64_GOTPCREL` (a value of another object) | 0 | 7 (`stdin` 3, `stdout` 4) |
+| | `R_X86_64_64` (an address in a value) | 62 | 0 |
+| the compiler, AArch64 (7,492,688 bytes) | `CALL26` | 53,450 | 1,012 |
+| | `ADR_PREL_PG_HI21` + `ADD_ABS_LO12_NC` | 10,270 each | 0 |
+| | `ADR_GOT_PAGE` + `LD64_GOT_LO12_NC` | 0 | 7 each |
+| | `ABS64` | 62 | 0 |
+| `examples/hello.cho` (no `--std`), x86-64 | `PLT32` / `PC32` / `GOTPCREL` | 20 / 18 / 0 | 92 / 0 / 1 |
+
+Four kinds on x86-64 and six on AArch64, exactly the ones `elf.cho` writes, and **one object**. A call to the library goes to a PLT entry, a value of the
+library is reached through the GOT, an address in a value becomes `R_*_RELATIVE` because the program is position-independent.
+
+### 1.3 What the executable contains
+
+`llvm-readelf -lS --dynamic -r -V` of the linked programs:
+
+| | hello x86-64 | compiler x86-64 | hello AArch64 | compiler AArch64 |
+|---|---:|---:|---:|---:|
+| bytes | 28,344 | 8,428,064 | 74,096 | 5,737,304 |
+| sections / program headers | 31 / 13 | 31 / 13 | | |
+| `R_*_JUMP_SLOT` (PLT) | 38 | 83 | 42 | 87 |
+| `R_*_GLOB_DAT` | 6 | 7 | 5 | 6 |
+| `R_*_RELATIVE` | 3 | 65 | 4 | 66 |
+| `DT_FLAGS` | (lazy) | (lazy) | `BIND_NOW` | `BIND_NOW` |
+| versions needed of `libc.so.6` | 2.2.5, 2.15, 2.29, 2.34 | 11 | 2.17, 2.29, 2.34 | 2.17, 2.28, 2.29, 2.33, 2.34 |
+
+The program headers: `PHDR`, `INTERP`, four `LOAD`s (read; read and run; read; read and written; the AArch64 link merges them into two, 64 KB apart,
+which is why its hello is the larger file), `DYNAMIC`, two `NOTE`s, `GNU_PROPERTY`, `GNU_EH_FRAME`, `GNU_STACK`, `GNU_RELRO`. The dynamic section:
+`NEEDED libc.so.6`, `INIT`/`FINI` and their arrays (crt's), `GNU_HASH`, `STRTAB`, `SYMTAB`, `RELA`, `JMPREL`, `PLTGOT`, `VERNEED`, `VERSYM`,
+`FLAGS_1 PIE`. **No `PT_TLS`**: the object has no thread-local value (`errno` is `__errno_location()`, a thread's state is `pthread_getspecific`). The
+GLOB_DATs beyond our `stdin`/`stdout` are crt's (`__libc_start_main`, `__cxa_finalize`, `__gmon_start__`, two `_ITM_*`); the RELATIVEs beyond our 62 are
+crt's three (and one more on AArch64).
+
+---
+
+## 2. What the compiler and the runtime ask of the C library
+
+`llvm-nm -u` of the native objects: **85 names for the compiler** (the same 85 on both machines), **39 for `hello.cho` without `--std`**, and for the 158
+programs of `tests/accept` and `examples` that the backend builds (18 more are refused or are not programs alone) **83 to 88 each, 103 different names in
+all**. Every program built with `--std` names the whole runtime's 83, used or not, since the runtime is in every module (section 14 of `native-backend.md`).
+All 103 are defined in `libc.so.6` on both machines (`llvm-nm -D --defined-only`); none is in another library (glibc 2.34 put `libpthread` and `librt`
+into it).
+
+| what it is | names | count |
+|---|---|---:|
+| **one system call each** (the C library's wrapper sets `errno`) | `read write pread pwrite close dup lseek fsync ftruncate flock openat mkdirat unlink unlinkat rename renameat renameat2 symlinkat readlinkat fstat fstatat kill waitpid socket socketpair bind listen accept4 connect send recv sendto recvfrom setsockopt getsockopt getsockname getpeername epoll_create1 epoll_ctl epoll_wait fcntl syscall signalfd ioctl tcsetattr tcflush mmap munmap usleep access clock_gettime pthread_sigmask` | 52 |
+| **no system at all** | `memchr memcmp memmove strlen sigemptyset sigfillset labs` | 7 |
+| **state the library keeps**: the heap, buffered files, `errno` | `malloc calloc free`; `fopen fread fwrite fclose fflush ferror clearerr fileno putchar getchar fdopen stdin stdout`; `__errno_location`; `fdopendir readdir closedir` | 20 |
+| **processes** (`exec_spawn`, the pidfd is `syscall(434)`) | `posix_spawn`, five `posix_spawnattr_*`, six `posix_spawn_file_actions_*` | 12 |
+| **threads** (a child let go, `thread_state`, programs that start threads) | `pthread_create join detach self attr_init attr_destroy attr_setstacksize key_create getspecific setspecific` | 10 |
+| **names on the network** | `getaddrinfo freeaddrinfo` | 2 |
+
+`dlopen`: **none of ours**. glibc uses it itself, inside `getaddrinfo`, to load the name-service modules `/etc/nsswitch.conf` names; that is why a static
+link of a program that resolves a name warns (section 3.2). The four names of the 103 that no runtime file declares (`labs`, `usleep`, `access`, `fdopen`)
+are `extern fn`s of the programs: 39 programs of `tests/accept` and `examples` declare a foreign function, and `-l`/`-L` link other libraries
+([`foreign-linking.md`](foreign-linking.md); `examples/tls_client/` links `-lssl -lcrypto`).
+
+**Versions.** glibc versions its symbols; a reference with no version binds to the oldest one the library has (glibc's `elf/dl-lookup.c`, `check_match`:
+version index 1 or 2, else the one default it finds; read, and seen in section 7). Of our names, two versions exist for: on x86-64 `posix_spawn` (GLIBC_2.2.5 and 2.15), `clock_gettime` (2.2.5, 2.17) and
+`pthread_key_create`/`getspecific`/`setspecific` (2.2.5, 2.34); on AArch64 only the three `pthread_*` (2.17, 2.34). In every case but one the two are the
+same function; the old **`posix_spawn` of x86-64 is not**: it runs `/bin/sh` on a file the kernel will not execute (`ENOEXEC`) where the new one fails
+(read in glibc's `posix/spawn.c`, not measured here).
+So that one name needs a version; the rest are right unversioned, and stay right on any later glibc, which keeps old versions for that reason.
+
+---
+
+## 3. The three ways
+
+| | (a) dynamic, against `libc.so.6` | (b) static, against `libc.a` | (c) no C library |
+|---|---|---|---|
+| installed on the machine that builds | nothing more than runs any program: `libc6` (`libc.so.6`, `ld-linux`) | `libc6-dev` (`libc.a`, the crt files) and `libgcc-13-dev` (`libgcc.a`, `libgcc_eh.a`, `crtbeginT.o`) | nothing |
+| installed on the machine that runs | `libc6` | nothing | nothing |
+| files the writer reads | its own object | its object, 410 to 657 members of three archives it did not write | its own object |
+| what the writer must do | section 3.1 | section 3.2 | section 3.1 less the dynamic part, and section 3.3's library |
+| `extern fn` and `-l` | possible later (read the `.so`'s names and `DT_SONAME`) | only with each library's `.a` | **impossible**: nothing loads another library |
+
+### 3.1 (a) A dynamically linked executable
+
+What the loader needs, and nothing more (section 5 is what was built):
+
+- `PT_INTERP` with the loader's path, `PT_DYNAMIC`, `PT_LOAD`s, `PT_PHDR`, `PT_GNU_STACK`;
+- in `.dynamic`: `DT_NEEDED libc.so.6`, `DT_SYMTAB`/`DT_STRTAB` with one undefined symbol for each name of the library, a hash table (`DT_HASH`,
+  System V's, which every glibc reads), `DT_RELA` with `R_*_GLOB_DAT` for each name's GOT entry and `R_*_RELATIVE` for each address in a value,
+  `DT_FLAGS BIND_NOW` and `DT_FLAGS_1 NOW|PIE`, and `DT_VERSYM`/`DT_VERNEED` for the one name of section 2 that needs a version;
+- the GOT, eight bytes a name, which the loader fills before `_start`;
+- for each function, a stub that jumps through its entry: 6 bytes on x86-64 (`jmp [rip+entry]`), 12 on AArch64 (`adrp x16; ldr x17,[x16,#lo]; br x17`).
+  With `BIND_NOW` every entry is filled at start, so there is no PLT header, no `.got.plt`, no `JUMP_SLOT` and no lazy binding;
+- `_start`, which is `Scrt1.o`'s: **yes, crt1's work can be ours.** It is twelve instructions (34 bytes on x86-64, 12 words on AArch64) that call `__libc_start_main` (one more import), which
+  runs the C library's own start, calls `main` and passes what it returns to `exit`, which flushes `stdout`. Skipping `__libc_start_main` and calling
+  `main` directly would be possible (the loader has already started `libc.so.6`) but would lose `exit`'s flush and `__libc_start_main`'s checks, for nothing.
+
+No relocation kind is new: a call to a library function is a call to its stub (the `PLT32`/`CALL26` that already resolves to a function of the object),
+and a value of the library is its GOT entry (`GOTPCREL`, `ADR_GOT_PAGE`/`LD64_GOT_LO12_NC`). **The writer reads no object it did not write**, and
+**no file of the C library at build time**: a name the library lacks is found by the loader at start, every time, since everything is bound then
+(measured: `putchar` renamed `putchaq` in a written program, which then says `symbol lookup error: undefined symbol: putchaq` and exits 127 before `main`).
+The list of names is closed (the runtime's), and section 8 has a test hold it to the library.
+
+### 3.2 (b) A static executable
+
+`gcc -static` of the same objects (the map file's "archive member included"):
+
+| | hello x86-64 | compiler x86-64 | hello AArch64 | compiler AArch64 |
+|---|---:|---:|---:|---:|
+| archive members taken | 475 (469 `libc.a`, 3 `libgcc.a`, 3 `libgcc_eh.a`) | 657 | 410 | 579 |
+| bytes | 811,896 | 9,477,712 | 709,736 | 6,608,264 |
+| `R_*_IRELATIVE` in the result | 22 | | 5 | |
+
+What the 555 members of `libc.a` the AArch64 compiler takes ask of a linker: **17 relocation kinds** (ours are six), among them TLS's
+(`TLSIE_ADR_GOTTPREL_PAGE21` 589 and its pair, `TLSLE_ADD_TPREL_*` 14 each) and the load/store forms (`LDST{8,16,32,64,128}_ABS_LO12_NC`, `JUMP26`,
+`PREL32`); 304 thread-local symbols and `.tdata`/`.tbss` sections, so a `PT_TLS`; 10 `IFUNC` symbols, resolved at start through `IRELATIVE`; 20 section
+groups (COMDAT); 521 `.eh_frame` sections and 20 `.gcc_except_table`s; `.init_array`. That is a real linker for objects other compilers wrote, which #917
+puts out of scope, and it needs the `-dev` packages that "no linker installed" usually means are absent. And it is not even static in the end: linking the
+compiler warned `Using 'getaddrinfo' in statically linked applications requires at runtime the shared libraries from the glibc version used for linking`.
+
+### 3.3 (c) No C library
+
+The runtime on system calls, as the bare runtime is for its `malloc` ([`freestanding.md`](freestanding.md)). Of section 2's 103 names, 59 are easy (52
+system calls, which only need `errno` set, and 7 with no system); 44 are not:
+
+- **the heap** (3): an allocator that threads share (the programs start threads);
+- **stdio** (13): buffering and the order of `putchar` and `fwrite` against `write` on the same descriptor, which the tests' transcripts see;
+- **`errno` and a thread's state** (`__errno_location`, `pthread_key_*`): a thread pointer (`FS` on x86-64, `TPIDR_EL0` on AArch64) set per thread;
+- **threads** (10): `clone` with a new stack and thread pointer, `futex` to join;
+- **processes** (12): `posix_spawn`'s file actions, signal masks, defaults, process group and session, between `clone(CLONE_VM|CLONE_VFORK)` and `execve`;
+- **directories** (3): `getdents64` and a buffer;
+- **names** (2): `/etc/hosts`, `/etc/resolv.conf` and DNS over UDP, without `nsswitch.conf`'s modules.
+
+It is the only option that needs nothing installed, and it is a C library's worth of work, in the language, to be held to glibc's behaviour on every
+test; it ends `extern fn`. It is a candidate for a later epic (it is also what a static, reproducible release would want), not the way to #917.
+
+---
+
+## 4. The choice
+
+**(a).** It needs nothing on the building machine that every dynamically linked program on it does not already need: on Ubuntu `libc.so.6` and the
+loader are package `libc6` (`dpkg -S`), while every file a linker adds (`Scrt1.o`, `crti.o`, `libc.so`, `libc.a`, `libc_nonshared.a`) is `libc6-dev` and
+`crtbeginS.o`/`libgcc.a` are `libgcc-13-dev`. It reads one object, the one the backend wrote, so it is the same kind of program as N7's image writer: a
+writer of our own output, not a linker. Question 2 of #917 is answered: **only its own object**.
+
+It is written from the **object's bytes**, not from the code generator's tables as `image.cho` is: the object is the backend's settled interface (eleven
+sections, six relocation kinds, `native-backend.md` section 13.1), the same for both machines, and every object the gate keeps is then a test input. It
+also keeps the writer apart from the generator, which is being changed.
+
+---
+
+## 5. What was built: `compiler/native/dynexe.cho`
+
+[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines, pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
+or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native/dynexe_link.cho) runs it on a file. The file it writes:
+
+| part | file offset = address | holds |
+|---|---|---|
+| read and run | from 0 | ELF header (`ET_DYN`, entry `_start`); 6 program headers; `.interp`; `.dynsym` (one undefined `GLOBAL` symbol a name, `FUNC` if a call reaches it, else `OBJECT`); `.dynstr`; `.hash` (System V, `n/2 + 1` buckets); `.gnu.version`/`.gnu.version_r` only when `posix_spawn` is imported on x86-64; `.rela.dyn` (RELATIVE, then GLOB_DAT); `_start`; the stubs; the object's `.text`, every relocation resolved; `.rodata` |
+| read and written | the next 16 bytes of the file, one page higher in memory (4 KB on x86-64, 64 KB on AArch64) | `.dynamic` (15 entries, the last two empty; 18 with versions); the GOT; `.data` with each address made its address at base 0; `.bss` |
+| for readers | after them | `.shstrtab` and 13 or 15 section headers, so that `readelf`, `llvm-readobj` and `objdump -d` read it; the loader reads none |
+
+Refusals (`why_text`): not an object of the backend's shape; a section, name or relocation outside the file; a relocation of a kind it has not, or a
+library name reached as an address of the object (`PC32`, `ADR_PREL_PG_HI21`) or a name of the object reached through the GOT; a distance that does not
+fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names), no `PT_GNU_RELRO`, and headers and constants are in the part that
+runs (a linker with `-z separate-code` gives them their own); no `-l`. The driver calls it since the slice of section 9.
+
+---
+
+## 6. What was measured
+
+| what | result |
+|---|---|
+| The 158 programs of `tests/accept` and `examples`, x86-64, each object made a program by `dynexe` and by `clang`, both run with no arguments and `/dev/null` in | **158 the same output and status** (153 exit 0, the others 2, 7, 244 alike) |
+| The same for AArch64, under `qemu-aarch64` (30 s each) | with `dynexe`, **157 the same**; the 158th, `process_group_kill`, differed because **the linked build** timed out under qemu (with the Python model of section 7 both had timed out); run three times more, both passed every time |
+| **The compiler, x86-64**: its object made a program by `dynexe`, which builds the compiler's object with `PATH=/nonexistent` | the object is **the same bytes** as the clang-built compiler's (9,959,896); made a program by `dynexe` again, **the same executable** (7,926,504 bytes). 42 s for the object |
+| **The compiler, AArch64** under qemu, the same | the object the same 7,492,688 bytes, the executable again the same 5,212,936. 3 min 54 s |
+| `readelf -a -W` and `llvm-readobj --all` of every program written | nothing but `ferror@GLIBC_2.17`, a name |
+| Sizes, written against linked (`hello` x86-64 / compiler x86-64 / `hello` AArch64 / compiler AArch64) | 14,232 / 7,926,504 / 11,400 / 5,212,936 against 28,344 / 8,428,064 / 74,096 / 5,737,304; the difference is `.symtab` and crt's sections, and on AArch64 the 64 KB page the linker pads in the file |
+| Time to write the compiler's program | 0.03 to 0.05 s, as `ld`'s |
+| The writer on every 97th beginning of `tricky-x64.o` and with every 13th byte made 255 | each refused (status 1) or made (0); none traps |
+
+**Tests that can fail.** [`tests/commands/native_dynexe.sh`](../tests/commands/native_dynexe.sh) (seven checks): the two objects kept in
+`tests/native/gen` (`tricky-x64.o.hex`, `tricky.o.hex`) made programs whose bytes are held to sha256 sums on every machine; the readers say nothing of
+them; [`tests/native/dynexe_check.py`](../tests/native/dynexe_check.py), a second reading, finds every name through `.hash` by its own hash and one
+GLOB_DAT for each; one relocation's place moved is another program; damaged objects as above; where the machine is (or `qemu-aarch64` and an AArch64
+`libc.so.6`), the programs run with an empty `PATH` and print `tests/native/gen/tricky.run`; and `hello.cho`, built here, prints `Hello, world!`. Seven
+mistakes put into the writer one at a time:
+
+| the mistake | caught by |
+|---|---|
+| the x86-64 stub's displacement a byte short | the sum; tricky and hello run wrongly |
+| AArch64's `_start` calling a word before `__libc_start_main`'s stub | the sum; tricky under qemu |
+| x86-64's `_start` not aligning the stack | the sum; tricky (its `printf` of a double) and hello |
+| the name hash shifting by 23, not 24 | `dynexe_check.py` (no reader of ELF, and not the loader, which never looks up an undefined name by the program's table) |
+| no `BIND_NOW` | the sums |
+| the test that a call's distance fits 32 bits loosened | **missed**: no kept object is 2 GB long |
+| the sizes of `.symtab` and the relocations not checked to be whole entries | **missed**: a part entry is never read, since the counts divide by 24 |
+
+---
+
+## 7. How the design was tried first
+
+A Python model of the same writer (not kept: it read the library's versions with `llvm-nm`, which the compiler cannot do) ran the measurements of
+section 6 before any cancho was written, including the AArch64 fixed point. It also showed the choice of versions safe: with **no version at all** (every
+name bound to its oldest), `hello` ran on both machines; the one version kept is section 2's `posix_spawn`.
+
+**Which machine first.** The writer is one file for both: the machine-specific parts are `_start` (13 instructions), the stub (1 or 3), the relocation
+kinds (3 or 6), the page and the loader's path, six functions and 132 of its 1,158 lines. x86-64 is the machine to **develop** on, where it runs: the 158 programs run natively, the self-build
+takes 42 s against 3 min 54 s under qemu, and a debugger works. The **acceptance** is AArch64's, on CI's runners, where the
+`native-self-build` job already builds on the machine. The design does not ask to do one before the other, and the prototype did both.
+
+---
+
+## 8. The slices, to #917's acceptance on linux-aarch64
+
+Slices 1 to 4 are built (section 9 says how, and what was measured); 5 and 6 are not.
+
+1. **The driver** (built): `cancho build --backend native` on Linux takes `--link own`, with which `link_object` (`compiler/cliprog.cho`) hands the
+   object it has to `cliown.link` (`compiler/cliown.cho`), which calls `dynexe.make` and writes the program, starting nothing; `-l`/`-L` with it are
+   refused, by `unsupported-by-backend` with the reason, as are macOS and a program for no system. `cancho run` and `cancho test` pass it through.
+   `dynexe.cho` and `cliown.cho` are in `compiler/cancho.files` (`elf.cho` already was).
+2. **Stage `native` with `--link own`** (built): every program of `walk`, of the `cancho test` runs and of the command tests built with no linker and held
+   to the same fixtures, on both Linux machines, with a `PATH` that has no `ld`, `ld.lld`, `gcc`, `cc` or `clang` (the stage makes it and says that it checked).
+3. **The self-build** (built): `scripts/build-standalone.sh --cancho0 PATH --backend native --link own`, stages 1 to 3 made with no linker, and the script
+   not asking for `clang`. The CI job `native-self-build` on linux-aarch64 (and linux-x86_64) takes `ld`, `ld.lld`, `gcc`, `cc` and `clang` off the machine
+   (and shows they are absent), starts from the natively built compiler it made before that (the seed needs clang, decision O3), and compares stage 2 with
+   stage 3: #917's acceptance.
+4. **The names held to the library** (built): a test runs `nm -D` over the machine's `libc.so.6` and finds every name the compiler's object asks of it, and
+   the version the writer asks for, so that a runtime change that adds a name a library lacks fails before a program does.
+5. **For people**: `.symtab` with the functions' names, `PT_GNU_RELRO` over the GOT, and constants out of the part that runs.
+6. **`extern fn` with `-l`**, if wanted: reading each library's `.so` for its `DT_SONAME` and names (`libssl.so` is itself a `-dev` package's link).
+
+Slices 1 to 3 are #917's acceptance; 4 is what keeps it; 5 and 6 are not needed for it. macOS (`dyld`, `LC_*` commands, signing on Apple silicon) is not
+started.
+
+---
+
+## 9. What was built in the driver, and measured
+
+Measured on the machine of section 1 (4 cores), with the compiler of this branch: the equivalence and the tests before its last merge of origin/main,
+the gate and the self-build after it.
+
+### 9.1 `--link own`
+
+The name proposed in section 8 is kept: `--link` says who links, `own` that the compiler does, and `--link system` (the default) names what was there before,
+so a script can say either. [`compiler/cliown.cho`](../compiler/cliown.cho) (127 lines) holds it: `asked` reads it from the arguments (so `build`, `run` and
+`test` share it through `cliprog.make_through`), `refused` says what it cannot honour, and `link` calls `dynexe.make` and writes the file.
+
+- **What it writes, and how.** The file is made whole under `NAME.cancho-tmp-0`, with mode `0755` asked of `dir_open_new_mode` (`vcsworktree.write_file`, as a checkout writes a file) (the umask applies, as it does to
+  what a linker writes; a program cannot `chmod`, `directory-handles.md` item 6), and renamed over `NAME`. No `OUT.native.o` and no `OUT.link.log` are
+  written, and no program is started: the only program the build starts is `uname`, which says what machine it is on when `--host` is not given.
+- **What it refuses** (status 1, `unsupported-by-backend`, the sentence naming the reason, nothing written): `-l` or `-L` (only the system's linker links
+  another library), `--host darwin` (a Mach-O program needs `dyld`'s load commands and a signature), and `--target aarch64-none-elf` with or without
+  `--layout` (a program for no system has no loader; `--layout` places it). A refusal of `dynexe.make` itself (an object not of the backend's shape) is the
+  same rule with `why_text`'s sentence. `--link own` without `--backend native`, and a word that is not `system` or `own`, are bad command lines (status 2).
+- **`extern fn`.** A foreign function of the C library (`write`, `labs`, `usleep`, `access`, `fdopen`: section 2) is linked as any other name, and the
+  39 programs that declare one run. A name the library lacks is not found at build time, as a linker would find it, but by the loader when the program
+  starts (status 127, `symbol lookup error`, section 3.1). Slice 4's test holds the runtime's names to the library for that reason.
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), seven checks): every build with `--link own` runs with an empty
+`PATH` and is given, as `--clang`, a program that leaves a mark when it is started; `hello.cho` is an ELF PIE with mode 0755 that prints `Hello, world!`,
+the same bytes when written again over itself, and nothing is left beside it; `hello.cho` and `tally.cho` (standard input) print and end as the build the
+system's linker makes; `run` and `test` (`map_test.cho`, 5 passed) take it; the AArch64 program is written on any machine and run where there is one (or
+`qemu-aarch64`); `-l`, `-L`, macOS and no system are refused and write nothing, the LLVM backend and `--link mine` are status 2; a directory that does not
+exist is status 3; and no mark was left. **Shown able to fail:** with the mode `0644` asked for and the refusal of `-l` taken out (one build of the compiler
+with both), 14 of its steps failed in five of the seven checks: the mode, every run, `run`, `test`, the AArch64 run, the status and sentence of `-l` and
+`-L`, and the files a refused build must not write.
+
+**Equivalence** (the measure of section 6 again, through the driver): each of the 176 programs of `tests/accept` and `examples` built with `--backend native`
+and linked by the system's linker (`clang`; `aarch64-linux-gnu-gcc` for AArch64) and built with `--backend native --link own` with `PATH=/nonexistent` and
+`--clang /nonexistent`, both run with no arguments, `/dev/null` in and 30 s:
+
+| machine | the same output and status | differ | not built by the linked build (and not by `--link own` either) |
+|---|---:|---:|---:|
+| x86-64, natively | **158** (153 exit 0; 2, 7, 244 alike) | 0 | 18 |
+| AArch64, `qemu-aarch64` | **158** (the same statuses) | 0 | 18 |
+
+(The 18: 16 examples of several files that import packages the comparison did not name (stage `native` builds them as their fixtures say, 9.2), and 2
+programs this compiler cannot judge; none was built by one and not the other.)
+
+### 9.2 Stage `native` with no linker
+
+On Linux, [`scripts/no-linker.sh`](../scripts/no-linker.sh) `DIR` makes a directory of links to every program of the `PATH` except the linkers and the C
+compilers (`ld`, `ld.*`, `lld`, `gold`, `gcc`, `cc`, `c++`, `g++`, `clang` and their versioned and prefixed names: `x86_64-linux-gnu-ld`, `wasm-ld-18`,
+`clang-18`), and fails unless `ld`, `ld.lld`, `ld.bfd`, `ld.gold`, `gcc`, `cc`, `c++`, `clang` and `clang++` are then all absent from it. The stage runs with
+`PATH` set to it; the compiler it is given is wrapped to add `--backend native --link own --clang MARK` to every `build`, `run` and `test`, and the stage
+builds its own programs (the walker, each command test's program) with the same wrapper, so that no program of the stage is linked by a linker. `MARK` is a
+program that writes a line and fails: the compiler starts its linker by an absolute path (`/usr/bin/clang`), which a `PATH` does not hide, so the stage fails
+if a line was written. macOS is as it was.
+
+Measured here: the stage passes, 133 accept and 16 examples fixtures, the 30 `cancho test` runs and the 30 command tests, in 1 min 35 s. **Shown able to
+fail:** with `--link own` left out of the wrapper (the linker is then `MARK`), the first build, the walker's, fails and so does the stage.
+
+### 9.3 The self-build with no linker
+
+`scripts/build-standalone.sh --cancho0 PATH --backend native --link own`: stage 1 is built by stage 0 with `--backend native --link own`, and stages 2
+and 3 the same way; clang is not looked for. `--link own` without `--backend native` or without `--cancho0` is refused (the seed and the LLVM backend need
+clang). Stage 0 must be a compiler that has `--link own`; the CI job uses the stage 2 of `--seed --backend native` of the same commit.
+
+Measured here, x86-64, at the merge of origin/main this branch ends with: from a stage 0 that `build-standalone.sh --seed --backend native` made (2 min 29 s,
+with the linker), the script with `--link own` ran under `strace -f -e trace=execve` with `PATH` the directory of `no-linker.sh`: 2 min 24 s, **stage 2 and
+stage 3 the same 8,807,560 bytes**, and stage 1 the same bytes as both (stage 0 makes the same code; only its own executable was linked by `ld`). The
+programs started, every one: the script's shell tools (`awk`, `cat`, `cmp`, `cp`, `cut`, `dirname`, `mkdir`, `sh`, `sha256sum`), stage 0, stage 1, stage 2,
+and `uname` five times (the script twice; each compiler once, asking what machine it is on); no linker and no compiler but cancho. Before the merge (8,809,096 bytes), the same again inside a mount
+namespace whose `/usr/bin` had every linker and C compiler moved out by `no-linker.sh --remove` (the CI job's step, tried here without touching the
+machine's own `/usr/bin`): the same fixed point.
+
+AArch64 under `qemu-aarch64`: the compiler above wrote an AArch64 compiler (`--host linux-aarch64 --backend native --link own`, 46 s), which under qemu
+built the compiler (3 min 40 s), which built it again (3 min 34 s), each with `--link own` and the `PATH` of `no-linker.sh`: **the three the same 5,510,696
+bytes**. (`build-standalone.sh` itself is not run under qemu: a compiler under `qemu-aarch64` starts the machine's own `uname`, which says x86-64, so each
+build there is given `--host linux-aarch64`.)
+
+### 9.4 The names held to the library
+
+[`tests/commands/native_libc_names.sh`](../tests/commands/native_libc_names.sh): the compiler's object (every runtime function is in it; a program built
+with `--std` has only what it imports since #916) is built for each machine whose `libc.so.6` is found (x86-64's here; AArch64's, or the cross package's),
+its undefined names read with `llvm-nm -u` (or `nm`), `__libc_start_main` added, and each must be defined in that library (`nm -D --defined-only`): 86 names
+on both machines here. On x86-64 `posix_spawn@GLIBC_2.15` must be in the library, the version `dynexe.cho` asks for (section 2). **Shown able to fail:**
+the test builds `tests/accept/bytes_to_c.cho` with its `write` renamed `writq` and must find `writq`, and only it, missing.
+
+### 9.5 Whether `--link own` becomes the default
+
+**Recommended, not done.** Every program measured behaves the same (section 9.1, on both machines), stage `native` passes with it, and the compiler
+reaches the same fixed point; but three things would change for someone who builds with `--backend native` and names no `--link`:
+
+- a build with `-l` or `-L` would be refused, where it links today (the default could fall back to the system's linker when either is given, and should);
+- a function the C library lacks would be found when the program starts, not when it is built;
+- the program has no `.symtab`: a debugger, `perf` and a backtrace see no function names (slice 5).
+
+So the default stays `system`. The recommendation is to make `own` the default for `--backend native` on Linux once slice 5's `.symtab` is written, with
+`-l`/`-L` choosing `system` by themselves; the evidence above is then the measure that it changes nothing else.
+
+---
+
+## 10. #917's acceptance
+
+| condition | where it is shown | here |
+|---|---|---|
+| **No linker:** on linux-aarch64 with `ld`, `ld.lld`, `gcc` and `clang` removed from the path (a CI step that shows they are absent), the native self-build makes a compiler that makes the same compiler | the job `native-self-build` (linux-aarch64 and linux-x86_64), its steps after the walk | on x86-64 with no linker on the `PATH`, traced, and in a namespace with them removed (9.3); on AArch64 under qemu (9.3). **Only CI's runner shows it on a real AArch64 machine** |
+| **Stage `native`:** its programs run when built with no linker, and their output is the same as when they are linked by the system's linker | stage `native` of the gate, the job `gate-native` | x86-64 (9.2); the same comparison on AArch64 under qemu (9.1) |
+| **Checkers:** `readelf -a` and `llvm-readobj` read every program without a complaint, and the dynamic loader starts each of them | `native_dynexe.sh` (the kept objects), `native_link_own.sh` (the loader) | the compiler written with no linker: nothing but `ferror`'s name |
+
+So the acceptance is met on everything this repository can run, and what remains is CI's run of the job on linux-aarch64: until it has passed once, the
+last row of the first condition is "shown under qemu", not "shown on the machine".

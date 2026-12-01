@@ -1,0 +1,7 @@
+ok the_writer_writes_the_object_kept
+ok a_changed_module_is_another_object
+ok the_readers_read_every_object
+ok the_compiler_writes_objects_for_macos
+ok clangs_object_calls_and_defines_the_same
+ok the_objects_link
+ok the_objects_run_as_clangs_build_does

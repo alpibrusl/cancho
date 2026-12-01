@@ -6,13 +6,13 @@ module gen_dump;
 // `adrp x16, name`, `add x16, x16, :lo12:name`, and the two that go through the linker's table of addresses). It is how the code generator is read by a
 // person, how its tests compare what it writes with what it wrote, and how its code was run before there was an object writer: the output assembles.
 //
-//     cancho build tests/native/gen_dump.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64fn,mem2reg,regalloc,a64share,ranges,opt,folding,dead,passes,reduce,ct}.cho --std -o EXE
+//     cancho build tests/native/gen_dump.cho compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,llvector,a64fn,wide,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct}.cho --std -o EXE
 //     EXE MODULE.ll [registers [counts [short]]] > MODULE.s
 //
 // With `registers` the variables are made values first and the values given registers (`mem2reg.cho`, `regalloc.cho`, section 17); without, the code is
 // that of `--no-registers`. With `counts` the line on the standard error says too how many allocas were promoted, how many values were given a register,
 // how many that wanted one were not, how many functions were left with none, and how many
-// aggregates were given another's place (`a64share.cho`, section 18.2). With `short` a conditional branch is taken to reach eight words, so that a
+// aggregates were given another's place (`share.cho`, section 18.2). With `short` a conditional branch is taken to reach eight words, so that a
 // function with one that reaches further is written again in the long form (section 18.4).
 // On the standard error: `ok: words W functions F relocations R`, or `read:` or `generate:`, the line of the module and the reason, with status 1.
 

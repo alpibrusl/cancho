@@ -1,9 +1,10 @@
 // regalloc_test.cho -- the values of a function given registers (`docs/native-backend.md` section 17.3): the intervals of straight-line code, of a diamond,
 // of a loop (a value live across the edge back), a value live across a call (in a register the callee keeps, saved and restored), more values live at once
 // than there are registers (the ones that end last stay in memory), two `phi`s that swap in registers (a cycle broken through `x17`); and no damaged byte
-// and no truncation of a module, once read, reaches a trap in the allocator or in the code generator with it.
+// and no truncation of a module, once read, reaches a trap in the allocator or in the code generator with it; and the processors' descriptions the allocator
+// reads (`regs.cho`): no register a code generator works in is one it may give, and on x86-64 a value has only `rdi` or one a callee keeps.
 //
-//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64fn.cho compiler/native/mem2reg.cho compiler/native/regalloc.cho compiler/native/a64share.cho tests/native/regalloc_test.cho
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho tests/native/regalloc_test.cho
 
 import std.test;
 import selfhost.llmod as lm;
@@ -13,6 +14,7 @@ import selfhost.llout as out;
 import selfhost.a64fn;
 import selfhost.mem2reg as m2;
 import selfhost.regalloc as ra;
+import selfhost.regs;
 
 fn straight() -> [] &static [byte] {
     return "define i64 @f(i64 %a, i64 %b) {\nentry:\n  %c = add i64 %a, %b\n  %d = mul i64 %c, %a\n  ret i64 %d\n}\n";
@@ -530,6 +532,166 @@ fn damage[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap
     }
     unbox_slice(heap, copy);
     return had;
+}
+
+// A register x86-64's allocation may give: `rdi`, or one a callee keeps (`rbx`, `r12` to `r15`).
+fn x64_general(r: int) -> [] bool {
+    return r == 7 || r == 3 || r >= 12 && r <= 15;
+}
+
+fn test_the_processors_descriptions_keep_the_registers_the_generators_work_in_out[&h](heap: &!h Heap) -> [heap] int {
+    var machine = 0;
+    while machine < 2 {
+        let t = regs.of(machine);
+        let given = t.callee_gp | t.callee_fp | t.caller_gp | t.caller_fp;
+        test.assert_eq(given & t.scratch, 0);
+        test.assert_eq(t.free_gp & (t.caller_gp ^ 0 - 1), 0);
+        test.assert_eq(t.free_fp & (t.caller_fp ^ 0 - 1), 0);
+        test.assert_eq(t.callee_gp & t.caller_gp, 0);
+        machine = machine + 1;
+    }
+    // x86-64: what an instruction is fixed to (`rax` and `rdx` of a division, `cl` of a shift) and `rsp`, `rbp` are never given; the arguments are
+    // `rdi rsi rdx rcx r8 r9`, then the stack.
+    let x = regs.of(regs.x86_64());
+    test.assert_eq((x.callee_gp | x.caller_gp) & (1 | 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5), 0);
+    test.assert_eq(x.scratch & (1 | 1 << 1 | 1 << 2), 1 | 1 << 1 | 1 << 2);
+    test.assert_eq(regs.argument(1, 1, 0), 1 << 7);
+    test.assert_eq(regs.argument(1, 1, 1), 1 << 6);
+    test.assert_eq(regs.argument(1, 1, 2), 1 << 2);
+    test.assert_eq(regs.argument(1, 1, 3), 1 << 1);
+    test.assert_eq(regs.argument(1, 1, 4), 1 << 8);
+    test.assert_eq(regs.argument(1, 1, 5), 1 << 9);
+    test.assert_eq(regs.argument(1, 1, 6), 0);
+    test.assert_eq(regs.argument(1, 2, 7), 1 << 39);
+    test.assert_eq(regs.argument(0, 1, 7), 1 << 7);
+    test.assert_eq(regs.argument(0, 1, 8), 0);
+    // The same functions allocated for x86-64: every general register given is `rdi` or one a callee keeps, and a value live across a call one a callee
+    // keeps.
+    let text = a_call();
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let func = last_function(m);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            let s = contents(sw);
+            test.assert_eq(m2.layout(m, s), 0);
+            test.assert_eq(m2.promote(m, s, func), 0);
+            test.assert(ra.allocate_for(text, m, s, func, true, regs.x86_64()) > 0);
+            test.assert_eq(ra.status(s), 1);
+            let b = reg_of(text, m, s, func, "b");
+            test.assert(b == 3 || b >= 12 && b <= 15);
+            test.assert_eq(ra.kept(s), 1 << b);
+            // `a` arrives in `rdi` and is passed on in it: it may stay there (rules 2 and 4).
+            test.assert_eq(reg_of(text, m, s, func, "a"), 7);
+            test.assert_eq(ra.used(s) & x.scratch, 0);
+        }
+        unbox_slice(heap, side);
+    }
+    unbox_slice(heap, table);
+    let crowd = crowded();
+    let table2 = box_slice(heap, lm.room(crowd), 0);
+    borrow mut table2 as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(crowd, m, 0), 0);
+        let func = last_function(m);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            let s = contents(sw);
+            test.assert_eq(m2.layout(m, s), 0);
+            test.assert_eq(m2.promote(m, s, func), 0);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.x86_64()) > 0);
+            test.assert_eq(ra.used(s) & x.scratch, 0);
+            test.assert(ra.spilled(s) > 0);
+            let names = lm.cell(m, func + 9);
+            var id = 0;
+            while id < lm.cell(m, names + 2) {
+                let r = ra.register(s, id);
+                let ty = lm.cell(m, names + 3 + 4 * id + 2);
+                if r >= 0 && ra.class_of(m, ty) == 1 {
+                    test.assert(x64_general(r));
+                } else if r >= 0 {
+                    test.assert(r >= 2 && r <= 15);
+                }
+                id = id + 1;
+            }
+        }
+        unbox_slice(heap, side);
+    }
+    unbox_slice(heap, table2);
+    return 0;
+}
+
+// A function with a vector (`docs/native-ciphers.md` section 4): its description is AArch64's with `d18` the generator's too (`v18`, SHA-256's third operand),
+// so no value is given `d18`; with AArch64's own, thirty-one doubles live at once do take it.
+fn test_a_function_with_a_vector_gives_d18_to_no_value[&h](heap: &!h Heap) -> [heap] int {
+    let a = regs.of(regs.aarch64());
+    let v = regs.of(regs.aarch64_vectors());
+    test.assert_eq(v.scratch, a.scratch | 1 << 50);
+    test.assert_eq(v.caller_fp, a.caller_fp);
+    test.assert_eq(v.args_fp, a.args_fp);
+    let crowd = crowded();
+    let table = box_slice(heap, lm.room(crowd), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(crowd, m, 0), 0);
+        let func = last_function(m);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            let s = contents(sw);
+            test.assert_eq(m2.layout(m, s), 0);
+            test.assert_eq(m2.promote(m, s, func), 0);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.aarch64()) > 0);
+            test.assert_eq(ra.used(s) >> 50 & 1, 1);
+            let spilled = ra.spilled(s);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.aarch64_vectors()) > 0);
+            test.assert_eq(ra.used(s) >> 50 & 1, 0);
+            test.assert_eq(ra.used(s) & v.scratch, 0);
+            test.assert(ra.spilled(s) > spilled);
+        }
+        unbox_slice(heap, side);
+    }
+    unbox_slice(heap, table);
+    return 0;
+}
+
+// The same on x86-64 (`docs/native-ciphers.md` section 13): a function with a vector is allocated with `xmm2` and `xmm3` the generator's (`sha256rnds2`'s
+// second operand, and the register a value of sixteen bytes is joined in), its arguments where x86-64's are; thirty doubles live at once take both with
+// x86-64's own description, and neither with this one.
+fn test_a_function_with_a_vector_gives_xmm2_and_xmm3_to_no_value_on_x86_64[&h](heap: &!h Heap) -> [heap] int {
+    let x = regs.of(regs.x86_64());
+    let v = regs.of(regs.x86_64_vectors());
+    test.assert_eq(v.scratch, x.scratch | 3 << 34);
+    test.assert_eq(v.caller_fp, x.caller_fp);
+    test.assert_eq(v.callee_gp, x.callee_gp);
+    var k = 0;
+    while k < 8 {
+        test.assert_eq(regs.argument(regs.x86_64_vectors(), 1, k), regs.argument(regs.x86_64(), 1, k));
+        test.assert_eq(regs.argument(regs.x86_64_vectors(), 2, k), regs.argument(regs.x86_64(), 2, k));
+        k = k + 1;
+    }
+    let crowd = crowded();
+    let table = box_slice(heap, lm.room(crowd), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(crowd, m, 0), 0);
+        let func = last_function(m);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            let s = contents(sw);
+            test.assert_eq(m2.layout(m, s), 0);
+            test.assert_eq(m2.promote(m, s, func), 0);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.x86_64()) > 0);
+            test.assert_eq(ra.used(s) >> 34 & 3, 3);
+            test.assert(ra.allocate_for(crowd, m, s, func, true, regs.x86_64_vectors()) > 0);
+            test.assert_eq(ra.used(s) >> 34 & 3, 0);
+            test.assert_eq(ra.used(s) & v.scratch, 0);
+        }
+        unbox_slice(heap, side);
+    }
+    unbox_slice(heap, table);
+    return 0;
 }
 
 fn test_no_damage_to_a_module_reaches_a_trap_in_the_allocation[&h](heap: &!h Heap) -> [heap] int {

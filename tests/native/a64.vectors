@@ -6142,3 +6142,1803 @@ system_register 0 9 18009 d518cb29 ; msr icc_dir_el1, x9
 system_register 0 9 18015 d518cbe9 ; msr icc_sgi0r_el1, x9
 system_register 0 9 18013 d518cba9 ; msr icc_sgi1r_el1, x9
 system_register 0 9 18014 d518cbc9 ; msr icc_asgi1r_el1, x9
+q_load_store 0 27 6 2790 3dab98db ; str q27, [x6, #44640]
+q_load_store_offset 0 1 27 6 203 3c8cb4db ; str q27, [x6], #203
+aes 5 27 30 4e285bdb ; aesd v27.16b, v30.16b
+sha3 5 27 30 22 5e1653db ; sha256h2 q27, q30, v22.4s
+sha2 2 27 30 5e282bdb ; sha256su0 v27.4s, v30.4s
+pmull 0 27 30 22 0ef6e3db ; pmull v27.1q, v30.1d, v22.1d
+vector_logic 2 27 30 22 4eb61fdb ; orr v27.16b, v30.16b, v22.16b
+vector_add 0 0 27 30 22 4e3687db ; add v27.16b, v30.16b, v22.16b
+vector_shift 0 0 27 30 4 4f0c57db ; shl v27.16b, v30.16b, #4
+vector_rev 1 1 27 30 6e600bdb ; rev32 v27.8h, v30.8h
+vector_ext 27 30 22 14 6e1673db ; ext v27.16b, v30.16b, v22.16b, #14
+carry 0 0 0 4 12 30 1a1e0184 ; adc w4, w12, w30
+q_load_store 1 10 5 1388 3dd5b0aa ; ldr q10, [x5, #22208]
+q_load_store_offset 1 3 10 5 250 3ccfacaa ; ldr q10, [x5, #250]!
+aes 5 10 23 4e285aea ; aesd v10.16b, v23.16b
+sha3 4 10 23 18 5e1242ea ; sha256h q10, q23, v18.4s
+sha2 2 10 23 5e282aea ; sha256su0 v10.4s, v23.4s
+pmull 1 10 23 18 4ef2e2ea ; pmull2 v10.1q, v23.2d, v18.2d
+vector_logic 0 10 23 18 4e321eea ; and v10.16b, v23.16b, v18.16b
+vector_add 1 1 10 23 18 6e7286ea ; sub v10.8h, v23.8h, v18.8h
+vector_shift 1 1 10 23 16 6f1006ea ; ushr v10.8h, v23.8h, #16
+vector_rev 2 0 10 23 4e201aea ; rev16 v10.16b, v23.16b
+vector_ext 10 23 18 2 6e1212ea ; ext v10.16b, v23.16b, v18.16b, #2
+carry 1 0 0 12 18 13 9a0d024c ; adc x12, x18, x13
+q_load_store 1 29 5 2730 3deaa8bd ; ldr q29, [x5, #43680]
+q_load_store_offset 1 0 29 5 255 3ccff0bd ; ldur q29, [x5, #255]
+aes 6 29 2 4e28685d ; aesmc v29.16b, v2.16b
+sha3 6 29 2 16 5e10605d ; sha256su1 v29.4s, v2.4s, v16.4s
+sha2 2 29 2 5e28285d ; sha256su0 v29.4s, v2.4s
+pmull 1 29 2 16 4ef0e05d ; pmull2 v29.1q, v2.2d, v16.2d
+vector_logic 0 29 2 16 4e301c5d ; and v29.16b, v2.16b, v16.16b
+vector_add 1 0 29 2 16 6e30845d ; sub v29.16b, v2.16b, v16.16b
+vector_shift 1 0 29 2 6 6f0a045d ; ushr v29.16b, v2.16b, #6
+vector_rev 0 0 29 2 4e20085d ; rev64 v29.16b, v2.16b
+vector_ext 29 2 16 4 6e10205d ; ext v29.16b, v2.16b, v16.16b, #4
+carry 0 1 0 0 3 23 5a170060 ; sbc w0, w3, w23
+q_load_store 1 20 24 1283 3dd40f14 ; ldr q20, [x24, #20528]
+q_load_store_offset 1 1 20 24 135 3cc87714 ; ldr q20, [x24], #135
+aes 6 20 26 4e286b54 ; aesmc v20.16b, v26.16b
+sha3 5 20 26 0 5e005354 ; sha256h2 q20, q26, v0.4s
+sha2 2 20 26 5e282b54 ; sha256su0 v20.4s, v26.4s
+pmull 0 20 26 0 0ee0e354 ; pmull v20.1q, v26.1d, v0.1d
+vector_logic 2 20 26 0 4ea01f54 ; orr v20.16b, v26.16b, v0.16b
+vector_add 0 3 20 26 0 4ee08754 ; add v20.2d, v26.2d, v0.2d
+vector_shift 1 3 20 26 19 6f6d0754 ; ushr v20.2d, v26.2d, #19
+vector_rev 2 0 20 26 4e201b54 ; rev16 v20.16b, v26.16b
+vector_ext 20 26 0 3 6e001b54 ; ext v20.16b, v26.16b, v0.16b, #3
+carry 0 0 0 31 30 23 1a1703df ; adc wzr, w30, w23
+q_load_store 1 0 30 4095 3dffffc0 ; ldr q0, [x30, #65520]
+q_load_store_offset 1 0 0 30 77 3cc4d3c0 ; ldur q0, [x30, #77]
+aes 4 0 22 4e284ac0 ; aese v0.16b, v22.16b
+sha3 4 0 22 9 5e0942c0 ; sha256h q0, q22, v9.4s
+sha2 2 0 22 5e282ac0 ; sha256su0 v0.4s, v22.4s
+pmull 1 0 22 9 4ee9e2c0 ; pmull2 v0.1q, v22.2d, v9.2d
+vector_logic 3 0 22 9 4ee91ec0 ; orn v0.16b, v22.16b, v9.16b
+vector_add 0 1 0 22 9 4e6986c0 ; add v0.8h, v22.8h, v9.8h
+vector_shift 1 1 0 22 6 6f1a06c0 ; ushr v0.8h, v22.8h, #6
+vector_rev 2 0 0 22 4e201ac0 ; rev16 v0.16b, v22.16b
+vector_ext 0 22 9 3 6e091ac0 ; ext v0.16b, v22.16b, v9.16b, #3
+carry 1 0 0 29 29 0 9a0003bd ; adc x29, x29, x0
+q_load_store 1 11 10 3237 3df2954b ; ldr q11, [x10, #51792]
+q_load_store_offset 1 3 11 10 210 3ccd2d4b ; ldr q11, [x10, #210]!
+aes 6 11 23 4e286aeb ; aesmc v11.16b, v23.16b
+sha3 6 11 23 5 5e0562eb ; sha256su1 v11.4s, v23.4s, v5.4s
+sha2 2 11 23 5e282aeb ; sha256su0 v11.4s, v23.4s
+pmull 0 11 23 5 0ee5e2eb ; pmull v11.1q, v23.1d, v5.1d
+vector_logic 3 11 23 5 4ee51eeb ; orn v11.16b, v23.16b, v5.16b
+vector_add 0 3 11 23 5 4ee586eb ; add v11.2d, v23.2d, v5.2d
+vector_shift 1 3 11 23 24 6f6806eb ; ushr v11.2d, v23.2d, #24
+vector_rev 1 1 11 23 6e600aeb ; rev32 v11.8h, v23.8h
+vector_ext 11 23 5 0 6e0502eb ; ext v11.16b, v23.16b, v5.16b, #0
+carry 0 0 0 31 25 27 1a1b033f ; adc wzr, w25, w27
+q_load_store 0 21 0 2655 3da97c15 ; str q21, [x0, #42480]
+q_load_store_offset 0 0 21 0 -141 3c973015 ; stur q21, [x0, #-141]
+aes 5 21 9 4e285935 ; aesd v21.16b, v9.16b
+sha3 4 21 9 26 5e1a4135 ; sha256h q21, q9, v26.4s
+sha2 2 21 9 5e282935 ; sha256su0 v21.4s, v9.4s
+pmull 0 21 9 26 0efae135 ; pmull v21.1q, v9.1d, v26.1d
+vector_logic 0 21 9 26 4e3a1d35 ; and v21.16b, v9.16b, v26.16b
+vector_add 1 0 21 9 26 6e3a8535 ; sub v21.16b, v9.16b, v26.16b
+vector_shift 0 0 21 9 4 4f0c5535 ; shl v21.16b, v9.16b, #4
+vector_rev 0 0 21 9 4e200935 ; rev64 v21.16b, v9.16b
+vector_ext 21 9 26 0 6e1a0135 ; ext v21.16b, v9.16b, v26.16b, #0
+carry 1 1 1 1 31 16 fa1003e1 ; sbcs x1, xzr, x16
+q_load_store 1 10 30 1 3dc007ca ; ldr q10, [x30, #16]
+q_load_store_offset 1 0 10 30 0 3cc003ca ; ldur q10, [x30, #0]
+aes 7 10 27 4e287b6a ; aesimc v10.16b, v27.16b
+sha3 6 10 27 4 5e04636a ; sha256su1 v10.4s, v27.4s, v4.4s
+sha2 2 10 27 5e282b6a ; sha256su0 v10.4s, v27.4s
+pmull 1 10 27 4 4ee4e36a ; pmull2 v10.1q, v27.2d, v4.2d
+vector_logic 4 10 27 4 6e241f6a ; eor v10.16b, v27.16b, v4.16b
+vector_add 0 3 10 27 4 4ee4876a ; add v10.2d, v27.2d, v4.2d
+vector_shift 0 3 10 27 58 4f7a576a ; shl v10.2d, v27.2d, #58
+vector_rev 2 0 10 27 4e201b6a ; rev16 v10.16b, v27.16b
+vector_ext 10 27 4 10 6e04536a ; ext v10.16b, v27.16b, v4.16b, #10
+carry 0 1 0 25 11 2 5a020179 ; sbc w25, w11, w2
+q_load_store 0 19 28 192 3d830393 ; str q19, [x28, #3072]
+q_load_store_offset 0 3 19 28 -214 3c92af93 ; str q19, [x28, #-214]!
+aes 7 19 19 4e287a73 ; aesimc v19.16b, v19.16b
+sha3 5 19 19 27 5e1b5273 ; sha256h2 q19, q19, v27.4s
+sha2 2 19 19 5e282a73 ; sha256su0 v19.4s, v19.4s
+pmull 1 19 19 27 4efbe273 ; pmull2 v19.1q, v19.2d, v27.2d
+vector_logic 2 19 19 27 4ebb1e73 ; orr v19.16b, v19.16b, v27.16b
+vector_add 0 1 19 19 27 4e7b8673 ; add v19.8h, v19.8h, v27.8h
+vector_shift 0 1 19 19 3 4f135673 ; shl v19.8h, v19.8h, #3
+vector_rev 0 2 19 19 4ea00a73 ; rev64 v19.4s, v19.4s
+vector_ext 19 19 27 13 6e1b6a73 ; ext v19.16b, v19.16b, v27.16b, #13
+carry 1 1 0 25 20 26 da1a0299 ; sbc x25, x20, x26
+q_load_store 1 9 4 1235 3dd34c89 ; ldr q9, [x4, #19760]
+q_load_store_offset 1 1 9 4 60 3cc3c489 ; ldr q9, [x4], #60
+aes 4 9 8 4e284909 ; aese v9.16b, v8.16b
+sha3 5 9 8 5 5e055109 ; sha256h2 q9, q8, v5.4s
+sha2 2 9 8 5e282909 ; sha256su0 v9.4s, v8.4s
+pmull 0 9 8 5 0ee5e109 ; pmull v9.1q, v8.1d, v5.1d
+vector_logic 2 9 8 5 4ea51d09 ; orr v9.16b, v8.16b, v5.16b
+vector_add 0 2 9 8 5 4ea58509 ; add v9.4s, v8.4s, v5.4s
+vector_shift 0 2 9 8 7 4f275509 ; shl v9.4s, v8.4s, #7
+vector_rev 2 0 9 8 4e201909 ; rev16 v9.16b, v8.16b
+vector_ext 9 8 5 6 6e053109 ; ext v9.16b, v8.16b, v5.16b, #6
+carry 1 0 0 25 0 12 9a0c0019 ; adc x25, x0, x12
+q_load_store 1 5 8 1305 3dd46505 ; ldr q5, [x8, #20880]
+q_load_store_offset 1 3 5 8 -185 3cd47d05 ; ldr q5, [x8, #-185]!
+aes 7 5 27 4e287b65 ; aesimc v5.16b, v27.16b
+sha3 4 5 27 2 5e024365 ; sha256h q5, q27, v2.4s
+sha2 2 5 27 5e282b65 ; sha256su0 v5.4s, v27.4s
+pmull 1 5 27 2 4ee2e365 ; pmull2 v5.1q, v27.2d, v2.2d
+vector_logic 1 5 27 2 4e621f65 ; bic v5.16b, v27.16b, v2.16b
+vector_add 0 3 5 27 2 4ee28765 ; add v5.2d, v27.2d, v2.2d
+vector_shift 1 3 5 27 32 6f600765 ; ushr v5.2d, v27.2d, #32
+vector_rev 1 1 5 27 6e600b65 ; rev32 v5.8h, v27.8h
+vector_ext 5 27 2 5 6e022b65 ; ext v5.16b, v27.16b, v2.16b, #5
+carry 0 0 0 14 29 31 1a1f03ae ; adc w14, w29, wzr
+q_load_store 0 23 0 2111 3da0fc17 ; str q23, [x0, #33776]
+q_load_store_offset 0 1 23 0 -115 3c98d417 ; str q23, [x0], #-115
+aes 6 23 9 4e286937 ; aesmc v23.16b, v9.16b
+sha3 6 23 9 10 5e0a6137 ; sha256su1 v23.4s, v9.4s, v10.4s
+sha2 2 23 9 5e282937 ; sha256su0 v23.4s, v9.4s
+pmull 0 23 9 10 0eeae137 ; pmull v23.1q, v9.1d, v10.1d
+vector_logic 2 23 9 10 4eaa1d37 ; orr v23.16b, v9.16b, v10.16b
+vector_add 0 1 23 9 10 4e6a8537 ; add v23.8h, v9.8h, v10.8h
+vector_shift 0 1 23 9 3 4f135537 ; shl v23.8h, v9.8h, #3
+vector_rev 1 1 23 9 6e600937 ; rev32 v23.8h, v9.8h
+vector_ext 23 9 10 3 6e0a1937 ; ext v23.16b, v9.16b, v10.16b, #3
+carry 1 1 1 13 27 16 fa10036d ; sbcs x13, x27, x16
+q_load_store 1 18 0 4095 3dfffc12 ; ldr q18, [x0, #65520]
+q_load_store_offset 1 0 18 0 29 3cc1d012 ; ldur q18, [x0, #29]
+aes 5 18 10 4e285952 ; aesd v18.16b, v10.16b
+sha3 4 18 10 15 5e0f4152 ; sha256h q18, q10, v15.4s
+sha2 2 18 10 5e282952 ; sha256su0 v18.4s, v10.4s
+pmull 1 18 10 15 4eefe152 ; pmull2 v18.1q, v10.2d, v15.2d
+vector_logic 2 18 10 15 4eaf1d52 ; orr v18.16b, v10.16b, v15.16b
+vector_add 0 0 18 10 15 4e2f8552 ; add v18.16b, v10.16b, v15.16b
+vector_shift 0 0 18 10 7 4f0f5552 ; shl v18.16b, v10.16b, #7
+vector_rev 0 1 18 10 4e600952 ; rev64 v18.8h, v10.8h
+vector_ext 18 10 15 4 6e0f2152 ; ext v18.16b, v10.16b, v15.16b, #4
+carry 0 0 0 6 31 27 1a1b03e6 ; adc w6, wzr, w27
+q_load_store 1 22 17 115 3dc1ce36 ; ldr q22, [x17, #1840]
+q_load_store_offset 1 3 22 17 1 3cc01e36 ; ldr q22, [x17, #1]!
+aes 7 22 29 4e287bb6 ; aesimc v22.16b, v29.16b
+sha3 4 22 29 10 5e0a43b6 ; sha256h q22, q29, v10.4s
+sha2 2 22 29 5e282bb6 ; sha256su0 v22.4s, v29.4s
+pmull 1 22 29 10 4eeae3b6 ; pmull2 v22.1q, v29.2d, v10.2d
+vector_logic 3 22 29 10 4eea1fb6 ; orn v22.16b, v29.16b, v10.16b
+vector_add 1 1 22 29 10 6e6a87b6 ; sub v22.8h, v29.8h, v10.8h
+vector_shift 1 1 22 29 4 6f1c07b6 ; ushr v22.8h, v29.8h, #4
+vector_rev 0 1 22 29 4e600bb6 ; rev64 v22.8h, v29.8h
+vector_ext 22 29 10 1 6e0a0bb6 ; ext v22.16b, v29.16b, v10.16b, #1
+carry 0 1 1 9 8 8 7a080109 ; sbcs w9, w8, w8
+q_load_store 0 25 5 4023 3dbedcb9 ; str q25, [x5, #64368]
+q_load_store_offset 0 1 25 5 225 3c8e14b9 ; str q25, [x5], #225
+aes 5 25 15 4e2859f9 ; aesd v25.16b, v15.16b
+sha3 5 25 15 28 5e1c51f9 ; sha256h2 q25, q15, v28.4s
+sha2 2 25 15 5e2829f9 ; sha256su0 v25.4s, v15.4s
+pmull 0 25 15 28 0efce1f9 ; pmull v25.1q, v15.1d, v28.1d
+vector_logic 1 25 15 28 4e7c1df9 ; bic v25.16b, v15.16b, v28.16b
+vector_add 0 2 25 15 28 4ebc85f9 ; add v25.4s, v15.4s, v28.4s
+vector_shift 0 2 25 15 28 4f3c55f9 ; shl v25.4s, v15.4s, #28
+vector_rev 0 0 25 15 4e2009f9 ; rev64 v25.16b, v15.16b
+vector_ext 25 15 28 3 6e1c19f9 ; ext v25.16b, v15.16b, v28.16b, #3
+carry 1 1 1 0 5 1 fa0100a0 ; sbcs x0, x5, x1
+q_load_store 1 17 28 1 3dc00791 ; ldr q17, [x28, #16]
+q_load_store_offset 1 1 17 28 145 3cc91791 ; ldr q17, [x28], #145
+aes 6 17 2 4e286851 ; aesmc v17.16b, v2.16b
+sha3 4 17 2 19 5e134051 ; sha256h q17, q2, v19.4s
+sha2 2 17 2 5e282851 ; sha256su0 v17.4s, v2.4s
+pmull 1 17 2 19 4ef3e051 ; pmull2 v17.1q, v2.2d, v19.2d
+vector_logic 0 17 2 19 4e331c51 ; and v17.16b, v2.16b, v19.16b
+vector_add 1 1 17 2 19 6e738451 ; sub v17.8h, v2.8h, v19.8h
+vector_shift 1 1 17 2 5 6f1b0451 ; ushr v17.8h, v2.8h, #5
+vector_rev 1 1 17 2 6e600851 ; rev32 v17.8h, v2.8h
+vector_ext 17 2 19 11 6e135851 ; ext v17.16b, v2.16b, v19.16b, #11
+carry 0 0 0 12 7 0 1a0000ec ; adc w12, w7, w0
+q_load_store 1 25 31 369 3dc5c7f9 ; ldr q25, [sp, #5904]
+q_load_store_offset 1 3 25 31 -256 3cd00ff9 ; ldr q25, [sp, #-256]!
+aes 5 25 2 4e285859 ; aesd v25.16b, v2.16b
+sha3 5 25 2 17 5e115059 ; sha256h2 q25, q2, v17.4s
+sha2 2 25 2 5e282859 ; sha256su0 v25.4s, v2.4s
+pmull 0 25 2 17 0ef1e059 ; pmull v25.1q, v2.1d, v17.1d
+vector_logic 4 25 2 17 6e311c59 ; eor v25.16b, v2.16b, v17.16b
+vector_add 1 2 25 2 17 6eb18459 ; sub v25.4s, v2.4s, v17.4s
+vector_shift 0 2 25 2 1 4f215459 ; shl v25.4s, v2.4s, #1
+vector_rev 0 2 25 2 4ea00859 ; rev64 v25.4s, v2.4s
+vector_ext 25 2 17 3 6e111859 ; ext v25.16b, v2.16b, v17.16b, #3
+carry 0 0 1 26 1 27 3a1b003a ; adcs w26, w1, w27
+q_load_store 0 29 14 702 3d8af9dd ; str q29, [x14, #11232]
+q_load_store_offset 0 3 29 14 -83 3c9adddd ; str q29, [x14, #-83]!
+aes 7 29 9 4e28793d ; aesimc v29.16b, v9.16b
+sha3 5 29 9 2 5e02513d ; sha256h2 q29, q9, v2.4s
+sha2 2 29 9 5e28293d ; sha256su0 v29.4s, v9.4s
+pmull 0 29 9 2 0ee2e13d ; pmull v29.1q, v9.1d, v2.1d
+vector_logic 0 29 9 2 4e221d3d ; and v29.16b, v9.16b, v2.16b
+vector_add 1 3 29 9 2 6ee2853d ; sub v29.2d, v9.2d, v2.2d
+vector_shift 0 3 29 9 29 4f5d553d ; shl v29.2d, v9.2d, #29
+vector_rev 0 0 29 9 4e20093d ; rev64 v29.16b, v9.16b
+vector_ext 29 9 2 11 6e02593d ; ext v29.16b, v9.16b, v2.16b, #11
+carry 0 0 1 19 6 10 3a0a00d3 ; adcs w19, w6, w10
+q_load_store 0 15 26 2573 3da8374f ; str q15, [x26, #41168]
+q_load_store_offset 0 3 15 26 8 3c808f4f ; str q15, [x26, #8]!
+aes 5 15 17 4e285a2f ; aesd v15.16b, v17.16b
+sha3 5 15 17 23 5e17522f ; sha256h2 q15, q17, v23.4s
+sha2 2 15 17 5e282a2f ; sha256su0 v15.4s, v17.4s
+pmull 0 15 17 23 0ef7e22f ; pmull v15.1q, v17.1d, v23.1d
+vector_logic 2 15 17 23 4eb71e2f ; orr v15.16b, v17.16b, v23.16b
+vector_add 0 1 15 17 23 4e77862f ; add v15.8h, v17.8h, v23.8h
+vector_shift 0 1 15 17 9 4f19562f ; shl v15.8h, v17.8h, #9
+vector_rev 1 0 15 17 6e200a2f ; rev32 v15.16b, v17.16b
+vector_ext 15 17 23 2 6e17122f ; ext v15.16b, v17.16b, v23.16b, #2
+carry 1 0 0 15 20 11 9a0b028f ; adc x15, x20, x11
+q_load_store 0 24 11 1 3d800578 ; str q24, [x11, #16]
+q_load_store_offset 0 3 24 11 -250 3c906d78 ; str q24, [x11, #-250]!
+aes 7 24 13 4e2879b8 ; aesimc v24.16b, v13.16b
+sha3 4 24 13 15 5e0f41b8 ; sha256h q24, q13, v15.4s
+sha2 2 24 13 5e2829b8 ; sha256su0 v24.4s, v13.4s
+pmull 0 24 13 15 0eefe1b8 ; pmull v24.1q, v13.1d, v15.1d
+vector_logic 4 24 13 15 6e2f1db8 ; eor v24.16b, v13.16b, v15.16b
+vector_add 1 0 24 13 15 6e2f85b8 ; sub v24.16b, v13.16b, v15.16b
+vector_shift 0 0 24 13 5 4f0d55b8 ; shl v24.16b, v13.16b, #5
+vector_rev 1 0 24 13 6e2009b8 ; rev32 v24.16b, v13.16b
+vector_ext 24 13 15 2 6e0f11b8 ; ext v24.16b, v13.16b, v15.16b, #2
+carry 1 1 1 8 22 4 fa0402c8 ; sbcs x8, x22, x4
+q_load_store 0 16 7 2621 3da8f4f0 ; str q16, [x7, #41936]
+q_load_store_offset 0 1 16 7 201 3c8c94f0 ; str q16, [x7], #201
+aes 6 16 4 4e286890 ; aesmc v16.16b, v4.16b
+sha3 5 16 4 14 5e0e5090 ; sha256h2 q16, q4, v14.4s
+sha2 2 16 4 5e282890 ; sha256su0 v16.4s, v4.4s
+pmull 0 16 4 14 0eeee090 ; pmull v16.1q, v4.1d, v14.1d
+vector_logic 4 16 4 14 6e2e1c90 ; eor v16.16b, v4.16b, v14.16b
+vector_add 0 2 16 4 14 4eae8490 ; add v16.4s, v4.4s, v14.4s
+vector_shift 1 2 16 4 30 6f220490 ; ushr v16.4s, v4.4s, #30
+vector_rev 1 0 16 4 6e200890 ; rev32 v16.16b, v4.16b
+vector_ext 16 4 14 13 6e0e6890 ; ext v16.16b, v4.16b, v14.16b, #13
+carry 1 1 1 26 27 26 fa1a037a ; sbcs x26, x27, x26
+q_load_store 0 10 29 3245 3db2b7aa ; str q10, [x29, #51920]
+q_load_store_offset 0 3 10 29 -1 3c9fffaa ; str q10, [x29, #-1]!
+aes 6 10 8 4e28690a ; aesmc v10.16b, v8.16b
+sha3 5 10 8 19 5e13510a ; sha256h2 q10, q8, v19.4s
+sha2 2 10 8 5e28290a ; sha256su0 v10.4s, v8.4s
+pmull 1 10 8 19 4ef3e10a ; pmull2 v10.1q, v8.2d, v19.2d
+vector_logic 2 10 8 19 4eb31d0a ; orr v10.16b, v8.16b, v19.16b
+vector_add 0 2 10 8 19 4eb3850a ; add v10.4s, v8.4s, v19.4s
+vector_shift 1 2 10 8 2 6f3e050a ; ushr v10.4s, v8.4s, #2
+vector_rev 0 2 10 8 4ea0090a ; rev64 v10.4s, v8.4s
+vector_ext 10 8 19 1 6e13090a ; ext v10.16b, v8.16b, v19.16b, #1
+carry 1 0 0 31 3 23 9a17007f ; adc xzr, x3, x23
+q_load_store 0 10 3 1630 3d99786a ; str q10, [x3, #26080]
+q_load_store_offset 0 1 10 3 173 3c8ad46a ; str q10, [x3], #173
+aes 6 10 29 4e286baa ; aesmc v10.16b, v29.16b
+sha3 4 10 29 17 5e1143aa ; sha256h q10, q29, v17.4s
+sha2 2 10 29 5e282baa ; sha256su0 v10.4s, v29.4s
+pmull 1 10 29 17 4ef1e3aa ; pmull2 v10.1q, v29.2d, v17.2d
+vector_logic 3 10 29 17 4ef11faa ; orn v10.16b, v29.16b, v17.16b
+vector_add 0 1 10 29 17 4e7187aa ; add v10.8h, v29.8h, v17.8h
+vector_shift 0 1 10 29 13 4f1d57aa ; shl v10.8h, v29.8h, #13
+vector_rev 0 1 10 29 4e600baa ; rev64 v10.8h, v29.8h
+vector_ext 10 29 17 8 6e1143aa ; ext v10.16b, v29.16b, v17.16b, #8
+carry 1 1 1 11 29 10 fa0a03ab ; sbcs x11, x29, x10
+q_load_store 1 2 31 630 3dc9dbe2 ; ldr q2, [sp, #10080]
+q_load_store_offset 1 1 2 31 102 3cc667e2 ; ldr q2, [sp], #102
+aes 4 2 13 4e2849a2 ; aese v2.16b, v13.16b
+sha3 5 2 13 0 5e0051a2 ; sha256h2 q2, q13, v0.4s
+sha2 2 2 13 5e2829a2 ; sha256su0 v2.4s, v13.4s
+pmull 1 2 13 0 4ee0e1a2 ; pmull2 v2.1q, v13.2d, v0.2d
+vector_logic 0 2 13 0 4e201da2 ; and v2.16b, v13.16b, v0.16b
+vector_add 1 3 2 13 0 6ee085a2 ; sub v2.2d, v13.2d, v0.2d
+vector_shift 1 3 2 13 25 6f6705a2 ; ushr v2.2d, v13.2d, #25
+vector_rev 2 0 2 13 4e2019a2 ; rev16 v2.16b, v13.16b
+vector_ext 2 13 0 12 6e0061a2 ; ext v2.16b, v13.16b, v0.16b, #12
+carry 1 0 1 10 17 2 ba02022a ; adcs x10, x17, x2
+q_load_store 0 25 19 2631 3da91e79 ; str q25, [x19, #42096]
+q_load_store_offset 0 3 25 19 15 3c80fe79 ; str q25, [x19, #15]!
+aes 5 25 30 4e285bd9 ; aesd v25.16b, v30.16b
+sha3 4 25 30 10 5e0a43d9 ; sha256h q25, q30, v10.4s
+sha2 2 25 30 5e282bd9 ; sha256su0 v25.4s, v30.4s
+pmull 0 25 30 10 0eeae3d9 ; pmull v25.1q, v30.1d, v10.1d
+vector_logic 1 25 30 10 4e6a1fd9 ; bic v25.16b, v30.16b, v10.16b
+vector_add 0 2 25 30 10 4eaa87d9 ; add v25.4s, v30.4s, v10.4s
+vector_shift 0 2 25 30 27 4f3b57d9 ; shl v25.4s, v30.4s, #27
+vector_rev 0 1 25 30 4e600bd9 ; rev64 v25.8h, v30.8h
+vector_ext 25 30 10 14 6e0a73d9 ; ext v25.16b, v30.16b, v10.16b, #14
+carry 1 0 0 10 13 22 9a1601aa ; adc x10, x13, x22
+q_load_store 0 23 31 2300 3da3f3f7 ; str q23, [sp, #36800]
+q_load_store_offset 0 0 23 31 250 3c8fa3f7 ; stur q23, [sp, #250]
+aes 7 23 30 4e287bd7 ; aesimc v23.16b, v30.16b
+sha3 4 23 30 25 5e1943d7 ; sha256h q23, q30, v25.4s
+sha2 2 23 30 5e282bd7 ; sha256su0 v23.4s, v30.4s
+pmull 0 23 30 25 0ef9e3d7 ; pmull v23.1q, v30.1d, v25.1d
+vector_logic 2 23 30 25 4eb91fd7 ; orr v23.16b, v30.16b, v25.16b
+vector_add 1 2 23 30 25 6eb987d7 ; sub v23.4s, v30.4s, v25.4s
+vector_shift 1 2 23 30 3 6f3d07d7 ; ushr v23.4s, v30.4s, #3
+vector_rev 2 0 23 30 4e201bd7 ; rev16 v23.16b, v30.16b
+vector_ext 23 30 25 9 6e194bd7 ; ext v23.16b, v30.16b, v25.16b, #9
+carry 0 0 0 23 2 31 1a1f0057 ; adc w23, w2, wzr
+q_load_store 0 14 19 1 3d80066e ; str q14, [x19, #16]
+q_load_store_offset 0 1 14 19 -75 3c9b566e ; str q14, [x19], #-75
+aes 5 14 26 4e285b4e ; aesd v14.16b, v26.16b
+sha3 5 14 26 16 5e10534e ; sha256h2 q14, q26, v16.4s
+sha2 2 14 26 5e282b4e ; sha256su0 v14.4s, v26.4s
+pmull 0 14 26 16 0ef0e34e ; pmull v14.1q, v26.1d, v16.1d
+vector_logic 0 14 26 16 4e301f4e ; and v14.16b, v26.16b, v16.16b
+vector_add 0 0 14 26 16 4e30874e ; add v14.16b, v26.16b, v16.16b
+vector_shift 0 0 14 26 3 4f0b574e ; shl v14.16b, v26.16b, #3
+vector_rev 1 1 14 26 6e600b4e ; rev32 v14.8h, v26.8h
+vector_ext 14 26 16 2 6e10134e ; ext v14.16b, v26.16b, v16.16b, #2
+carry 0 0 1 22 24 27 3a1b0316 ; adcs w22, w24, w27
+q_load_store 0 23 0 1079 3d90dc17 ; str q23, [x0, #17264]
+q_load_store_offset 0 3 23 0 157 3c89dc17 ; str q23, [x0, #157]!
+aes 5 23 25 4e285b37 ; aesd v23.16b, v25.16b
+sha3 4 23 25 13 5e0d4337 ; sha256h q23, q25, v13.4s
+sha2 2 23 25 5e282b37 ; sha256su0 v23.4s, v25.4s
+pmull 0 23 25 13 0eede337 ; pmull v23.1q, v25.1d, v13.1d
+vector_logic 2 23 25 13 4ead1f37 ; orr v23.16b, v25.16b, v13.16b
+vector_add 1 0 23 25 13 6e2d8737 ; sub v23.16b, v25.16b, v13.16b
+vector_shift 0 0 23 25 1 4f095737 ; shl v23.16b, v25.16b, #1
+vector_rev 2 0 23 25 4e201b37 ; rev16 v23.16b, v25.16b
+vector_ext 23 25 13 14 6e0d7337 ; ext v23.16b, v25.16b, v13.16b, #14
+carry 1 1 1 31 17 20 fa14023f ; sbcs xzr, x17, x20
+q_load_store 0 7 24 0 3d800307 ; str q7, [x24, #0]
+q_load_store_offset 0 3 7 24 -223 3c921f07 ; str q7, [x24, #-223]!
+aes 7 7 2 4e287847 ; aesimc v7.16b, v2.16b
+sha3 6 7 2 18 5e126047 ; sha256su1 v7.4s, v2.4s, v18.4s
+sha2 2 7 2 5e282847 ; sha256su0 v7.4s, v2.4s
+pmull 0 7 2 18 0ef2e047 ; pmull v7.1q, v2.1d, v18.1d
+vector_logic 1 7 2 18 4e721c47 ; bic v7.16b, v2.16b, v18.16b
+vector_add 1 3 7 2 18 6ef28447 ; sub v7.2d, v2.2d, v18.2d
+vector_shift 0 3 7 2 36 4f645447 ; shl v7.2d, v2.2d, #36
+vector_rev 1 0 7 2 6e200847 ; rev32 v7.16b, v2.16b
+vector_ext 7 2 18 6 6e123047 ; ext v7.16b, v2.16b, v18.16b, #6
+carry 1 0 1 31 20 7 ba07029f ; adcs xzr, x20, x7
+q_load_store 1 3 3 4076 3dffb063 ; ldr q3, [x3, #65216]
+q_load_store_offset 1 1 3 3 1 3cc01463 ; ldr q3, [x3], #1
+aes 6 3 12 4e286983 ; aesmc v3.16b, v12.16b
+sha3 5 3 12 4 5e045183 ; sha256h2 q3, q12, v4.4s
+sha2 2 3 12 5e282983 ; sha256su0 v3.4s, v12.4s
+pmull 1 3 12 4 4ee4e183 ; pmull2 v3.1q, v12.2d, v4.2d
+vector_logic 2 3 12 4 4ea41d83 ; orr v3.16b, v12.16b, v4.16b
+vector_add 1 1 3 12 4 6e648583 ; sub v3.8h, v12.8h, v4.8h
+vector_shift 1 1 3 12 6 6f1a0583 ; ushr v3.8h, v12.8h, #6
+vector_rev 1 1 3 12 6e600983 ; rev32 v3.8h, v12.8h
+vector_ext 3 12 4 15 6e047983 ; ext v3.16b, v12.16b, v4.16b, #15
+carry 0 1 1 23 28 20 7a140397 ; sbcs w23, w28, w20
+q_load_store 0 10 13 3630 3db8b9aa ; str q10, [x13, #58080]
+q_load_store_offset 0 3 10 13 -80 3c9b0daa ; str q10, [x13, #-80]!
+aes 5 10 13 4e2859aa ; aesd v10.16b, v13.16b
+sha3 6 10 13 6 5e0661aa ; sha256su1 v10.4s, v13.4s, v6.4s
+sha2 2 10 13 5e2829aa ; sha256su0 v10.4s, v13.4s
+pmull 1 10 13 6 4ee6e1aa ; pmull2 v10.1q, v13.2d, v6.2d
+vector_logic 3 10 13 6 4ee61daa ; orn v10.16b, v13.16b, v6.16b
+vector_add 0 2 10 13 6 4ea685aa ; add v10.4s, v13.4s, v6.4s
+vector_shift 0 2 10 13 18 4f3255aa ; shl v10.4s, v13.4s, #18
+vector_rev 1 1 10 13 6e6009aa ; rev32 v10.8h, v13.8h
+vector_ext 10 13 6 7 6e0639aa ; ext v10.16b, v13.16b, v6.16b, #7
+carry 1 1 0 30 17 26 da1a023e ; sbc x30, x17, x26
+q_load_store 1 28 14 191 3dc2fddc ; ldr q28, [x14, #3056]
+q_load_store_offset 1 3 28 14 70 3cc46ddc ; ldr q28, [x14, #70]!
+aes 4 28 5 4e2848bc ; aese v28.16b, v5.16b
+sha3 4 28 5 2 5e0240bc ; sha256h q28, q5, v2.4s
+sha2 2 28 5 5e2828bc ; sha256su0 v28.4s, v5.4s
+pmull 0 28 5 2 0ee2e0bc ; pmull v28.1q, v5.1d, v2.1d
+vector_logic 4 28 5 2 6e221cbc ; eor v28.16b, v5.16b, v2.16b
+vector_add 0 0 28 5 2 4e2284bc ; add v28.16b, v5.16b, v2.16b
+vector_shift 1 0 28 5 7 6f0904bc ; ushr v28.16b, v5.16b, #7
+vector_rev 0 0 28 5 4e2008bc ; rev64 v28.16b, v5.16b
+vector_ext 28 5 2 8 6e0240bc ; ext v28.16b, v5.16b, v2.16b, #8
+carry 0 0 0 31 25 2 1a02033f ; adc wzr, w25, w2
+q_load_store 0 11 23 1970 3d9ecaeb ; str q11, [x23, #31520]
+q_load_store_offset 0 0 11 23 255 3c8ff2eb ; stur q11, [x23, #255]
+aes 6 11 29 4e286bab ; aesmc v11.16b, v29.16b
+sha3 4 11 29 15 5e0f43ab ; sha256h q11, q29, v15.4s
+sha2 2 11 29 5e282bab ; sha256su0 v11.4s, v29.4s
+pmull 1 11 29 15 4eefe3ab ; pmull2 v11.1q, v29.2d, v15.2d
+vector_logic 0 11 29 15 4e2f1fab ; and v11.16b, v29.16b, v15.16b
+vector_add 0 0 11 29 15 4e2f87ab ; add v11.16b, v29.16b, v15.16b
+vector_shift 0 0 11 29 2 4f0a57ab ; shl v11.16b, v29.16b, #2
+vector_rev 2 0 11 29 4e201bab ; rev16 v11.16b, v29.16b
+vector_ext 11 29 15 8 6e0f43ab ; ext v11.16b, v29.16b, v15.16b, #8
+carry 0 0 0 30 1 8 1a08003e ; adc w30, w1, w8
+q_load_store 1 21 23 1823 3ddc7ef5 ; ldr q21, [x23, #29168]
+q_load_store_offset 1 0 21 23 109 3cc6d2f5 ; ldur q21, [x23, #109]
+aes 4 21 9 4e284935 ; aese v21.16b, v9.16b
+sha3 6 21 9 18 5e126135 ; sha256su1 v21.4s, v9.4s, v18.4s
+sha2 2 21 9 5e282935 ; sha256su0 v21.4s, v9.4s
+pmull 0 21 9 18 0ef2e135 ; pmull v21.1q, v9.1d, v18.1d
+vector_logic 1 21 9 18 4e721d35 ; bic v21.16b, v9.16b, v18.16b
+vector_add 0 2 21 9 18 4eb28535 ; add v21.4s, v9.4s, v18.4s
+vector_shift 0 2 21 9 29 4f3d5535 ; shl v21.4s, v9.4s, #29
+vector_rev 1 0 21 9 6e200935 ; rev32 v21.16b, v9.16b
+vector_ext 21 9 18 9 6e124935 ; ext v21.16b, v9.16b, v18.16b, #9
+carry 0 0 0 7 6 2 1a0200c7 ; adc w7, w6, w2
+q_load_store 1 13 25 4095 3dffff2d ; ldr q13, [x25, #65520]
+q_load_store_offset 1 3 13 25 -230 3cd1af2d ; ldr q13, [x25, #-230]!
+aes 4 13 9 4e28492d ; aese v13.16b, v9.16b
+sha3 6 13 9 16 5e10612d ; sha256su1 v13.4s, v9.4s, v16.4s
+sha2 2 13 9 5e28292d ; sha256su0 v13.4s, v9.4s
+pmull 0 13 9 16 0ef0e12d ; pmull v13.1q, v9.1d, v16.1d
+vector_logic 0 13 9 16 4e301d2d ; and v13.16b, v9.16b, v16.16b
+vector_add 0 2 13 9 16 4eb0852d ; add v13.4s, v9.4s, v16.4s
+vector_shift 1 2 13 9 19 6f2d052d ; ushr v13.4s, v9.4s, #19
+vector_rev 2 0 13 9 4e20192d ; rev16 v13.16b, v9.16b
+vector_ext 13 9 16 8 6e10412d ; ext v13.16b, v9.16b, v16.16b, #8
+carry 1 0 1 11 30 12 ba0c03cb ; adcs x11, x30, x12
+q_load_store 0 16 21 4095 3dbffeb0 ; str q16, [x21, #65520]
+q_load_store_offset 0 3 16 21 -1 3c9ffeb0 ; str q16, [x21, #-1]!
+aes 7 16 30 4e287bd0 ; aesimc v16.16b, v30.16b
+sha3 6 16 30 11 5e0b63d0 ; sha256su1 v16.4s, v30.4s, v11.4s
+sha2 2 16 30 5e282bd0 ; sha256su0 v16.4s, v30.4s
+pmull 0 16 30 11 0eebe3d0 ; pmull v16.1q, v30.1d, v11.1d
+vector_logic 0 16 30 11 4e2b1fd0 ; and v16.16b, v30.16b, v11.16b
+vector_add 1 0 16 30 11 6e2b87d0 ; sub v16.16b, v30.16b, v11.16b
+vector_shift 0 0 16 30 3 4f0b57d0 ; shl v16.16b, v30.16b, #3
+vector_rev 1 1 16 30 6e600bd0 ; rev32 v16.8h, v30.8h
+vector_ext 16 30 11 1 6e0b0bd0 ; ext v16.16b, v30.16b, v11.16b, #1
+carry 1 0 1 28 29 17 ba1103bc ; adcs x28, x29, x17
+q_load_store 0 5 26 3199 3db1ff45 ; str q5, [x26, #51184]
+q_load_store_offset 0 0 5 26 27 3c81b345 ; stur q5, [x26, #27]
+aes 7 5 29 4e287ba5 ; aesimc v5.16b, v29.16b
+sha3 5 5 29 3 5e0353a5 ; sha256h2 q5, q29, v3.4s
+sha2 2 5 29 5e282ba5 ; sha256su0 v5.4s, v29.4s
+pmull 0 5 29 3 0ee3e3a5 ; pmull v5.1q, v29.1d, v3.1d
+vector_logic 1 5 29 3 4e631fa5 ; bic v5.16b, v29.16b, v3.16b
+vector_add 1 0 5 29 3 6e2387a5 ; sub v5.16b, v29.16b, v3.16b
+vector_shift 0 0 5 29 0 4f0857a5 ; shl v5.16b, v29.16b, #0
+vector_rev 0 2 5 29 4ea00ba5 ; rev64 v5.4s, v29.4s
+vector_ext 5 29 3 6 6e0333a5 ; ext v5.16b, v29.16b, v3.16b, #6
+carry 0 0 1 5 0 4 3a040005 ; adcs w5, w0, w4
+q_load_store 1 0 27 711 3dcb1f60 ; ldr q0, [x27, #11376]
+q_load_store_offset 1 3 0 27 1 3cc01f60 ; ldr q0, [x27, #1]!
+aes 5 0 17 4e285a20 ; aesd v0.16b, v17.16b
+sha3 5 0 17 29 5e1d5220 ; sha256h2 q0, q17, v29.4s
+sha2 2 0 17 5e282a20 ; sha256su0 v0.4s, v17.4s
+pmull 1 0 17 29 4efde220 ; pmull2 v0.1q, v17.2d, v29.2d
+vector_logic 0 0 17 29 4e3d1e20 ; and v0.16b, v17.16b, v29.16b
+vector_add 0 1 0 17 29 4e7d8620 ; add v0.8h, v17.8h, v29.8h
+vector_shift 0 1 0 17 4 4f145620 ; shl v0.8h, v17.8h, #4
+vector_rev 2 0 0 17 4e201a20 ; rev16 v0.16b, v17.16b
+vector_ext 0 17 29 1 6e1d0a20 ; ext v0.16b, v17.16b, v29.16b, #1
+carry 1 0 1 6 29 24 ba1803a6 ; adcs x6, x29, x24
+q_load_store 0 27 4 4095 3dbffc9b ; str q27, [x4, #65520]
+q_load_store_offset 0 3 27 4 209 3c8d1c9b ; str q27, [x4, #209]!
+aes 6 27 27 4e286b7b ; aesmc v27.16b, v27.16b
+sha3 5 27 27 16 5e10537b ; sha256h2 q27, q27, v16.4s
+sha2 2 27 27 5e282b7b ; sha256su0 v27.4s, v27.4s
+pmull 1 27 27 16 4ef0e37b ; pmull2 v27.1q, v27.2d, v16.2d
+vector_logic 3 27 27 16 4ef01f7b ; orn v27.16b, v27.16b, v16.16b
+vector_add 0 0 27 27 16 4e30877b ; add v27.16b, v27.16b, v16.16b
+vector_shift 1 0 27 27 8 6f08077b ; ushr v27.16b, v27.16b, #8
+vector_rev 1 0 27 27 6e200b7b ; rev32 v27.16b, v27.16b
+vector_ext 27 27 16 4 6e10237b ; ext v27.16b, v27.16b, v16.16b, #4
+carry 1 1 0 29 6 6 da0600dd ; sbc x29, x6, x6
+q_load_store 0 7 5 0 3d8000a7 ; str q7, [x5, #0]
+q_load_store_offset 0 0 7 5 -1 3c9ff0a7 ; stur q7, [x5, #-1]
+aes 6 7 9 4e286927 ; aesmc v7.16b, v9.16b
+sha3 6 7 9 21 5e156127 ; sha256su1 v7.4s, v9.4s, v21.4s
+sha2 2 7 9 5e282927 ; sha256su0 v7.4s, v9.4s
+pmull 1 7 9 21 4ef5e127 ; pmull2 v7.1q, v9.2d, v21.2d
+vector_logic 2 7 9 21 4eb51d27 ; orr v7.16b, v9.16b, v21.16b
+vector_add 0 1 7 9 21 4e758527 ; add v7.8h, v9.8h, v21.8h
+vector_shift 0 1 7 9 1 4f115527 ; shl v7.8h, v9.8h, #1
+vector_rev 0 1 7 9 4e600927 ; rev64 v7.8h, v9.8h
+vector_ext 7 9 21 10 6e155127 ; ext v7.16b, v9.16b, v21.16b, #10
+carry 0 1 1 19 0 13 7a0d0013 ; sbcs w19, w0, w13
+q_load_store 1 30 30 1 3dc007de ; ldr q30, [x30, #16]
+q_load_store_offset 1 0 30 30 249 3ccf93de ; ldur q30, [x30, #249]
+aes 6 30 13 4e2869be ; aesmc v30.16b, v13.16b
+sha3 5 30 13 26 5e1a51be ; sha256h2 q30, q13, v26.4s
+sha2 2 30 13 5e2829be ; sha256su0 v30.4s, v13.4s
+pmull 1 30 13 26 4efae1be ; pmull2 v30.1q, v13.2d, v26.2d
+vector_logic 4 30 13 26 6e3a1dbe ; eor v30.16b, v13.16b, v26.16b
+vector_add 1 1 30 13 26 6e7a85be ; sub v30.8h, v13.8h, v26.8h
+vector_shift 1 1 30 13 10 6f1605be ; ushr v30.8h, v13.8h, #10
+vector_rev 2 0 30 13 4e2019be ; rev16 v30.16b, v13.16b
+vector_ext 30 13 26 15 6e1a79be ; ext v30.16b, v13.16b, v26.16b, #15
+carry 0 0 0 29 31 5 1a0503fd ; adc w29, wzr, w5
+q_load_store 0 21 2 1667 3d9a0c55 ; str q21, [x2, #26672]
+q_load_store_offset 0 0 21 2 1 3c801055 ; stur q21, [x2, #1]
+aes 7 21 1 4e287835 ; aesimc v21.16b, v1.16b
+sha3 6 21 1 27 5e1b6035 ; sha256su1 v21.4s, v1.4s, v27.4s
+sha2 2 21 1 5e282835 ; sha256su0 v21.4s, v1.4s
+pmull 0 21 1 27 0efbe035 ; pmull v21.1q, v1.1d, v27.1d
+vector_logic 3 21 1 27 4efb1c35 ; orn v21.16b, v1.16b, v27.16b
+vector_add 1 1 21 1 27 6e7b8435 ; sub v21.8h, v1.8h, v27.8h
+vector_shift 1 1 21 1 12 6f140435 ; ushr v21.8h, v1.8h, #12
+vector_rev 2 0 21 1 4e201835 ; rev16 v21.16b, v1.16b
+vector_ext 21 1 27 12 6e1b6035 ; ext v21.16b, v1.16b, v27.16b, #12
+carry 1 0 1 2 19 4 ba040262 ; adcs x2, x19, x4
+q_load_store 1 16 28 2782 3deb7b90 ; ldr q16, [x28, #44512]
+q_load_store_offset 1 0 16 28 49 3cc31390 ; ldur q16, [x28, #49]
+aes 6 16 21 4e286ab0 ; aesmc v16.16b, v21.16b
+sha3 6 16 21 30 5e1e62b0 ; sha256su1 v16.4s, v21.4s, v30.4s
+sha2 2 16 21 5e282ab0 ; sha256su0 v16.4s, v21.4s
+pmull 0 16 21 30 0efee2b0 ; pmull v16.1q, v21.1d, v30.1d
+vector_logic 1 16 21 30 4e7e1eb0 ; bic v16.16b, v21.16b, v30.16b
+vector_add 0 1 16 21 30 4e7e86b0 ; add v16.8h, v21.8h, v30.8h
+vector_shift 0 1 16 21 7 4f1756b0 ; shl v16.8h, v21.8h, #7
+vector_rev 0 1 16 21 4e600ab0 ; rev64 v16.8h, v21.8h
+vector_ext 16 21 30 11 6e1e5ab0 ; ext v16.16b, v21.16b, v30.16b, #11
+carry 1 1 0 4 8 15 da0f0104 ; sbc x4, x8, x15
+q_load_store 0 31 13 3132 3db0f1bf ; str q31, [x13, #50112]
+q_load_store_offset 0 0 31 13 102 3c8661bf ; stur q31, [x13, #102]
+aes 7 31 21 4e287abf ; aesimc v31.16b, v21.16b
+sha3 5 31 21 13 5e0d52bf ; sha256h2 q31, q21, v13.4s
+sha2 2 31 21 5e282abf ; sha256su0 v31.4s, v21.4s
+pmull 1 31 21 13 4eede2bf ; pmull2 v31.1q, v21.2d, v13.2d
+vector_logic 4 31 21 13 6e2d1ebf ; eor v31.16b, v21.16b, v13.16b
+vector_add 1 3 31 21 13 6eed86bf ; sub v31.2d, v21.2d, v13.2d
+vector_shift 1 3 31 21 3 6f7d06bf ; ushr v31.2d, v21.2d, #3
+vector_rev 2 0 31 21 4e201abf ; rev16 v31.16b, v21.16b
+vector_ext 31 21 13 13 6e0d6abf ; ext v31.16b, v21.16b, v13.16b, #13
+carry 0 0 0 31 22 31 1a1f02df ; adc wzr, w22, wzr
+q_load_store 1 6 13 2879 3decfda6 ; ldr q6, [x13, #46064]
+q_load_store_offset 1 1 6 13 -163 3cd5d5a6 ; ldr q6, [x13], #-163
+aes 5 6 2 4e285846 ; aesd v6.16b, v2.16b
+sha3 6 6 2 20 5e146046 ; sha256su1 v6.4s, v2.4s, v20.4s
+sha2 2 6 2 5e282846 ; sha256su0 v6.4s, v2.4s
+pmull 0 6 2 20 0ef4e046 ; pmull v6.1q, v2.1d, v20.1d
+vector_logic 3 6 2 20 4ef41c46 ; orn v6.16b, v2.16b, v20.16b
+vector_add 0 2 6 2 20 4eb48446 ; add v6.4s, v2.4s, v20.4s
+vector_shift 1 2 6 2 5 6f3b0446 ; ushr v6.4s, v2.4s, #5
+vector_rev 0 0 6 2 4e200846 ; rev64 v6.16b, v2.16b
+vector_ext 6 2 20 6 6e143046 ; ext v6.16b, v2.16b, v20.16b, #6
+carry 0 1 0 31 31 28 5a1c03ff ; sbc wzr, wzr, w28
+q_load_store 1 26 15 4095 3dfffdfa ; ldr q26, [x15, #65520]
+q_load_store_offset 1 0 26 15 -8 3cdf81fa ; ldur q26, [x15, #-8]
+aes 4 26 8 4e28491a ; aese v26.16b, v8.16b
+sha3 5 26 8 20 5e14511a ; sha256h2 q26, q8, v20.4s
+sha2 2 26 8 5e28291a ; sha256su0 v26.4s, v8.4s
+pmull 1 26 8 20 4ef4e11a ; pmull2 v26.1q, v8.2d, v20.2d
+vector_logic 0 26 8 20 4e341d1a ; and v26.16b, v8.16b, v20.16b
+vector_add 1 3 26 8 20 6ef4851a ; sub v26.2d, v8.2d, v20.2d
+vector_shift 1 3 26 8 48 6f50051a ; ushr v26.2d, v8.2d, #48
+vector_rev 0 2 26 8 4ea0091a ; rev64 v26.4s, v8.4s
+vector_ext 26 8 20 13 6e14691a ; ext v26.16b, v8.16b, v20.16b, #13
+carry 0 0 1 17 31 7 3a0703f1 ; adcs w17, wzr, w7
+q_load_store 1 16 7 1 3dc004f0 ; ldr q16, [x7, #16]
+q_load_store_offset 1 1 16 7 12 3cc0c4f0 ; ldr q16, [x7], #12
+aes 6 16 20 4e286a90 ; aesmc v16.16b, v20.16b
+sha3 5 16 20 24 5e185290 ; sha256h2 q16, q20, v24.4s
+sha2 2 16 20 5e282a90 ; sha256su0 v16.4s, v20.4s
+pmull 0 16 20 24 0ef8e290 ; pmull v16.1q, v20.1d, v24.1d
+vector_logic 0 16 20 24 4e381e90 ; and v16.16b, v20.16b, v24.16b
+vector_add 0 2 16 20 24 4eb88690 ; add v16.4s, v20.4s, v24.4s
+vector_shift 1 2 16 20 8 6f380690 ; ushr v16.4s, v20.4s, #8
+vector_rev 2 0 16 20 4e201a90 ; rev16 v16.16b, v20.16b
+vector_ext 16 20 24 0 6e180290 ; ext v16.16b, v20.16b, v24.16b, #0
+carry 0 0 1 0 19 31 3a1f0260 ; adcs w0, w19, wzr
+q_load_store 1 6 3 237 3dc3b466 ; ldr q6, [x3, #3792]
+q_load_store_offset 1 3 6 3 -167 3cd59c66 ; ldr q6, [x3, #-167]!
+aes 5 6 20 4e285a86 ; aesd v6.16b, v20.16b
+sha3 6 6 20 3 5e036286 ; sha256su1 v6.4s, v20.4s, v3.4s
+sha2 2 6 20 5e282a86 ; sha256su0 v6.4s, v20.4s
+pmull 0 6 20 3 0ee3e286 ; pmull v6.1q, v20.1d, v3.1d
+vector_logic 4 6 20 3 6e231e86 ; eor v6.16b, v20.16b, v3.16b
+vector_add 0 0 6 20 3 4e238686 ; add v6.16b, v20.16b, v3.16b
+vector_shift 0 0 6 20 7 4f0f5686 ; shl v6.16b, v20.16b, #7
+vector_rev 1 0 6 20 6e200a86 ; rev32 v6.16b, v20.16b
+vector_ext 6 20 3 6 6e033286 ; ext v6.16b, v20.16b, v3.16b, #6
+carry 1 0 1 31 30 6 ba0603df ; adcs xzr, x30, x6
+q_load_store 1 19 31 3855 3dfc3ff3 ; ldr q19, [sp, #61680]
+q_load_store_offset 1 0 19 31 -159 3cd613f3 ; ldur q19, [sp, #-159]
+aes 7 19 20 4e287a93 ; aesimc v19.16b, v20.16b
+sha3 4 19 20 3 5e034293 ; sha256h q19, q20, v3.4s
+sha2 2 19 20 5e282a93 ; sha256su0 v19.4s, v20.4s
+pmull 0 19 20 3 0ee3e293 ; pmull v19.1q, v20.1d, v3.1d
+vector_logic 3 19 20 3 4ee31e93 ; orn v19.16b, v20.16b, v3.16b
+vector_add 0 1 19 20 3 4e638693 ; add v19.8h, v20.8h, v3.8h
+vector_shift 0 1 19 20 8 4f185693 ; shl v19.8h, v20.8h, #8
+vector_rev 2 0 19 20 4e201a93 ; rev16 v19.16b, v20.16b
+vector_ext 19 20 3 12 6e036293 ; ext v19.16b, v20.16b, v3.16b, #12
+carry 0 0 1 8 28 24 3a180388 ; adcs w8, w28, w24
+q_load_store 1 31 19 3035 3def6e7f ; ldr q31, [x19, #48560]
+q_load_store_offset 1 3 31 19 -242 3cd0ee7f ; ldr q31, [x19, #-242]!
+aes 5 31 4 4e28589f ; aesd v31.16b, v4.16b
+sha3 5 31 4 2 5e02509f ; sha256h2 q31, q4, v2.4s
+sha2 2 31 4 5e28289f ; sha256su0 v31.4s, v4.4s
+pmull 0 31 4 2 0ee2e09f ; pmull v31.1q, v4.1d, v2.1d
+vector_logic 4 31 4 2 6e221c9f ; eor v31.16b, v4.16b, v2.16b
+vector_add 0 1 31 4 2 4e62849f ; add v31.8h, v4.8h, v2.8h
+vector_shift 0 1 31 4 4 4f14549f ; shl v31.8h, v4.8h, #4
+vector_rev 1 0 31 4 6e20089f ; rev32 v31.16b, v4.16b
+vector_ext 31 4 2 10 6e02509f ; ext v31.16b, v4.16b, v2.16b, #10
+carry 0 0 0 2 15 6 1a0601e2 ; adc w2, w15, w6
+q_load_store 1 24 14 567 3dc8ddd8 ; ldr q24, [x14, #9072]
+q_load_store_offset 1 0 24 14 -169 3cd571d8 ; ldur q24, [x14, #-169]
+aes 5 24 18 4e285a58 ; aesd v24.16b, v18.16b
+sha3 5 24 18 10 5e0a5258 ; sha256h2 q24, q18, v10.4s
+sha2 2 24 18 5e282a58 ; sha256su0 v24.4s, v18.4s
+pmull 0 24 18 10 0eeae258 ; pmull v24.1q, v18.1d, v10.1d
+vector_logic 1 24 18 10 4e6a1e58 ; bic v24.16b, v18.16b, v10.16b
+vector_add 0 1 24 18 10 4e6a8658 ; add v24.8h, v18.8h, v10.8h
+vector_shift 1 1 24 18 15 6f110658 ; ushr v24.8h, v18.8h, #15
+vector_rev 0 2 24 18 4ea00a58 ; rev64 v24.4s, v18.4s
+vector_ext 24 18 10 2 6e0a1258 ; ext v24.16b, v18.16b, v10.16b, #2
+carry 1 0 0 21 16 30 9a1e0215 ; adc x21, x16, x30
+q_load_store 0 26 0 4049 3dbf441a ; str q26, [x0, #64784]
+q_load_store_offset 0 1 26 0 255 3c8ff41a ; str q26, [x0], #255
+aes 6 26 8 4e28691a ; aesmc v26.16b, v8.16b
+sha3 5 26 8 0 5e00511a ; sha256h2 q26, q8, v0.4s
+sha2 2 26 8 5e28291a ; sha256su0 v26.4s, v8.4s
+pmull 0 26 8 0 0ee0e11a ; pmull v26.1q, v8.1d, v0.1d
+vector_logic 4 26 8 0 6e201d1a ; eor v26.16b, v8.16b, v0.16b
+vector_add 1 2 26 8 0 6ea0851a ; sub v26.4s, v8.4s, v0.4s
+vector_shift 0 2 26 8 31 4f3f551a ; shl v26.4s, v8.4s, #31
+vector_rev 1 1 26 8 6e60091a ; rev32 v26.8h, v8.8h
+vector_ext 26 8 0 7 6e00391a ; ext v26.16b, v8.16b, v0.16b, #7
+carry 0 0 1 11 26 13 3a0d034b ; adcs w11, w26, w13
+q_load_store 0 14 20 1 3d80068e ; str q14, [x20, #16]
+q_load_store_offset 0 0 14 20 -230 3c91a28e ; stur q14, [x20, #-230]
+aes 7 14 8 4e28790e ; aesimc v14.16b, v8.16b
+sha3 5 14 8 18 5e12510e ; sha256h2 q14, q8, v18.4s
+sha2 2 14 8 5e28290e ; sha256su0 v14.4s, v8.4s
+pmull 1 14 8 18 4ef2e10e ; pmull2 v14.1q, v8.2d, v18.2d
+vector_logic 3 14 8 18 4ef21d0e ; orn v14.16b, v8.16b, v18.16b
+vector_add 0 2 14 8 18 4eb2850e ; add v14.4s, v8.4s, v18.4s
+vector_shift 1 2 14 8 13 6f33050e ; ushr v14.4s, v8.4s, #13
+vector_rev 2 0 14 8 4e20190e ; rev16 v14.16b, v8.16b
+vector_ext 14 8 18 10 6e12510e ; ext v14.16b, v8.16b, v18.16b, #10
+carry 1 1 1 31 30 1 fa0103df ; sbcs xzr, x30, x1
+q_load_store 1 13 20 0 3dc0028d ; ldr q13, [x20, #0]
+q_load_store_offset 1 0 13 20 255 3ccff28d ; ldur q13, [x20, #255]
+aes 6 13 21 4e286aad ; aesmc v13.16b, v21.16b
+sha3 5 13 21 7 5e0752ad ; sha256h2 q13, q21, v7.4s
+sha2 2 13 21 5e282aad ; sha256su0 v13.4s, v21.4s
+pmull 0 13 21 7 0ee7e2ad ; pmull v13.1q, v21.1d, v7.1d
+vector_logic 0 13 21 7 4e271ead ; and v13.16b, v21.16b, v7.16b
+vector_add 0 0 13 21 7 4e2786ad ; add v13.16b, v21.16b, v7.16b
+vector_shift 0 0 13 21 3 4f0b56ad ; shl v13.16b, v21.16b, #3
+vector_rev 0 2 13 21 4ea00aad ; rev64 v13.4s, v21.4s
+vector_ext 13 21 7 2 6e0712ad ; ext v13.16b, v21.16b, v7.16b, #2
+carry 0 1 1 2 18 4 7a040242 ; sbcs w2, w18, w4
+q_load_store 0 27 4 2885 3dad149b ; str q27, [x4, #46160]
+q_load_store_offset 0 0 27 4 -58 3c9c609b ; stur q27, [x4, #-58]
+aes 6 27 18 4e286a5b ; aesmc v27.16b, v18.16b
+sha3 4 27 18 20 5e14425b ; sha256h q27, q18, v20.4s
+sha2 2 27 18 5e282a5b ; sha256su0 v27.4s, v18.4s
+pmull 1 27 18 20 4ef4e25b ; pmull2 v27.1q, v18.2d, v20.2d
+vector_logic 0 27 18 20 4e341e5b ; and v27.16b, v18.16b, v20.16b
+vector_add 0 1 27 18 20 4e74865b ; add v27.8h, v18.8h, v20.8h
+vector_shift 1 1 27 18 13 6f13065b ; ushr v27.8h, v18.8h, #13
+vector_rev 1 0 27 18 6e200a5b ; rev32 v27.16b, v18.16b
+vector_ext 27 18 20 5 6e142a5b ; ext v27.16b, v18.16b, v20.16b, #5
+carry 1 1 1 20 31 30 fa1e03f4 ; sbcs x20, xzr, x30
+q_load_store 1 3 31 0 3dc003e3 ; ldr q3, [sp, #0]
+q_load_store_offset 1 3 3 31 0 3cc00fe3 ; ldr q3, [sp, #0]!
+aes 5 3 31 4e285be3 ; aesd v3.16b, v31.16b
+sha3 5 3 31 25 5e1953e3 ; sha256h2 q3, q31, v25.4s
+sha2 2 3 31 5e282be3 ; sha256su0 v3.4s, v31.4s
+pmull 0 3 31 25 0ef9e3e3 ; pmull v3.1q, v31.1d, v25.1d
+vector_logic 1 3 31 25 4e791fe3 ; bic v3.16b, v31.16b, v25.16b
+vector_add 0 3 3 31 25 4ef987e3 ; add v3.2d, v31.2d, v25.2d
+vector_shift 0 3 3 31 14 4f4e57e3 ; shl v3.2d, v31.2d, #14
+vector_rev 2 0 3 31 4e201be3 ; rev16 v3.16b, v31.16b
+vector_ext 3 31 25 0 6e1903e3 ; ext v3.16b, v31.16b, v25.16b, #0
+carry 0 1 0 15 21 1 5a0102af ; sbc w15, w21, w1
+q_load_store 0 28 17 184 3d82e23c ; str q28, [x17, #2944]
+q_load_store_offset 0 3 28 17 18 3c812e3c ; str q28, [x17, #18]!
+aes 4 28 25 4e284b3c ; aese v28.16b, v25.16b
+sha3 6 28 25 10 5e0a633c ; sha256su1 v28.4s, v25.4s, v10.4s
+sha2 2 28 25 5e282b3c ; sha256su0 v28.4s, v25.4s
+pmull 0 28 25 10 0eeae33c ; pmull v28.1q, v25.1d, v10.1d
+vector_logic 4 28 25 10 6e2a1f3c ; eor v28.16b, v25.16b, v10.16b
+vector_add 1 3 28 25 10 6eea873c ; sub v28.2d, v25.2d, v10.2d
+vector_shift 1 3 28 25 14 6f72073c ; ushr v28.2d, v25.2d, #14
+vector_rev 0 1 28 25 4e600b3c ; rev64 v28.8h, v25.8h
+vector_ext 28 25 10 13 6e0a6b3c ; ext v28.16b, v25.16b, v10.16b, #13
+carry 1 0 0 31 15 15 9a0f01ff ; adc xzr, x15, x15
+q_load_store 0 19 2 3665 3db94453 ; str q19, [x2, #58640]
+q_load_store_offset 0 3 19 2 194 3c8c2c53 ; str q19, [x2, #194]!
+aes 5 19 4 4e285893 ; aesd v19.16b, v4.16b
+sha3 5 19 4 27 5e1b5093 ; sha256h2 q19, q4, v27.4s
+sha2 2 19 4 5e282893 ; sha256su0 v19.4s, v4.4s
+pmull 0 19 4 27 0efbe093 ; pmull v19.1q, v4.1d, v27.1d
+vector_logic 3 19 4 27 4efb1c93 ; orn v19.16b, v4.16b, v27.16b
+vector_add 1 0 19 4 27 6e3b8493 ; sub v19.16b, v4.16b, v27.16b
+vector_shift 0 0 19 4 5 4f0d5493 ; shl v19.16b, v4.16b, #5
+vector_rev 0 0 19 4 4e200893 ; rev64 v19.16b, v4.16b
+vector_ext 19 4 27 8 6e1b4093 ; ext v19.16b, v4.16b, v27.16b, #8
+carry 1 0 1 4 10 22 ba160144 ; adcs x4, x10, x22
+q_load_store 0 12 22 0 3d8002cc ; str q12, [x22, #0]
+q_load_store_offset 0 1 12 22 39 3c8276cc ; str q12, [x22], #39
+aes 7 12 11 4e28796c ; aesimc v12.16b, v11.16b
+sha3 4 12 11 1 5e01416c ; sha256h q12, q11, v1.4s
+sha2 2 12 11 5e28296c ; sha256su0 v12.4s, v11.4s
+pmull 0 12 11 1 0ee1e16c ; pmull v12.1q, v11.1d, v1.1d
+vector_logic 3 12 11 1 4ee11d6c ; orn v12.16b, v11.16b, v1.16b
+vector_add 1 2 12 11 1 6ea1856c ; sub v12.4s, v11.4s, v1.4s
+vector_shift 0 2 12 11 11 4f2b556c ; shl v12.4s, v11.4s, #11
+vector_rev 2 0 12 11 4e20196c ; rev16 v12.16b, v11.16b
+vector_ext 12 11 1 11 6e01596c ; ext v12.16b, v11.16b, v1.16b, #11
+carry 1 0 1 2 19 31 ba1f0262 ; adcs x2, x19, xzr
+q_load_store 0 6 31 1813 3d9c57e6 ; str q6, [sp, #29008]
+q_load_store_offset 0 3 6 31 -217 3c927fe6 ; str q6, [sp, #-217]!
+aes 5 6 5 4e2858a6 ; aesd v6.16b, v5.16b
+sha3 6 6 5 10 5e0a60a6 ; sha256su1 v6.4s, v5.4s, v10.4s
+sha2 2 6 5 5e2828a6 ; sha256su0 v6.4s, v5.4s
+pmull 0 6 5 10 0eeae0a6 ; pmull v6.1q, v5.1d, v10.1d
+vector_logic 0 6 5 10 4e2a1ca6 ; and v6.16b, v5.16b, v10.16b
+vector_add 1 3 6 5 10 6eea84a6 ; sub v6.2d, v5.2d, v10.2d
+vector_shift 0 3 6 5 47 4f6f54a6 ; shl v6.2d, v5.2d, #47
+vector_rev 1 0 6 5 6e2008a6 ; rev32 v6.16b, v5.16b
+vector_ext 6 5 10 4 6e0a20a6 ; ext v6.16b, v5.16b, v10.16b, #4
+carry 0 0 1 2 18 31 3a1f0242 ; adcs w2, w18, wzr
+q_load_store 0 17 13 2600 3da8a1b1 ; str q17, [x13, #41600]
+q_load_store_offset 0 3 17 13 -11 3c9f5db1 ; str q17, [x13, #-11]!
+aes 5 17 2 4e285851 ; aesd v17.16b, v2.16b
+sha3 4 17 2 16 5e104051 ; sha256h q17, q2, v16.4s
+sha2 2 17 2 5e282851 ; sha256su0 v17.4s, v2.4s
+pmull 0 17 2 16 0ef0e051 ; pmull v17.1q, v2.1d, v16.1d
+vector_logic 0 17 2 16 4e301c51 ; and v17.16b, v2.16b, v16.16b
+vector_add 1 0 17 2 16 6e308451 ; sub v17.16b, v2.16b, v16.16b
+vector_shift 1 0 17 2 8 6f080451 ; ushr v17.16b, v2.16b, #8
+vector_rev 0 2 17 2 4ea00851 ; rev64 v17.4s, v2.4s
+vector_ext 17 2 16 11 6e105851 ; ext v17.16b, v2.16b, v16.16b, #11
+carry 0 0 1 9 1 24 3a180029 ; adcs w9, w1, w24
+q_load_store 1 28 27 2136 3de1637c ; ldr q28, [x27, #34176]
+q_load_store_offset 1 1 28 27 -36 3cddc77c ; ldr q28, [x27], #-36
+aes 6 28 7 4e2868fc ; aesmc v28.16b, v7.16b
+sha3 5 28 7 5 5e0550fc ; sha256h2 q28, q7, v5.4s
+sha2 2 28 7 5e2828fc ; sha256su0 v28.4s, v7.4s
+pmull 0 28 7 5 0ee5e0fc ; pmull v28.1q, v7.1d, v5.1d
+vector_logic 2 28 7 5 4ea51cfc ; orr v28.16b, v7.16b, v5.16b
+vector_add 1 2 28 7 5 6ea584fc ; sub v28.4s, v7.4s, v5.4s
+vector_shift 0 2 28 7 16 4f3054fc ; shl v28.4s, v7.4s, #16
+vector_rev 0 0 28 7 4e2008fc ; rev64 v28.16b, v7.16b
+vector_ext 28 7 5 0 6e0500fc ; ext v28.16b, v7.16b, v5.16b, #0
+carry 0 0 1 2 15 7 3a0701e2 ; adcs w2, w15, w7
+q_load_store 1 25 31 3710 3df9fbf9 ; ldr q25, [sp, #59360]
+q_load_store_offset 1 3 25 31 23 3cc17ff9 ; ldr q25, [sp, #23]!
+aes 7 25 30 4e287bd9 ; aesimc v25.16b, v30.16b
+sha3 4 25 30 27 5e1b43d9 ; sha256h q25, q30, v27.4s
+sha2 2 25 30 5e282bd9 ; sha256su0 v25.4s, v30.4s
+pmull 0 25 30 27 0efbe3d9 ; pmull v25.1q, v30.1d, v27.1d
+vector_logic 4 25 30 27 6e3b1fd9 ; eor v25.16b, v30.16b, v27.16b
+vector_add 0 2 25 30 27 4ebb87d9 ; add v25.4s, v30.4s, v27.4s
+vector_shift 0 2 25 30 4 4f2457d9 ; shl v25.4s, v30.4s, #4
+vector_rev 0 0 25 30 4e200bd9 ; rev64 v25.16b, v30.16b
+vector_ext 25 30 27 8 6e1b43d9 ; ext v25.16b, v30.16b, v27.16b, #8
+carry 1 1 1 23 31 28 fa1c03f7 ; sbcs x23, xzr, x28
+q_load_store 0 23 27 3553 3db78777 ; str q23, [x27, #56848]
+q_load_store_offset 0 0 23 27 249 3c8f9377 ; stur q23, [x27, #249]
+aes 5 23 29 4e285bb7 ; aesd v23.16b, v29.16b
+sha3 6 23 29 13 5e0d63b7 ; sha256su1 v23.4s, v29.4s, v13.4s
+sha2 2 23 29 5e282bb7 ; sha256su0 v23.4s, v29.4s
+pmull 1 23 29 13 4eede3b7 ; pmull2 v23.1q, v29.2d, v13.2d
+vector_logic 3 23 29 13 4eed1fb7 ; orn v23.16b, v29.16b, v13.16b
+vector_add 1 2 23 29 13 6ead87b7 ; sub v23.4s, v29.4s, v13.4s
+vector_shift 1 2 23 29 26 6f2607b7 ; ushr v23.4s, v29.4s, #26
+vector_rev 0 1 23 29 4e600bb7 ; rev64 v23.8h, v29.8h
+vector_ext 23 29 13 15 6e0d7bb7 ; ext v23.16b, v29.16b, v13.16b, #15
+carry 1 1 0 31 11 9 da09017f ; sbc xzr, x11, x9
+q_load_store 0 7 29 1006 3d8fbba7 ; str q7, [x29, #16096]
+q_load_store_offset 0 1 7 29 -158 3c9627a7 ; str q7, [x29], #-158
+aes 6 7 31 4e286be7 ; aesmc v7.16b, v31.16b
+sha3 6 7 31 25 5e1963e7 ; sha256su1 v7.4s, v31.4s, v25.4s
+sha2 2 7 31 5e282be7 ; sha256su0 v7.4s, v31.4s
+pmull 0 7 31 25 0ef9e3e7 ; pmull v7.1q, v31.1d, v25.1d
+vector_logic 1 7 31 25 4e791fe7 ; bic v7.16b, v31.16b, v25.16b
+vector_add 1 2 7 31 25 6eb987e7 ; sub v7.4s, v31.4s, v25.4s
+vector_shift 0 2 7 31 0 4f2057e7 ; shl v7.4s, v31.4s, #0
+vector_rev 0 2 7 31 4ea00be7 ; rev64 v7.4s, v31.4s
+vector_ext 7 31 25 7 6e193be7 ; ext v7.16b, v31.16b, v25.16b, #7
+carry 1 0 1 24 20 24 ba180298 ; adcs x24, x20, x24
+q_load_store 0 25 0 3218 3db24819 ; str q25, [x0, #51488]
+q_load_store_offset 0 0 25 0 98 3c862019 ; stur q25, [x0, #98]
+aes 5 25 31 4e285bf9 ; aesd v25.16b, v31.16b
+sha3 5 25 31 23 5e1753f9 ; sha256h2 q25, q31, v23.4s
+sha2 2 25 31 5e282bf9 ; sha256su0 v25.4s, v31.4s
+pmull 0 25 31 23 0ef7e3f9 ; pmull v25.1q, v31.1d, v23.1d
+vector_logic 2 25 31 23 4eb71ff9 ; orr v25.16b, v31.16b, v23.16b
+vector_add 1 3 25 31 23 6ef787f9 ; sub v25.2d, v31.2d, v23.2d
+vector_shift 0 3 25 31 14 4f4e57f9 ; shl v25.2d, v31.2d, #14
+vector_rev 1 0 25 31 6e200bf9 ; rev32 v25.16b, v31.16b
+vector_ext 25 31 23 6 6e1733f9 ; ext v25.16b, v31.16b, v23.16b, #6
+carry 0 1 1 31 27 31 7a1f037f ; sbcs wzr, w27, wzr
+q_load_store 0 22 0 1948 3d9e7016 ; str q22, [x0, #31168]
+q_load_store_offset 0 0 22 0 -61 3c9c3016 ; stur q22, [x0, #-61]
+aes 6 22 26 4e286b56 ; aesmc v22.16b, v26.16b
+sha3 4 22 26 1 5e014356 ; sha256h q22, q26, v1.4s
+sha2 2 22 26 5e282b56 ; sha256su0 v22.4s, v26.4s
+pmull 0 22 26 1 0ee1e356 ; pmull v22.1q, v26.1d, v1.1d
+vector_logic 4 22 26 1 6e211f56 ; eor v22.16b, v26.16b, v1.16b
+vector_add 0 3 22 26 1 4ee18756 ; add v22.2d, v26.2d, v1.2d
+vector_shift 1 3 22 26 54 6f4a0756 ; ushr v22.2d, v26.2d, #54
+vector_rev 1 1 22 26 6e600b56 ; rev32 v22.8h, v26.8h
+vector_ext 22 26 1 8 6e014356 ; ext v22.16b, v26.16b, v1.16b, #8
+carry 0 1 1 12 2 28 7a1c004c ; sbcs w12, w2, w28
+q_load_store 1 6 3 0 3dc00066 ; ldr q6, [x3, #0]
+q_load_store_offset 1 1 6 3 255 3ccff466 ; ldr q6, [x3], #255
+aes 7 6 9 4e287926 ; aesimc v6.16b, v9.16b
+sha3 5 6 9 13 5e0d5126 ; sha256h2 q6, q9, v13.4s
+sha2 2 6 9 5e282926 ; sha256su0 v6.4s, v9.4s
+pmull 1 6 9 13 4eede126 ; pmull2 v6.1q, v9.2d, v13.2d
+vector_logic 2 6 9 13 4ead1d26 ; orr v6.16b, v9.16b, v13.16b
+vector_add 0 2 6 9 13 4ead8526 ; add v6.4s, v9.4s, v13.4s
+vector_shift 1 2 6 9 27 6f250526 ; ushr v6.4s, v9.4s, #27
+vector_rev 0 2 6 9 4ea00926 ; rev64 v6.4s, v9.4s
+vector_ext 6 9 13 6 6e0d3126 ; ext v6.16b, v9.16b, v13.16b, #6
+carry 1 0 0 28 30 12 9a0c03dc ; adc x28, x30, x12
+q_load_store 1 31 22 4095 3dfffedf ; ldr q31, [x22, #65520]
+q_load_store_offset 1 1 31 22 53 3cc356df ; ldr q31, [x22], #53
+aes 7 31 23 4e287aff ; aesimc v31.16b, v23.16b
+sha3 6 31 23 28 5e1c62ff ; sha256su1 v31.4s, v23.4s, v28.4s
+sha2 2 31 23 5e282aff ; sha256su0 v31.4s, v23.4s
+pmull 1 31 23 28 4efce2ff ; pmull2 v31.1q, v23.2d, v28.2d
+vector_logic 3 31 23 28 4efc1eff ; orn v31.16b, v23.16b, v28.16b
+vector_add 1 1 31 23 28 6e7c86ff ; sub v31.8h, v23.8h, v28.8h
+vector_shift 0 1 31 23 7 4f1756ff ; shl v31.8h, v23.8h, #7
+vector_rev 1 0 31 23 6e200aff ; rev32 v31.16b, v23.16b
+vector_ext 31 23 28 13 6e1c6aff ; ext v31.16b, v23.16b, v28.16b, #13
+carry 0 0 1 29 1 5 3a05003d ; adcs w29, w1, w5
+q_load_store 0 1 14 3285 3db355c1 ; str q1, [x14, #52560]
+q_load_store_offset 0 3 1 14 255 3c8ffdc1 ; str q1, [x14, #255]!
+aes 5 1 25 4e285b21 ; aesd v1.16b, v25.16b
+sha3 6 1 25 20 5e146321 ; sha256su1 v1.4s, v25.4s, v20.4s
+sha2 2 1 25 5e282b21 ; sha256su0 v1.4s, v25.4s
+pmull 0 1 25 20 0ef4e321 ; pmull v1.1q, v25.1d, v20.1d
+vector_logic 2 1 25 20 4eb41f21 ; orr v1.16b, v25.16b, v20.16b
+vector_add 1 2 1 25 20 6eb48721 ; sub v1.4s, v25.4s, v20.4s
+vector_shift 1 2 1 25 6 6f3a0721 ; ushr v1.4s, v25.4s, #6
+vector_rev 2 0 1 25 4e201b21 ; rev16 v1.16b, v25.16b
+vector_ext 1 25 20 12 6e146321 ; ext v1.16b, v25.16b, v20.16b, #12
+carry 0 1 1 17 20 20 7a140291 ; sbcs w17, w20, w20
+q_load_store 1 8 16 3026 3def4a08 ; ldr q8, [x16, #48416]
+q_load_store_offset 1 1 8 16 54 3cc36608 ; ldr q8, [x16], #54
+aes 7 8 14 4e2879c8 ; aesimc v8.16b, v14.16b
+sha3 4 8 14 13 5e0d41c8 ; sha256h q8, q14, v13.4s
+sha2 2 8 14 5e2829c8 ; sha256su0 v8.4s, v14.4s
+pmull 1 8 14 13 4eede1c8 ; pmull2 v8.1q, v14.2d, v13.2d
+vector_logic 3 8 14 13 4eed1dc8 ; orn v8.16b, v14.16b, v13.16b
+vector_add 1 2 8 14 13 6ead85c8 ; sub v8.4s, v14.4s, v13.4s
+vector_shift 1 2 8 14 8 6f3805c8 ; ushr v8.4s, v14.4s, #8
+vector_rev 1 0 8 14 6e2009c8 ; rev32 v8.16b, v14.16b
+vector_ext 8 14 13 8 6e0d41c8 ; ext v8.16b, v14.16b, v13.16b, #8
+carry 0 1 1 22 31 5 7a0503f6 ; sbcs w22, wzr, w5
+q_load_store 0 7 9 0 3d800127 ; str q7, [x9, #0]
+q_load_store_offset 0 1 7 9 143 3c88f527 ; str q7, [x9], #143
+aes 6 7 29 4e286ba7 ; aesmc v7.16b, v29.16b
+sha3 5 7 29 1 5e0153a7 ; sha256h2 q7, q29, v1.4s
+sha2 2 7 29 5e282ba7 ; sha256su0 v7.4s, v29.4s
+pmull 1 7 29 1 4ee1e3a7 ; pmull2 v7.1q, v29.2d, v1.2d
+vector_logic 4 7 29 1 6e211fa7 ; eor v7.16b, v29.16b, v1.16b
+vector_add 1 0 7 29 1 6e2187a7 ; sub v7.16b, v29.16b, v1.16b
+vector_shift 1 0 7 29 6 6f0a07a7 ; ushr v7.16b, v29.16b, #6
+vector_rev 0 1 7 29 4e600ba7 ; rev64 v7.8h, v29.8h
+vector_ext 7 29 1 14 6e0173a7 ; ext v7.16b, v29.16b, v1.16b, #14
+carry 0 0 0 9 15 30 1a1e01e9 ; adc w9, w15, w30
+q_load_store 0 2 16 3046 3daf9a02 ; str q2, [x16, #48736]
+q_load_store_offset 0 3 2 16 1 3c801e02 ; str q2, [x16, #1]!
+aes 7 2 27 4e287b62 ; aesimc v2.16b, v27.16b
+sha3 5 2 27 27 5e1b5362 ; sha256h2 q2, q27, v27.4s
+sha2 2 2 27 5e282b62 ; sha256su0 v2.4s, v27.4s
+pmull 1 2 27 27 4efbe362 ; pmull2 v2.1q, v27.2d, v27.2d
+vector_logic 3 2 27 27 4efb1f62 ; orn v2.16b, v27.16b, v27.16b
+vector_add 0 0 2 27 27 4e3b8762 ; add v2.16b, v27.16b, v27.16b
+vector_shift 0 0 2 27 6 4f0e5762 ; shl v2.16b, v27.16b, #6
+vector_rev 1 1 2 27 6e600b62 ; rev32 v2.8h, v27.8h
+vector_ext 2 27 27 11 6e1b5b62 ; ext v2.16b, v27.16b, v27.16b, #11
+carry 0 0 0 17 18 31 1a1f0251 ; adc w17, w18, wzr
+q_load_store 1 17 23 0 3dc002f1 ; ldr q17, [x23, #0]
+q_load_store_offset 1 0 17 23 193 3ccc12f1 ; ldur q17, [x23, #193]
+aes 6 17 27 4e286b71 ; aesmc v17.16b, v27.16b
+sha3 5 17 27 29 5e1d5371 ; sha256h2 q17, q27, v29.4s
+sha2 2 17 27 5e282b71 ; sha256su0 v17.4s, v27.4s
+pmull 1 17 27 29 4efde371 ; pmull2 v17.1q, v27.2d, v29.2d
+vector_logic 4 17 27 29 6e3d1f71 ; eor v17.16b, v27.16b, v29.16b
+vector_add 0 0 17 27 29 4e3d8771 ; add v17.16b, v27.16b, v29.16b
+vector_shift 1 0 17 27 1 6f0f0771 ; ushr v17.16b, v27.16b, #1
+vector_rev 1 1 17 27 6e600b71 ; rev32 v17.8h, v27.8h
+vector_ext 17 27 29 15 6e1d7b71 ; ext v17.16b, v27.16b, v29.16b, #15
+carry 1 1 1 12 2 4 fa04004c ; sbcs x12, x2, x4
+q_load_store 0 26 25 2776 3dab633a ; str q26, [x25, #44416]
+q_load_store_offset 0 3 26 25 -158 3c962f3a ; str q26, [x25, #-158]!
+aes 4 26 19 4e284a7a ; aese v26.16b, v19.16b
+sha3 4 26 19 3 5e03427a ; sha256h q26, q19, v3.4s
+sha2 2 26 19 5e282a7a ; sha256su0 v26.4s, v19.4s
+pmull 1 26 19 3 4ee3e27a ; pmull2 v26.1q, v19.2d, v3.2d
+vector_logic 3 26 19 3 4ee31e7a ; orn v26.16b, v19.16b, v3.16b
+vector_add 0 1 26 19 3 4e63867a ; add v26.8h, v19.8h, v3.8h
+vector_shift 1 1 26 19 10 6f16067a ; ushr v26.8h, v19.8h, #10
+vector_rev 0 2 26 19 4ea00a7a ; rev64 v26.4s, v19.4s
+vector_ext 26 19 3 7 6e033a7a ; ext v26.16b, v19.16b, v3.16b, #7
+carry 0 1 1 16 30 3 7a0303d0 ; sbcs w16, w30, w3
+q_load_store 0 21 2 3084 3db03055 ; str q21, [x2, #49344]
+q_load_store_offset 0 3 21 2 22 3c816c55 ; str q21, [x2, #22]!
+aes 5 21 30 4e285bd5 ; aesd v21.16b, v30.16b
+sha3 5 21 30 17 5e1153d5 ; sha256h2 q21, q30, v17.4s
+sha2 2 21 30 5e282bd5 ; sha256su0 v21.4s, v30.4s
+pmull 0 21 30 17 0ef1e3d5 ; pmull v21.1q, v30.1d, v17.1d
+vector_logic 0 21 30 17 4e311fd5 ; and v21.16b, v30.16b, v17.16b
+vector_add 0 2 21 30 17 4eb187d5 ; add v21.4s, v30.4s, v17.4s
+vector_shift 0 2 21 30 18 4f3257d5 ; shl v21.4s, v30.4s, #18
+vector_rev 2 0 21 30 4e201bd5 ; rev16 v21.16b, v30.16b
+vector_ext 21 30 17 8 6e1143d5 ; ext v21.16b, v30.16b, v17.16b, #8
+carry 0 1 0 10 1 27 5a1b002a ; sbc w10, w1, w27
+q_load_store 0 0 1 1 3d800420 ; str q0, [x1, #16]
+q_load_store_offset 0 3 0 1 134 3c886c20 ; str q0, [x1, #134]!
+aes 6 0 11 4e286960 ; aesmc v0.16b, v11.16b
+sha3 6 0 11 26 5e1a6160 ; sha256su1 v0.4s, v11.4s, v26.4s
+sha2 2 0 11 5e282960 ; sha256su0 v0.4s, v11.4s
+pmull 1 0 11 26 4efae160 ; pmull2 v0.1q, v11.2d, v26.2d
+vector_logic 3 0 11 26 4efa1d60 ; orn v0.16b, v11.16b, v26.16b
+vector_add 0 3 0 11 26 4efa8560 ; add v0.2d, v11.2d, v26.2d
+vector_shift 1 3 0 11 23 6f690560 ; ushr v0.2d, v11.2d, #23
+vector_rev 2 0 0 11 4e201960 ; rev16 v0.16b, v11.16b
+vector_ext 0 11 26 6 6e1a3160 ; ext v0.16b, v11.16b, v26.16b, #6
+carry 1 0 1 23 24 29 ba1d0317 ; adcs x23, x24, x29
+q_load_store 1 8 24 3876 3dfc9308 ; ldr q8, [x24, #62016]
+q_load_store_offset 1 3 8 24 66 3cc42f08 ; ldr q8, [x24, #66]!
+aes 5 8 24 4e285b08 ; aesd v8.16b, v24.16b
+sha3 5 8 24 6 5e065308 ; sha256h2 q8, q24, v6.4s
+sha2 2 8 24 5e282b08 ; sha256su0 v8.4s, v24.4s
+pmull 0 8 24 6 0ee6e308 ; pmull v8.1q, v24.1d, v6.1d
+vector_logic 3 8 24 6 4ee61f08 ; orn v8.16b, v24.16b, v6.16b
+vector_add 1 0 8 24 6 6e268708 ; sub v8.16b, v24.16b, v6.16b
+vector_shift 1 0 8 24 2 6f0e0708 ; ushr v8.16b, v24.16b, #2
+vector_rev 2 0 8 24 4e201b08 ; rev16 v8.16b, v24.16b
+vector_ext 8 24 6 5 6e062b08 ; ext v8.16b, v24.16b, v6.16b, #5
+carry 1 1 0 30 2 31 da1f005e ; sbc x30, x2, xzr
+q_load_store 0 5 26 1741 3d9b3745 ; str q5, [x26, #27856]
+q_load_store_offset 0 0 5 26 75 3c84b345 ; stur q5, [x26, #75]
+aes 6 5 13 4e2869a5 ; aesmc v5.16b, v13.16b
+sha3 5 5 13 19 5e1351a5 ; sha256h2 q5, q13, v19.4s
+sha2 2 5 13 5e2829a5 ; sha256su0 v5.4s, v13.4s
+pmull 1 5 13 19 4ef3e1a5 ; pmull2 v5.1q, v13.2d, v19.2d
+vector_logic 2 5 13 19 4eb31da5 ; orr v5.16b, v13.16b, v19.16b
+vector_add 0 0 5 13 19 4e3385a5 ; add v5.16b, v13.16b, v19.16b
+vector_shift 0 0 5 13 6 4f0e55a5 ; shl v5.16b, v13.16b, #6
+vector_rev 1 0 5 13 6e2009a5 ; rev32 v5.16b, v13.16b
+vector_ext 5 13 19 5 6e1329a5 ; ext v5.16b, v13.16b, v19.16b, #5
+carry 0 1 1 31 31 8 7a0803ff ; sbcs wzr, wzr, w8
+q_load_store 1 19 17 80 3dc14233 ; ldr q19, [x17, #1280]
+q_load_store_offset 1 0 19 17 117 3cc75233 ; ldur q19, [x17, #117]
+aes 7 19 21 4e287ab3 ; aesimc v19.16b, v21.16b
+sha3 6 19 21 24 5e1862b3 ; sha256su1 v19.4s, v21.4s, v24.4s
+sha2 2 19 21 5e282ab3 ; sha256su0 v19.4s, v21.4s
+pmull 0 19 21 24 0ef8e2b3 ; pmull v19.1q, v21.1d, v24.1d
+vector_logic 1 19 21 24 4e781eb3 ; bic v19.16b, v21.16b, v24.16b
+vector_add 1 1 19 21 24 6e7886b3 ; sub v19.8h, v21.8h, v24.8h
+vector_shift 0 1 19 21 4 4f1456b3 ; shl v19.8h, v21.8h, #4
+vector_rev 0 1 19 21 4e600ab3 ; rev64 v19.8h, v21.8h
+vector_ext 19 21 24 6 6e1832b3 ; ext v19.16b, v21.16b, v24.16b, #6
+carry 1 0 0 6 31 22 9a1603e6 ; adc x6, xzr, x22
+q_load_store 1 8 26 1 3dc00748 ; ldr q8, [x26, #16]
+q_load_store_offset 1 3 8 26 -256 3cd00f48 ; ldr q8, [x26, #-256]!
+aes 4 8 1 4e284828 ; aese v8.16b, v1.16b
+sha3 4 8 1 6 5e064028 ; sha256h q8, q1, v6.4s
+sha2 2 8 1 5e282828 ; sha256su0 v8.4s, v1.4s
+pmull 0 8 1 6 0ee6e028 ; pmull v8.1q, v1.1d, v6.1d
+vector_logic 0 8 1 6 4e261c28 ; and v8.16b, v1.16b, v6.16b
+vector_add 1 2 8 1 6 6ea68428 ; sub v8.4s, v1.4s, v6.4s
+vector_shift 0 2 8 1 5 4f255428 ; shl v8.4s, v1.4s, #5
+vector_rev 1 1 8 1 6e600828 ; rev32 v8.8h, v1.8h
+vector_ext 8 1 6 1 6e060828 ; ext v8.16b, v1.16b, v6.16b, #1
+carry 1 0 1 8 4 15 ba0f0088 ; adcs x8, x4, x15
+q_load_store 1 17 19 1 3dc00671 ; ldr q17, [x19, #16]
+q_load_store_offset 1 3 17 19 -157 3cd63e71 ; ldr q17, [x19, #-157]!
+aes 4 17 9 4e284931 ; aese v17.16b, v9.16b
+sha3 4 17 9 10 5e0a4131 ; sha256h q17, q9, v10.4s
+sha2 2 17 9 5e282931 ; sha256su0 v17.4s, v9.4s
+pmull 1 17 9 10 4eeae131 ; pmull2 v17.1q, v9.2d, v10.2d
+vector_logic 1 17 9 10 4e6a1d31 ; bic v17.16b, v9.16b, v10.16b
+vector_add 1 3 17 9 10 6eea8531 ; sub v17.2d, v9.2d, v10.2d
+vector_shift 1 3 17 9 62 6f420531 ; ushr v17.2d, v9.2d, #62
+vector_rev 2 0 17 9 4e201931 ; rev16 v17.16b, v9.16b
+vector_ext 17 9 10 5 6e0a2931 ; ext v17.16b, v9.16b, v10.16b, #5
+carry 1 1 1 21 20 21 fa150295 ; sbcs x21, x20, x21
+q_load_store 0 16 31 4095 3dbffff0 ; str q16, [sp, #65520]
+q_load_store_offset 0 0 16 31 1 3c8013f0 ; stur q16, [sp, #1]
+aes 7 16 22 4e287ad0 ; aesimc v16.16b, v22.16b
+sha3 6 16 22 7 5e0762d0 ; sha256su1 v16.4s, v22.4s, v7.4s
+sha2 2 16 22 5e282ad0 ; sha256su0 v16.4s, v22.4s
+pmull 0 16 22 7 0ee7e2d0 ; pmull v16.1q, v22.1d, v7.1d
+vector_logic 2 16 22 7 4ea71ed0 ; orr v16.16b, v22.16b, v7.16b
+vector_add 1 1 16 22 7 6e6786d0 ; sub v16.8h, v22.8h, v7.8h
+vector_shift 1 1 16 22 1 6f1f06d0 ; ushr v16.8h, v22.8h, #1
+vector_rev 2 0 16 22 4e201ad0 ; rev16 v16.16b, v22.16b
+vector_ext 16 22 7 10 6e0752d0 ; ext v16.16b, v22.16b, v7.16b, #10
+carry 0 0 0 13 27 19 1a13036d ; adc w13, w27, w19
+q_load_store 1 11 2 2582 3de8584b ; ldr q11, [x2, #41312]
+q_load_store_offset 1 0 11 2 -89 3cda704b ; ldur q11, [x2, #-89]
+aes 6 11 15 4e2869eb ; aesmc v11.16b, v15.16b
+sha3 4 11 15 18 5e1241eb ; sha256h q11, q15, v18.4s
+sha2 2 11 15 5e2829eb ; sha256su0 v11.4s, v15.4s
+pmull 1 11 15 18 4ef2e1eb ; pmull2 v11.1q, v15.2d, v18.2d
+vector_logic 1 11 15 18 4e721deb ; bic v11.16b, v15.16b, v18.16b
+vector_add 1 1 11 15 18 6e7285eb ; sub v11.8h, v15.8h, v18.8h
+vector_shift 1 1 11 15 7 6f1905eb ; ushr v11.8h, v15.8h, #7
+vector_rev 1 0 11 15 6e2009eb ; rev32 v11.16b, v15.16b
+vector_ext 11 15 18 4 6e1221eb ; ext v11.16b, v15.16b, v18.16b, #4
+carry 0 1 0 4 2 11 5a0b0044 ; sbc w4, w2, w11
+q_load_store 1 10 10 3977 3dfe254a ; ldr q10, [x10, #63632]
+q_load_store_offset 1 3 10 10 24 3cc18d4a ; ldr q10, [x10, #24]!
+aes 4 10 3 4e28486a ; aese v10.16b, v3.16b
+sha3 4 10 3 19 5e13406a ; sha256h q10, q3, v19.4s
+sha2 2 10 3 5e28286a ; sha256su0 v10.4s, v3.4s
+pmull 1 10 3 19 4ef3e06a ; pmull2 v10.1q, v3.2d, v19.2d
+vector_logic 2 10 3 19 4eb31c6a ; orr v10.16b, v3.16b, v19.16b
+vector_add 0 1 10 3 19 4e73846a ; add v10.8h, v3.8h, v19.8h
+vector_shift 1 1 10 3 16 6f10046a ; ushr v10.8h, v3.8h, #16
+vector_rev 2 0 10 3 4e20186a ; rev16 v10.16b, v3.16b
+vector_ext 10 3 19 8 6e13406a ; ext v10.16b, v3.16b, v19.16b, #8
+carry 1 1 1 0 31 16 fa1003e0 ; sbcs x0, xzr, x16
+q_load_store 1 9 26 760 3dcbe349 ; ldr q9, [x26, #12160]
+q_load_store_offset 1 3 9 26 -157 3cd63f49 ; ldr q9, [x26, #-157]!
+aes 4 9 23 4e284ae9 ; aese v9.16b, v23.16b
+sha3 5 9 23 11 5e0b52e9 ; sha256h2 q9, q23, v11.4s
+sha2 2 9 23 5e282ae9 ; sha256su0 v9.4s, v23.4s
+pmull 1 9 23 11 4eebe2e9 ; pmull2 v9.1q, v23.2d, v11.2d
+vector_logic 0 9 23 11 4e2b1ee9 ; and v9.16b, v23.16b, v11.16b
+vector_add 1 1 9 23 11 6e6b86e9 ; sub v9.8h, v23.8h, v11.8h
+vector_shift 0 1 9 23 11 4f1b56e9 ; shl v9.8h, v23.8h, #11
+vector_rev 0 2 9 23 4ea00ae9 ; rev64 v9.4s, v23.4s
+vector_ext 9 23 11 1 6e0b0ae9 ; ext v9.16b, v23.16b, v11.16b, #1
+carry 0 0 0 3 4 31 1a1f0083 ; adc w3, w4, wzr
+q_load_store 1 2 31 2356 3de4d3e2 ; ldr q2, [sp, #37696]
+q_load_store_offset 1 1 2 31 1 3cc017e2 ; ldr q2, [sp], #1
+aes 5 2 19 4e285a62 ; aesd v2.16b, v19.16b
+sha3 5 2 19 27 5e1b5262 ; sha256h2 q2, q19, v27.4s
+sha2 2 2 19 5e282a62 ; sha256su0 v2.4s, v19.4s
+pmull 0 2 19 27 0efbe262 ; pmull v2.1q, v19.1d, v27.1d
+vector_logic 4 2 19 27 6e3b1e62 ; eor v2.16b, v19.16b, v27.16b
+vector_add 1 2 2 19 27 6ebb8662 ; sub v2.4s, v19.4s, v27.4s
+vector_shift 0 2 2 19 13 4f2d5662 ; shl v2.4s, v19.4s, #13
+vector_rev 2 0 2 19 4e201a62 ; rev16 v2.16b, v19.16b
+vector_ext 2 19 27 14 6e1b7262 ; ext v2.16b, v19.16b, v27.16b, #14
+carry 1 1 1 25 11 31 fa1f0179 ; sbcs x25, x11, xzr
+q_load_store 0 12 21 0 3d8002ac ; str q12, [x21, #0]
+q_load_store_offset 0 1 12 21 -44 3c9d46ac ; str q12, [x21], #-44
+aes 7 12 24 4e287b0c ; aesimc v12.16b, v24.16b
+sha3 6 12 24 13 5e0d630c ; sha256su1 v12.4s, v24.4s, v13.4s
+sha2 2 12 24 5e282b0c ; sha256su0 v12.4s, v24.4s
+pmull 1 12 24 13 4eede30c ; pmull2 v12.1q, v24.2d, v13.2d
+vector_logic 2 12 24 13 4ead1f0c ; orr v12.16b, v24.16b, v13.16b
+vector_add 1 3 12 24 13 6eed870c ; sub v12.2d, v24.2d, v13.2d
+vector_shift 1 3 12 24 11 6f75070c ; ushr v12.2d, v24.2d, #11
+vector_rev 0 1 12 24 4e600b0c ; rev64 v12.8h, v24.8h
+vector_ext 12 24 13 12 6e0d630c ; ext v12.16b, v24.16b, v13.16b, #12
+carry 1 1 1 31 22 21 fa1502df ; sbcs xzr, x22, x21
+q_load_store 1 6 0 3369 3df4a406 ; ldr q6, [x0, #53904]
+q_load_store_offset 1 0 6 0 -183 3cd49006 ; ldur q6, [x0, #-183]
+aes 7 6 8 4e287906 ; aesimc v6.16b, v8.16b
+sha3 5 6 8 5 5e055106 ; sha256h2 q6, q8, v5.4s
+sha2 2 6 8 5e282906 ; sha256su0 v6.4s, v8.4s
+pmull 1 6 8 5 4ee5e106 ; pmull2 v6.1q, v8.2d, v5.2d
+vector_logic 0 6 8 5 4e251d06 ; and v6.16b, v8.16b, v5.16b
+vector_add 0 1 6 8 5 4e658506 ; add v6.8h, v8.8h, v5.8h
+vector_shift 1 1 6 8 1 6f1f0506 ; ushr v6.8h, v8.8h, #1
+vector_rev 2 0 6 8 4e201906 ; rev16 v6.16b, v8.16b
+vector_ext 6 8 5 14 6e057106 ; ext v6.16b, v8.16b, v5.16b, #14
+carry 1 1 0 31 25 31 da1f033f ; sbc xzr, x25, xzr
+q_load_store 0 14 1 3697 3db9c42e ; str q14, [x1, #59152]
+q_load_store_offset 0 3 14 1 -58 3c9c6c2e ; str q14, [x1, #-58]!
+aes 5 14 18 4e285a4e ; aesd v14.16b, v18.16b
+sha3 5 14 18 18 5e12524e ; sha256h2 q14, q18, v18.4s
+sha2 2 14 18 5e282a4e ; sha256su0 v14.4s, v18.4s
+pmull 1 14 18 18 4ef2e24e ; pmull2 v14.1q, v18.2d, v18.2d
+vector_logic 2 14 18 18 4eb21e4e ; orr v14.16b, v18.16b, v18.16b
+vector_add 1 2 14 18 18 6eb2864e ; sub v14.4s, v18.4s, v18.4s
+vector_shift 0 2 14 18 19 4f33564e ; shl v14.4s, v18.4s, #19
+vector_rev 2 0 14 18 4e201a4e ; rev16 v14.16b, v18.16b
+vector_ext 14 18 18 14 6e12724e ; ext v14.16b, v18.16b, v18.16b, #14
+carry 1 0 1 11 15 10 ba0a01eb ; adcs x11, x15, x10
+q_load_store 1 20 0 1218 3dd30814 ; ldr q20, [x0, #19488]
+q_load_store_offset 1 1 20 0 255 3ccff414 ; ldr q20, [x0], #255
+aes 6 20 28 4e286b94 ; aesmc v20.16b, v28.16b
+sha3 4 20 28 5 5e054394 ; sha256h q20, q28, v5.4s
+sha2 2 20 28 5e282b94 ; sha256su0 v20.4s, v28.4s
+pmull 1 20 28 5 4ee5e394 ; pmull2 v20.1q, v28.2d, v5.2d
+vector_logic 3 20 28 5 4ee51f94 ; orn v20.16b, v28.16b, v5.16b
+vector_add 0 3 20 28 5 4ee58794 ; add v20.2d, v28.2d, v5.2d
+vector_shift 1 3 20 28 46 6f520794 ; ushr v20.2d, v28.2d, #46
+vector_rev 0 2 20 28 4ea00b94 ; rev64 v20.4s, v28.4s
+vector_ext 20 28 5 4 6e052394 ; ext v20.16b, v28.16b, v5.16b, #4
+carry 0 1 0 7 30 14 5a0e03c7 ; sbc w7, w30, w14
+q_load_store 0 31 18 1897 3d9da65f ; str q31, [x18, #30352]
+q_load_store_offset 0 0 31 18 1 3c80125f ; stur q31, [x18, #1]
+aes 5 31 22 4e285adf ; aesd v31.16b, v22.16b
+sha3 4 31 22 12 5e0c42df ; sha256h q31, q22, v12.4s
+sha2 2 31 22 5e282adf ; sha256su0 v31.4s, v22.4s
+pmull 1 31 22 12 4eece2df ; pmull2 v31.1q, v22.2d, v12.2d
+vector_logic 1 31 22 12 4e6c1edf ; bic v31.16b, v22.16b, v12.16b
+vector_add 0 2 31 22 12 4eac86df ; add v31.4s, v22.4s, v12.4s
+vector_shift 1 2 31 22 30 6f2206df ; ushr v31.4s, v22.4s, #30
+vector_rev 2 0 31 22 4e201adf ; rev16 v31.16b, v22.16b
+vector_ext 31 22 12 1 6e0c0adf ; ext v31.16b, v22.16b, v12.16b, #1
+carry 0 0 1 30 3 31 3a1f007e ; adcs w30, w3, wzr
+q_load_store 1 26 31 2526 3de77bfa ; ldr q26, [sp, #40416]
+q_load_store_offset 1 1 26 31 91 3cc5b7fa ; ldr q26, [sp], #91
+aes 7 26 24 4e287b1a ; aesimc v26.16b, v24.16b
+sha3 5 26 24 14 5e0e531a ; sha256h2 q26, q24, v14.4s
+sha2 2 26 24 5e282b1a ; sha256su0 v26.4s, v24.4s
+pmull 1 26 24 14 4eeee31a ; pmull2 v26.1q, v24.2d, v14.2d
+vector_logic 1 26 24 14 4e6e1f1a ; bic v26.16b, v24.16b, v14.16b
+vector_add 0 0 26 24 14 4e2e871a ; add v26.16b, v24.16b, v14.16b
+vector_shift 1 0 26 24 7 6f09071a ; ushr v26.16b, v24.16b, #7
+vector_rev 0 1 26 24 4e600b1a ; rev64 v26.8h, v24.8h
+vector_ext 26 24 14 8 6e0e431a ; ext v26.16b, v24.16b, v14.16b, #8
+carry 0 1 1 31 14 20 7a1401df ; sbcs wzr, w14, w20
+q_load_store 0 6 9 0 3d800126 ; str q6, [x9, #0]
+q_load_store_offset 0 1 6 9 0 3c800526 ; str q6, [x9], #0
+aes 5 6 4 4e285886 ; aesd v6.16b, v4.16b
+sha3 6 6 4 2 5e026086 ; sha256su1 v6.4s, v4.4s, v2.4s
+sha2 2 6 4 5e282886 ; sha256su0 v6.4s, v4.4s
+pmull 1 6 4 2 4ee2e086 ; pmull2 v6.1q, v4.2d, v2.2d
+vector_logic 2 6 4 2 4ea21c86 ; orr v6.16b, v4.16b, v2.16b
+vector_add 1 3 6 4 2 6ee28486 ; sub v6.2d, v4.2d, v2.2d
+vector_shift 0 3 6 4 41 4f695486 ; shl v6.2d, v4.2d, #41
+vector_rev 1 1 6 4 6e600886 ; rev32 v6.8h, v4.8h
+vector_ext 6 4 2 12 6e026086 ; ext v6.16b, v4.16b, v2.16b, #12
+carry 1 0 1 21 21 10 ba0a02b5 ; adcs x21, x21, x10
+q_load_store 1 20 9 434 3dc6c934 ; ldr q20, [x9, #6944]
+q_load_store_offset 1 3 20 9 149 3cc95d34 ; ldr q20, [x9, #149]!
+aes 7 20 13 4e2879b4 ; aesimc v20.16b, v13.16b
+sha3 6 20 13 31 5e1f61b4 ; sha256su1 v20.4s, v13.4s, v31.4s
+sha2 2 20 13 5e2829b4 ; sha256su0 v20.4s, v13.4s
+pmull 0 20 13 31 0effe1b4 ; pmull v20.1q, v13.1d, v31.1d
+vector_logic 1 20 13 31 4e7f1db4 ; bic v20.16b, v13.16b, v31.16b
+vector_add 0 3 20 13 31 4eff85b4 ; add v20.2d, v13.2d, v31.2d
+vector_shift 1 3 20 13 17 6f6f05b4 ; ushr v20.2d, v13.2d, #17
+vector_rev 1 0 20 13 6e2009b4 ; rev32 v20.16b, v13.16b
+vector_ext 20 13 31 15 6e1f79b4 ; ext v20.16b, v13.16b, v31.16b, #15
+carry 1 0 1 31 31 25 ba1903ff ; adcs xzr, xzr, x25
+q_load_store 1 10 13 0 3dc001aa ; ldr q10, [x13, #0]
+q_load_store_offset 1 1 10 13 -256 3cd005aa ; ldr q10, [x13], #-256
+aes 6 10 13 4e2869aa ; aesmc v10.16b, v13.16b
+sha3 6 10 13 3 5e0361aa ; sha256su1 v10.4s, v13.4s, v3.4s
+sha2 2 10 13 5e2829aa ; sha256su0 v10.4s, v13.4s
+pmull 0 10 13 3 0ee3e1aa ; pmull v10.1q, v13.1d, v3.1d
+vector_logic 3 10 13 3 4ee31daa ; orn v10.16b, v13.16b, v3.16b
+vector_add 0 1 10 13 3 4e6385aa ; add v10.8h, v13.8h, v3.8h
+vector_shift 1 1 10 13 7 6f1905aa ; ushr v10.8h, v13.8h, #7
+vector_rev 0 1 10 13 4e6009aa ; rev64 v10.8h, v13.8h
+vector_ext 10 13 3 8 6e0341aa ; ext v10.16b, v13.16b, v3.16b, #8
+carry 0 1 1 10 27 4 7a04036a ; sbcs w10, w27, w4
+q_load_store 0 18 31 3807 3dbb7ff2 ; str q18, [sp, #60912]
+q_load_store_offset 0 1 18 31 1 3c8017f2 ; str q18, [sp], #1
+aes 7 18 9 4e287932 ; aesimc v18.16b, v9.16b
+sha3 6 18 9 14 5e0e6132 ; sha256su1 v18.4s, v9.4s, v14.4s
+sha2 2 18 9 5e282932 ; sha256su0 v18.4s, v9.4s
+pmull 0 18 9 14 0eeee132 ; pmull v18.1q, v9.1d, v14.1d
+vector_logic 4 18 9 14 6e2e1d32 ; eor v18.16b, v9.16b, v14.16b
+vector_add 0 1 18 9 14 4e6e8532 ; add v18.8h, v9.8h, v14.8h
+vector_shift 0 1 18 9 5 4f155532 ; shl v18.8h, v9.8h, #5
+vector_rev 2 0 18 9 4e201932 ; rev16 v18.16b, v9.16b
+vector_ext 18 9 14 11 6e0e5932 ; ext v18.16b, v9.16b, v14.16b, #11
+carry 1 0 1 31 24 22 ba16031f ; adcs xzr, x24, x22
+q_load_store 0 30 31 3898 3dbcebfe ; str q30, [sp, #62368]
+q_load_store_offset 0 0 30 31 1 3c8013fe ; stur q30, [sp, #1]
+aes 5 30 7 4e2858fe ; aesd v30.16b, v7.16b
+sha3 4 30 7 2 5e0240fe ; sha256h q30, q7, v2.4s
+sha2 2 30 7 5e2828fe ; sha256su0 v30.4s, v7.4s
+pmull 1 30 7 2 4ee2e0fe ; pmull2 v30.1q, v7.2d, v2.2d
+vector_logic 2 30 7 2 4ea21cfe ; orr v30.16b, v7.16b, v2.16b
+vector_add 0 3 30 7 2 4ee284fe ; add v30.2d, v7.2d, v2.2d
+vector_shift 1 3 30 7 24 6f6804fe ; ushr v30.2d, v7.2d, #24
+vector_rev 1 0 30 7 6e2008fe ; rev32 v30.16b, v7.16b
+vector_ext 30 7 2 14 6e0270fe ; ext v30.16b, v7.16b, v2.16b, #14
+carry 1 1 0 3 23 28 da1c02e3 ; sbc x3, x23, x28
+q_load_store 1 28 22 2410 3de5aadc ; ldr q28, [x22, #38560]
+q_load_store_offset 1 0 28 22 -20 3cdec2dc ; ldur q28, [x22, #-20]
+aes 4 28 25 4e284b3c ; aese v28.16b, v25.16b
+sha3 6 28 25 27 5e1b633c ; sha256su1 v28.4s, v25.4s, v27.4s
+sha2 2 28 25 5e282b3c ; sha256su0 v28.4s, v25.4s
+pmull 0 28 25 27 0efbe33c ; pmull v28.1q, v25.1d, v27.1d
+vector_logic 0 28 25 27 4e3b1f3c ; and v28.16b, v25.16b, v27.16b
+vector_add 1 0 28 25 27 6e3b873c ; sub v28.16b, v25.16b, v27.16b
+vector_shift 1 0 28 25 7 6f09073c ; ushr v28.16b, v25.16b, #7
+vector_rev 2 0 28 25 4e201b3c ; rev16 v28.16b, v25.16b
+vector_ext 28 25 27 1 6e1b0b3c ; ext v28.16b, v25.16b, v27.16b, #1
+carry 0 1 1 20 0 29 7a1d0014 ; sbcs w20, w0, w29
+q_load_store 1 6 8 121 3dc1e506 ; ldr q6, [x8, #1936]
+q_load_store_offset 1 3 6 8 112 3cc70d06 ; ldr q6, [x8, #112]!
+aes 4 6 12 4e284986 ; aese v6.16b, v12.16b
+sha3 4 6 12 27 5e1b4186 ; sha256h q6, q12, v27.4s
+sha2 2 6 12 5e282986 ; sha256su0 v6.4s, v12.4s
+pmull 0 6 12 27 0efbe186 ; pmull v6.1q, v12.1d, v27.1d
+vector_logic 4 6 12 27 6e3b1d86 ; eor v6.16b, v12.16b, v27.16b
+vector_add 0 2 6 12 27 4ebb8586 ; add v6.4s, v12.4s, v27.4s
+vector_shift 0 2 6 12 1 4f215586 ; shl v6.4s, v12.4s, #1
+vector_rev 2 0 6 12 4e201986 ; rev16 v6.16b, v12.16b
+vector_ext 6 12 27 4 6e1b2186 ; ext v6.16b, v12.16b, v27.16b, #4
+carry 1 1 1 31 0 31 fa1f001f ; sbcs xzr, x0, xzr
+q_load_store 1 2 30 3068 3deff3c2 ; ldr q2, [x30, #49088]
+q_load_store_offset 1 1 2 30 1 3cc017c2 ; ldr q2, [x30], #1
+aes 4 2 2 4e284842 ; aese v2.16b, v2.16b
+sha3 5 2 2 8 5e085042 ; sha256h2 q2, q2, v8.4s
+sha2 2 2 2 5e282842 ; sha256su0 v2.4s, v2.4s
+pmull 0 2 2 8 0ee8e042 ; pmull v2.1q, v2.1d, v8.1d
+vector_logic 0 2 2 8 4e281c42 ; and v2.16b, v2.16b, v8.16b
+vector_add 0 2 2 2 8 4ea88442 ; add v2.4s, v2.4s, v8.4s
+vector_shift 1 2 2 2 22 6f2a0442 ; ushr v2.4s, v2.4s, #22
+vector_rev 0 0 2 2 4e200842 ; rev64 v2.16b, v2.16b
+vector_ext 2 2 8 0 6e080042 ; ext v2.16b, v2.16b, v8.16b, #0
+carry 0 1 0 14 24 10 5a0a030e ; sbc w14, w24, w10
+q_load_store 0 15 25 4007 3dbe9f2f ; str q15, [x25, #64112]
+q_load_store_offset 0 1 15 25 182 3c8b672f ; str q15, [x25], #182
+aes 4 15 24 4e284b0f ; aese v15.16b, v24.16b
+sha3 4 15 24 26 5e1a430f ; sha256h q15, q24, v26.4s
+sha2 2 15 24 5e282b0f ; sha256su0 v15.4s, v24.4s
+pmull 0 15 24 26 0efae30f ; pmull v15.1q, v24.1d, v26.1d
+vector_logic 0 15 24 26 4e3a1f0f ; and v15.16b, v24.16b, v26.16b
+vector_add 1 0 15 24 26 6e3a870f ; sub v15.16b, v24.16b, v26.16b
+vector_shift 1 0 15 24 1 6f0f070f ; ushr v15.16b, v24.16b, #1
+vector_rev 2 0 15 24 4e201b0f ; rev16 v15.16b, v24.16b
+vector_ext 15 24 26 7 6e1a3b0f ; ext v15.16b, v24.16b, v26.16b, #7
+carry 0 0 0 23 11 29 1a1d0177 ; adc w23, w11, w29
+q_load_store 1 7 3 3256 3df2e067 ; ldr q7, [x3, #52096]
+q_load_store_offset 1 0 7 3 172 3ccac067 ; ldur q7, [x3, #172]
+aes 5 7 2 4e285847 ; aesd v7.16b, v2.16b
+sha3 6 7 2 7 5e076047 ; sha256su1 v7.4s, v2.4s, v7.4s
+sha2 2 7 2 5e282847 ; sha256su0 v7.4s, v2.4s
+pmull 1 7 2 7 4ee7e047 ; pmull2 v7.1q, v2.2d, v7.2d
+vector_logic 1 7 2 7 4e671c47 ; bic v7.16b, v2.16b, v7.16b
+vector_add 0 0 7 2 7 4e278447 ; add v7.16b, v2.16b, v7.16b
+vector_shift 0 0 7 2 4 4f0c5447 ; shl v7.16b, v2.16b, #4
+vector_rev 2 0 7 2 4e201847 ; rev16 v7.16b, v2.16b
+vector_ext 7 2 7 4 6e072047 ; ext v7.16b, v2.16b, v7.16b, #4
+carry 1 1 0 10 13 29 da1d01aa ; sbc x10, x13, x29
+q_load_store 0 0 5 3361 3db484a0 ; str q0, [x5, #53776]
+q_load_store_offset 0 3 0 5 255 3c8ffca0 ; str q0, [x5, #255]!
+aes 5 0 24 4e285b00 ; aesd v0.16b, v24.16b
+sha3 5 0 24 6 5e065300 ; sha256h2 q0, q24, v6.4s
+sha2 2 0 24 5e282b00 ; sha256su0 v0.4s, v24.4s
+pmull 0 0 24 6 0ee6e300 ; pmull v0.1q, v24.1d, v6.1d
+vector_logic 1 0 24 6 4e661f00 ; bic v0.16b, v24.16b, v6.16b
+vector_add 0 2 0 24 6 4ea68700 ; add v0.4s, v24.4s, v6.4s
+vector_shift 0 2 0 24 26 4f3a5700 ; shl v0.4s, v24.4s, #26
+vector_rev 2 0 0 24 4e201b00 ; rev16 v0.16b, v24.16b
+vector_ext 0 24 6 1 6e060b00 ; ext v0.16b, v24.16b, v6.16b, #1
+carry 1 0 0 4 16 8 9a080204 ; adc x4, x16, x8
+q_load_store 0 10 21 4016 3dbec2aa ; str q10, [x21, #64256]
+q_load_store_offset 0 0 10 21 8 3c8082aa ; stur q10, [x21, #8]
+aes 6 10 20 4e286a8a ; aesmc v10.16b, v20.16b
+sha3 6 10 20 31 5e1f628a ; sha256su1 v10.4s, v20.4s, v31.4s
+sha2 2 10 20 5e282a8a ; sha256su0 v10.4s, v20.4s
+pmull 1 10 20 31 4effe28a ; pmull2 v10.1q, v20.2d, v31.2d
+vector_logic 0 10 20 31 4e3f1e8a ; and v10.16b, v20.16b, v31.16b
+vector_add 1 3 10 20 31 6eff868a ; sub v10.2d, v20.2d, v31.2d
+vector_shift 0 3 10 20 10 4f4a568a ; shl v10.2d, v20.2d, #10
+vector_rev 1 0 10 20 6e200a8a ; rev32 v10.16b, v20.16b
+vector_ext 10 20 31 7 6e1f3a8a ; ext v10.16b, v20.16b, v31.16b, #7
+carry 0 0 1 15 7 17 3a1100ef ; adcs w15, w7, w17
+q_load_store 1 15 17 3809 3dfb862f ; ldr q15, [x17, #60944]
+q_load_store_offset 1 3 15 17 78 3cc4ee2f ; ldr q15, [x17, #78]!
+aes 6 15 13 4e2869af ; aesmc v15.16b, v13.16b
+sha3 4 15 13 26 5e1a41af ; sha256h q15, q13, v26.4s
+sha2 2 15 13 5e2829af ; sha256su0 v15.4s, v13.4s
+pmull 1 15 13 26 4efae1af ; pmull2 v15.1q, v13.2d, v26.2d
+vector_logic 3 15 13 26 4efa1daf ; orn v15.16b, v13.16b, v26.16b
+vector_add 0 0 15 13 26 4e3a85af ; add v15.16b, v13.16b, v26.16b
+vector_shift 1 0 15 13 2 6f0e05af ; ushr v15.16b, v13.16b, #2
+vector_rev 0 1 15 13 4e6009af ; rev64 v15.8h, v13.8h
+vector_ext 15 13 26 14 6e1a71af ; ext v15.16b, v13.16b, v26.16b, #14
+carry 0 0 0 18 10 3 1a030152 ; adc w18, w10, w3
+q_load_store 1 18 9 293 3dc49532 ; ldr q18, [x9, #4688]
+q_load_store_offset 1 1 18 9 -200 3cd38532 ; ldr q18, [x9], #-200
+aes 4 18 9 4e284932 ; aese v18.16b, v9.16b
+sha3 4 18 9 7 5e074132 ; sha256h q18, q9, v7.4s
+sha2 2 18 9 5e282932 ; sha256su0 v18.4s, v9.4s
+pmull 0 18 9 7 0ee7e132 ; pmull v18.1q, v9.1d, v7.1d
+vector_logic 2 18 9 7 4ea71d32 ; orr v18.16b, v9.16b, v7.16b
+vector_add 1 3 18 9 7 6ee78532 ; sub v18.2d, v9.2d, v7.2d
+vector_shift 1 3 18 9 30 6f620532 ; ushr v18.2d, v9.2d, #30
+vector_rev 1 1 18 9 6e600932 ; rev32 v18.8h, v9.8h
+vector_ext 18 9 7 13 6e076932 ; ext v18.16b, v9.16b, v7.16b, #13
+carry 1 0 0 31 3 1 9a01007f ; adc xzr, x3, x1
+q_load_store 0 31 10 2073 3da0655f ; str q31, [x10, #33168]
+q_load_store_offset 0 3 31 10 235 3c8ebd5f ; str q31, [x10, #235]!
+aes 6 31 5 4e2868bf ; aesmc v31.16b, v5.16b
+sha3 5 31 5 29 5e1d50bf ; sha256h2 q31, q5, v29.4s
+sha2 2 31 5 5e2828bf ; sha256su0 v31.4s, v5.4s
+pmull 1 31 5 29 4efde0bf ; pmull2 v31.1q, v5.2d, v29.2d
+vector_logic 1 31 5 29 4e7d1cbf ; bic v31.16b, v5.16b, v29.16b
+vector_add 1 0 31 5 29 6e3d84bf ; sub v31.16b, v5.16b, v29.16b
+vector_shift 1 0 31 5 2 6f0e04bf ; ushr v31.16b, v5.16b, #2
+vector_rev 2 0 31 5 4e2018bf ; rev16 v31.16b, v5.16b
+vector_ext 31 5 29 9 6e1d48bf ; ext v31.16b, v5.16b, v29.16b, #9
+carry 0 0 1 15 14 12 3a0c01cf ; adcs w15, w14, w12
+q_load_store 1 16 31 2391 3de55ff0 ; ldr q16, [sp, #38256]
+q_load_store_offset 1 3 16 31 170 3ccaaff0 ; ldr q16, [sp, #170]!
+aes 6 16 1 4e286830 ; aesmc v16.16b, v1.16b
+sha3 5 16 1 20 5e145030 ; sha256h2 q16, q1, v20.4s
+sha2 2 16 1 5e282830 ; sha256su0 v16.4s, v1.4s
+pmull 0 16 1 20 0ef4e030 ; pmull v16.1q, v1.1d, v20.1d
+vector_logic 4 16 1 20 6e341c30 ; eor v16.16b, v1.16b, v20.16b
+vector_add 1 2 16 1 20 6eb48430 ; sub v16.4s, v1.4s, v20.4s
+vector_shift 1 2 16 1 22 6f2a0430 ; ushr v16.4s, v1.4s, #22
+vector_rev 1 1 16 1 6e600830 ; rev32 v16.8h, v1.8h
+vector_ext 16 1 20 9 6e144830 ; ext v16.16b, v1.16b, v20.16b, #9
+carry 1 0 1 11 4 29 ba1d008b ; adcs x11, x4, x29
+q_load_store 1 15 20 1 3dc0068f ; ldr q15, [x20, #16]
+q_load_store_offset 1 3 15 20 1 3cc01e8f ; ldr q15, [x20, #1]!
+aes 7 15 9 4e28792f ; aesimc v15.16b, v9.16b
+sha3 6 15 9 3 5e03612f ; sha256su1 v15.4s, v9.4s, v3.4s
+sha2 2 15 9 5e28292f ; sha256su0 v15.4s, v9.4s
+pmull 0 15 9 3 0ee3e12f ; pmull v15.1q, v9.1d, v3.1d
+vector_logic 3 15 9 3 4ee31d2f ; orn v15.16b, v9.16b, v3.16b
+vector_add 1 3 15 9 3 6ee3852f ; sub v15.2d, v9.2d, v3.2d
+vector_shift 0 3 15 9 45 4f6d552f ; shl v15.2d, v9.2d, #45
+vector_rev 0 2 15 9 4ea0092f ; rev64 v15.4s, v9.4s
+vector_ext 15 9 3 12 6e03612f ; ext v15.16b, v9.16b, v3.16b, #12
+carry 0 0 1 23 0 31 3a1f0017 ; adcs w23, w0, wzr
+q_load_store 0 2 23 1 3d8006e2 ; str q2, [x23, #16]
+q_load_store_offset 0 0 2 23 123 3c87b2e2 ; stur q2, [x23, #123]
+aes 4 2 18 4e284a42 ; aese v2.16b, v18.16b
+sha3 6 2 18 12 5e0c6242 ; sha256su1 v2.4s, v18.4s, v12.4s
+sha2 2 2 18 5e282a42 ; sha256su0 v2.4s, v18.4s
+pmull 0 2 18 12 0eece242 ; pmull v2.1q, v18.1d, v12.1d
+vector_logic 1 2 18 12 4e6c1e42 ; bic v2.16b, v18.16b, v12.16b
+vector_add 0 2 2 18 12 4eac8642 ; add v2.4s, v18.4s, v12.4s
+vector_shift 0 2 2 18 10 4f2a5642 ; shl v2.4s, v18.4s, #10
+vector_rev 1 0 2 18 6e200a42 ; rev32 v2.16b, v18.16b
+vector_ext 2 18 12 8 6e0c4242 ; ext v2.16b, v18.16b, v12.16b, #8
+carry 1 1 0 23 31 26 da1a03f7 ; sbc x23, xzr, x26
+q_load_store 1 2 28 0 3dc00382 ; ldr q2, [x28, #0]
+q_load_store_offset 1 1 2 28 242 3ccf2782 ; ldr q2, [x28], #242
+aes 6 2 22 4e286ac2 ; aesmc v2.16b, v22.16b
+sha3 4 2 22 24 5e1842c2 ; sha256h q2, q22, v24.4s
+sha2 2 2 22 5e282ac2 ; sha256su0 v2.4s, v22.4s
+pmull 0 2 22 24 0ef8e2c2 ; pmull v2.1q, v22.1d, v24.1d
+vector_logic 3 2 22 24 4ef81ec2 ; orn v2.16b, v22.16b, v24.16b
+vector_add 0 2 2 22 24 4eb886c2 ; add v2.4s, v22.4s, v24.4s
+vector_shift 0 2 2 22 28 4f3c56c2 ; shl v2.4s, v22.4s, #28
+vector_rev 0 2 2 22 4ea00ac2 ; rev64 v2.4s, v22.4s
+vector_ext 2 22 24 3 6e181ac2 ; ext v2.16b, v22.16b, v24.16b, #3
+carry 1 1 0 17 29 31 da1f03b1 ; sbc x17, x29, xzr
+q_load_store 0 11 8 2809 3dabe50b ; str q11, [x8, #44944]
+q_load_store_offset 0 0 11 8 -87 3c9a910b ; stur q11, [x8, #-87]
+aes 4 11 11 4e28496b ; aese v11.16b, v11.16b
+sha3 4 11 11 2 5e02416b ; sha256h q11, q11, v2.4s
+sha2 2 11 11 5e28296b ; sha256su0 v11.4s, v11.4s
+pmull 1 11 11 2 4ee2e16b ; pmull2 v11.1q, v11.2d, v2.2d
+vector_logic 3 11 11 2 4ee21d6b ; orn v11.16b, v11.16b, v2.16b
+vector_add 1 0 11 11 2 6e22856b ; sub v11.16b, v11.16b, v2.16b
+vector_shift 1 0 11 11 8 6f08056b ; ushr v11.16b, v11.16b, #8
+vector_rev 0 0 11 11 4e20096b ; rev64 v11.16b, v11.16b
+vector_ext 11 11 2 7 6e02396b ; ext v11.16b, v11.16b, v2.16b, #7
+carry 0 0 0 14 5 18 1a1200ae ; adc w14, w5, w18
+q_load_store 0 0 27 50 3d80cb60 ; str q0, [x27, #800]
+q_load_store_offset 0 1 0 27 -125 3c983760 ; str q0, [x27], #-125
+aes 5 0 7 4e2858e0 ; aesd v0.16b, v7.16b
+sha3 6 0 7 3 5e0360e0 ; sha256su1 v0.4s, v7.4s, v3.4s
+sha2 2 0 7 5e2828e0 ; sha256su0 v0.4s, v7.4s
+pmull 1 0 7 3 4ee3e0e0 ; pmull2 v0.1q, v7.2d, v3.2d
+vector_logic 4 0 7 3 6e231ce0 ; eor v0.16b, v7.16b, v3.16b
+vector_add 0 0 0 7 3 4e2384e0 ; add v0.16b, v7.16b, v3.16b
+vector_shift 1 0 0 7 8 6f0804e0 ; ushr v0.16b, v7.16b, #8
+vector_rev 2 0 0 7 4e2018e0 ; rev16 v0.16b, v7.16b
+vector_ext 0 7 3 6 6e0330e0 ; ext v0.16b, v7.16b, v3.16b, #6
+carry 0 1 1 27 26 21 7a15035b ; sbcs w27, w26, w21
+q_load_store 1 1 31 1869 3ddd37e1 ; ldr q1, [sp, #29904]
+q_load_store_offset 1 0 1 31 -163 3cd5d3e1 ; ldur q1, [sp, #-163]
+aes 5 1 14 4e2859c1 ; aesd v1.16b, v14.16b
+sha3 5 1 14 11 5e0b51c1 ; sha256h2 q1, q14, v11.4s
+sha2 2 1 14 5e2829c1 ; sha256su0 v1.4s, v14.4s
+pmull 1 1 14 11 4eebe1c1 ; pmull2 v1.1q, v14.2d, v11.2d
+vector_logic 3 1 14 11 4eeb1dc1 ; orn v1.16b, v14.16b, v11.16b
+vector_add 1 3 1 14 11 6eeb85c1 ; sub v1.2d, v14.2d, v11.2d
+vector_shift 0 3 1 14 15 4f4f55c1 ; shl v1.2d, v14.2d, #15
+vector_rev 2 0 1 14 4e2019c1 ; rev16 v1.16b, v14.16b
+vector_ext 1 14 11 7 6e0b39c1 ; ext v1.16b, v14.16b, v11.16b, #7
+carry 1 0 1 21 31 15 ba0f03f5 ; adcs x21, xzr, x15
+q_load_store 0 9 13 1115 3d916da9 ; str q9, [x13, #17840]
+q_load_store_offset 0 1 9 13 -65 3c9bf5a9 ; str q9, [x13], #-65
+aes 6 9 18 4e286a49 ; aesmc v9.16b, v18.16b
+sha3 5 9 18 26 5e1a5249 ; sha256h2 q9, q18, v26.4s
+sha2 2 9 18 5e282a49 ; sha256su0 v9.4s, v18.4s
+pmull 1 9 18 26 4efae249 ; pmull2 v9.1q, v18.2d, v26.2d
+vector_logic 0 9 18 26 4e3a1e49 ; and v9.16b, v18.16b, v26.16b
+vector_add 0 0 9 18 26 4e3a8649 ; add v9.16b, v18.16b, v26.16b
+vector_shift 0 0 9 18 2 4f0a5649 ; shl v9.16b, v18.16b, #2
+vector_rev 1 0 9 18 6e200a49 ; rev32 v9.16b, v18.16b
+vector_ext 9 18 26 11 6e1a5a49 ; ext v9.16b, v18.16b, v26.16b, #11
+carry 0 1 1 31 31 31 7a1f03ff ; sbcs wzr, wzr, wzr
+q_load_store 1 11 19 551 3dc89e6b ; ldr q11, [x19, #8816]
+q_load_store_offset 1 1 11 19 233 3cce966b ; ldr q11, [x19], #233
+aes 5 11 1 4e28582b ; aesd v11.16b, v1.16b
+sha3 4 11 1 0 5e00402b ; sha256h q11, q1, v0.4s
+sha2 2 11 1 5e28282b ; sha256su0 v11.4s, v1.4s
+pmull 1 11 1 0 4ee0e02b ; pmull2 v11.1q, v1.2d, v0.2d
+vector_logic 4 11 1 0 6e201c2b ; eor v11.16b, v1.16b, v0.16b
+vector_add 0 1 11 1 0 4e60842b ; add v11.8h, v1.8h, v0.8h
+vector_shift 0 1 11 1 7 4f17542b ; shl v11.8h, v1.8h, #7
+vector_rev 2 0 11 1 4e20182b ; rev16 v11.16b, v1.16b
+vector_ext 11 1 0 4 6e00202b ; ext v11.16b, v1.16b, v0.16b, #4
+carry 0 1 1 31 2 29 7a1d005f ; sbcs wzr, w2, w29
+q_load_store 0 10 29 1805 3d9c37aa ; str q10, [x29, #28880]
+q_load_store_offset 0 1 10 29 -28 3c9e47aa ; str q10, [x29], #-28
+aes 7 10 7 4e2878ea ; aesimc v10.16b, v7.16b
+sha3 5 10 7 14 5e0e50ea ; sha256h2 q10, q7, v14.4s
+sha2 2 10 7 5e2828ea ; sha256su0 v10.4s, v7.4s
+pmull 1 10 7 14 4eeee0ea ; pmull2 v10.1q, v7.2d, v14.2d
+vector_logic 1 10 7 14 4e6e1cea ; bic v10.16b, v7.16b, v14.16b
+vector_add 0 0 10 7 14 4e2e84ea ; add v10.16b, v7.16b, v14.16b
+vector_shift 1 0 10 7 1 6f0f04ea ; ushr v10.16b, v7.16b, #1
+vector_rev 0 0 10 7 4e2008ea ; rev64 v10.16b, v7.16b
+vector_ext 10 7 14 10 6e0e50ea ; ext v10.16b, v7.16b, v14.16b, #10
+carry 1 0 1 31 12 29 ba1d019f ; adcs xzr, x12, x29
+q_load_store 0 17 20 4095 3dbffe91 ; str q17, [x20, #65520]
+q_load_store_offset 0 3 17 20 -64 3c9c0e91 ; str q17, [x20, #-64]!
+aes 7 17 29 4e287bb1 ; aesimc v17.16b, v29.16b
+sha3 5 17 29 14 5e0e53b1 ; sha256h2 q17, q29, v14.4s
+sha2 2 17 29 5e282bb1 ; sha256su0 v17.4s, v29.4s
+pmull 1 17 29 14 4eeee3b1 ; pmull2 v17.1q, v29.2d, v14.2d
+vector_logic 0 17 29 14 4e2e1fb1 ; and v17.16b, v29.16b, v14.16b
+vector_add 1 0 17 29 14 6e2e87b1 ; sub v17.16b, v29.16b, v14.16b
+vector_shift 0 0 17 29 0 4f0857b1 ; shl v17.16b, v29.16b, #0
+vector_rev 2 0 17 29 4e201bb1 ; rev16 v17.16b, v29.16b
+vector_ext 17 29 14 14 6e0e73b1 ; ext v17.16b, v29.16b, v14.16b, #14
+carry 0 1 1 1 23 21 7a1502e1 ; sbcs w1, w23, w21
+q_load_store 0 30 5 3999 3dbe7cbe ; str q30, [x5, #63984]
+q_load_store_offset 0 1 30 5 85 3c8554be ; str q30, [x5], #85
+aes 6 30 9 4e28693e ; aesmc v30.16b, v9.16b
+sha3 5 30 9 2 5e02513e ; sha256h2 q30, q9, v2.4s
+sha2 2 30 9 5e28293e ; sha256su0 v30.4s, v9.4s
+pmull 0 30 9 2 0ee2e13e ; pmull v30.1q, v9.1d, v2.1d
+vector_logic 1 30 9 2 4e621d3e ; bic v30.16b, v9.16b, v2.16b
+vector_add 1 1 30 9 2 6e62853e ; sub v30.8h, v9.8h, v2.8h
+vector_shift 1 1 30 9 9 6f17053e ; ushr v30.8h, v9.8h, #9
+vector_rev 2 0 30 9 4e20193e ; rev16 v30.16b, v9.16b
+vector_ext 30 9 2 7 6e02393e ; ext v30.16b, v9.16b, v2.16b, #7
+carry 0 1 1 24 7 12 7a0c00f8 ; sbcs w24, w7, w12
+q_load_store 0 9 20 1 3d800689 ; str q9, [x20, #16]
+q_load_store_offset 0 1 9 20 -153 3c967689 ; str q9, [x20], #-153
+aes 5 9 2 4e285849 ; aesd v9.16b, v2.16b
+sha3 6 9 2 0 5e006049 ; sha256su1 v9.4s, v2.4s, v0.4s
+sha2 2 9 2 5e282849 ; sha256su0 v9.4s, v2.4s
+pmull 0 9 2 0 0ee0e049 ; pmull v9.1q, v2.1d, v0.1d
+vector_logic 1 9 2 0 4e601c49 ; bic v9.16b, v2.16b, v0.16b
+vector_add 0 0 9 2 0 4e208449 ; add v9.16b, v2.16b, v0.16b
+vector_shift 1 0 9 2 5 6f0b0449 ; ushr v9.16b, v2.16b, #5
+vector_rev 2 0 9 2 4e201849 ; rev16 v9.16b, v2.16b
+vector_ext 9 2 0 7 6e003849 ; ext v9.16b, v2.16b, v0.16b, #7
+carry 1 1 1 25 31 21 fa1503f9 ; sbcs x25, xzr, x21
+q_load_store 0 11 2 171 3d82ac4b ; str q11, [x2, #2736]
+q_load_store_offset 0 3 11 2 -226 3c91ec4b ; str q11, [x2, #-226]!
+aes 6 11 27 4e286b6b ; aesmc v11.16b, v27.16b
+sha3 5 11 27 27 5e1b536b ; sha256h2 q11, q27, v27.4s
+sha2 2 11 27 5e282b6b ; sha256su0 v11.4s, v27.4s
+pmull 0 11 27 27 0efbe36b ; pmull v11.1q, v27.1d, v27.1d
+vector_logic 1 11 27 27 4e7b1f6b ; bic v11.16b, v27.16b, v27.16b
+vector_add 0 1 11 27 27 4e7b876b ; add v11.8h, v27.8h, v27.8h
+vector_shift 0 1 11 27 4 4f14576b ; shl v11.8h, v27.8h, #4
+vector_rev 1 0 11 27 6e200b6b ; rev32 v11.16b, v27.16b
+vector_ext 11 27 27 0 6e1b036b ; ext v11.16b, v27.16b, v27.16b, #0
+carry 0 0 0 11 1 30 1a1e002b ; adc w11, w1, w30
+q_load_store 1 9 31 4095 3dffffe9 ; ldr q9, [sp, #65520]
+q_load_store_offset 1 3 9 31 -42 3cdd6fe9 ; ldr q9, [sp, #-42]!
+aes 4 9 8 4e284909 ; aese v9.16b, v8.16b
+sha3 4 9 8 13 5e0d4109 ; sha256h q9, q8, v13.4s
+sha2 2 9 8 5e282909 ; sha256su0 v9.4s, v8.4s
+pmull 1 9 8 13 4eede109 ; pmull2 v9.1q, v8.2d, v13.2d
+vector_logic 1 9 8 13 4e6d1d09 ; bic v9.16b, v8.16b, v13.16b
+vector_add 0 3 9 8 13 4eed8509 ; add v9.2d, v8.2d, v13.2d
+vector_shift 0 3 9 8 0 4f405509 ; shl v9.2d, v8.2d, #0
+vector_rev 1 1 9 8 6e600909 ; rev32 v9.8h, v8.8h
+vector_ext 9 8 13 4 6e0d2109 ; ext v9.16b, v8.16b, v13.16b, #4
+carry 1 1 0 27 13 17 da1101bb ; sbc x27, x13, x17
+q_load_store 0 15 27 1805 3d9c376f ; str q15, [x27, #28880]
+q_load_store_offset 0 3 15 27 188 3c8bcf6f ; str q15, [x27, #188]!
+aes 4 15 10 4e28494f ; aese v15.16b, v10.16b
+sha3 5 15 10 6 5e06514f ; sha256h2 q15, q10, v6.4s
+sha2 2 15 10 5e28294f ; sha256su0 v15.4s, v10.4s
+pmull 0 15 10 6 0ee6e14f ; pmull v15.1q, v10.1d, v6.1d
+vector_logic 0 15 10 6 4e261d4f ; and v15.16b, v10.16b, v6.16b
+vector_add 1 2 15 10 6 6ea6854f ; sub v15.4s, v10.4s, v6.4s
+vector_shift 0 2 15 10 13 4f2d554f ; shl v15.4s, v10.4s, #13
+vector_rev 1 1 15 10 6e60094f ; rev32 v15.8h, v10.8h
+vector_ext 15 10 6 0 6e06014f ; ext v15.16b, v10.16b, v6.16b, #0
+carry 1 1 1 8 16 7 fa070208 ; sbcs x8, x16, x7
+q_load_store 0 27 31 504 3d87e3fb ; str q27, [sp, #8064]
+q_load_store_offset 0 1 27 31 116 3c8747fb ; str q27, [sp], #116
+aes 7 27 30 4e287bdb ; aesimc v27.16b, v30.16b
+sha3 5 27 30 4 5e0453db ; sha256h2 q27, q30, v4.4s
+sha2 2 27 30 5e282bdb ; sha256su0 v27.4s, v30.4s
+pmull 1 27 30 4 4ee4e3db ; pmull2 v27.1q, v30.2d, v4.2d
+vector_logic 3 27 30 4 4ee41fdb ; orn v27.16b, v30.16b, v4.16b
+vector_add 1 3 27 30 4 6ee487db ; sub v27.2d, v30.2d, v4.2d
+vector_shift 0 3 27 30 47 4f6f57db ; shl v27.2d, v30.2d, #47
+vector_rev 0 0 27 30 4e200bdb ; rev64 v27.16b, v30.16b
+vector_ext 27 30 4 10 6e0453db ; ext v27.16b, v30.16b, v4.16b, #10
+carry 0 0 1 31 16 23 3a17021f ; adcs wzr, w16, w23
+q_load_store 1 8 5 1787 3ddbeca8 ; ldr q8, [x5, #28592]
+q_load_store_offset 1 3 8 5 26 3cc1aca8 ; ldr q8, [x5, #26]!
+aes 6 8 25 4e286b28 ; aesmc v8.16b, v25.16b
+sha3 5 8 25 17 5e115328 ; sha256h2 q8, q25, v17.4s
+sha2 2 8 25 5e282b28 ; sha256su0 v8.4s, v25.4s
+pmull 1 8 25 17 4ef1e328 ; pmull2 v8.1q, v25.2d, v17.2d
+vector_logic 4 8 25 17 6e311f28 ; eor v8.16b, v25.16b, v17.16b
+vector_add 0 3 8 25 17 4ef18728 ; add v8.2d, v25.2d, v17.2d
+vector_shift 0 3 8 25 56 4f785728 ; shl v8.2d, v25.2d, #56
+vector_rev 1 0 8 25 6e200b28 ; rev32 v8.16b, v25.16b
+vector_ext 8 25 17 0 6e110328 ; ext v8.16b, v25.16b, v17.16b, #0
+carry 0 1 0 18 27 10 5a0a0372 ; sbc w18, w27, w10
+q_load_store 1 0 29 2945 3dee07a0 ; ldr q0, [x29, #47120]
+q_load_store_offset 1 1 0 29 -192 3cd407a0 ; ldr q0, [x29], #-192
+aes 4 0 21 4e284aa0 ; aese v0.16b, v21.16b
+sha3 6 0 21 22 5e1662a0 ; sha256su1 v0.4s, v21.4s, v22.4s
+sha2 2 0 21 5e282aa0 ; sha256su0 v0.4s, v21.4s
+pmull 1 0 21 22 4ef6e2a0 ; pmull2 v0.1q, v21.2d, v22.2d
+vector_logic 0 0 21 22 4e361ea0 ; and v0.16b, v21.16b, v22.16b
+vector_add 0 0 0 21 22 4e3686a0 ; add v0.16b, v21.16b, v22.16b
+vector_shift 0 0 0 21 6 4f0e56a0 ; shl v0.16b, v21.16b, #6
+vector_rev 0 1 0 21 4e600aa0 ; rev64 v0.8h, v21.8h
+vector_ext 0 21 22 2 6e1612a0 ; ext v0.16b, v21.16b, v22.16b, #2
+carry 0 1 0 9 2 13 5a0d0049 ; sbc w9, w2, w13
+q_load_store 0 13 3 4095 3dbffc6d ; str q13, [x3, #65520]
+q_load_store_offset 0 1 13 3 0 3c80046d ; str q13, [x3], #0
+aes 7 13 11 4e28796d ; aesimc v13.16b, v11.16b
+sha3 4 13 11 29 5e1d416d ; sha256h q13, q11, v29.4s
+sha2 2 13 11 5e28296d ; sha256su0 v13.4s, v11.4s
+pmull 1 13 11 29 4efde16d ; pmull2 v13.1q, v11.2d, v29.2d
+vector_logic 2 13 11 29 4ebd1d6d ; orr v13.16b, v11.16b, v29.16b
+vector_add 1 2 13 11 29 6ebd856d ; sub v13.4s, v11.4s, v29.4s
+vector_shift 1 2 13 11 16 6f30056d ; ushr v13.4s, v11.4s, #16
+vector_rev 2 0 13 11 4e20196d ; rev16 v13.16b, v11.16b
+vector_ext 13 11 29 8 6e1d416d ; ext v13.16b, v11.16b, v29.16b, #8
+carry 0 0 0 18 31 8 1a0803f2 ; adc w18, wzr, w8
+q_load_store 1 27 31 2763 3deb2ffb ; ldr q27, [sp, #44208]
+q_load_store_offset 1 1 27 31 92 3cc5c7fb ; ldr q27, [sp], #92
+aes 5 27 11 4e28597b ; aesd v27.16b, v11.16b
+sha3 6 27 11 8 5e08617b ; sha256su1 v27.4s, v11.4s, v8.4s
+sha2 2 27 11 5e28297b ; sha256su0 v27.4s, v11.4s
+pmull 0 27 11 8 0ee8e17b ; pmull v27.1q, v11.1d, v8.1d
+vector_logic 3 27 11 8 4ee81d7b ; orn v27.16b, v11.16b, v8.16b
+vector_add 1 2 27 11 8 6ea8857b ; sub v27.4s, v11.4s, v8.4s
+vector_shift 1 2 27 11 21 6f2b057b ; ushr v27.4s, v11.4s, #21
+vector_rev 1 0 27 11 6e20097b ; rev32 v27.16b, v11.16b
+vector_ext 27 11 8 8 6e08417b ; ext v27.16b, v11.16b, v8.16b, #8
+carry 1 0 1 16 20 12 ba0c0290 ; adcs x16, x20, x12
+q_load_store 1 23 5 0 3dc000b7 ; ldr q23, [x5, #0]
+q_load_store_offset 1 1 23 5 -182 3cd4a4b7 ; ldr q23, [x5], #-182
+aes 4 23 6 4e2848d7 ; aese v23.16b, v6.16b
+sha3 4 23 6 1 5e0140d7 ; sha256h q23, q6, v1.4s
+sha2 2 23 6 5e2828d7 ; sha256su0 v23.4s, v6.4s
+pmull 0 23 6 1 0ee1e0d7 ; pmull v23.1q, v6.1d, v1.1d
+vector_logic 4 23 6 1 6e211cd7 ; eor v23.16b, v6.16b, v1.16b
+vector_add 0 2 23 6 1 4ea184d7 ; add v23.4s, v6.4s, v1.4s
+vector_shift 1 2 23 6 25 6f2704d7 ; ushr v23.4s, v6.4s, #25
+vector_rev 1 1 23 6 6e6008d7 ; rev32 v23.8h, v6.8h
+vector_ext 23 6 1 8 6e0140d7 ; ext v23.16b, v6.16b, v1.16b, #8
+carry 1 0 0 29 22 4 9a0402dd ; adc x29, x22, x4
+q_load_store 0 7 18 2369 3da50647 ; str q7, [x18, #37904]
+q_load_store_offset 0 1 7 18 -174 3c952647 ; str q7, [x18], #-174
+aes 6 7 2 4e286847 ; aesmc v7.16b, v2.16b
+sha3 4 7 2 7 5e074047 ; sha256h q7, q2, v7.4s
+sha2 2 7 2 5e282847 ; sha256su0 v7.4s, v2.4s
+pmull 1 7 2 7 4ee7e047 ; pmull2 v7.1q, v2.2d, v7.2d
+vector_logic 4 7 2 7 6e271c47 ; eor v7.16b, v2.16b, v7.16b
+vector_add 0 2 7 2 7 4ea78447 ; add v7.4s, v2.4s, v7.4s
+vector_shift 1 2 7 2 7 6f390447 ; ushr v7.4s, v2.4s, #7
+vector_rev 2 0 7 2 4e201847 ; rev16 v7.16b, v2.16b
+vector_ext 7 2 7 13 6e076847 ; ext v7.16b, v2.16b, v7.16b, #13
+carry 1 0 1 15 21 6 ba0602af ; adcs x15, x21, x6
+q_load_store 0 31 9 0 3d80013f ; str q31, [x9, #0]
+q_load_store_offset 0 3 31 9 141 3c88dd3f ; str q31, [x9, #141]!
+aes 5 31 1 4e28583f ; aesd v31.16b, v1.16b
+sha3 5 31 1 2 5e02503f ; sha256h2 q31, q1, v2.4s
+sha2 2 31 1 5e28283f ; sha256su0 v31.4s, v1.4s
+pmull 0 31 1 2 0ee2e03f ; pmull v31.1q, v1.1d, v2.1d
+vector_logic 2 31 1 2 4ea21c3f ; orr v31.16b, v1.16b, v2.16b
+vector_add 1 2 31 1 2 6ea2843f ; sub v31.4s, v1.4s, v2.4s
+vector_shift 0 2 31 1 11 4f2b543f ; shl v31.4s, v1.4s, #11
+vector_rev 2 0 31 1 4e20183f ; rev16 v31.16b, v1.16b
+vector_ext 31 1 2 6 6e02303f ; ext v31.16b, v1.16b, v2.16b, #6
+carry 0 1 0 31 0 23 5a17001f ; sbc wzr, w0, w23
+q_load_store 0 21 5 0 3d8000b5 ; str q21, [x5, #0]
+q_load_store_offset 0 3 21 5 40 3c828cb5 ; str q21, [x5, #40]!
+aes 7 21 9 4e287935 ; aesimc v21.16b, v9.16b
+sha3 4 21 9 8 5e084135 ; sha256h q21, q9, v8.4s
+sha2 2 21 9 5e282935 ; sha256su0 v21.4s, v9.4s
+pmull 0 21 9 8 0ee8e135 ; pmull v21.1q, v9.1d, v8.1d
+vector_logic 0 21 9 8 4e281d35 ; and v21.16b, v9.16b, v8.16b
+vector_add 1 2 21 9 8 6ea88535 ; sub v21.4s, v9.4s, v8.4s
+vector_shift 1 2 21 9 28 6f240535 ; ushr v21.4s, v9.4s, #28
+vector_rev 1 1 21 9 6e600935 ; rev32 v21.8h, v9.8h
+vector_ext 21 9 8 1 6e080935 ; ext v21.16b, v9.16b, v8.16b, #1
+carry 0 1 1 6 0 7 7a070006 ; sbcs w6, w0, w7
+q_load_store 1 8 17 3830 3dfbda28 ; ldr q8, [x17, #61280]
+q_load_store_offset 1 3 8 17 191 3ccbfe28 ; ldr q8, [x17, #191]!
+aes 6 8 14 4e2869c8 ; aesmc v8.16b, v14.16b
+sha3 6 8 14 27 5e1b61c8 ; sha256su1 v8.4s, v14.4s, v27.4s
+sha2 2 8 14 5e2829c8 ; sha256su0 v8.4s, v14.4s
+pmull 0 8 14 27 0efbe1c8 ; pmull v8.1q, v14.1d, v27.1d
+vector_logic 0 8 14 27 4e3b1dc8 ; and v8.16b, v14.16b, v27.16b
+vector_add 1 3 8 14 27 6efb85c8 ; sub v8.2d, v14.2d, v27.2d
+vector_shift 1 3 8 14 10 6f7605c8 ; ushr v8.2d, v14.2d, #10
+vector_rev 0 1 8 14 4e6009c8 ; rev64 v8.8h, v14.8h
+vector_ext 8 14 27 2 6e1b11c8 ; ext v8.16b, v14.16b, v27.16b, #2
+carry 1 0 0 18 31 0 9a0003f2 ; adc x18, xzr, x0
+q_load_store 0 8 31 2338 3da48be8 ; str q8, [sp, #37408]
+q_load_store_offset 0 3 8 31 104 3c868fe8 ; str q8, [sp, #104]!
+aes 6 8 25 4e286b28 ; aesmc v8.16b, v25.16b
+sha3 5 8 25 31 5e1f5328 ; sha256h2 q8, q25, v31.4s
+sha2 2 8 25 5e282b28 ; sha256su0 v8.4s, v25.4s
+pmull 0 8 25 31 0effe328 ; pmull v8.1q, v25.1d, v31.1d
+vector_logic 2 8 25 31 4ebf1f28 ; orr v8.16b, v25.16b, v31.16b
+vector_add 0 3 8 25 31 4eff8728 ; add v8.2d, v25.2d, v31.2d
+vector_shift 1 3 8 25 39 6f590728 ; ushr v8.2d, v25.2d, #39
+vector_rev 1 1 8 25 6e600b28 ; rev32 v8.8h, v25.8h
+vector_ext 8 25 31 3 6e1f1b28 ; ext v8.16b, v25.16b, v31.16b, #3
+carry 0 0 1 1 19 22 3a160261 ; adcs w1, w19, w22
+q_load_store 1 1 26 1139 3dd1cf41 ; ldr q1, [x26, #18224]
+q_load_store_offset 1 1 1 26 -221 3cd23741 ; ldr q1, [x26], #-221
+aes 6 1 14 4e2869c1 ; aesmc v1.16b, v14.16b
+sha3 4 1 14 17 5e1141c1 ; sha256h q1, q14, v17.4s
+sha2 2 1 14 5e2829c1 ; sha256su0 v1.4s, v14.4s
+pmull 1 1 14 17 4ef1e1c1 ; pmull2 v1.1q, v14.2d, v17.2d
+vector_logic 3 1 14 17 4ef11dc1 ; orn v1.16b, v14.16b, v17.16b
+vector_add 0 3 1 14 17 4ef185c1 ; add v1.2d, v14.2d, v17.2d
+vector_shift 1 3 1 14 41 6f5705c1 ; ushr v1.2d, v14.2d, #41
+vector_rev 1 0 1 14 6e2009c1 ; rev32 v1.16b, v14.16b
+vector_ext 1 14 17 15 6e1179c1 ; ext v1.16b, v14.16b, v17.16b, #15
+carry 1 1 0 13 18 14 da0e024d ; sbc x13, x18, x14
+q_load_store 1 3 2 4023 3dfedc43 ; ldr q3, [x2, #64368]
+q_load_store_offset 1 1 3 2 -207 3cd31443 ; ldr q3, [x2], #-207
+aes 6 3 31 4e286be3 ; aesmc v3.16b, v31.16b
+sha3 5 3 31 3 5e0353e3 ; sha256h2 q3, q31, v3.4s
+sha2 2 3 31 5e282be3 ; sha256su0 v3.4s, v31.4s
+pmull 0 3 31 3 0ee3e3e3 ; pmull v3.1q, v31.1d, v3.1d
+vector_logic 0 3 31 3 4e231fe3 ; and v3.16b, v31.16b, v3.16b
+vector_add 0 1 3 31 3 4e6387e3 ; add v3.8h, v31.8h, v3.8h
+vector_shift 0 1 3 31 3 4f1357e3 ; shl v3.8h, v31.8h, #3
+vector_rev 1 0 3 31 6e200be3 ; rev32 v3.16b, v31.16b
+vector_ext 3 31 3 3 6e031be3 ; ext v3.16b, v31.16b, v3.16b, #3
+carry 1 0 1 27 31 0 ba0003fb ; adcs x27, xzr, x0
+q_load_store 1 0 20 2267 3de36e80 ; ldr q0, [x20, #36272]
+q_load_store_offset 1 0 0 20 -176 3cd50280 ; ldur q0, [x20, #-176]
+aes 7 0 24 4e287b00 ; aesimc v0.16b, v24.16b
+sha3 6 0 24 29 5e1d6300 ; sha256su1 v0.4s, v24.4s, v29.4s
+sha2 2 0 24 5e282b00 ; sha256su0 v0.4s, v24.4s
+pmull 0 0 24 29 0efde300 ; pmull v0.1q, v24.1d, v29.1d
+vector_logic 2 0 24 29 4ebd1f00 ; orr v0.16b, v24.16b, v29.16b
+vector_add 1 1 0 24 29 6e7d8700 ; sub v0.8h, v24.8h, v29.8h
+vector_shift 1 1 0 24 13 6f130700 ; ushr v0.8h, v24.8h, #13
+vector_rev 1 1 0 24 6e600b00 ; rev32 v0.8h, v24.8h
+vector_ext 0 24 29 13 6e1d6b00 ; ext v0.16b, v24.16b, v29.16b, #13
+carry 0 0 0 14 10 31 1a1f014e ; adc w14, w10, wzr
+q_load_store 1 27 22 1337 3dd4e6db ; ldr q27, [x22, #21392]
+q_load_store_offset 1 1 27 22 -137 3cd776db ; ldr q27, [x22], #-137
+aes 7 27 17 4e287a3b ; aesimc v27.16b, v17.16b
+sha3 4 27 17 0 5e00423b ; sha256h q27, q17, v0.4s
+sha2 2 27 17 5e282a3b ; sha256su0 v27.4s, v17.4s
+pmull 0 27 17 0 0ee0e23b ; pmull v27.1q, v17.1d, v0.1d
+vector_logic 2 27 17 0 4ea01e3b ; orr v27.16b, v17.16b, v0.16b
+vector_add 1 0 27 17 0 6e20863b ; sub v27.16b, v17.16b, v0.16b
+vector_shift 0 0 27 17 6 4f0e563b ; shl v27.16b, v17.16b, #6
+vector_rev 2 0 27 17 4e201a3b ; rev16 v27.16b, v17.16b
+vector_ext 27 17 0 1 6e000a3b ; ext v27.16b, v17.16b, v0.16b, #1
+carry 0 1 0 22 13 7 5a0701b6 ; sbc w22, w13, w7
+q_load_store 0 20 24 886 3d8ddb14 ; str q20, [x24, #14176]
+q_load_store_offset 0 3 20 24 140 3c88cf14 ; str q20, [x24, #140]!
+aes 7 20 16 4e287a14 ; aesimc v20.16b, v16.16b
+sha3 4 20 16 4 5e044214 ; sha256h q20, q16, v4.4s
+sha2 2 20 16 5e282a14 ; sha256su0 v20.4s, v16.4s
+pmull 1 20 16 4 4ee4e214 ; pmull2 v20.1q, v16.2d, v4.2d
+vector_logic 2 20 16 4 4ea41e14 ; orr v20.16b, v16.16b, v4.16b
+vector_add 0 1 20 16 4 4e648614 ; add v20.8h, v16.8h, v4.8h
+vector_shift 0 1 20 16 2 4f125614 ; shl v20.8h, v16.8h, #2
+vector_rev 0 0 20 16 4e200a14 ; rev64 v20.16b, v16.16b
+vector_ext 20 16 4 7 6e043a14 ; ext v20.16b, v16.16b, v4.16b, #7
+carry 1 0 1 2 12 16 ba100182 ; adcs x2, x12, x16
+q_load_store 0 10 28 1019 3d8fef8a ; str q10, [x28, #16304]
+q_load_store_offset 0 0 10 28 -189 3c94338a ; stur q10, [x28, #-189]
+aes 6 10 28 4e286b8a ; aesmc v10.16b, v28.16b
+sha3 4 10 28 19 5e13438a ; sha256h q10, q28, v19.4s
+sha2 2 10 28 5e282b8a ; sha256su0 v10.4s, v28.4s
+pmull 0 10 28 19 0ef3e38a ; pmull v10.1q, v28.1d, v19.1d
+vector_logic 0 10 28 19 4e331f8a ; and v10.16b, v28.16b, v19.16b
+vector_add 1 1 10 28 19 6e73878a ; sub v10.8h, v28.8h, v19.8h
+vector_shift 0 1 10 28 4 4f14578a ; shl v10.8h, v28.8h, #4
+vector_rev 0 0 10 28 4e200b8a ; rev64 v10.16b, v28.16b
+vector_ext 10 28 19 11 6e135b8a ; ext v10.16b, v28.16b, v19.16b, #11
+carry 1 1 1 31 4 0 fa00009f ; sbcs xzr, x4, x0
+q_load_store 0 27 12 873 3d8da59b ; str q27, [x12, #13968]
+q_load_store_offset 0 3 27 12 255 3c8ffd9b ; str q27, [x12, #255]!
+aes 4 27 5 4e2848bb ; aese v27.16b, v5.16b
+sha3 6 27 5 31 5e1f60bb ; sha256su1 v27.4s, v5.4s, v31.4s
+sha2 2 27 5 5e2828bb ; sha256su0 v27.4s, v5.4s
+pmull 1 27 5 31 4effe0bb ; pmull2 v27.1q, v5.2d, v31.2d
+vector_logic 1 27 5 31 4e7f1cbb ; bic v27.16b, v5.16b, v31.16b
+vector_add 1 2 27 5 31 6ebf84bb ; sub v27.4s, v5.4s, v31.4s
+vector_shift 1 2 27 5 2 6f3e04bb ; ushr v27.4s, v5.4s, #2
+vector_rev 2 0 27 5 4e2018bb ; rev16 v27.16b, v5.16b
+vector_ext 27 5 31 4 6e1f20bb ; ext v27.16b, v5.16b, v31.16b, #4
+carry 0 0 0 23 31 26 1a1a03f7 ; adc w23, wzr, w26
+q_load_store 0 27 8 3416 3db5611b ; str q27, [x8, #54656]
+q_load_store_offset 0 3 27 8 -236 3c914d1b ; str q27, [x8, #-236]!
+aes 6 27 9 4e28693b ; aesmc v27.16b, v9.16b
+sha3 5 27 9 16 5e10513b ; sha256h2 q27, q9, v16.4s
+sha2 2 27 9 5e28293b ; sha256su0 v27.4s, v9.4s
+pmull 0 27 9 16 0ef0e13b ; pmull v27.1q, v9.1d, v16.1d
+vector_logic 1 27 9 16 4e701d3b ; bic v27.16b, v9.16b, v16.16b
+vector_add 1 2 27 9 16 6eb0853b ; sub v27.4s, v9.4s, v16.4s
+vector_shift 0 2 27 9 3 4f23553b ; shl v27.4s, v9.4s, #3
+vector_rev 2 0 27 9 4e20193b ; rev16 v27.16b, v9.16b
+vector_ext 27 9 16 14 6e10713b ; ext v27.16b, v9.16b, v16.16b, #14
+carry 1 1 0 20 21 30 da1e02b4 ; sbc x20, x21, x30
+q_load_store 0 9 21 993 3d8f86a9 ; str q9, [x21, #15888]
+q_load_store_offset 0 0 9 21 181 3c8b52a9 ; stur q9, [x21, #181]
+aes 4 9 28 4e284b89 ; aese v9.16b, v28.16b
+sha3 4 9 28 23 5e174389 ; sha256h q9, q28, v23.4s
+sha2 2 9 28 5e282b89 ; sha256su0 v9.4s, v28.4s
+pmull 1 9 28 23 4ef7e389 ; pmull2 v9.1q, v28.2d, v23.2d
+vector_logic 2 9 28 23 4eb71f89 ; orr v9.16b, v28.16b, v23.16b
+vector_add 0 2 9 28 23 4eb78789 ; add v9.4s, v28.4s, v23.4s
+vector_shift 0 2 9 28 9 4f295789 ; shl v9.4s, v28.4s, #9
+vector_rev 2 0 9 28 4e201b89 ; rev16 v9.16b, v28.16b
+vector_ext 9 28 23 9 6e174b89 ; ext v9.16b, v28.16b, v23.16b, #9
+carry 1 0 0 19 14 6 9a0601d3 ; adc x19, x14, x6
+q_load_store 1 3 2 2686 3de9f843 ; ldr q3, [x2, #42976]
+q_load_store_offset 1 3 3 2 35 3cc23c43 ; ldr q3, [x2, #35]!
+aes 7 3 5 4e2878a3 ; aesimc v3.16b, v5.16b
+sha3 6 3 5 0 5e0060a3 ; sha256su1 v3.4s, v5.4s, v0.4s
+sha2 2 3 5 5e2828a3 ; sha256su0 v3.4s, v5.4s
+pmull 0 3 5 0 0ee0e0a3 ; pmull v3.1q, v5.1d, v0.1d
+vector_logic 2 3 5 0 4ea01ca3 ; orr v3.16b, v5.16b, v0.16b
+vector_add 0 3 3 5 0 4ee084a3 ; add v3.2d, v5.2d, v0.2d
+vector_shift 1 3 3 5 22 6f6a04a3 ; ushr v3.2d, v5.2d, #22
+vector_rev 2 0 3 5 4e2018a3 ; rev16 v3.16b, v5.16b
+vector_ext 3 5 0 4 6e0020a3 ; ext v3.16b, v5.16b, v0.16b, #4
+carry 0 1 1 12 27 28 7a1c036c ; sbcs w12, w27, w28
+q_load_store 1 21 15 1159 3dd21df5 ; ldr q21, [x15, #18544]
+q_load_store_offset 1 3 21 15 0 3cc00df5 ; ldr q21, [x15, #0]!
+aes 5 21 25 4e285b35 ; aesd v21.16b, v25.16b
+sha3 6 21 25 12 5e0c6335 ; sha256su1 v21.4s, v25.4s, v12.4s
+sha2 2 21 25 5e282b35 ; sha256su0 v21.4s, v25.4s
+pmull 0 21 25 12 0eece335 ; pmull v21.1q, v25.1d, v12.1d
+vector_logic 1 21 25 12 4e6c1f35 ; bic v21.16b, v25.16b, v12.16b
+vector_add 0 3 21 25 12 4eec8735 ; add v21.2d, v25.2d, v12.2d
+vector_shift 0 3 21 25 12 4f4c5735 ; shl v21.2d, v25.2d, #12
+vector_rev 0 2 21 25 4ea00b35 ; rev64 v21.4s, v25.4s
+vector_ext 21 25 12 8 6e0c4335 ; ext v21.16b, v25.16b, v12.16b, #8
+carry 1 1 0 16 29 15 da0f03b0 ; sbc x16, x29, x15
+q_load_store 1 31 10 2975 3dee7d5f ; ldr q31, [x10, #47600]
+q_load_store_offset 1 1 31 10 255 3ccff55f ; ldr q31, [x10], #255
+aes 7 31 29 4e287bbf ; aesimc v31.16b, v29.16b
+sha3 6 31 29 0 5e0063bf ; sha256su1 v31.4s, v29.4s, v0.4s
+sha2 2 31 29 5e282bbf ; sha256su0 v31.4s, v29.4s
+pmull 0 31 29 0 0ee0e3bf ; pmull v31.1q, v29.1d, v0.1d
+vector_logic 0 31 29 0 4e201fbf ; and v31.16b, v29.16b, v0.16b
+vector_add 0 2 31 29 0 4ea087bf ; add v31.4s, v29.4s, v0.4s
+vector_shift 0 2 31 29 29 4f3d57bf ; shl v31.4s, v29.4s, #29
+vector_rev 2 0 31 29 4e201bbf ; rev16 v31.16b, v29.16b
+vector_ext 31 29 0 15 6e007bbf ; ext v31.16b, v29.16b, v0.16b, #15
+carry 1 1 0 9 31 31 da1f03e9 ; sbc x9, xzr, xzr
+q_load_store 1 12 24 2457 3de6670c ; ldr q12, [x24, #39312]
+q_load_store_offset 1 0 12 24 248 3ccf830c ; ldur q12, [x24, #248]
+aes 4 12 28 4e284b8c ; aese v12.16b, v28.16b
+sha3 4 12 28 4 5e04438c ; sha256h q12, q28, v4.4s
+sha2 2 12 28 5e282b8c ; sha256su0 v12.4s, v28.4s
+pmull 1 12 28 4 4ee4e38c ; pmull2 v12.1q, v28.2d, v4.2d
+vector_logic 1 12 28 4 4e641f8c ; bic v12.16b, v28.16b, v4.16b
+vector_add 0 1 12 28 4 4e64878c ; add v12.8h, v28.8h, v4.8h
+vector_shift 0 1 12 28 5 4f15578c ; shl v12.8h, v28.8h, #5
+vector_rev 0 0 12 28 4e200b8c ; rev64 v12.16b, v28.16b
+vector_ext 12 28 4 12 6e04638c ; ext v12.16b, v28.16b, v4.16b, #12
+carry 1 0 0 11 5 9 9a0900ab ; adc x11, x5, x9
+q_load_store 1 17 31 803 3dcc8ff1 ; ldr q17, [sp, #12848]
+q_load_store_offset 1 0 17 31 -95 3cda13f1 ; ldur q17, [sp, #-95]
+aes 5 17 2 4e285851 ; aesd v17.16b, v2.16b
+sha3 6 17 2 14 5e0e6051 ; sha256su1 v17.4s, v2.4s, v14.4s
+sha2 2 17 2 5e282851 ; sha256su0 v17.4s, v2.4s
+pmull 0 17 2 14 0eeee051 ; pmull v17.1q, v2.1d, v14.1d
+vector_logic 1 17 2 14 4e6e1c51 ; bic v17.16b, v2.16b, v14.16b
+vector_add 0 1 17 2 14 4e6e8451 ; add v17.8h, v2.8h, v14.8h
+vector_shift 0 1 17 2 11 4f1b5451 ; shl v17.8h, v2.8h, #11
+vector_rev 2 0 17 2 4e201851 ; rev16 v17.16b, v2.16b
+vector_ext 17 2 14 0 6e0e0051 ; ext v17.16b, v2.16b, v14.16b, #0
+carry 0 1 0 28 28 8 5a08039c ; sbc w28, w28, w8
+q_load_store 0 23 23 1 3d8006f7 ; str q23, [x23, #16]
+q_load_store_offset 0 3 23 23 152 3c898ef7 ; str q23, [x23, #152]!
+aes 5 23 19 4e285a77 ; aesd v23.16b, v19.16b
+sha3 5 23 19 30 5e1e5277 ; sha256h2 q23, q19, v30.4s
+sha2 2 23 19 5e282a77 ; sha256su0 v23.4s, v19.4s
+pmull 0 23 19 30 0efee277 ; pmull v23.1q, v19.1d, v30.1d
+vector_logic 3 23 19 30 4efe1e77 ; orn v23.16b, v19.16b, v30.16b
+vector_add 1 2 23 19 30 6ebe8677 ; sub v23.4s, v19.4s, v30.4s
+vector_shift 0 2 23 19 13 4f2d5677 ; shl v23.4s, v19.4s, #13
+vector_rev 2 0 23 19 4e201a77 ; rev16 v23.16b, v19.16b
+vector_ext 23 19 30 4 6e1e2277 ; ext v23.16b, v19.16b, v30.16b, #4
+carry 1 0 0 3 14 29 9a1d01c3 ; adc x3, x14, x29

@@ -140,6 +140,9 @@ MMU and a trap; on the day this was written it also booted on `-M raspi4b`, from
 - **The seed is not changed.** A compiler built from the seed alone (`scripts/seed-build.sh`) does not have the target until the
   next reseed; `scripts/build-standalone.sh` builds one that does.
 
+*A program for a system that keeps it apart* (2026-11-30): `--program` builds one whose calls of a system are `svc`s, for a kernel that
+runs it at EL0 with a table of its own: [`program-target.md`](program-target.md).
+
 ## 8. The heap
 
 A program for this target may use the heap: `box`, `box_slice`, and so `std.buffer`, `std.vec`, `std.map` and `std.json`, which

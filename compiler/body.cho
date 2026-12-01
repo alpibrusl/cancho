@@ -549,6 +549,11 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
     // on its own stack, and a trap in it ends it and not the kernel. Only where there is no system; both backends build it (the switch
     // of the native one is docs/native-backend.md section 19).
     let runs = ast.get(st, id, 10) >= 0;
+    if syscode.is_program(st) {
+        // A program built with `--program` asks a system by `svc`; it does not lend one (`docs/program-target.md`).
+        ast.fail(st, rules.r_unsupported_on_target(), from, to);
+        return 0;
+    }
     if runs && st[61] != 3 {
         ast.fail(st, rules.r_unsupported_on_target(), from, to);
         return 0;
@@ -666,6 +671,9 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         let lock = system_function(st, text, target, "lock");
         let rename = system_function(st, text, target, "rename");
         let remove = system_function(st, text, target, "remove");
+        // a file changed where it is (11i): bytes at an offset, and a file cut or grown to a length
+        let write_at = system_function(st, text, target, "write_at");
+        let cut = system_function(st, text, target, "cut");
         let time = system_function(st, text, target, "clock");
         // the network: a connection out, and what comes and goes on it (closed by `close`, as a file is)
         let dial = system_function(st, text, target, "dial");
@@ -754,6 +762,12 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         if ast.ok(st) && time >= 0 {
             system_fits(st, text, time, lt, lent, 1, from, to);
         }
+        if ast.ok(st) && write_at >= 0 {
+            system_fits(st, text, write_at, lt, lent, 112, from, to);
+        }
+        if ast.ok(st) && cut >= 0 {
+            system_fits(st, text, cut, lt, lent, 11, from, to);
+        }
         if bare && ast.ok(st) {
             syscode.system_globals(st);
             let glue_from = st[57];
@@ -784,6 +798,8 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
             syscode.system_files(st, 30, wait, pushed);
             syscode.system_files(st, 31, listen, pushed);
             syscode.system_files(st, 32, accept, pushed);
+            syscode.system_files(st, 33, write_at, pushed);
+            syscode.system_files(st, 34, cut, pushed);
             syscode.system_glue(st, 1, out, pushed);
             syscode.system_glue(st, 2, err, pushed);
             syscode.system_glue(st, 3, key, pushed);
@@ -855,6 +871,10 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         if open >= 0 && folder >= 0 {
             // `fs_read`, whatever its argument: a path
             args = args + 2;
+        }
+        if open >= 0 && folder >= 0 && write >= 0 && write_at >= 0 && cut >= 0 {
+            // `fs_write`, whatever its argument: a path opened to change in place (11i), held to its bound as one opened to read
+            args = args + 4;
         }
         if dial >= 0 && close >= 0 {
             // `net_out`, whatever its argument: a host and a port
@@ -1821,6 +1841,7 @@ fn check_item[&s, &x](st: &!s [int], text: &x [byte], fn_item: int) -> [] int {
         ast.fail(st, rules.r_missing_return(), from, to);
     }
     if ast.ok(st) && emit.on(st) && emit.overflowed(st) {
+        emit.mark_ran_out(st);
         ast.fail(st, rules.r_skip(), from, to);
     }
     if ast.ok(st) {
@@ -1882,6 +1903,7 @@ pub fn check_static[&s, &x](st: &!s [int], text: &x [byte], item: int) -> [] int
     }
     st[60] = 0;
     if ast.ok(st) && emit.overflowed(st) {
+        emit.mark_ran_out(st);
         ast.fail(st, rules.r_skip(), from, to);
     }
     if ast.ok(st) {

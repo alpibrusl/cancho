@@ -1,0 +1,614 @@
+edition 7;
+module selfhost.x64frame;
+
+// x64frame.cho -- the small sequences of x86-64 instructions the code generator is made of (`docs/native-x64.md` section 10): a constant into a register,
+// an address in the frame, an access of a width at an offset, a copy of bytes, and a value of the module (a local, a constant, a name) into a register or
+// into memory. Every value lives in a slot of the frame, at an offset from the stack pointer (decision D5: no value is in a register between two
+// instructions of the module); these are how it gets out of one and into another. What a type is, and what a constant comes to, are `llvalue.cho`'s, shared
+// with AArch64.
+//
+// The registers. An instruction of the module is worked out in `rax` and `rcx` (a shift's count must be in `cl`, a division's dividend in `rax` and `rdx`,
+// so the two operands are there for every instruction); `rdx` is the high half of a product or a division. An address is in `r11` (where a value is
+// written) and `r10` (where bytes are copied from); `r9` carries a copied piece and `r8` counts a long copy; `rsi` keeps `r11` across a copy that moves
+// it. `xmm0` and `xmm1` are the floating-point operands. All are registers a callee may overwrite, so a function saves nothing but `rbp`. None of
+// `r8`..`r11`, `rsi` is used while the arguments of a call are being put in their registers (`x64call.cho`), whose registers they partly are: the
+// arguments are all in memory first.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.lllayout as ly;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.x64;
+import selfhost.x64emit as e;
+
+// The registers by their role.
+pub fn ra() -> [] int {
+    return x64.rax();
+}
+
+pub fn rc() -> [] int {
+    return x64.rcx();
+}
+
+pub fn rd() -> [] int {
+    return x64.rdx();
+}
+
+pub fn dst() -> [] int {
+    return 11;
+}
+
+pub fn src() -> [] int {
+    return 10;
+}
+
+pub fn piece() -> [] int {
+    return 9;
+}
+
+pub fn counter() -> [] int {
+    return 8;
+}
+
+pub fn keeper() -> [] int {
+    return 6;
+}
+
+pub fn sp() -> [] int {
+    return x64.rsp();
+}
+
+pub fn fp() -> [] int {
+    return x64.rbp();
+}
+
+// `[base + offset]`, for an offset of 32 bits; a larger one is a refusal of the frame.
+pub fn place_at[&o](o: &!o [int], base: int, offset: int) -> [] x64.Mem {
+    if offset < 0 - 2147483648 || offset > 2147483647 {
+        out.fail(o, out.why_frame());
+        return x64.based(base, 0);
+    }
+    return x64.based(base, offset);
+}
+
+// A constant into the register `r`: `mov r32` for one of 32 bits that is not negative (the instruction clears the high half), `mov r64` of 32 bits
+// extended for one that is negative and fits, `movabs` for the rest. None changes the flags.
+pub fn mov_imm[&o](o: &!o [int], r: int, value: int) -> [] int {
+    if value >= 0 && value <= 4294967295 {
+        e.mov_ri(o, 4, r, value);
+        return 0;
+    }
+    if value >= 0 - 2147483648 && value < 0 {
+        e.mov_ri(o, 8, r, value);
+        return 0;
+    }
+    e.movabs(o, r, value);
+    return 0;
+}
+
+// `rd = base + offset` with `lea`: no flags changed.
+pub fn add_offset[&o](o: &!o [int], r: int, base: int, offset: int) -> [] int {
+    e.lea(o, 8, r, place_at(o, base, offset));
+    return 0;
+}
+
+// One access of `w` bytes (1, 2, 4, 8) at `base + offset`: `kind` 0 a store of `r`, 1 a load that clears the bits above, 2 a load sign-extended to 64 bits.
+pub fn access[&o](o: &!o [int], w: int, kind: int, r: int, base: int, offset: int) -> [] int {
+    let m = place_at(o, base, offset);
+    if kind == 0 {
+        e.mov_mr(o, w, m, r);
+        return 0;
+    }
+    if w == 8 {
+        e.mov_rm(o, 8, r, m);
+        return 0;
+    }
+    if kind == 2 {
+        e.extend_rm(o, 1, 8, w, r, m);
+        return 0;
+    }
+    if w == 4 {
+        // A load of 32 bits clears the high half itself.
+        e.mov_rm(o, 4, r, m);
+        return 0;
+    }
+    e.extend_rm(o, 0, 4, w, r, m);
+    return 0;
+}
+
+// The same of a floating-point register (`double` 1 or 0): `kind` 0 a store, 1 a load.
+pub fn access_fp[&o](o: &!o [int], double: int, kind: int, x: int, base: int, offset: int) -> [] int {
+    let m = place_at(o, base, offset);
+    if kind == 0 {
+        e.sse_store(o, double, m, x);
+        return 0;
+    }
+    e.sse_rm(o, 7, double, x, m);
+    return 0;
+}
+
+// `mov rd, rs` of 64 bits.
+pub fn mov[&o](o: &!o [int], r: int, s: int) -> [] int {
+    if r != s {
+        e.mov_rr(o, 8, r, s);
+    }
+    return 0;
+}
+
+// The bytes of an access of a type that a general register holds (1, 2, 4, 8), or -1: `llvalue.word_size` is the power of two.
+pub fn width[&m](m: &m [int], ty: int) -> [] int {
+    let size = lv.word_size(m, ty);
+    if size < 0 {
+        return 0 - 1;
+    }
+    return 1 << size;
+}
+
+// ---- copies ----
+
+// The piece a copy moves at a time: the largest power of two at most `unit` and at most what is left.
+fn step(unit: int, left: int) -> [] int {
+    var s = 8;
+    while s > 1 && (s > unit || s > left) {
+        s = s / 2;
+    }
+    return s;
+}
+
+// `size` bytes from `[r10]` to `[r11 + to]`, in pieces of at most `unit` bytes (the alignment both are known to have), through `r9`: unrolled when small,
+// a loop counted in `r8` when not, which leaves `r10` and `r11` past what it copied.
+pub fn copy[&o](o: &!o [int], size: int, unit: int, to: int) -> [] int {
+    if size <= 0 {
+        return 0;
+    }
+    if size > 128 {
+        let s = step(unit, 8);
+        let pieces = size / s;
+        if to != 0 {
+            add_offset(o, dst(), dst(), to);
+        }
+        mov_imm(o, counter(), pieces);
+        let top = out.here(o);
+        access(o, s, 1, piece(), src(), 0);
+        access(o, s, 0, piece(), dst(), 0);
+        add_offset(o, src(), src(), s);
+        add_offset(o, dst(), dst(), s);
+        e.unary_r(o, 1, 8, counter());
+        e.jcc(o, 5, top - out.here(o), 0);
+        var done = 0;
+        var left = size - pieces * s;
+        while left > 0 {
+            let t = step(s, left);
+            access(o, t, 1, piece(), src(), done);
+            access(o, t, 0, piece(), dst(), done);
+            done = done + t;
+            left = left - t;
+        }
+        return 0;
+    }
+    var done = 0;
+    while done < size {
+        let t = step(unit, size - done);
+        access(o, t, 1, piece(), src(), done);
+        access(o, t, 0, piece(), dst(), to + done);
+        done = done + t;
+    }
+    return 0;
+}
+
+// Does a value of type `ty` hold a vector (one, or a part of a struct or an array)? Only the hardware ciphers' values do (`docs/native-ciphers.md`).
+pub fn holds_vector[&m](m: &m [int], ty: int, depth: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    if kind == lm.k_vector() {
+        return true;
+    }
+    if depth > lm.deepest() || kind != lm.k_struct() && kind != lm.k_array() {
+        return false;
+    }
+    if kind == lm.k_array() {
+        return holds_vector(m, lm.type_part(m, t, 0), depth + 1);
+    }
+    var k = 0;
+    while k < lm.type_count(m, t) {
+        if holds_vector(m, lm.type_part(m, t, k), depth + 1) {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// Is a copy of a value of type `ty` made sixteen bytes at a time (`copy_wide`): one that holds a vector and is a multiple of sixteen bytes. Its vectors are
+// read by loads of sixteen, which a store of sixteen is forwarded to and two of eight are not (`docs/native-ciphers.md` section 13.4).
+pub fn wide_copy[&m](m: &m [int], ty: int) -> [] bool {
+    return holds_vector(m, ty, 0) && ly.size_of(m, ty) > 0 && ly.size_of(m, ty) % 16 == 0;
+}
+
+// `size` bytes (a multiple of sixteen) from `[r10]` to `[r11 + to]`, sixteen at a time through `xmm0` (`movdqu`).
+pub fn copy_wide[&o](o: &!o [int], size: int, to: int) -> [] int {
+    var k = 0;
+    while k < size {
+        e.vector_move(o, 1, 0, place_at(o, src(), k));
+        e.vector_move(o, 0, 0, place_at(o, dst(), to + k));
+        k = k + 16;
+    }
+    return 0;
+}
+
+// `size` bytes at `[r11 + to]` made zero, in pieces of at most `unit` bytes: an immediate store each, no register (`r11` is moved by a long one, counted in
+// `r8`).
+pub fn zero[&o](o: &!o [int], size: int, unit: int, to: int) -> [] int {
+    if size > 128 {
+        let s = step(unit, 8);
+        let pieces = size / s;
+        add_offset(o, dst(), dst(), to);
+        mov_imm(o, counter(), pieces);
+        let top = out.here(o);
+        e.mov_mi(o, s, x64.based(dst(), 0), 0);
+        add_offset(o, dst(), dst(), s);
+        e.unary_r(o, 1, 8, counter());
+        e.jcc(o, 5, top - out.here(o), 0);
+        return zero(o, size - pieces * s, s, 0);
+    }
+    var done = 0;
+    while done < size {
+        let t = step(unit, size - done);
+        e.mov_mi(o, t, place_at(o, dst(), to + done), 0);
+        done = done + t;
+    }
+    return 0;
+}
+
+// ---- names ----
+
+// The address of the name in `slot`, plus `addend`, into `r`: `lea` relative to the instruction for a name of this module, a load from the linker's
+// table of addresses for another object's.
+pub fn address_of[&m, &o](m: &m [int], o: &!o [int], r: int, slot: int, addend: int) -> [] int {
+    if lm.cell(m, slot + 2) == 0 {
+        // A name with no line of its own: a function of LLVM's, which has no address.
+        return out.fail(o, out.why_intrinsic());
+    }
+    if lv.defined_here(m, slot) && addend >= 0 - (1 << 30) && addend < 1 << 30 {
+        e.lea(o, 8, r, x64.rip_relative(0));
+        out.relocate(o, out.r_pc32(), out.here(o) - 4, slot, addend - 4);
+        return 0;
+    }
+    e.mov_rm(o, 8, r, x64.rip_relative(0));
+    out.relocate(o, out.r_gotpcrel(), out.here(o) - 4, slot, 0 - 4);
+    if addend != 0 {
+        if addend >= 0 - 2147483648 && addend <= 2147483647 {
+            add_offset(o, r, r, addend);
+        } else {
+            mov_imm(o, piece(), addend);
+            e.alu_rr(o, 0, 8, r, piece());
+        }
+    }
+    return 0;
+}
+
+// ---- values into registers ----
+
+// The local `id`, of type `ty`, from its slot into the general register `r`: zero-extended, or sign-extended to 64 bits (`signed`).
+pub fn load_local[&m, &o](m: &m [int], o: &!o [int], ty: int, r: int, id: int, signed: bool) -> [] int {
+    let w = width(m, ty);
+    let slot = out.slot(o, id);
+    if w < 0 || slot < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    let held = out.reg(o, id);
+    if held >= 0 && signed && w < 8 {
+        // A register holds a value as a load of its slot gives it, zero-extended (section 14).
+        return e.extend_rr(o, 1, 8, w, r, held);
+    }
+    if held >= 0 {
+        return mov(o, r, held);
+    }
+    if signed {
+        return access(o, w, 2, r, sp(), slot);
+    }
+    return access(o, w, 1, r, sp(), slot);
+}
+
+// The operand at `at`, a value a general register holds, into `r`: zero-extended from its type's width, or sign-extended (`signed`).
+pub fn operand[&m, &o](m: &m [int], o: &!o [int], at: int, r: int, signed: bool) -> [] int {
+    let ty = lm.cell(m, at);
+    let kind = lm.cell(m, at + 1);
+    let a = lm.cell(m, at + 2);
+    if kind == lr.o_local() {
+        return load_local(m, o, ty, r, a, signed);
+    }
+    if kind == lr.o_big() || kind == lr.o_float() {
+        return out.fail(o, out.why_operand());
+    }
+    let value = lv.constant(m, at, 0);
+    if !value.good {
+        return out.fail(o, out.why_constant());
+    }
+    if value.slot >= 0 {
+        return address_of(m, o, r, value.slot, value.offset);
+    }
+    // A number, cut to its type's width as a load would cut it.
+    var n = value.offset;
+    let bits = lv.int_bits(m, ty);
+    if bits > 0 && bits < 64 {
+        n = n & (1 << bits) - 1;
+        if signed && n >> bits - 1 & 1 == 1 {
+            n = n | 0 - (1 << bits);
+        }
+    }
+    return mov_imm(o, r, n);
+}
+
+// The floating-point operand at `at` into `xmm<x>`. A constant is the sixteen digits of the double LLVM writes for either precision: its bits through `rax`,
+// and a `float` is that double converted (exactly).
+pub fn operand_fp[&m, &o](m: &m [int], o: &!o [int], at: int, x: int) -> [] int {
+    let ty = lm.cell(m, at);
+    let kind = lm.cell(m, at + 1);
+    let a = lm.cell(m, at + 2);
+    let double = lv.float_kind(m, ty);
+    if double < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    if kind == lr.o_local() {
+        let slot = out.slot(o, a);
+        if slot < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        if out.reg(o, a) >= 0 {
+            return move_fp(o, x, out.reg(o, a));
+        }
+        return access_fp(o, double, 1, x, sp(), slot);
+    }
+    var bits = 0;
+    if kind == lr.o_float() {
+        bits = a;
+    } else if kind != lr.o_word() {
+        return out.fail(o, out.why_constant());
+    }
+    mov_imm(o, ra(), bits);
+    e.movq_xr(o, 1, 8, x, ra());
+    if double == 0 {
+        e.sse_rr(o, 8, 1, x, x);
+    }
+    return 0;
+}
+
+// The result of the local `id` (-1: none), of type `ty`, from the general register `r` to its slot, the store cutting it to its width.
+pub fn set_result[&m, &o](m: &m [int], o: &!o [int], id: int, ty: int, r: int) -> [] int {
+    if id < 0 {
+        return 0;
+    }
+    let w = width(m, ty);
+    if w < 0 || out.slot(o, id) < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    let held = out.reg(o, id);
+    if held >= 0 {
+        return hold(o, w, held, r);
+    }
+    return access(o, w, 0, r, sp(), out.slot(o, id));
+}
+
+pub fn set_result_fp[&m, &o](m: &m [int], o: &!o [int], id: int, ty: int, x: int) -> [] int {
+    if id < 0 {
+        return 0;
+    }
+    if lv.float_kind(m, ty) < 0 || out.slot(o, id) < 0 {
+        return out.fail(o, out.why_operand());
+    }
+    if out.reg(o, id) >= 0 {
+        return move_fp(o, out.reg(o, id), x);
+    }
+    return access_fp(o, lv.float_kind(m, ty), 0, x, sp(), out.slot(o, id));
+}
+
+// ---- values in registers (`regalloc.cho`, `docs/native-x64.md` section 14) ----
+//
+// A value the allocation gave a register lives there, not in its slot, from its definition to its last use: a general register holds it as a load of its
+// slot would give it (the bits above its width zero), an `xmm` register in its low bits. What writes a value to its slot first (a call's result, a part
+// taken out of an aggregate) then `settle`s it; what wants a value's bytes in memory (`in_frame`) has it `spill`ed to the scratch bytes.
+
+// `xmm<x>` = `xmm<y>` (its low 64 bits, which hold a `float` too).
+pub fn move_fp[&o](o: &!o [int], x: int, y: int) -> [] int {
+    if x != y {
+        e.sse_rr(o, 7, 1, x, y);
+    }
+    return 0;
+}
+
+// The value in `r`, of `w` bytes, into the register `held` as a register holds it: cut to its width, the bits above zero.
+pub fn hold[&o](o: &!o [int], w: int, held: int, r: int) -> [] int {
+    if w == 8 {
+        return mov(o, held, r);
+    }
+    if w == 4 {
+        e.mov_rr(o, 4, held, r);
+        return 0;
+    }
+    e.extend_rr(o, 0, 4, w, held, r);
+    return 0;
+}
+
+// The local `id` of type `ty`, a scalar, from its register into memory at `base + offset`; false (and nothing written) when it has no register.
+pub fn spill[&m, &o](m: &m [int], o: &!o [int], id: int, ty: int, base: int, offset: int) -> [] bool {
+    let r = out.reg(o, id);
+    if id < 0 || r < 0 {
+        return false;
+    }
+    if width(m, ty) > 0 {
+        access(o, width(m, ty), 0, r, base, offset);
+        return true;
+    }
+    if lv.float_kind(m, ty) >= 0 {
+        access_fp(o, lv.float_kind(m, ty), 0, r, base, offset);
+        return true;
+    }
+    return false;
+}
+
+// The local `id` of type `ty`, just written to its slot, into its register when it has one.
+pub fn settle[&m, &o](m: &m [int], o: &!o [int], id: int, ty: int) -> [] int {
+    if id < 0 || out.reg(o, id) < 0 || out.slot(o, id) < 0 {
+        return 0;
+    }
+    let r = out.reg(o, id);
+    if width(m, ty) > 0 {
+        return access(o, width(m, ty), 1, r, sp(), out.slot(o, id));
+    }
+    if lv.float_kind(m, ty) >= 0 {
+        return access_fp(o, lv.float_kind(m, ty), 1, r, sp(), out.slot(o, id));
+    }
+    return 0;
+}
+
+// The register an address is in for a load or a store, `[r]` (with registers, `docs/native-x64.md` section 14; and the hardware ciphers' vectors): the
+// pointer's own when it has one, else `r11` with the pointer in it.
+pub fn base_of[&m, &o](m: &m [int], o: &!o [int], at: int) -> [] int {
+    let r = register_of(m, o, at);
+    if r >= 0 {
+        return r;
+    }
+    operand(m, o, at, dst(), false);
+    return dst();
+}
+
+// The register of the operand at `at` when it is a local that has one, else -1.
+pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
+    return lv.register_of(m, o, at);
+}
+
+// ---- values into memory ----
+
+// The operand at `at`, of type `ty`, written at `[r11 + offset]`: whatever it is, a number, an address, a local, or a constant with parts (a vector is its
+// bytes, as an array is). `r11` is kept.
+pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, offset: int, depth: int) -> [] int {
+    let kind = lm.cell(m, at + 1);
+    let a = lm.cell(m, at + 2);
+    let size = ly.size_of(m, ty);
+    if size == 0 || depth > lm.deepest() {
+        return 0;
+    }
+    let w = width(m, ty);
+    if w > 0 {
+        operand(m, o, at, ra(), false);
+        return access(o, w, 0, ra(), dst(), offset);
+    }
+    if lv.float_kind(m, ty) >= 0 {
+        operand_fp(m, o, at, 0);
+        return access_fp(o, lv.float_kind(m, ty), 0, 0, dst(), offset);
+    }
+    if kind == lr.o_local() {
+        // Its bytes, from its slot. A long copy moves `r11`, which is kept in `rsi` for it.
+        let slot = out.slot(o, a);
+        if slot < 0 {
+            return out.fail(o, out.why_operand());
+        }
+        add_offset(o, src(), sp(), slot);
+        if wide_copy(m, ty) {
+            return copy_wide(o, size, offset);
+        }
+        if size > 128 {
+            mov(o, keeper(), dst());
+            copy(o, size, 8, offset);
+            return mov(o, dst(), keeper());
+        }
+        return copy(o, size, 8, offset);
+    }
+    if lv.is_wide(m, ty) {
+        // An integer of 128 bits that is a number: its low half, and its sign in the high half.
+        if kind != lr.o_int() && kind != lr.o_word() {
+            return out.fail(o, out.why_wide());
+        }
+        var n = a;
+        if kind == lr.o_word() {
+            n = 0;
+        }
+        mov_imm(o, ra(), n);
+        access(o, 8, 0, ra(), dst(), offset);
+        mov_imm(o, ra(), n >> 63);
+        return access(o, 8, 0, ra(), dst(), offset + 8);
+    }
+    if kind == lr.o_word() {
+        // `zeroinitializer`, and `undef` and `poison`, which may be anything and are zero here.
+        if size > 128 {
+            mov(o, keeper(), dst());
+            zero(o, size, ly.align_of(m, ty), offset);
+            return mov(o, dst(), keeper());
+        }
+        return zero(o, size, ly.align_of(m, ty), offset);
+    }
+    if kind != lr.o_const() {
+        return out.fail(o, out.why_constant());
+    }
+    let which = lm.cell(m, a + 2);
+    let n = lm.cell(m, a + 4);
+    let parts = a + lr.const_head();
+    let t = lm.resolved(m, ty);
+    if which == lr.c_struct() || which == lr.c_array() || which == lr.c_vector() {
+        // A vector's lanes as an array's elements (the hardware ciphers' constants, `docs/native-ciphers.md` section 13).
+        var k = 0;
+        while k < n && !out.failed(o) {
+            let part = ly.offset_of(m, t, k);
+            if part < 0 {
+                return out.fail(o, out.why_constant());
+            }
+            store_value(text, m, o, parts + 4 * k, lm.cell(m, parts + 4 * k), offset + part, depth + 1);
+            k = k + 1;
+        }
+        return 0;
+    }
+    if which == lr.c_ints() {
+        let element = lm.cell(m, a + 3);
+        let each = ly.size_of(m, element);
+        let ew = width(m, element);
+        if ew < 0 {
+            return out.fail(o, out.why_constant());
+        }
+        var k = 0;
+        while k < n && !out.failed(o) {
+            mov_imm(o, ra(), lm.cell(m, parts + k));
+            access(o, ew, 0, ra(), dst(), offset + k * each);
+            k = k + 1;
+        }
+        return 0;
+    }
+    if which == lr.c_cstring() {
+        // `c"..."`: its bytes, a `\` and two hexadecimal digits being one; each a store of an immediate.
+        var i = lm.cell(m, a + 5) + 2;
+        let end = lm.cell(m, a + 6) - 1;
+        var k = 0;
+        while i < end && !out.failed(o) {
+            var c = lm.at(text, i);
+            i = i + 1;
+            if c == '\\' {
+                c = lv.hex(lm.at(text, i)) * 16 + lv.hex(lm.at(text, i + 1));
+                i = i + 2;
+            }
+            e.mov_mi(o, 1, place_at(o, dst(), offset + k), c & 255);
+            k = k + 1;
+        }
+        return 0;
+    }
+    return out.fail(o, out.why_constant());
+}
+
+// The operand at `at`, of type `ty`, as bytes in the frame: where they are from the stack pointer. A local is where it lives; anything else is written to the
+// scratch bytes at `scratch` first.
+pub fn in_frame[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, scratch: int) -> [] int {
+    if lm.cell(m, at + 1) == lr.o_local() {
+        let slot = out.slot(o, lm.cell(m, at + 2));
+        if slot < 0 {
+            out.fail(o, out.why_operand());
+        }
+        if spill(m, o, lm.cell(m, at + 2), ty, sp(), scratch) {
+            // A value in a register, written where bytes are asked for.
+            return scratch;
+        }
+        return slot;
+    }
+    add_offset(o, dst(), sp(), scratch);
+    store_value(text, m, o, at, ty, 0, 0);
+    return scratch;
+}

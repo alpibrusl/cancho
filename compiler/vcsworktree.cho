@@ -205,8 +205,8 @@ fn ensure_dir[&d, &n](dir: &d Dir, comp: &n [byte]) -> [dir_read, dir_write] int
     }
 }
 
-// A file `name` of `dir` holding `text`, made whole under `NAME.cancho-tmp-0` and renamed over `name`.
-fn write_file[&h, &d, &n, &t](heap: &!h Heap, dir: &d Dir, name: &n [byte], executable: bool, text: &t [byte]) -> [heap, dir_write, file_write] int {
+// A file `name` of `dir` holding `text`, made whole under `NAME.cancho-tmp-0` and renamed over `name` (also `cliown.cho`'s, for a program it writes).
+pub fn write_file[&h, &d, &n, &t](heap: &!h Heap, dir: &d Dir, name: &n [byte], executable: bool, text: &t [byte]) -> [heap, dir_write, file_write] int {
     var temporary = buffer.append(heap, buffer.empty(heap, len(name) + 16), name);
     temporary = buffer.append(heap, temporary, ".cancho-tmp-0");
     var errno = 0;

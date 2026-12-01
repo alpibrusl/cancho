@@ -134,12 +134,14 @@ fi
 end
 
 # And for what writes (docs/bare-system.md, step 4): `file_write`, `file_sync`, `file_lock`, `dir_rename` and `dir_rename_new`, `dir_remove` and `dir_sync` are
-# the module's `write`, `sync`, `lock`, `rename`, `remove` and `sync` again; `dir_open_new` and `dir_open_append` are its `step`. Both names of a rename, and
+# the module's `write`, `sync`, `lock`, `rename`, `remove` and `sync` again; `file_pwrite` and `file_truncate` its `write_at` and `cut` (11i); `dir_open_new` and `dir_open_append` are its `step`. Both names of a rename, and
 # the name removed, are held to being one component first.
 begin a_lent_system_writes_a_file
 if "$cancho" build tests/probes/bare_system_write.cho tests/probes/bare_system_fs.cho --target aarch64-none-elf --emit ll -o "$work/write.ll" > "$work/write.txt" 2>&1; then
     same "$(calls_undefined "$work/write.ll")" "" "what the module calls and does not define"
-    same "$(grep -c '^define i64 @cancho_fd_write(\|^define i64 @cancho_fd_sync(\|^define i64 @cancho_fd_lock(\|^define void @cancho_dir_rename(\|^define void @cancho_dir_remove(\|^define void @cancho_dir_sync(' "$work/write.ll")" 6 "the six functions the writing builtins call are the module's own"
+    same "$(grep -c '^define i64 @cancho_fd_write(\|^define i64 @cancho_fd_sync(\|^define i64 @cancho_fd_lock(\|^define void @cancho_dir_rename(\|^define void @cancho_dir_remove(\|^define void @cancho_dir_sync(\|^define i64 @cancho_fd_pwrite(\|^define i64 @cancho_fd_truncate(' "$work/write.ll")" 8 "the eight functions the writing builtins call are the module's own"
+    same "$(awk '/^define i64 @cancho_fd_pwrite\(/ { on = 1 } on && /call i64 @lexs_/ { print "asked"; exit } on && /^}/ { exit }' "$work/write.ll")" "asked" "bytes at an offset are the module's \`write_at\` (11i)"
+    same "$(awk '/^define i64 @cancho_fd_truncate\(/ { on = 1 } on && /call i64 @lexs_/ { print "asked"; exit } on && /^}/ { exit }' "$work/write.ll")" "asked" "and a file cut to a length is its \`cut\`"
     same "$(awk '/^define void @cancho_dir_rename\(/ { on = 1 } on && /call i1 @cancho_sys_component\(/ { n++ } on && /^}/ { print n; exit }' "$work/write.ll")" 2 "both names of a rename are held to being one component before the module is asked"
     same "$(awk '/^define void @cancho_dir_remove\(/ { on = 1 } on && /call i1 @cancho_sys_component\(/ { print "held"; exit } on && /^}/ { exit }' "$work/write.ll")" "held" "and so is a name that is removed"
 else
@@ -150,6 +152,7 @@ sed '/^\/\/ What is written: /,$d' tests/probes/bare_system_fs.cho > "$work/read
 if "$cancho" build tests/probes/bare_system_write.cho "$work/readonly_fs.cho" --target aarch64-none-elf --emit ll -o "$work/readonly.ll" > "$work/readonly.txt" 2>&1; then
     same "$(calls_undefined "$work/readonly.ll")" "" "what the module calls and does not define, when the system has nothing that writes"
     same "$(awk '/^define i64 @cancho_fd_write\(/ { on = 1 } on && /call void @cancho_trap\(/ { print "trap"; exit } on && /^}/ { exit }' "$work/readonly.ll")" "trap" "writing to a system that has no function for it is a trap"
+    same "$(awk '/^define i64 @cancho_fd_pwrite\(/ { on = 1 } on && /call void @cancho_trap\(/ { print "trap"; exit } on && /^}/ { exit }' "$work/readonly.ll")" "trap" "and so is writing at an offset"
 else
     fail "with a system that has nothing that writes, the build said: $(head -c 300 "$work/readonly.txt")"
 fi
@@ -192,6 +195,11 @@ same "$(never "$work/discharge-auth.txt")" "the console, the filesystem, the net
 same "$(performs "$work/discharge-auth-host.txt")" "args io_write " "the report for this machine"
 "$cancho" authority "$work/write_left.cho" "$work/noflush.cho" --target aarch64-none-elf > "$work/noflush-auth.txt" 2>&1
 same "$(performs "$work/noflush-auth.txt")" "io_write " "the report with no flush in the module"
+# a file opened to change in place (11i): `fs_write` is discharged as `fs_read` is, so the function performs nothing for no system
+same "$(rule_for tests/probes/bare_system_rw.cho tests/probes/bare_system_fs.cho)" "" "a file opened to change, with an empty row, for no system"
+"$cancho" authority tests/probes/bare_system_rw.cho tests/probes/bare_system_fs.cho --target aarch64-none-elf > "$work/rw-auth.txt" 2>&1
+same "$(grep -c 'fs_write' "$work/rw-auth.txt")" 0 "and its report has no fs_write"
+same "$(rule_here tests/probes/bare_system_rw.cho tests/probes/bare_system_fs.cho)" "effect-not-declared" "for this machine the same row says less than the body does"
 end
 
 # What the block does not discharge stays in the row, exactly: the addresses the module's own functions write to, the addresses the body writes to itself inside the block,
@@ -521,4 +529,61 @@ same "$(cat "$work/tagged.txt")" 1 "check says it with the rule's tag"
 if ! "$cancho" build "$work/reached.cho" -o "$work/reached" > "$work/reachedhost.txt" 2>&1; then
     fail "for this machine the same program is refused: $(head -c 300 "$work/reachedhost.txt")"
 fi
+end
+
+# A program for a system that keeps it apart (docs/program-target.md): every call of the system is an `svc`. The module defines all it calls, `@cancho_svc` is
+# the one function that leaves it, each function of the runtime asks by the number of its operation (the list of `syscode.system_files` and `system_glue`,
+# written out here, not read from the compiler), and the entry asks for the arguments (1001) and says the program ended (1000).
+# asked FUNCTION FILE: the number the function of the runtime asks `@cancho_svc` with, in module FILE.
+asked() {
+    awk -v fn="define [a-z0-9 ]*@$1\\\\(" '$0 ~ fn { inside = 1; next } inside && /^}/ { inside = 0 } inside && /@cancho_svc\(i64 [0-9]+/ { match($0, /@cancho_svc\(i64 [0-9]+/); print substr($0, RSTART + 16, RLENGTH - 16); exit }' "$2"
+}
+begin a_program_asks_its_system_by_svc_and_by_the_number_of_each_operation
+if "$cancho" build tests/probes/bare_program.cho --target aarch64-none-elf --program --emit ll -o "$work/program.ll" > "$work/program.txt" 2>&1; then
+    same "$(calls_undefined "$work/program.ll")" "" "what the module calls and does not define"
+    same "$(grep -c '^define i64 @cancho_svc(i64 %op, ...) naked noinline {$' "$work/program.ll")" 1 "the one function that leaves the program"
+    same "$(grep -c 'mov x8, x0\\0Amov x0, x1\\0Amov x1, x2\\0Amov x2, x3\\0Amov x3, x4\\0Amov x4, x5\\0Amov x5, x6\\0Amov x6, x7\\0Asvc #0\\0Aret' "$work/program.ll")" 1 "its text"
+    for pair in cancho_write_bytes:1 write:2 getchar:3 cancho_flush_out:4 cancho_arg:5 cancho_dir_open:6 cancho_dir_step:7 cancho_open:8 cancho_fd_read:9 \
+        cancho_fd_pread:10 cancho_fd_size:11 cancho_fd_close:12 cancho_dir_list:13 cancho_dir_next:14 cancho_dir_stat:16 cancho_fd_write:17 cancho_fd_sync:18 \
+        cancho_fd_lock:19 cancho_dir_rename:20 cancho_dir_remove:21 cancho_clock_ms:23 cancho_net_tcp_connect:24 cancho_net_conn_read:25 cancho_net_conn_write:26 \
+        cancho_poller_new:27 cancho_poller_ctl:28 cancho_poller_remove:29 cancho_poller_wait:30 cancho_net_tcp_listen:31 cancho_net_tcp_accept:32 \
+        cancho_fd_pwrite:33 cancho_fd_truncate:34; do
+        same "$(asked "${pair%%:*}" "$work/program.ll")" "${pair#*:}" "the number ${pair%%:*} asks with"
+    done
+    same "$(grep -c '@cancho_svc(i64 1001)' "$work/program.ll")" 1 "the entry asks how many arguments there are"
+    same "$(grep -c '@cancho_svc(i64 1000, i64 %w)' "$work/program.ll")" 1 "and says the program has ended, with main's value"
+    same "$(grep -c '@cancho_sys_on' "$work/program.ll" | tr -d ' ')" "$(grep -c '^@cancho_sys_on = global' "$work/program.ll")" "nothing waits for a lent system"
+else
+    fail "--program --emit ll said: $(head -c 300 "$work/program.txt")"
+fi
+end
+
+# The same program as an object by each backend: the function that leaves it is the same ten instructions, linked at the address a system's layout gives.
+begin a_program_is_the_same_svc_by_both_backends
+if command -v llvm-objdump > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1; then
+    printf 'ENTRY(cancho_program_start)\nSECTIONS { . = 0x400000; .text : { *(.text .text.*) } . = ALIGN(4096); .rodata : { *(.rodata .rodata.*) } . = ALIGN(4096); .data : { *(.data .data.*) } .bss : { *(.bss .bss.* COMMON) } . = ALIGN(4096); __cancho_heap_start = .; __cancho_heap_end = 0x3400000; }\n' > "$work/program.ld"
+    for b in llvm native; do
+        if "$cancho" build tests/probes/bare_program.cho --target aarch64-none-elf --program --backend $b --emit obj -o "$work/program-$b.o" > "$work/program-$b.txt" 2>&1 \
+            && ld.lld -T "$work/program.ld" "$work/program-$b.o" -o "$work/program-$b.elf" > "$work/link-$b.txt" 2>&1; then
+            llvm-objdump -d --no-show-raw-insn "$work/program-$b.elf" | sed -n '/<cancho_svc>:/,/^$/p' | sed 1d | grep -v '^$' | sed 's/^ *[0-9a-f]*: *//; s/^[[:space:]]*//; s/#0x0$/#0/' | tr -s ' \t' ' ' | tr '\n' ';' > "$work/svc-$b.txt"
+            same "$(cat "$work/svc-$b.txt")" "mov x8, x0;mov x0, x1;mov x1, x2;mov x2, x3;mov x3, x4;mov x4, x5;mov x5, x6;mov x6, x7;svc #0;ret;" "the function that leaves it, --backend $b"
+            same "$(llvm-readelf -h "$work/program-$b.elf" | grep -c 'Entry point address: *0x400028')" 1 "the entry, the function after it, --backend $b"
+        else
+            fail "--backend $b: $(head -c 300 "$work/program-$b.txt") $(head -c 300 "$work/link-$b.txt")"
+        fi
+    done
+else
+    echo "freestanding: no llvm-objdump or ld.lld here: the program was not disassembled" >&2
+fi
+end
+
+# `--program` is of the target with no system, and a program does not lend a system: both are refused, and nothing is written.
+begin a_program_is_refused_where_it_is_not_one
+"$cancho" build tests/probes/bare_program.cho --program --emit obj -o "$work/hosted-program.o" > "$work/hosted-program.txt" 2>&1
+same "$?" 2 "the status of --program without the target"
+same "$(head -1 "$work/hosted-program.txt")" '`--program` builds a program for a system that keeps it apart: it goes with `--target aarch64-none-elf`' "what it says"
+"$cancho" build tests/probes/bare_system_files.cho tests/probes/bare_system_fs.cho --target aarch64-none-elf --program --emit obj -o "$work/lends.o" > "$work/lends.txt" 2>&1
+same "$?" 1 "the status of a program with a system block"
+same "$(grep -c 'The program reaches something this target cannot do' "$work/lends.txt")" 1 "the rule"
+same "$(ls "$work" | grep -c '^lends.o$\|^hosted-program.o$')" 0 "no object is written"
 end

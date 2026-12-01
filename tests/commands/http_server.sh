@@ -36,21 +36,55 @@ one_per_round() {
 
 # held SCRIPT [SIZE]: a peer (the scripted client serving on a port of its own) with SCRIPT, whose `open S` dials the server on the port it was told; then the server
 # (which dials the peer first, and listens); the transcript in $got.
+#
+# The server is started only once this peer has said `listening`, and the files it says that in are emptied by this shell before the peer is started: the
+# redirection `2> held.err` empties the file in the child, which may run after this shell's first `grep`, and that grep then read the `listening` of the
+# previous case. The server dialled a peer that was not listening yet, gave up (status 4), and the peer waited at `accept 9` until it was killed with
+# nothing said: the intermittent failures of the held cases in CI (docs/http-server.md section 10). A peer that cannot listen (its port is taken) is
+# started again on other ports, and a server that ends by itself (it never does unless it could not listen or dial) is a failure that says so.
 held() {
-    _peer=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
-    _peer=$((20000 + _peer % 9000))
-    _srv=$((_peer + 1 + $(od -An -N1 -tu1 /dev/urandom | tr -d ' ')))
-    "$work/sk_client" "$_peer" "$1" serve "$_srv" > "$work/held.out" 2> "$work/held.err" &
-    _client=$!
-    _i=0
-    while ! grep -q '^listening$' "$work/held.err" 2> /dev/null && [ $_i -lt 60 ]; do sleep 0.05; _i=$((_i + 1)); done
+    _try=0
+    _listening=no
+    while [ $_try -lt 5 ] && [ $_listening = no ]; do
+        _peer=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
+        _peer=$((20000 + _peer % 9000))
+        _srv=$((_peer + 1 + $(od -An -N1 -tu1 /dev/urandom | tr -d ' ')))
+        : > "$work/held.out"
+        : > "$work/held.err"
+        "$work/sk_client" "$_peer" "$1" serve "$_srv" > "$work/held.out" 2> "$work/held.err" &
+        _client=$!
+        # Until it listens or ends (a taken port); 20 seconds bound only a peer that hangs.
+        _i=0
+        while [ $_i -lt 400 ]; do
+            if grep -q '^listening$' "$work/held.err" 2> /dev/null; then _listening=yes; break; fi
+            kill -0 $_client 2> /dev/null || break
+            sleep 0.05
+            _i=$((_i + 1))
+        done
+        if [ $_listening = no ]; then
+            kill -9 $_client 2> /dev/null
+            wait $_client 2> /dev/null
+            _try=$((_try + 1))
+        fi
+    done
+    if [ $_listening = no ]; then
+        fail "the peer never listened: $(head -c 200 "$work/held.out")"
+        got=
+        return 1
+    fi
     "$work/server_hold" "$_srv" "$_peer" ${2:+"$2"} > /dev/null 2>&1 &
     pid=$!
     _i=0
     while kill -0 $_client 2> /dev/null && [ $_i -lt 800 ]; do sleep 0.05; _i=$((_i + 1)); done
+    _ended=
+    if ! kill -0 $pid 2> /dev/null; then
+        wait $pid 2> /dev/null
+        _ended=$?
+    fi
     kill -9 $_client $pid 2> /dev/null
     wait $_client $pid 2> /dev/null
     got=$(cat "$work/held.out")
+    [ -z "$_ended" ] || fail "the server ended by itself, status $_ended (3: it could not listen on $_srv, 4: it could not dial the peer)"
 }
 
 # The rows of a client's replies.

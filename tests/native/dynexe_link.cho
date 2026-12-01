@@ -1,0 +1,105 @@
+edition 7;
+module dynexe_link;
+
+// dynexe_link.cho -- the native backend's ELF relocatable object made into an executable that the dynamic loader starts, with no linker
+// (`compiler/native/dynexe.cho`, `docs/native-link.md`). The driver does this for `--link own`; this takes the object a test made, so that the writer can be
+// held to what the system's linker makes of the same object.
+//
+//     cancho build tests/native/dynexe_link.cho compiler/native/dynexe.cho --std -o EXE
+//     EXE OBJECT.o > PROGRAM
+//
+// On the standard error: `ok: imports I relative R bytes B`, or `refused: REASON (N)` with status 1.
+
+import std.buffer;
+import std.io as console;
+import selfhost.dynexe;
+
+fn read_all[&h, &f, &p](heap: &!h Heap, fs: &f Fs(""), path: &p [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var b = buffer.empty(heap, 4096);
+    match open_read(fs, path) {
+        Opened::Failed(reason) => {
+            return b;
+        }
+        Opened::Ok(opened) => {
+            var file = opened;
+            var chunk = buffer.empty(heap, 1048576);
+            borrow mut file as &!handle in {
+                var going = true;
+                while going {
+                    borrow mut chunk as &!c in {
+                        match file_read(handle, buffer.room(c)) {
+                            Read::Got(n) => {
+                                buffer.filled(c, n);
+                                b = buffer.append(heap, b, buffer.bytes(c));
+                                buffer.clear(c);
+                            }
+                            Read::End => {
+                                going = false;
+                            }
+                            Read::Failed(reason) => {
+                                going = false;
+                            }
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, chunk);
+            file_close(file);
+        }
+    }
+    return b;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            borrow args as &a in {
+                borrow fs as &f in {
+                    let object = read_all(h, f, arg(a, 1));
+                    borrow object as &ob in {
+                        let made = dynexe.make(h, buffer.bytes(ob));
+                        let dynexe.Made { file, why, number, imports, relative } = made;
+                        var said = buffer.empty(h, 256);
+                        if why != 0 {
+                            status = 1;
+                            said = buffer.append(h, said, "refused: ");
+                            said = buffer.append(h, said, dynexe.why_text(why));
+                            said = buffer.append(h, said, " (");
+                            said = buffer.push_nat(h, said, number);
+                            said = buffer.append(h, said, ")");
+                        } else {
+                            borrow file as &fb in {
+                                buffer.write(i, fb);
+                                said = buffer.append(h, said, "ok: imports ");
+                                said = buffer.push_nat(h, said, imports);
+                                said = buffer.append(h, said, " relative ");
+                                said = buffer.push_nat(h, said, relative);
+                                said = buffer.append(h, said, " bytes ");
+                                said = buffer.push_nat(h, said, buffer.size(fb));
+                            }
+                        }
+                        buffer.drop(h, file);
+                        said = buffer.append(h, said, "\n");
+                        borrow said as &sb in {
+                            console.error_all(i, buffer.bytes(sb));
+                        }
+                        buffer.drop(h, said);
+                    }
+                    buffer.drop(h, object);
+                }
+            }
+        }
+    }
+    release(fs);
+    release(args);
+    release(heap);
+    release(io);
+    return status;
+}

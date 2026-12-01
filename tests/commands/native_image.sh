@@ -26,12 +26,12 @@ same "$(od -An -tx1 -j24 -N8 "$work/probe.elf" | tr -d ' \n')" "0000084000000000
 tail -c +4097 "$work/probe.elf" > "$work/part.img"
 same "$(cmp -s "$work/part.img" "$work/probe.img"; echo $?)" 0 "the executable's part against the flat image"
 # The image starts with the boot page's first instruction, and holds no more than it reaches: the object of the same program, which holds all of the
-# module, is several times its size.
+# module, is larger. (It was three times larger while `--std` brought the whole library; it brings what the probe imports since alpibrusl/cancho#916.)
 build --emit obj -o "$work/probe.o" > /dev/null 2>&1
 size=$(wc -c < "$work/probe.img" | tr -d ' ')
 whole=$(wc -c < "$work/probe.o" | tr -d ' ')
 [ "$size" -gt 4096 ] || fail "the image is $size bytes"
-[ $((size * 3)) -lt "$whole" ] || fail "the image is $size bytes and the object $whole: what is not reached was not dropped"
+[ "$size" -lt "$whole" ] || fail "the image is $size bytes and the object $whole: what is not reached was not dropped"
 same "$(ls "$work" | grep -c 'native.o$\|link.log$')" 0 "nothing is left beside the files"
 end
 
