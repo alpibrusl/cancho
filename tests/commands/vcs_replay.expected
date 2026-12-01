@@ -175,7 +175,15 @@ ok what_replay_refuses
 |   "command": "replay",
 |   "ok": false,
 |   "refused": {
+|     "diagnostics": [
+|       {
+|         "message": "The name in call position is not a function in this program: a local binding is a value, not something to call.",
+|         "rule": "not-a-function"
+|       }
+|     ],
 |     "message": "a.cho: not-a-function: The name in call position is not a function in this program: a local binding is a value, not something to call.",
+|     "path": "a.cho",
+|     "rule": "not-a-function",
 |     "tag": "gate-failed"
 |   }
 | }

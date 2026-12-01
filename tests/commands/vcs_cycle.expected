@@ -1,5 +1,4 @@
 ok the_whole_cycle_is_pinned
-GAP: ref-moved says where the winner left the ref: the Rust compiler also says the ref, the head it is at and the one expected, the compiler in cancho says the tag and a sentence only
 ok every_refusal_has_its_tag
 ok an_anchored_edit_applies_once_or_not_at_all
 ok a_binary_file_is_a_snapshot_and_a_symlink_is_a_link
