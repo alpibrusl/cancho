@@ -134,6 +134,74 @@ fi
 names_hold "$work/hello-a64" aarch64-linux-gnu-readelf aarch64-linux-gnu-nm aarch64-linux-gnu-addr2line aarch64-linux-gnu-objdump bl
 end
 
+# RELRO (docs/native-link.md section 12): `.dynamic` and the GOT, which the loader fills before `_start` and nothing writes after, are made read-only by it.
+# relro_holds FILE READELF: one `PT_GNU_RELRO`, which covers `.dynamic` and `.got`, ends on a page (the `PT_LOAD`s' alignment: the loader rounds its end down
+# to a page, so a part page is left writable), starts in a `PT_LOAD` that is written, and ends at or before `.data` and `.bss`, which the program writes; and
+# every name is bound at the start (`BIND_NOW`, `NOW`), so the GOT is whole before the loader takes the right to write it away.
+relro_holds() {
+    f=$1
+    command -v "$2" > /dev/null 2>&1 || return 0
+    same "$($2 -lW "$f" | grep -c 'GNU_RELRO')" 1 "$f: GNU_RELRO headers"
+    relro=$($2 -lW "$f" | awk '$1 == "GNU_RELRO" { print $3, $6 }')
+    page=$($2 -lW "$f" | awk '$1 == "LOAD" { print $NF; exit }')
+    [ -n "$relro" ] && [ -n "$page" ] || return 0
+    start=$((${relro% *})); stop=$((${relro% *} + ${relro#* }))
+    same "$((stop % page))" 0 "$f: where RELRO ends ($stop), in a page of $((page))"
+    for s in .dynamic .got; do
+        at=$($2 -SW "$f" | awk -v s="$s" '$2 == s { print "0x" $4, "0x" $6 } $3 == s { print "0x" $5, "0x" $7 }' | head -1)
+        [ -n "$at" ] || { fail "$f: no $s"; continue; }
+        [ "$((${at% *}))" -ge "$start" ] && [ "$((${at% *} + ${at#* }))" -le "$stop" ] || fail "$f: $s at $at, outside RELRO [$start, $stop)"
+    done
+    for s in .data .bss; do
+        at=$($2 -SW "$f" | awk -v s="$s" '$2 == s { print "0x" $4 } $3 == s { print "0x" $5 }' | head -1)
+        [ -n "$at" ] && [ "$((at))" -ge "$stop" ] || fail "$f: $s at $at, inside RELRO [$start, $stop)"
+    done
+    written=$($2 -lW "$f" | awk -v a="$start" '$1 == "LOAD" && $7 == "RW" { print $3, $6 }' | while read -r v m; do
+        [ "$((v))" -le "$start" ] && [ "$start" -lt "$((v + m))" ] && echo yes; done)
+    same "$written" yes "$f: RELRO starts in a PT_LOAD that is written"
+    same "$($2 -dW "$f" | grep -cE '\(FLAGS\) +BIND_NOW|\(FLAGS_1\) +Flags: NOW PIE')" 2 "$f: every name bound at the start"
+}
+# page_of PID ADDRESS-IN-FILE FILE: the rights of the mapping that holds the address, the program's base read from /proc/PID/maps (its first mapping).
+page_of() {
+    [ -r "/proc/$1/maps" ] || return 0
+    awk -v f="$3" '$6 == f { print $1, $2 }' "/proc/$1/maps" > "$work/maps.$1" 2> /dev/null
+    base=$(head -1 "$work/maps.$1" | cut -d- -f1)
+    [ -n "$base" ] || return 0
+    want=$((0x$base + $2))
+    while read -r range rights; do
+        lo=$((0x${range%-*})); hi=$((0x${range#*-}))
+        [ "$want" -ge "$lo" ] && [ "$want" -lt "$hi" ] && echo "$rights"
+    done < "$work/maps.$1"
+}
+begin the_loader_makes_the_got_read_only
+if [ -n "$here" ]; then
+    relro_holds "$work/hello" readelf
+    [ ! -x "$work/own-tally" ] || relro_holds "$work/own-tally" readelf
+    # While it runs: `tally` waits on standard input (a fifo held open), and the pages of its GOT and of its values are read from /proc.
+    if [ -r /proc/self/maps ] && [ -x "$work/own-tally" ] && command -v readelf > /dev/null 2>&1; then
+        rm -f "$work/tally-in"
+        mkfifo "$work/tally-in"
+        "$work/own-tally" < "$work/tally-in" > "$work/tally-run.out" 2>&1 &
+        pid=$!
+        exec 4> "$work/tally-in"
+        got=$(readelf -SW "$work/own-tally" | awk '$2 == ".got" { print $4 } $3 == ".got" { print $5 }')
+        bss=$(readelf -SW "$work/own-tally" | awk '$2 == ".bss" { print $4 } $3 == ".bss" { print $5 }')
+        # The program is started once the fifo is open at both ends, and the loader has taken the right to write away before `main` reads: up to 5 s
+        # for both on a slow machine.
+        n=0
+        while [ "$n" -lt 50 ] && kill -0 "$pid" 2> /dev/null && [ "$(page_of "$pid" "0x$got" "$work/own-tally")" != "r--p" ]; do sleep 0.1; n=$((n + 1)); done
+        same "$(page_of "$pid" "0x$got" "$work/own-tally")" "r--p" "the rights of the GOT's page while tally runs"
+        same "$(page_of "$pid" "0x$bss" "$work/own-tally")" "rw-p" "the rights of .bss's page while tally runs"
+        exec 4>&-
+        wait "$pid"
+        same "$?" 0 "tally's status"
+    fi
+fi
+# AArch64's, written on any machine, read with the machine's tools and the cross ones.
+relro_holds "$work/hello-a64" readelf
+relro_holds "$work/hello-a64" aarch64-linux-gnu-readelf
+end
+
 begin what_it_cannot_honour_is_refused
 own build examples/hello.cho --host linux -l m -o "$work/no-l" > "$work/l.txt" 2>&1
 same "$?" 1 "the status with -l"
