@@ -5,7 +5,7 @@ module dynexe_link;
 // (`compiler/native/dynexe.cho`, `docs/native-link.md`). The driver does this for `--link own`; this takes the object a test made, so that the writer can be
 // held to what the system's linker makes of the same object.
 //
-//     cancho build tests/native/dynexe_link.cho compiler/native/dynexe.cho --std -o EXE
+//     cancho build tests/native/dynexe_link.cho compiler/native/dynexe.cho compiler/native/dynreach.cho --std -o EXE
 //     EXE OBJECT.o > PROGRAM
 //
 // On the standard error: `ok: imports I relative R bytes B`, or `refused: REASON (N)` with status 1.

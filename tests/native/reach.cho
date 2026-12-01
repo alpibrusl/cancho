@@ -1,0 +1,67 @@
+// reach.cho -- the program of tests/commands/native_reach.sh (docs/native-link.md section 13): `--link own` leaves out what `main` does not reach, and
+// keeps what it reaches only as a value (`twice`, `thrice`, given to `apply` and never called by name) and only through a value (the elements of
+// `squares`, whose header in `.data` holds their address). `cubes` is read by nothing: its header and its elements are left out.
+//
+//     ARGS    prints
+//     (none)  42, then 1016
+//     6 args  63, then 1016
+import std.io;
+
+// Read by `main`: its header is reached from the code, and its elements only through the header (a relocation of `.data`).
+static squares: [int] {
+    let table = alloc_slice[static](5, 0);
+    var i = 0;
+    while i < 5 {
+        table[i] = i * i + 1000;
+        i = i + 1;
+    }
+    return table;
+}
+
+// Read by nothing.
+static cubes: [int] {
+    let table = alloc_slice[static](5, 0);
+    var i = 0;
+    while i < 5 {
+        table[i] = i * i * i + 7777;
+        i = i + 1;
+    }
+    return table;
+}
+
+fn twice(x: int) -> [] int {
+    return x + x;
+}
+
+fn thrice(x: int) -> [] int {
+    return x + x + x;
+}
+
+fn apply(f: fn(int) -> [] int, x: int) -> [] int {
+    return f(x);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(ffi);
+    release(fs);
+    release(heap);
+    // `twice` and `thrice` are never called by name: each is a value given to `apply`.
+    var n = 0;
+    borrow args as &a in {
+        if arg_count(a) > 5 {
+            n = apply(thrice, 21);
+        } else {
+            n = apply(twice, 21);
+        }
+    }
+    release(args);
+    borrow mut io as &!i in {
+        io.print_int(i, n);
+        io.newline(i);
+        io.print_int(i, squares[4]);
+        io.newline(i);
+    }
+    release(io);
+    return 0;
+}
