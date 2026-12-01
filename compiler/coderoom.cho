@@ -1,7 +1,7 @@
 module selfhost.coderoom;
 
 // coderoom.cho -- the room the code the checker writes is given (`emit.cho`), out of `ast.cho` (alpibrusl/cancho#916, docs/compiler-memory.md
-// section 7). Four buffers, a byte to an int, `st[49]` saying which:
+// sections 7 and 8). Four buffers, seven bytes to an int (`packed`), `st[49]` saying which:
 //
 //     0 the output, the finished functions, kept           (st[43] its base, st[44] how much is written)
 //     1 the body of the function being written             (st[45], st[46])
@@ -10,7 +10,7 @@ module selfhost.coderoom;
 //
 // laid out in that order after the state's tables; then the values pushed for a call (st[51]). Each has a room of its own (`cap`): 0 and 3
 // keep the whole program, so they are sized by its tokens, `per` words a token above a floor; 1 and 2 hold one function at a time and are
-// emptied after it, so they start at a fixed room that grows with `per`, as the program is written again. `st[50]` is buffer 0's room.
+// emptied after it, so they start at a fixed room that grows with `per`, as the program is written again. `st[50]` is buffer 0's room, in bytes.
 
 import selfhost.ast;
 
@@ -65,13 +65,51 @@ pub fn cap(k: int, tokens: int, per: int) -> [] int {
     return grown;
 }
 
+// The bytes a buffer holds are packed `packed()` to a word (section 8 of docs/compiler-memory.md): seven, so that a word is never negative and
+// no shift of a byte into it can overflow. A buffer's room is counted in bytes, its base in words; `get` and `set` are the only ways in.
+pub fn packed() -> [] int {
+    return 7;
+}
+
+// The words `bytes` take.
+pub fn words(bytes: int) -> [] int {
+    return (bytes + packed() - 1) / packed();
+}
+
+// The byte at `i` of buffer `t`.
+pub fn get[&s](st: &!s [int], t: int, i: int) -> [] int {
+    return st[base(st, t) + i / packed()] >> 8 * (i % packed()) & 255;
+}
+
+// The byte at `i` of buffer `t` made `b` (0 to 255): the others of its word kept.
+pub fn set[&s](st: &!s [int], t: int, i: int, b: int) -> [] int {
+    let at = base(st, t) + i / packed();
+    let shift = 8 * (i % packed());
+    let old = st[at] >> shift & 255;
+    st[at] = st[at] - (old << shift) + ((b & 255) << shift);
+    return 0;
+}
+
+fn base[&s](st: &!s [int], t: int) -> [] int {
+    if t == 0 {
+        return st[43];
+    }
+    if t == 1 {
+        return st[45];
+    }
+    if t == 2 {
+        return st[47];
+    }
+    return st[56];
+}
+
 // The state is `ast.size_for_room` plus this; the buffers follow the tables.
 pub fn emit_size(tokens: int) -> [] int {
     return emit_size_per(tokens, emit_per());
 }
 
 pub fn emit_size_per(tokens: int, per: int) -> [] int {
-    return cap(0, tokens, per) + cap(1, tokens, per) + cap(2, tokens, per) + cap(3, tokens, per) + 4 * (tokens + 16) + ast.const_region() + ast.inst_region();
+    return words(cap(0, tokens, per)) + words(cap(1, tokens, per)) + words(cap(2, tokens, per)) + words(cap(3, tokens, per)) + 4 * (tokens + 16) + ast.const_region() + ast.inst_region();
 }
 
 pub fn layout_emit[&s](st: &!s [int], tokens: int, files: int) -> [] int {
@@ -90,31 +128,31 @@ pub fn layout_emit_room[&s](st: &!s [int], tokens: int, files: int, per: int, ro
     st[42] = 0;
     st[43] = base;
     st[44] = 0;
-    st[45] = st[43] + cap(0, tokens, per);
+    st[45] = st[43] + words(cap(0, tokens, per));
     st[46] = 0;
-    st[47] = st[45] + cap(1, tokens, per);
+    st[47] = st[45] + words(cap(1, tokens, per));
     st[48] = 0;
     st[49] = 0;
-    st[50] = cap(0, tokens, per);
-    st[56] = st[47] + cap(2, tokens, per);
+    st[56] = st[47] + words(cap(2, tokens, per));
     st[57] = 0;
-    st[51] = st[56] + cap(3, tokens, per);
+    st[51] = st[56] + words(cap(3, tokens, per));
+    st[50] = room_of(st, 0);
     st[52] = 0;
     st[58] = 0;
     st[62] = st[51] + 4 * (tokens + 16);
     return 0;
 }
 
-// The room of buffer `t` as laid out: from its base to the next's.
+// The room of buffer `t` as laid out, in bytes: from its base to the next's.
 pub fn room_of[&s](st: &!s [int], t: int) -> [] int {
     if t == 0 {
-        return st[45] - st[43];
+        return packed() * (st[45] - st[43]);
     }
     if t == 1 {
-        return st[47] - st[45];
+        return packed() * (st[47] - st[45]);
     }
     if t == 2 {
-        return st[56] - st[47];
+        return packed() * (st[56] - st[47]);
     }
-    return st[51] - st[56];
+    return packed() * (st[51] - st[56]);
 }

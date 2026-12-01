@@ -234,7 +234,7 @@ fn note_left_out[&s](st: &!s [int], item: int, instance: int) -> [] int {
 }
 
 fn out_byte[&s](st: &!s [int], at: int) -> [] int {
-    return st[st[43] + at];
+    return coderoom.get(st, 0, at);
 }
 
 fn out_spells[&s](st: &!s [int], at: int, word: &static [byte]) -> [] bool {
@@ -593,13 +593,13 @@ fn module_bytes[&h, &s](heap: &!h Heap, st: &!s [int]) -> [heap] buffer.Buffer {
     var out = buffer.append(heap, buffer.empty(heap, st[57] + st[44] + 48), module_name());
     var at = 0;
     while at < st[57] {
-        out = buffer.push(heap, out, byte_of(st[st[56] + at]));
+        out = buffer.push(heap, out, byte_of(coderoom.get(st, 3, at)));
         at = at + 1;
     }
     out = buffer.push(heap, out, byte_of(10));
     at = 0;
     while at < st[44] {
-        out = buffer.push(heap, out, byte_of(st[st[43] + at]));
+        out = buffer.push(heap, out, byte_of(coderoom.get(st, 0, at)));
         at = at + 1;
     }
     return out;
@@ -610,13 +610,13 @@ fn print_module[&i, &s](io: &!i Io, st: &!s [int]) -> [io_write] int {
     console.write_all(io, module_name());
     var at = 0;
     while at < st[57] {
-        putchar(io, st[st[56] + at]);
+        putchar(io, coderoom.get(st, 3, at));
         at = at + 1;
     }
     console.newline(io);
     at = 0;
     while at < st[44] {
-        putchar(io, st[st[43] + at]);
+        putchar(io, coderoom.get(st, 0, at));
         at = at + 1;
     }
     return 0;

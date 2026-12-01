@@ -82,7 +82,7 @@ pub fn print_text[&h, &i, &x](heap: &!h Heap, io: &!i Io, src: &x [byte], how: i
             } else {
                 var k = 0;
                 while k < st[54] {
-                    out = buffer.push(heap, out, byte_of(st[st[43] + k]));
+                    out = buffer.push(heap, out, byte_of(coderoom.get(st, 0, k)));
                     k = k + 1;
                 }
             }

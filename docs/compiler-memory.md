@@ -126,5 +126,31 @@ The output is the same: the compiler's own object and cancho-os's kernel module,
 are the same bytes. (Compared first with a compiler built before #924 had changed the native backend, the objects differed by 241
 functions, which #924 had made smaller: the comparison is with the compiler of the same main, or it compares two backends.)
 
-What is left of the kernel's 723 MB is buffers 0 and 3, 32 words a token each (about 540 MB), one byte to a word: holding them as bytes would
-divide that by eight.
+What was left of the kernel's 723 MB was buffers 0 and 3, 32 words a token each (about 540 MB), one byte to a word: section 8.
+
+## 8. The code held as bytes (the code's memory, second step)
+
+The buffers held a byte in each word of eight. They now hold **seven** (`coderoom.packed`): seven, not eight, so that a word is never negative
+and no shift of a byte into it can overflow, which cancho checks. A buffer's room is counted in bytes and its base in words; every read and
+write of one goes through `coderoom.get` and `coderoom.set` (the writer `emit.put`, `emit.copy`, the module's readers in `driver.cho` and
+`clifmt.cho`, `sink.cho`, and the rewriting of a block that runs in `syscode.cho`), and no other code reaches a buffer's words.
+
+| program | after section 7 | after this | tries |
+|---|---|---|---|
+| cancho-os's `src/clock.cho` | 17.1 MB | 12.5 MB | 1 |
+| `src/fat.cho` | 23.7 MB | 15.3 MB | 1 |
+| `sim/netpeer.cho src/inet.cho` | 29.6 MB | 17.3 MB | 1 |
+| `tests/probes/bare_program.cho --std` | 15.7 MB | 11.8 MB | 1 |
+| cancho-os's kernel, `check ... --std` | 722.9 MB | **278.4 MB** | 1 |
+| the compiler's own sources | 745.1 MB | 286.9 MB | 1 |
+
+The kernel is under the 512 MB #916 asks for (7,543 MB when it began). **The time**: the compiler building its own sources to an object,
+three rounds each, the two in turn: 7.30 s with the bytes a word apiece, 7.56 s packed, **1.036 times** (#916 allows 1.05). **The output** is the
+same: the compiler's own object and cancho-os's kernel module are the same bytes as section 7's compiler writes.
+
+## 9. What is left
+
+- **The nodes**: 16 words a token (section 5), a third of what the kernel asks for now.
+- **The fixed part**: about 2.1 million words (16 MB) whatever the program: most of what a small program asks for.
+- **The board's side**: a program's block on cancho-os is 64 MB (alpibrusl/cancho-os#57). Every program of section 3's table fits it now;
+  cancho-os's own kernel, at 278 MB, needs a larger block, which is #57.
