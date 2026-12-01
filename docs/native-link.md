@@ -201,18 +201,18 @@ also keeps the writer apart from the generator, which is being changed.
 
 ## 5. What was built: `compiler/native/dynexe.cho`
 
-[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines, pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
+[`compiler/native/dynexe.cho`](../compiler/native/dynexe.cho) (1,158 lines when it was written, 1,321 with section 11's table; pure, imports only `std.buffer`): the object's bytes in, the executable's bytes
 or a refusal with a number out. [`tests/native/dynexe_link.cho`](../tests/native/dynexe_link.cho) runs it on a file. The file it writes:
 
 | part | file offset = address | holds |
 |---|---|---|
 | read and run | from 0 | ELF header (`ET_DYN`, entry `_start`); 6 program headers; `.interp`; `.dynsym` (one undefined `GLOBAL` symbol a name, `FUNC` if a call reaches it, else `OBJECT`); `.dynstr`; `.hash` (System V, `n/2 + 1` buckets); `.gnu.version`/`.gnu.version_r` only when `posix_spawn` is imported on x86-64; `.rela.dyn` (RELATIVE, then GLOB_DAT); `_start`; the stubs; the object's `.text`, every relocation resolved; `.rodata` |
 | read and written | the next 16 bytes of the file, one page higher in memory (4 KB on x86-64, 64 KB on AArch64) | `.dynamic` (15 entries, the last two empty; 18 with versions); the GOT; `.data` with each address made its address at base 0; `.bss` |
-| for readers | after them | `.shstrtab` and 13 or 15 section headers, so that `readelf`, `llvm-readobj` and `objdump -d` read it; the loader reads none |
+| for readers | after them | `.shstrtab` and 13 or 15 section headers, so that `readelf`, `llvm-readobj` and `objdump -d` read it; the loader reads none. Since section 11, `.symtab` and `.strtab` too, and 15 or 17 headers |
 
 Refusals (`why_text`): not an object of the backend's shape; a section, name or relocation outside the file; a relocation of a kind it has not, or a
 library name reached as an address of the object (`PC32`, `ADR_PREL_PG_HI21`) or a name of the object reached through the GOT; a distance that does not
-fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names), no `PT_GNU_RELRO`, and headers and constants are in the part that
+fit; no `main`. **Not done in it:** no `.symtab` (a debugger sees no function names; written since, section 11), no `PT_GNU_RELRO`, and headers and constants are in the part that
 runs (a linker with `-z separate-code` gives them their own); no `-l`. The driver calls it since the slice of section 9.
 
 ---
@@ -264,7 +264,7 @@ takes 42 s against 3 min 54 s under qemu, and a debugger works. The **acceptance
 
 ## 8. The slices, to #917's acceptance on linux-aarch64
 
-Slices 1 to 4 are built (section 9 says how, and what was measured); 5 and 6 are not.
+Slices 1 to 4 are built (section 9 says how, and what was measured); of 5, the functions' names (section 11); 6 is not.
 
 1. **The driver** (built): `cancho build --backend native` on Linux takes `--link own`, with which `link_object` (`compiler/cliprog.cho`) hands the
    object it has to `cliown.link` (`compiler/cliown.cho`), which calls `dynexe.make` and writes the program, starting nothing; `-l`/`-L` with it are
@@ -278,7 +278,7 @@ Slices 1 to 4 are built (section 9 says how, and what was measured); 5 and 6 are
    stage 3: #917's acceptance.
 4. **The names held to the library** (built): a test runs `nm -D` over the machine's `libc.so.6` and finds every name the compiler's object asks of it, and
    the version the writer asks for, so that a runtime change that adds a name a library lacks fails before a program does.
-5. **For people**: `.symtab` with the functions' names, `PT_GNU_RELRO` over the GOT, and constants out of the part that runs.
+5. **For people**: `.symtab` with the functions' names (built, section 11), `PT_GNU_RELRO` over the GOT, and constants out of the part that runs (not built).
 6. **`extern fn` with `-l`**, if wanted: reading each library's `.so` for its `DT_SONAME` and names (`libssl.so` is itself a `-dev` package's link).
 
 Slices 1 to 3 are #917's acceptance; 4 is what keeps it; 5 and 6 are not needed for it. macOS (`dyld`, `LC_*` commands, signing on Apple silicon) is not
@@ -376,10 +376,14 @@ reaches the same fixed point; but three things would change for someone who buil
 
 - a build with `-l` or `-L` would be refused, where it links today (the default could fall back to the system's linker when either is given, and should);
 - a function the C library lacks would be found when the program starts, not when it is built;
-- the program has no `.symtab`: a debugger, `perf` and a backtrace see no function names (slice 5).
+- the program has no `.symtab`: a debugger, `perf` and a backtrace see no function names (slice 5). **No longer so** (section 11): the program names
+  every function and value the system's linker's program names, with the same size, kind and binding, and `gdb`'s backtrace reads the same.
 
-So the default stays `system`. The recommendation is to make `own` the default for `--backend native` on Linux once slice 5's `.symtab` is written, with
-`-l`/`-L` choosing `system` by themselves; the evidence above is then the measure that it changes nothing else.
+So the default stays `system`. The recommendation was to make `own` the default for `--backend native` on Linux once slice 5's `.symtab` is written, with
+`-l`/`-L` choosing `system` by themselves; the evidence above is then the measure that it changes nothing else. That `.symtab` is written now and the
+measures were taken again with it (section 11.3), so what is left between `--link own` and the default is the first two points, a choice and not a gap:
+**whether to make it the default is the owner's decision**, and this slice does not make it. `PT_GNU_RELRO` and constants out of the part that runs (the
+rest of slice 5) harden the program; neither changes what it does, and neither was asked for by the default.
 
 ---
 
@@ -393,3 +397,101 @@ So the default stays `system`. The recommendation is to make `own` the default f
 
 So the acceptance is met on everything this repository can run, and what remains is CI's run of the job on linux-aarch64: until it has passed once, the
 last row of the first condition is "shown under qemu", not "shown on the machine".
+
+---
+
+## 11. The functions' names in the program (slice 5, its first part)
+
+Section 9.5 names one thing that blocks making `--link own` the default for people: the program it writes has no `.symtab`, so `gdb`, `perf`, `addr2line`
+and a backtrace see addresses and no names. This is the design for the table, and then what was measured.
+
+### 11.1 What the system's linker writes, and what the object already has
+
+`readelf -sW` of `examples/hello.cho` built with `--backend native` and linked by `ld` (x86-64), against the object the backend wrote: the object's
+`.symtab` is already the table a person wants. Each function of the module is a `FUNC` with its size, each value an `OBJECT` with its size, a name of the
+module alone (`str.0`, `cancho_byte_mask64`) is `LOCAL` and one other objects see (`cancho_trap`, `main`) `GLOBAL`, the locals first (`elf.cho`, `symbol`
+and `object`); a name of the C library is `GLOBAL` and undefined. The linker keeps every one of them as it is, its value made the address it ends at,
+and adds its own: the crt files' (`Scrt1.o`'s `_start`, crtstuff's six functions and values, `FILE` names), `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`,
+`__GNU_EH_FRAME_HDR`, `_edata`, `__dso_handle` and the like; and it gives each undefined name the type the library gives it (`FUNC`, `OBJECT`) and its
+version in the name (`puts@GLIBC_2.2.5`). 125 entries for hello, of which 91 are the object's.
+
+### 11.2 What `dynexe` writes
+
+- **`.symtab`**: the null entry; then every symbol of the object, the `LOCAL` ones first and the others after, each in the object's order; a defined
+  one keeps its type, binding, size and name, its section becomes the program's section that holds it (`.text`, `.rodata`, `.data`, `.bss`) and its value
+  the address `address_of_symbol` already gives it; an undefined one (a name of the library) is `GLOBAL`, `FUNC` if a call reaches it and `OBJECT`
+  otherwise, as in `.dynsym`, with no version in its name (the loader does not read this table; the version stays where it is, in `.gnu.version`). Then
+  `_start`, `GLOBAL` `FUNC` with the size of its code (34 bytes on x86-64, 48 on AArch64), and `__libc_start_main`, undefined, when the object did not
+  name it. `sh_info` is the number of the first non-`LOCAL` entry; `sh_link` is `.strtab`.
+- **The stubs** (added once the first version was tried: `objdump -d` showed every call to the library as `call <_start+0x30>`, and a profiler would
+  have counted the time spent in a stub to `_start`): one `LOCAL` `FUNC` named `NAME@plt` for each stub a call reaches (8 bytes on x86-64, 16 on AArch64),
+  after the object's `LOCAL` names. A linker's `.symtab` has no such names: `objdump` and `gdb` make `puts@plt` up from its `.rela.plt`, and this program
+  has none, since it has no PLT; the name given is the one they make up, so a disassembly and a backtrace read as they do for a linked program.
+- **`.strtab`**: the object's `.strtab` copied whole, so every name keeps its offset, then `_start`, `__libc_start_main` when it is added, and the stubs'
+  names.
+- Both are sections with no `SHF_ALLOC` and no address, written after `.shstrtab` and before the section headers, past the end of the second `PT_LOAD`'s
+  bytes: **no byte that is loaded changes** but three fields of the ELF header that the loader does not read (`e_shoff`, `e_shnum`, `e_shstrndx`), and
+  neither does any program header, the entry or the dynamic part. The section headers gain two entries,
+  `.symtab` and `.strtab`, before `.shstrtab` (where `ld` puts them), so `.shstrtab` stays the last and the headers before them keep their numbers.
+- Nothing of crt's is written (there is no crt), nor `FILE` names, `_DYNAMIC` or `_GLOBAL_OFFSET_TABLE_`: no tool asked for here needs them. There is
+  no DWARF either: a debugger has names and addresses, not lines or variables, as for a program the system's linker makes of the same object.
+
+The object's symbols are read as `read_symbols` reads them already (each section number at most 4, each value inside its section); the binding, type and
+size are read from the same entries, and a size is copied as it is, so no input reaches a trap. `dynexe.cho` stays built from `std.buffer` alone (it does
+not import `elf.cho`, `tests/commands/duplication.sh`): what is reused of `elf.cho` is its output, the table it wrote, which is copied, not rebuilt.
+
+**What it is to show** (section 11.3): `nm`/`readelf -s` list `main` and a named function of the program with a nonzero size; `readelf -S` shows `.symtab`
+and `.strtab` without `A`; `readelf --all`, `llvm-readobj --all` and `objdump -d` say nothing wrong; `addr2line -f` and `gdb` name the function at an
+address inside it; the program runs and prints the same; the same bytes twice; the self-build's fixed point; the 176 programs of 9.1 the same.
+
+### 11.3 What was measured
+
+On the machine of section 1, with the compiler of this slice (built natively and with `--link own`, as in 9.3).
+
+**What the table holds.**
+
+| program | `.symtab` entries (ours / `ld`'s) | of which the object's | stubs named | functions defined | `.symtab` + `.strtab` bytes |
+|---|---:|---:|---:|---:|---:|
+| `examples/hello.cho` (no `--std`), x86-64 | 133 / 125 | 91 | 39 | 39 (1 `LOCAL`, 38 `GLOBAL`), and 13 values | 3,192 + 2,093 |
+| the same, AArch64 | 133 | 91 | 39 | the same | 3,192 + 2,093 |
+| the compiler, x86-64 | 14,662 / 14,609 | 14,575 | 84 | 4,970 (34 `LOCAL`, 4,936 `GLOBAL`), and 9,520 values | 351,888 + 146,674 |
+
+**Against the system's linker.** `nm -S --defined-only` of each program, `_start` and the stubs left out, as `size kind name`: every line of the program
+`--link own` writes is a line of the program `ld` writes of the same object (the same name, size, `T`/`t`/`R`/`r`/`D`/`B`), for `hello` and `tally`
+(the test) and for the compiler (all 14,204 of its lines; `ld`'s 3 more are crt's `completed.0`, `_IO_stdin_used`, `__abi_tag`). A backtrace from `gdb`,
+stopped in `putchar` in `hello`, is `putchar`, `lexs_30`, `main` for both; the program before this slice gave `??` after `putchar`.
+
+**What else changed: nothing loaded.** `hello` and `tally` (x86-64, with and without `--std`) and `hello` for AArch64, written by the compiler before this
+slice and by this one: the bytes before `.shstrtab` differ only at offsets 40, 41, 60 and 62 (`e_shoff`, `e_shnum`, `e_shstrndx`); the program headers and
+the entry are the same. The files grow by the table: `hello` 14,232 to 19,664 bytes (x86-64), 11,400 to 16,832 (AArch64); the compiler written with
+`--link own`, 8,807,560 at origin/main to 9,316,976 (498,562 of it the table; the rest is this slice's own code in the compiler), where `ld`'s of the same
+object is 9,324,024.
+
+| check | result |
+|---|---|
+| `readelf --all -W`, `llvm-readobj --all`, `objdump -d` of `hello`, of the compiler, and (with the `aarch64-linux-gnu-` tools) of AArch64's `hello` | no warning; `.symtab` and `.strtab` have no flags and address 0, after every byte a `PT_LOAD` takes |
+| `addr2line -f -e hello ADDR`, `ADDR` 4 bytes into `main`; `gdb -batch -ex 'info symbol ADDR'` | `main`; `main + 4 in section .text` |
+| every `call`/`bl` to an address in `objdump -d` of `hello` (x86-64 and AArch64) and of the compiler | each to the start of a name (none to `NAME+0x..`) |
+| written twice | the same bytes (the test; and the self-build below) |
+| **the self-build with no linker** (9.3's command: `build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`, `C` the compiler of this branch built natively with `--link own`) | stages 1, 2 and 3 **the same 9,316,976 bytes**, 3 min 18 s |
+| **equivalence** (9.1's 176 programs, system-linked against `--link own` with `PATH=/nonexistent`), x86-64 | **158 the same**, 0 differ, 18 built by neither (as in 9.1) |
+| the same, AArch64 under `qemu-aarch64` | 157 the same; `process_group_kill` differed because **the linked build** timed out under qemu (in 2 of 4 runs; `--link own`'s passed all 4), as in section 6 |
+| `native_dynexe.sh`: the writer on every 97th beginning of `tricky-x64.o` and with every 13th byte made 255 | each refused or made; none traps (the kept objects' sums were changed for the table: 10,472 and 9,192 bytes) |
+
+**The test** ([`tests/commands/native_link_own.sh`](../tests/commands/native_link_own.sh), check `the_program_names_its_functions`): for `hello`
+(x86-64) and AArch64's `hello` with the cross tools, each tool skipped where it is not installed: `.symtab` and `.strtab` not `SHF_ALLOC` and past every
+byte that is loaded; `readelf --all` (and `llvm-readobj`, `objdump -d`) say nothing wrong; `main` has a size and `addr2line` names an address inside it;
+every call `objdump -d` shows goes to the start of a name, and there are more than 20; `gdb` names the address; and `hello` and `tally` name nothing the
+system's linker does not name the same way. **Shown able to fail**, each mistake put into `dynexe.cho` alone, a compiler built of it, and the test run:
+
+| the mistake | caught by |
+|---|---|
+| `.symtab` given `SHF_ALLOC` | the flags, on both machines |
+| every name `GLOBAL` | the comparison with the linker's (`R cancho_ld` where `ld` has `r`), `hello` and `tally` |
+| every defined name's address 64 bytes on | the calls (`call <cancho_child_release+0x11>`), both machines |
+| every size 0 | `main` with a size, both machines; the comparison (no line has a size) |
+| `sh_info` 1 | `readelf --all` (`local symbol 1 found at index >= .symtab's sh_info`), both machines |
+| the stubs' names 4 bytes on | the calls (`call <__errno_location@plt+0x4>`), both machines |
+
+Before this slice the check failed on every step (no `.symtab`). **Left of slice 5:** `PT_GNU_RELRO` over the GOT and `.dynamic`, and the headers and
+constants out of the part that runs; neither was started.
