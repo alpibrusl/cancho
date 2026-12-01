@@ -77,12 +77,14 @@ function is enough.
 - the determinism of the bytes across Linux and Darwin;
 - whether the gate of the merged program agrees with the gate of each variant on the same declarations.
 
-## 5. Decisions for the owner
+## 5. Decisions
 
-- **Where the output goes:** a new directory `OUT` (proposed), or the base directory in place.
-- **Signature changes:** a changed signature conflicts when two variants change it, as a body change does (proposed);
-  a changed signature with an unchanged body is one change, as `vcs sync` counts it today.
-- **Library only first:** whether the command waits for the library (proposed: yes, the library is the first slice).
+Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the defaults proposed here:
+
+- **Where the output goes:** a new directory `OUT`. The base directory is not written in place.
+- **Signature changes:** a changed signature conflicts when two variants change it, as a body change does. A changed
+  signature with an unchanged body is one change, as `vcs sync` counts it today.
+- **Library first:** the library function is the first slice; the command waits for it.
 
 ## 6. Slices
 
