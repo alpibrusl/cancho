@@ -1,0 +1,101 @@
+# A structural merge by declaration (#520)
+
+Status: **design, nothing built.** The claims in §2 were measured on `cancho vcs sync` of this commit
+(a scratch git repository per scenario, `git merge` of two branches); the claims in §3 are the design and are not
+yet measured. This is the design the issue asks for (`CLAUDE.md`: the design is written before the code).
+
+## 1. What is asked
+
+Issue #520 (from `cancho-code`, which builds a program as a plan of functions and wants to build independent ones in
+parallel, each by its own agent in a private copy): a merge of N variants of one program against a common base, **by
+declaration identity**, as a command or a library function:
+
+- a declaration changed (added, body-modified, removed) by one variant and untouched by the others is taken;
+- the same declaration changed differently by two variants is a **named conflict**, never a silent pick;
+- imports and the `module` header merge as a set; a name clash between two *added* declarations is a conflict;
+- the result is gated (`cancho check`) and reported with the op records it implies;
+- deterministic: the same inputs give the same bytes.
+
+## 2. What exists, measured
+
+`cancho vcs sync` writes `.cancho/ids.txt`, one line per declaration, sorted by its key `fn <module> <name>`, as
+`fn <module> <name> <sig-hash> <body-hash>`. `docs/vcs.md` §8 said that an ordinary `git merge` of two branches
+"resolves as text" and that "a conflict lands on exactly the declarations that genuinely collided". Four scenarios,
+each a scratch repository with one `m.cho` as the base (`f`, `k`, `g` in A, C and D; `a`, `k`, `z` in B), and each
+variant is one commit on its own branch:
+
+| scenario | the two branches | `git merge` result | what it shows |
+|---|---|---|---|
+| A. disjoint, adjacent in key order | `a` changes `f`; `b` changes `g` (`f`, `g` are neighbours in `ids.txt`) | **conflict** in `.cancho/ids.txt`; `m.cho` merges clean | a conflict on declarations that did not collide |
+| B. disjoint, not adjacent | `a` changes `a`; `y` changes `z`; `k` (unchanged) between them | **clean** | the claim holds here |
+| C. the same declaration, changed differently | `a` changes `f` to 10; `c` changes `f` to 99 | **conflict** in `.cancho/ids.txt` and `m.cho` | a real collision, but a textual conflict, with no name for it |
+| D. two added declarations with one name | `p` and `q` each add `h` with different bodies | **conflict** in `.cancho/ids.txt` and `m.cho` | a name clash, textual, not named |
+
+So the claim in `docs/vcs.md` §8 is **false as stated**: the key order decides what git sees as one hunk, not the
+source's; A is a conflict between declarations that did not collide. The claim is true for B. It is corrected in place
+in `docs/vcs.md` §8. The text merge is still useful: it never picks silently (C and D conflict), and it is a
+starting point for §3, which does the per-declaration decision git cannot.
+
+## 3. Design
+
+**Identity.** A declaration is its key `(module, name)`, as `ids.txt` sorts it, with a signature hash and a body hash
+(`cancho-id`, unchanged). Three values per key for each of base `B` and variants `V1..Vn`: absent, or
+`(sig, body)`.
+
+**The decision for one key `k`.** Let `changed_i` be `V_i[k] != B[k]` (an addition, a body or signature change, or a
+removal counts).
+
+1. No variant changed `k`: keep `B[k]` (kept, or absent).
+2. Exactly one variant changed `k`, or several changed it to the same value: take that value (or the removal).
+3. Two or more variants changed `k` to different values: a **conflict** `conflicts-open` (the tag `docs/vcs-cli.md`
+   already reserves for merges, not yet produced) naming `k`, and each variant's value. Nothing is written for `k`.
+4. `k` absent in `B` and added by two or more variants: identical values merge as one addition; different values are
+   case 3 (a name clash between added declarations).
+
+**Imports and the `module` header.** Imports are merged as a set, in sorted order. The `module` line must agree across
+variants; if it does not, that is a conflict naming the header.
+
+**The result.** The merged program is written only if `cancho check` accepts it (the gate). A candidate that does not
+check is refused with `gate-failed` and nothing is written, as `cancho vcs record` refuses a change that does not check
+(`docs/vcs-cli.md` §17). The
+merge reports the op records it implies (`AddFunction`, `ModifyBody`, `RemoveFunction`, the kinds `vcs sync` already
+writes), so the merged history is the same op log a single writer would have produced.
+
+**Determinism.** The output order is the base order for keys in the base, then the added keys in variant order, then
+by key. The same inputs give the same bytes; this is a claim to measure, not one yet.
+
+**Interface.** Library first: a pure function `(base, variants) -> (merged, conflicts)` over the program texts. Then
+the command `cancho vcs merge --base DIR VARIANT... -o OUT`, exit 0 on a merge, 1 on conflicts or a refused gate, with
+the conflicts as a JSON array in the document, as every refusal of `cancho vcs` is (`docs/vcs-cli.md` §17).
+
+**Not in this design.** Concurrency primitives, locking, a server: the issue asks for none of them, and a pure
+function is enough.
+
+## 4. What is not measured yet
+
+- the cost of N variants (the implementation measures it on the program of `tests/commands`);
+- the determinism of the bytes across Linux and Darwin;
+- whether the gate of the merged program agrees with the gate of each variant on the same declarations.
+
+## 5. Decisions
+
+Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the defaults proposed here:
+
+- **Where the output goes:** a new directory `OUT`. The base directory is not written in place.
+- **Signature changes:** a changed signature conflicts when two variants change it, as a body change does. A changed
+  signature with an unchanged body is one change, as `vcs sync` counts it today.
+- **Library first:** the library function is the first slice; the command waits for it.
+
+## 6. Slices
+
+1. This design (documents only). Index row in `docs/README.md`; correction in `docs/vcs.md` §8.
+2. **Built.** The decisions of §3 over the declaration views of `vcsdecl.view` (one line per key, `KEY`, the signature id
+   and the body id): `compiler/vcsmerge.cho`, `decide`. Measured by `tests/commands/vcs_merge.sh` on
+   `tests/vcs_fixtures/merge/driver.cho`: A (both changes taken), C (a conflict on the changed declaration, the other
+   taken), B (both taken with an unchanged key between them), D (a conflict on the name added twice), a removal, and no
+   change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
+3. Writing the merged program text. Read from `compiler/identity.cho` (lines 1424 to 1456, not measured yet): the
+   identity code already takes each declaration's offset in the text from the AST (`ast.get(st, id, 4)`), so the start of
+   a span is there; its end is not yet read. The source span of each declaration is needed, which a view does not carry, so
+   this slice adds it (planned), then the gate on the merged result, the command, and the op records. Measured against
+   the examples of §2.

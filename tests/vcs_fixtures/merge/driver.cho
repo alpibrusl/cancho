@@ -1,0 +1,101 @@
+module merge_driver;
+
+// The fixtures of `docs/vcs-merge.md` section 2 (A to D), and three more (a removal, no change at all, and a key between two changed ones, which is B), run through
+// `selfhost.vcsmerge.decide` on declaration views written as `vcsdecl.view` writes them. Each scenario prints its name, the merged view, a line
+// `--- conflicts`, and the conflicts. The expected output is `driver.expected` (`tests/commands/vcs_merge.sh`).
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.vcsmerge;
+
+// The variants joined as `vcsmerge.decide` takes them: each view, then byte 1.
+fn joined[&h, &x, &y](heap: &!h Heap, first: &x [byte], second: &y [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(first) + len(second) + 2), first);
+    out = buffer.push(heap, out, byte_of(1));
+    return buffer.append(heap, out, second);
+}
+
+fn show[&h, &j, &x, &y, &z](heap: &!h Heap, io: &!j Io, name: &x [byte], base: &y [byte], variants: &z [byte]) -> [heap, io_write] int {
+    console.write_all(io, name);
+    console.newline(io);
+    let (merged, conflicts) = vcsmerge.decide(heap, base, variants);
+    borrow merged as &mb in {
+        console.write_all(io, buffer.bytes(mb));
+    }
+    console.write_all(io, "--- conflicts\n");
+    borrow conflicts as &cb in {
+        console.write_all(io, buffer.bytes(cb));
+    }
+    buffer.drop(heap, merged);
+    buffer.drop(heap, conflicts);
+    return 0;
+}
+
+fn run[&h, &j](heap: &!h Heap, io: &!j Io) -> [heap, io_write] int {
+    let base = "fn m f\0s\0b1\nfn m g\0s\0b2\n";
+    // A: f and g, neighbours in key order, each changed by one variant: both are taken.
+    let a_f = "fn m f\0s\0b3\nfn m g\0s\0b2\n";
+    let b_g = "fn m f\0s\0b1\nfn m g\0s\0b4\n";
+    let ab = joined(heap, a_f, b_g);
+    borrow ab as &abb in {
+        show(heap, io, "A disjoint, neighbours", base, buffer.bytes(abb));
+    }
+    buffer.drop(heap, ab);
+    // C: the same declaration changed differently: a conflict on f, and g is still taken.
+    let c_f = "fn m f\0s\0b9\nfn m g\0s\0b2\n";
+    let ac = joined(heap, a_f, c_f);
+    borrow ac as &acb in {
+        show(heap, io, "C same declaration", base, buffer.bytes(acb));
+    }
+    buffer.drop(heap, ac);
+    // B: two keys with an unchanged one between them: both are taken.
+    let base_b = "fn a\0s\0b1\nfn k\0s\0b5\nfn z\0s\0b2\n";
+    let x_a = "fn a\0s\0b10\nfn k\0s\0b5\nfn z\0s\0b2\n";
+    let y_z = "fn a\0s\0b1\nfn k\0s\0b5\nfn z\0s\0b20\n";
+    let xy = joined(heap, x_a, y_z);
+    borrow xy as &xyb in {
+        show(heap, io, "B disjoint, k between", base_b, buffer.bytes(xyb));
+    }
+    buffer.drop(heap, xy);
+    // D: two variants add the same name with different bodies: a conflict, named.
+    let base_d = "fn m f\0s\0b1\n";
+    let p_h = "fn m f\0s\0b1\nfn m h\0s\0b7\n";
+    let q_h = "fn m f\0s\0b1\nfn m h\0s\0b8\n";
+    let pq = joined(heap, p_h, q_h);
+    borrow pq as &pqb in {
+        show(heap, io, "D added twice, one name", base_d, buffer.bytes(pqb));
+    }
+    buffer.drop(heap, pq);
+    // R: one variant removes g; the other changes nothing: g is removed.
+    let r_gone = "fn m f\0s\0b1\n";
+    let keep = "fn m f\0s\0b1\nfn m g\0s\0b2\n";
+    let rk = joined(heap, r_gone, keep);
+    borrow rk as &rkb in {
+        show(heap, io, "R removed by one, untouched by another", base, buffer.bytes(rkb));
+    }
+    buffer.drop(heap, rk);
+    // N: no variant changes anything: the base comes back unchanged.
+    let nn = joined(heap, base, base);
+    borrow nn as &nnb in {
+        show(heap, io, "N no change", base, buffer.bytes(nnb));
+    }
+    buffer.drop(heap, nn);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!j in {
+            status = run(h, j);
+        }
+    }
+    release(io);
+    release(heap);
+    return status;
+}
