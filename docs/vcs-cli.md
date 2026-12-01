@@ -99,7 +99,7 @@ cannot be recorded. Hunk-level recording is not offered; a change is made of who
 | group | commands | notes |
 |---|---|---|
 | start | `init`, `clone <url\|path>`, `import-git <dir>` | `import-git` reads a git repository's objects **in cancho** (loose objects and packs; zlib and delta decoding are the work), never by running `git`; it makes the whole history, one change per commit, with the commit message as the unattributed intent prompt |
-| see | `status`, `diff [a [b]]`, `show <change>`, `log`, `blame <path\|decl>` | `diff` is by declaration for a `.cho` file (added, removed, signature-changed, body-changed, renamed) and by lines for anything else, in one JSON document; `log` filters by `--intent`, `--session`, `--path`, `--decl`, `--issue`; `blame` names the change **and its intent** that last touched a line or a declaration |
+| see | `status`, `diff [a [b]]`, `show <change>`, `log`, `blame <path\|decl>`, `cat <change> <path>`, `tree <change> [prefix]` (section 16) | `diff` is by declaration for a `.cho` file (added, removed, signature-changed, body-changed, renamed) and by lines for anything else, in one JSON document; `log` filters by `--intent`, `--session`, `--path`, `--decl`, `--issue`; `blame` names the change **and its intent** that last touched a line or a declaration |
 | record | `record [paths] --intent-prompt .. --intent-model .. --intent-session ..` | runs the gate; refuses on failure with the tag; returns the change id |
 | undo | `revert <change>`, `restore <paths> [--from <change>]`, `reset-ref <ref> --expect <id> --to <change>` | `revert` records a new change that undoes one; nothing rewrites history, there is no `rebase` (a replay is `replay`, below) |
 | branch | `branch {list,create,delete}`, `switch <ref>`, `tag` | `switch` refuses over uncommitted changes unless `--keep` (carry) or `--discard` |
@@ -436,3 +436,78 @@ how often a replay of a real stale change ends clean, in a conflict, or refused 
 Refusal tags built here, each reached by `tests/commands/vcs_replay.sh`: `replay-conflict`, `replay-unsupported`; and
 `anchor-not-found`, `anchor-ambiguous`, `gate-failed`, `dirty-working-copy`, `ref-moved`, `bad-revision`,
 `bad-argument` from this command.
+
+## 16. Reading a file or a tree at a change *(built, #892)*
+
+`cat REV PATH` writes the bytes of the file PATH in the tree of REV, and `tree REV [PREFIX]` lists the tree of REV as JSON, both
+without a working copy. They are the agent's answer to "the file at the base" that Forge asked git for (`git show REV:path`).
+The reading is `compiler/vcsread.cho`; its command line is `compiler/clivcsread.cho`.
+
+Choices, each in the code's header:
+
+* **PATH is relative to the root of the repository**, as a path of the tree, not to the current directory. `vcsobj.check_path`
+  decides what it may be: an absolute path is `path-escapes`, a path that is not a path of a tree is `path-unsupported`.
+* **`cat` writes the bytes as they are**, with no document, so a file's content is never parsed or escaped. Every other
+  outcome is a JSON refusal, exit 1.
+* **`tree` is a document**, `{"command": "tree", "ok": true, "entries": [{"mode", "blob", "path"}, ...]}`, the entries in path
+  order as the tree holds them. `PREFIX` lists the entries at it and below it (`src` does not match `src.cho`); a trailing `/`
+  is dropped; a prefix that names nothing lists nothing, and is not an error.
+* **A directory is not a file**: `cat` of one is `path-not-found`, with the path and the revision in the message.
+* **Revisions** are named as every command names them (`vcsrepo.resolve`): `bad-revision` for one that names nothing.
+* The tree of a change is read with `vcsrepo.change_trees`, which also reads the first parent's tree and discards it. The
+  cost is one extra tree read per call; it is not measured, and it is the first thing to remove if a listing of a large
+  repository is slow.
+
+Refusal tags added here, each reached by `tests/commands/vcs_read.sh` (run by the gate's `tests` stage): `path-not-found`, `path-escapes`, `path-unsupported`,
+`bad-revision`, `bad-argument`.
+
+## 17. What a refusal carries (#906)
+
+Every refusal is `{"command", "ok": false, "refused": {"message", "tag", ...}}`, exit 1 (exit 3 for an io failure). A refusal
+says what to do in its **data**, not only in its message. This section lists each tag, the fields it carries beyond
+`message` and `tag`, and the next step an agent takes. A field marked **open** is a known gap, not yet built.
+
+Built in this section's slice, each reached by `tests/commands/vcs_replay.sh` (its transcript shows the documents):
+
+| tag | command | fields | next step |
+|---|---|---|---|
+| `ref-moved` | `replay` | `current` (the id the branch is at, or null), `expected` (the `--expect` id), `ref` (the branch) | re-read the branch, then replay with `--expect current` |
+| `dirty-working-copy` | `replay` | `paths` (the changed files) | record or restore those paths, then replay |
+
+The others, as the store and the commands produce them (`compiler/clivcsout.cho` and the modules named in each row):
+
+| tag | fields today | next step | open gap |
+|---|---|---|---|
+| `ref-moved` (branch, switch) | `current`, `expected` (absent for switch), `ref` | as above | none |
+| `ref-moved` (record, revert) | `current` (the change the ref is at, or null), `expected` (the `--expect` change; else the change HEAD was on; or `absent`), `ref` (`heads/NAME`, or `HEAD` when detached) | re-read the ref and retry | none |
+| `dirty-working-copy` (switch, revert) | `paths` | record or restore, or switch with `--keep` or `--discard` | none |
+| `revert-conflict` | `paths` | resolve the listed paths, then retry | none |
+| `replay-conflict`, `anchor-not-found`, `anchor-ambiguous` (replay) | `base`, `change`, `declaration`, `intent`, `onto`, `path` | rebase or merge by hand, then replay | none |
+| `anchor-not-found`, `anchor-ambiguous` (apply) | `path` (the file, relative to the repository), and `matches` for `anchor-ambiguous` (the occurrences, not overlapping) | re-read the file and add context to the anchor | none |
+| `gate-failed` (record, revert) | `path`, `rule`, `diagnostics` | fix the file, then record again | none |
+| `gate-failed` (replay, attest) | `path`, `rule`, `diagnostics` (as for record) | fix the file, then replay or attest again | none |
+| `decl-not-found` (blame) | `declarations` | pick a listed declaration key | none |
+| `lock-held` | `age_seconds`, `lock`, `pid` (each null when unknown) | `unlock` if the process is gone, else wait | none |
+| `object-corrupt`, `object-missing` | `objects`, `problems` (verify); `object` (the id, which is the object that is missing: the change, its tree, its parent's tree or a blob) for `object-missing` on `show` (also `--patch`), `log`, `tree`, `cat`, `status`, `diff`, `blame` (also `--decl`), `replay` and `restore` (measured by `tests/commands/vcs_read.sh`) | run `verify` | none. The refusal writes `object` only when the id reached it. |
+| `chain-broken` | `problems` (verify only); `link` (the broken attestation's id) for `attestations` when the problem is a link (measured by `tests/commands/vcs_attest.sh`) | run `verify`, re-attest the link | **open**: `link` for a problem that is not an attestation (the ref of the change does not hold an id; it has no link to name) is absent by design, and `verify` names its `problems` as before. |
+| `file-too-large` (record, status, diff) | `path`, `size` (bytes), `limit` (bytes) (measured by `tests/commands/vcs_cycle.sh`) | use a smaller file, or exclude it with `.canchoignore` | none |
+| `path-unsupported` (scans: a link whose target is not UTF-8, or a name `check_path` refuses) | `path` (the file, relative to the repository), on `status`, `record` and `diff` (measured by `tests/commands/vcs_read.sh` for the link case) | use a path inside the root, rename, or exclude the file | none |
+| `path-escapes` (scans) | not reached by any scan on disk, so it has no refusal to carry data. `skips` drops `.cancho` and `.git` before `check_path` runs, and a directory listing has no `.`, `..` or empty name, which are the only names `check_path` refuses with 1 (measured by `tests/commands/vcs_read.sh`: a file named `.git` is no refusal) | none | none |
+
+| `path-not-found` (cat, blame), `binary-file` (blame) | `path` (the path given, relative to the repository), on `cat` (measured by `tests/commands/vcs_read.sh`) and on `blame` (measured by the goldens `refuse_blame_*` in `tests/commands/vcs_repo.sh`) | check the path with `tree`, or use `cat` | none |
+| `bad-ref-name` (switch, init, branch, keys) | `name` (the name given) | choose a valid name | none |
+| `bad-id` | not reached by any command: a name that is not an id is `bad-revision`, and a store that holds a mismatched object is `object-corrupt` (measured by `tests/commands/vcs_read.sh`) | none | the tag stays in the table of the store (`vcsstore.tag` 17) for a future caller that takes an id directly |
+| `key-not-found`, `key-exists` | `key` (the name given) | `keys new NAME`, or choose another name | none |
+| `unsigned-change` (record, revert, replay) | `ref` (the branch that asks for a signature; no key is named, because none was given) | sign with `--key NAME` | none |
+| `io-error` (the Rust command's tag, from the golden `refuse_restore_file_became_dir.json`) | none | check the disk and permissions; exit 3 | **open**: the errno. `io` is no longer a tag: the store and the command used two names for status 10, and both now say `io-error` (measured by the golden, and by `tests/commands/vcs_repo.sh`) |
+| `bad-revision`, `bad-argument`, `not-a-repository`, `nothing-selected`, `nothing-to-record`, `revert-unsupported`, `replay-unsupported`, `ref-protected`, `git-unreadable`, `tree-invalid`, `submodule-unsupported`, `mode-unsupported`, `import-git`/`export-git` (command names, not tags) | none, or `candidates` for `bad-revision` | as the message says | none (the message names the one input at fault) |
+
+Tags in the docs that the code does not produce (`conflicts-open`, `merge-gate-failed`, `rename-edit`, `intent-missing`,
+`remote-unreachable`, `remote-diverged`) and `expect-mismatch` (the code's tag is `ref-moved`) are not refusals of the
+built commands; they are kept for the commands not yet built.
+
+The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
+
+The built rows are measured: `tests/commands/vcs_replay.sh` prints their documents, so its transcript is the reading.
+The `key` field of `key-not-found` and `key-exists`, and the `ref` field of `unsigned-change` (record), are measured by `tests/commands/vcs_attest.sh`. The `name` field of `bad-ref-name` is measured by `tests/commands/vcs_cycle.sh` (`branch create`) and `tests/commands/vcs_attest.sh` (`keys require`). The replay and attest `gate-failed` rows are measured by `tests/commands/vcs_replay.sh` and `tests/commands/vcs_attest.sh` (they read `path` and `rule`). The record and revert `ref-moved` rows are measured by `tests/commands/vcs_cycle.sh` (a stale `--expect`) and by the goldens `record_expect_wrong.json` and `revert_expect_wrong.json` in `tests/commands/vcs_repo.sh`. The apply anchor rows are measured by `tests/commands/vcs_cycle.sh` (the `anchor-ambiguous` case checks `path` and `matches`). They also add `path` (and `matches`) to the golden documents of `apply` in `tests/vcs_fixtures/golden/`, which were recorded from the Rust command; the Rust command did not write these fields, so this is a known difference from it.
+The open rows are the rest of #906.

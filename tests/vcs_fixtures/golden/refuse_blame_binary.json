@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`bad.txt` is not text",
+    "path": "bad.txt",
     "tag": "binary-file"
   }
 }

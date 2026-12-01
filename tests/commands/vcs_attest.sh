@@ -72,13 +72,13 @@ printf '%s\n' "$SEED" > "$work/seed.txt"
 rv keys new agent --seed-file "$work/seed.txt"; ok "keys new"; shown
 same "$(jf key)" "$PUBLIC" "the public key of the seed of RFC 8032 test 1"
 same "$(ls -l .cancho/vcs/keys/agent.key | cut -c1-10)" "-rw-------" "the seed's file is its owner's only"
-rv keys new agent --seed-file "$work/seed.txt"; said key-exists "a second key of the same name"
+rv keys new agent --seed-file "$work/seed.txt"; said key-exists "a second key of the same name"; same "$(jf key)" agent "the refusal names the key"
 rv keys new 'bad name' --seed-file "$work/seed.txt"; said bad-argument "a name with a space"
 rv keys new fresh; ok "keys new from the system's randomness"
 [ "$(wc -c < .cancho/vcs/keys/fresh.key | tr -d ' ')" = 65 ] || fail "a fresh seed is not 64 digits and a newline"
 [ "$(cat .cancho/vcs/keys/fresh.key)" != "$SEED" ] || fail "a fresh seed is the test's"
 rv attest --key agent --time 400; ok "attest --key"; shown
-rv attest --key nobody --time 400; said key-not-found "a key that is not there"
+rv attest --key nobody --time 400; said key-not-found "a key that is not there"; same "$(jf key)" nobody "the refusal names the key that is not there"
 rv keys sign --key agent --time 401; ok "keys sign"; shown
 rv keys sign --time 401; said bad-argument "keys sign with no key"
 rv attestations; ok attestations; shown
@@ -113,6 +113,7 @@ cp "$work/head.txt" ".cancho/vcs/refs/attest/$c1"; rm -f "$(object attestation "
 # 3. a link that is not in the store
 mv "$(object attestation "$a1")" "$work/gone"
 rv verify; said chain-broken "a link that is missing"; shown
+rv attestations; said chain-broken "attestations of a chain with a link missing"; same "$(jf link)" "$a1" "the refusal names the missing link"
 mv "$work/gone" "$(object attestation "$a1")"
 # 4. a chain that holds the attestation of another change
 printf 'module a;\npub fn twice(n: int) -> [] int { return n * 2; }\n' > a.cho
@@ -128,10 +129,11 @@ repo five
 printf '%s\n' "$SEED" > "$work/seed.txt"
 rv keys new agent --seed-file "$work/seed.txt"; ok "keys new"
 rv keys require main; ok "keys require"; shown
-rv keys require 'not a branch'; said bad-ref-name "a branch name with a space"
+rv keys require 'not a branch'; said bad-ref-name "a branch name with a space"; same "$(jf name)" "not a branch" "the refusal names the name given"
 rv verify; said unsigned-change "verify of a required branch at an unsigned change"; shown
 printf 'module a;\npub fn twice(n: int) -> [] int { return n * 2; }\n' > a.cho
 rv record --all --time 600 --intent-prompt 'unsigned'; said unsigned-change "a record with no key on a required branch"; shown
+same "$(jf ref)" heads/main "the refusal names the branch that asks for a signature"
 same "$(cat .cancho/vcs/refs/heads/main)" "$c1" "the branch did not move"
 rv record --all --dry-run --time 600; said unsigned-change "a dry run says the same"
 rv record --all --time 600 --intent-prompt 'signed' --key agent; ok "record --key"; c2=$(jf change)
@@ -162,5 +164,7 @@ rv attestations HEAD HEAD; said bad-argument "attestations of two changes"
 printf 'module a;\npub fn twice(n: int) -> [] int { return nope; }\n' > a.cho
 rv record --all --no-gate --time 700; ok "record --no-gate"
 rv attest --time 701; said gate-failed "the built-in gate on a change that does not check"; shown
+same "$(jf path)" a.cho "the gate refusal of attest names the file"
+[ -n "$(jf rule)" ] || fail "the gate refusal of attest names the rule"
 rv attestations; ok "attestations of a change with none"; shown
 end

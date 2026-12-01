@@ -45,7 +45,7 @@ pub fn tag(status: int) -> [] &static [byte] {
         return "object-corrupt";
     }
     if status == 10 {
-        return "io";
+        return "io-error";
     }
     if status == 11 {
         return "object-missing";
@@ -246,6 +246,30 @@ fn make_temp[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, base: &n [byte], text:
 
 // ---- objects -----------------------------------------------------------------------------------------------------------------
 
+// Whether `bytes` are a scan's detail of a refused path (`vcsscan.path_detail`): they start with byte 1.
+pub fn scan_marked[&k](bytes: &k [byte]) -> [] bool {
+    if len(bytes) == 0 {
+        return false;
+    }
+    return bytes[0] == byte_of(1);
+}
+
+// A failed answer keeps its bytes when they say what failed: 11 (the id `get` names), 13 (a scan's file, see `vcsscan`), and 1 or 31 when the bytes are a
+// scan's path (`scan_marked`); any other failure answers with none. `bytes` is consumed.
+pub fn keep_id[&h](heap: &!h Heap, bytes: buffer.Buffer, status: int, errno: int) -> [heap] Object {
+    var keep = status == 11 || status == 13;
+    if status == 1 || status == 31 {
+        borrow bytes as &kb in {
+            keep = scan_marked(buffer.bytes(kb));
+        }
+    }
+    if keep {
+        return Object { bytes: bytes, status: status, errno: errno };
+    }
+    buffer.drop(heap, bytes);
+    return Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
+}
+
 // What `put` and `get` answer: the id (put) or the bytes (get), a status, and the errno of an `io`.
 pub res struct Object {
     bytes: buffer.Buffer,
@@ -353,7 +377,7 @@ pub fn put[&h, &d, &s, &k, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     return Object { bytes: id, status: 0, errno: was_there };
 }
 
-// The bytes of the object `id` of kind `kind`, hashed again: 17 for a name that is not an id, 11 if it is not there, 3 if the bytes are not what the
+// The bytes of the object `id` of kind `kind`, hashed again: 17 for a name that is not an id, 11 if it is not there (the id in `bytes`), 3 if the bytes are not what the
 // name says.
 pub fn get[&h, &d, &s, &k, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], kind: &k [byte], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] Object {
     if !vcsobj.is_id(id) {
@@ -397,6 +421,10 @@ pub fn get[&h, &d, &s, &k, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     buffer.drop(heap, path);
     if status != 0 {
         buffer.drop(heap, out);
+        // 11 answers with the id it was asked for, so the refusal can name the object.
+        if status == 11 {
+            return Object { bytes: buffer.append(heap, buffer.empty(heap, 66), id), status: 11, errno: 0 };
+        }
         return Object { bytes: buffer.empty(heap, 0), status: status, errno: errno };
     }
     var same = false;

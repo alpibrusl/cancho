@@ -69,6 +69,19 @@ fn refused[&h, &m, &t, &n](heap: &!h Heap, message: &m [byte], tag: &t [byte], l
     return vcsstore.Object { bytes: refusal_doc(heap, message, tag, listed, names), status: 50, errno: 0 };
 }
 
+// A refusal about the file `path`: its document names the path (`path-not-found`, `binary-file`), with status 50.
+fn refused_at[&h, &m, &t, &p](heap: &!h Heap, message: &m [byte], tag: &t [byte], path: &p [byte]) -> [heap] vcsstore.Object {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "blame");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return vcsstore.Object { bytes: buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n"), status: 50, errno: 0 };
+}
+
 // ``P` SUFFIX` as a message.
 fn quoted_path[&h, &p, &x](heap: &!h Heap, path: &p [byte], suffix: &x [byte]) -> [heap] buffer.Buffer {
     var m = buffer.push(heap, buffer.empty(heap, 64), byte_of(96));
@@ -104,9 +117,21 @@ fn text_at[&h, &d, &s, &t, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
                     buffer.drop(heap, data);
                     if !lenient {
                         code = gs;
+                        if gs == 11 {
+                            // The blob is missing: its id answers the refusal.
+                            buffer.drop(heap, text);
+                            text = buffer.append(heap, buffer.empty(heap, 66), vcsobj.entry_blob(buffer.bytes(tb), at));
+                        }
                     }
                 }
             }
+        }
+    }
+    if ts == 11 {
+        // The tree is missing: `tree_text` answers with its id.
+        borrow tree as &tr in {
+            buffer.drop(heap, text);
+            text = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tr));
         }
     }
     buffer.drop(heap, tree);
@@ -223,12 +248,19 @@ fn owners[&h, &d, &s, &b, &p, &x](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int
         var ptext = buffer.empty(heap, 0);
         if ls != 0 {
             code = ls;
+            // The change that is missing answers the refusal with its id (the chain is that answer on a failure).
+            borrow cur as &cu in {
+                buffer.drop(heap, chain);
+                chain = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(cu));
+            }
         } else if has_parent {
             borrow parent as &pb2 in {
                 let (ptree, pparent, pls) = vcsrepo.change_links(heap, vcs, scratch, buffer.bytes(pb2));
                 buffer.drop(heap, pparent);
                 if pls != 0 {
                     code = pls;
+                    buffer.drop(heap, chain);
+                    chain = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(pb2));
                 } else {
                     borrow ptree as &tb in {
                         let (t2, kind, ts) = text_at(heap, vcs, scratch, buffer.bytes(tb), path, false);
@@ -236,6 +268,13 @@ fn owners[&h, &d, &s, &b, &p, &x](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int
                         ptext = t2;
                         if ts != 0 {
                             code = ts;
+                            if ts == 11 {
+                                // The blob or the tree of the parent is missing: `text_at` answers with its id.
+                                borrow ptext as &pt in {
+                                    buffer.drop(heap, chain);
+                                    chain = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(pt));
+                                }
+                            }
                         } else if kind == 2 {
                             code = 23;
                         } else if kind == 1 {
@@ -414,11 +453,21 @@ fn oldest_same[&h, &i, &d, &s, &b, &p, &k, &w](heap: &!h Heap, io: &!i Io, vcs: 
                 buffer.drop(heap, pparent);
                 if pls != 0 {
                     code = pls;
+                    // The parent is the change that is missing: the walk's position is its id on a failure.
+                    buffer.drop(heap, cur);
+                    cur = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(pb2));
                 } else {
                     borrow ptree as &tb in {
                         let (t2, kind, ts) = text_at(heap, vcs, scratch, buffer.bytes(tb), path, true);
                         if ts != 0 {
                             code = ts;
+                            if ts == 11 {
+                                // The tree of the parent is missing: `text_at` answers with its id.
+                                borrow t2 as &tx in {
+                                    buffer.drop(heap, cur);
+                                    cur = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(tx));
+                                }
+                            }
                         } else if kind == 1 {
                             borrow t2 as &xb in {
                                 let (view, ok) = vcsdecl.view(heap, io, buffer.bytes(xb));
@@ -484,7 +533,7 @@ fn decl_document[&h, &d, &s, &i, &p, &k](heap: &!h Heap, vcs: &d Dir, scratch: &
     buffer.drop(heap, data);
     if code != 0 {
         buffer.drop(heap, doc);
-        return vcsrepo.failed(heap, code);
+        return vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), id), code, 0);
     }
     return vcsstore.Object { bytes: doc, status: 0, errno: 0 };
 }
@@ -528,14 +577,26 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
         }
         buffer.drop(heap, tree);
         if code != 0 {
-            let (d2, s2, e2) = settle(heap, doc, vcsrepo.failed(heap, code));
+            // The object that is missing answers the refusal with its id: the change `rev` names when its links could not be read (`ls`), else the
+            // tree or blob `text_at` read (its text is the id then).
+            var named = buffer.empty(heap, 0);
+            if ls != 0 {
+                buffer.drop(heap, named);
+                named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(sb));
+            } else {
+                buffer.drop(heap, named);
+                borrow top as &tp in {
+                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tp));
+                }
+            }
+            let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, code, 0));
             doc = d2;
             st = s2;
             er = e2;
         } else if kind == 0 {
             let msg = buffer.append(heap, quoted_path(heap, path, " is not in "), buffer.bytes(sb)[0..12]);
             borrow msg as &mb in {
-                let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "path-not-found", false, ""));
+                let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "path-not-found", path));
                 doc = d2;
                 st = s2;
                 er = e2;
@@ -544,7 +605,7 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
         } else if kind == 2 {
             let msg = quoted_path(heap, path, " is not text");
             borrow msg as &mb in {
-                let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "binary-file", false, ""));
+                let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "binary-file", path));
                 doc = d2;
                 st = s2;
                 er = e2;
@@ -556,7 +617,7 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                 if !ok {
                     let msg = quoted_path(heap, path, " does not parse as cancho");
                     borrow msg as &mb in {
-                        let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "binary-file", false, ""));
+                        let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "binary-file", path));
                         doc = d2;
                         st = s2;
                         er = e2;
@@ -579,7 +640,13 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                         } else {
                             let (oldest, os) = oldest_same(heap, io, vcs, scratch, buffer.bytes(sb), path, decl, want);
                             if os != 0 {
-                                let (d2, s2, e2) = settle(heap, doc, vcsrepo.failed(heap, os));
+                                // The missing object is the walk's position on a failure (`oldest_same`): a copy of it names the refusal.
+                                var named = buffer.empty(heap, 0);
+                                borrow oldest as &oq in {
+                                    buffer.drop(heap, named);
+                                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(oq));
+                                }
+                                let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, os, 0));
                                 doc = d2;
                                 st = s2;
                                 er = e2;
@@ -603,14 +670,20 @@ pub fn blame_command[&h, &i, &d, &s, &p, &r, &k](heap: &!h Heap, io: &!i Io, vcs
                 if os == 23 {
                     let msg = quoted_path(heap, path, " is not text");
                     borrow msg as &mb in {
-                        let (d2, s2, e2) = settle(heap, doc, refused(heap, buffer.bytes(mb), "binary-file", false, ""));
+                        let (d2, s2, e2) = settle(heap, doc, refused_at(heap, buffer.bytes(mb), "binary-file", path));
                         doc = d2;
                         st = s2;
                         er = e2;
                     }
                     buffer.drop(heap, msg);
                 } else if os != 0 {
-                    let (d2, s2, e2) = settle(heap, doc, vcsrepo.failed(heap, os));
+                    // The missing object is the chain's answer on a failure (`owners`): a copy of it names the refusal.
+                    var named = buffer.empty(heap, 0);
+                    borrow chain as &cb in {
+                        buffer.drop(heap, named);
+                        named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(cb));
+                    }
+                    let (d2, s2, e2) = settle(heap, doc, vcsstore.keep_id(heap, named, os, 0));
                     doc = d2;
                     st = s2;
                     er = e2;

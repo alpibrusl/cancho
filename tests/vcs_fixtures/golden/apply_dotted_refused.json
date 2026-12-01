@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "the old text of an edit is not in `./sub/../notes.md`",
+    "path": "notes.md",
     "tag": "anchor-not-found"
   }
 }

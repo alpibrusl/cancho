@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`b.cho` does not parse as cancho",
+    "path": "b.cho",
     "tag": "binary-file"
   }
 }

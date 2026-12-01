@@ -11,6 +11,7 @@ import selfhost.jsonwrite;
 import selfhost.vcsrepo;
 import selfhost.vcsstatus;
 import selfhost.vcsstore;
+import selfhost.vcsswitch;
 import selfhost.walk;
 
 // `path` as an absolute path: it as it is when it begins with `/`, else beneath `cwd`; `a/..` pairs collapsed (an `Fs` traps on `..`).
@@ -72,6 +73,12 @@ pub fn sentence(status: int) -> [] &static [byte] {
 pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], answer: vcsstore.Object, spec: &p [byte]) -> [heap, io_write] int {
     let (doc, status, errno) = vcsstore.parts(answer);
     var code = 0;
+    var has_id = false;
+    var marked = false;
+    borrow doc as &dq in {
+        has_id = len(buffer.bytes(dq)) > 0;
+        marked = vcsstore.scan_marked(buffer.bytes(dq));
+    }
     if status == 0 {
         borrow doc as &db in {
             buffer.write(io, db);
@@ -90,11 +97,23 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
             buffer.drop(heap, said);
         }
         code = 1;
-    } else {
-        var tag = vcsstatus.tag(status);
-        if status == 10 {
-            tag = "io-error";
+    } else if (status == 1 || status == 31) && marked {
+        // A path the scan refuses, with its path (`vcsscan.path_detail`).
+        borrow doc as &db in {
+            code = path_refusal(heap, io, command, status, buffer.bytes(db));
         }
+    } else if status == 13 && has_id {
+        // A file too large in a scan, with its detail (`vcsscan.too_large`); the store's own 13 has none and is the generic refusal.
+        borrow doc as &db in {
+            code = too_large_refusal(heap, io, command, buffer.bytes(db));
+        }
+    } else if status == 11 && has_id {
+        // A missing object whose id reached here: it is the bytes of the answer (`vcsstore.get`). Where the id was dropped on the way, the refusal has no `object`.
+        borrow doc as &db in {
+            code = refused_with(heap, io, command, "the store has no such object", "object-missing", "object", buffer.bytes(db));
+        }
+    } else {
+        let tag = vcsstatus.tag(status);
         let said = refusal(heap, command, sentence(status), tag);
         borrow said as &sb in {
             buffer.write(io, sb);
@@ -110,6 +129,24 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
 }
 
 // A refusal that this module makes itself, said.
+// A refusal with one more field: `field` (its name) is `value`, written before `tag`. Its document is the refusal's.
+pub fn refused_with[&h, &i, &c, &m, &t, &f, &v](heap: &!h Heap, io: &!i Io, command: &c [byte], message: &m [byte], tag: &t [byte], field: &f [byte], value: &v [byte]) -> [heap, io_write] int {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, field), value);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow said as &sb in {
+        buffer.write(io, sb);
+    }
+    buffer.drop(heap, said);
+    return 1;
+}
+
 pub fn refused[&h, &i, &c, &m, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], message: &m [byte], tag: &t [byte]) -> [heap, io_write] int {
     let said = refusal(heap, command, message, tag);
     borrow said as &sb in {
@@ -129,4 +166,151 @@ pub fn flagged[&a, &k](args: &a Args, key: &k [byte]) -> [args] bool {
         n = n + 1;
     }
     return false;
+}
+
+// The `ref-moved` refusal (shared by the commands that move a ref: branch, switch, replay, record, revert): `{"command", "ok": false, "refused": {"current", "expected", "message", "ref", "tag"}}`. `current` is empty when the ref is not there (null); `expected` is `absent` or the id that was expected.
+// `delete_ref` says it differently in the Rust command (`refs.rs`): no `expected`, and the message `NAME is not at the expected change`; `deleting` asks for that form.
+pub fn moved_refusal[&h, &c, &r, &u, &e](heap: &!h Heap, command: &c [byte], refname: &r [byte], current: &u [byte], expected: &e [byte], deleting: bool) -> [heap] buffer.Buffer {
+    var message = buffer.push(heap, buffer.empty(heap, 128), byte_of(96));
+    if deleting {
+        message = buffer.append(heap, buffer.append(heap, message, refname), "` is not at the expected change");
+    } else {
+        message = buffer.append(heap, buffer.append(heap, message, refname), "` is at ");
+        if len(current) > 0 {
+            message = buffer.append(heap, message, current);
+        } else {
+            message = buffer.append(heap, message, "nothing");
+        }
+        message = buffer.append(heap, message, ", not where it was expected");
+    }
+    var b = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = vcsrepo.member(heap, b, 2, true, "current");
+    if len(current) > 0 {
+        b = jsonwrite.string(heap, b, current);
+    } else {
+        b = buffer.append(heap, b, "null");
+    }
+    if !deleting {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "expected"), expected);
+    }
+    borrow message as &mb in {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), buffer.bytes(mb));
+    }
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "ref"), refname);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "ref-moved");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    buffer.drop(heap, message);
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+// A refusal with the paths that caused it: `{"command", "ok": false, "refused": {"message", "paths", "tag"}}`. `paths` are newline-ended, as the store gives them.
+pub fn paths_refusal[&h, &c, &m, &p, &t](heap: &!h Heap, command: &c [byte], message: &m [byte], paths: &p [byte], tag: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = vcsswitch.string_array(heap, vcsrepo.member(heap, b, 2, false, "paths"), paths, 2);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+// The `gate-failed` refusal of `command` (record, revert, replay, attest): `detail` is the path, a NUL, the rule's tag, a NUL, its sentence.
+pub fn gate_document[&h, &c, &d](heap: &!h Heap, command: &c [byte], detail: &d [byte]) -> [heap] buffer.Buffer {
+    let first = bytes.find(detail, "\0");
+    let path = detail[0..first];
+    let rest = detail[first + 1..len(detail)];
+    let second = bytes.find(rest, "\0");
+    let rule = rest[0..second];
+    let said = rest[second + 1..len(rest)];
+    var message = buffer.append(heap, buffer.empty(heap, 96), path);
+    message = buffer.append(heap, message, ": ");
+    message = buffer.append(heap, message, rule);
+    message = buffer.append(heap, message, ": ");
+    message = buffer.append(heap, message, said);
+    var b = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = buffer.push(heap, vcsrepo.member(heap, b, 2, true, "diagnostics"), byte_of(91));
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, true, "message"), said);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, false, "rule"), rule);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(125));
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(93));
+    borrow message as &mb in {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), buffer.bytes(mb));
+    }
+    buffer.drop(heap, message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "rule"), rule);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "gate-failed");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+// The `file-too-large` refusal of a scan: `detail` is the file's path, its size and the limit, each after a NUL (`vcsscan.too_large`). Without the
+// three parts it is the generic refusal.
+fn too_large_refusal[&h, &i, &c, &d](heap: &!h Heap, io: &!i Io, command: &c [byte], detail: &d [byte]) -> [heap, io_write] int {
+    var seen = 0;
+    var first = 0;
+    var second = 0;
+    var k = 0;
+    while k < len(detail) {
+        if detail[k] == byte_of(0) {
+            if seen == 0 {
+                first = k;
+            } else if seen == 1 {
+                second = k;
+            }
+            seen = seen + 1;
+        }
+        k = k + 1;
+    }
+    if seen != 2 {
+        return refused(heap, io, command, "a file is too large", "file-too-large");
+    }
+    let path = detail[0..first];
+    let size = detail[first + 1..second];
+    let limit = detail[second + 1..len(detail)];
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), "a file is too large");
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 2, false, "size"), size);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 2, false, "limit"), limit);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "file-too-large");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow said as &sb in {
+        buffer.write(io, sb);
+    }
+    buffer.drop(heap, said);
+    return 1;
+}
+
+// The refusal of a path the scan refuses (1 `path-escapes`, 31 `path-unsupported`): `detail` is a byte 1 and the path (`vcsscan.path_detail`). The message is
+// the one of the status; the path is named beside it.
+fn path_refusal[&h, &i, &c, &d](heap: &!h Heap, io: &!i Io, command: &c [byte], status: int, detail: &d [byte]) -> [heap, io_write] int {
+    let path = detail[1..len(detail)];
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), sentence(status));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), vcsstatus.tag(status));
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow said as &sb in {
+        buffer.write(io, sb);
+    }
+    buffer.drop(heap, said);
+    return 1;
 }

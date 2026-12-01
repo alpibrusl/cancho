@@ -245,6 +245,7 @@ ok a_broken_chain_is_named_by_its_first_broken_link
 |   "ok": false,
 |   "refused": {
 |     "message": "the branch moves only to a change signed by a trusted key: pass `--key NAME`",
+|     "ref": "heads/main",
 |     "tag": "unsigned-change"
 |   }
 | }
@@ -277,7 +278,15 @@ ok a_branch_that_asks_for_a_signature_moves_only_with_one
 |   "command": "attest",
 |   "ok": false,
 |   "refused": {
+|     "diagnostics": [
+|       {
+|         "message": "The name is not in scope, or the thing it is read out of does not have it.",
+|         "rule": "unknown-name"
+|       }
+|     ],
 |     "message": "a.cho: unknown-name: The name is not in scope, or the thing it is read out of does not have it.",
+|     "path": "a.cho",
+|     "rule": "unknown-name",
 |     "tag": "gate-failed"
 |   }
 | }

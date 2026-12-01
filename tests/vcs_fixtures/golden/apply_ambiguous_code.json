@@ -3,6 +3,8 @@
   "ok": false,
   "refused": {
     "message": "the old text of an edit occurs more than once in `a.cho`",
+    "matches": 2,
+    "path": "a.cho",
     "tag": "anchor-ambiguous"
   }
 }

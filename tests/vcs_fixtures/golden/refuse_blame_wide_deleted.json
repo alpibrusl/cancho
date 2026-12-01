@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`a.cho` is not in a6d9f88da9b5",
+    "path": "a.cho",
     "tag": "path-not-found"
   }
 }

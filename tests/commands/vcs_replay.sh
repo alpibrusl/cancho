@@ -137,7 +137,7 @@ rv replay "$x" --onto nosuchbranch; said bad-revision "a branch that is not ther
 rv replay nosuchchange --onto main; said bad-revision "a change that is not there"
 rv replay "$c0" --onto main; said replay-unsupported "a change with no parent"
 rv replay "$x" --onto main --time soon; said bad-argument "a time that is not a number"
-rv replay "$x" --onto main --expect "$x" --time 400; said ref-moved "an --expect that main is not at"
+rv replay "$x" --onto main --expect "$x" --time 400; said ref-moved "an --expect that main is not at"; shown
 same "$(cat .cancho/vcs/refs/heads/main)" "$c0" "main did not move"
 on main
 echo dirt >> notes.md
@@ -157,6 +157,7 @@ change 'thrice through the helper' 201; y=$last
 on main
 file 'n * 2' 'n + n + n'; change 'twice by multiplying' 300; m1=$last
 rv replay "$y" --onto main --time 400; said gate-failed "a change that needs a declaration the branch does not have"; shown
+[ -n "$(jf path)" ] && [ -n "$(jf rule)" ] || fail "the gate refusal names the file and the rule"
 same "$(cat .cancho/vcs/refs/heads/main)" "$m1" "main did not move"
 end
 

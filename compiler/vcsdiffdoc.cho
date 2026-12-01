@@ -419,6 +419,11 @@ fn tree_of_change[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int
             code = xs;
         }
     }
+    if ts == 11 {
+        // The change is missing: its id answers (a missing tree answers with its id from `tree_text`).
+        buffer.drop(heap, text);
+        text = buffer.append(heap, buffer.empty(heap, 66), id);
+    }
     buffer.drop(heap, tid);
     return (text, code);
 }
@@ -450,29 +455,57 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
     var old_tree = buffer.empty(heap, 0);
     var new_tree = buffer.empty(heap, 0);
     var code = 0;
+    // The id of the change that is missing, when one of the two is (it answers the refusal).
+    var named = buffer.empty(heap, 0);
     if len(from) == 0 {
         let (tx, s0) = head_tree(heap, vcs, scratch);
         buffer.drop(heap, old_tree);
         old_tree = tx;
         code = s0;
+        if s0 == 11 {
+            buffer.drop(heap, named);
+            borrow old_tree as &ob in {
+                named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(ob));
+            }
+        }
     } else {
         let (tx, s0) = tree_of_change(heap, vcs, scratch, from);
         buffer.drop(heap, old_tree);
         old_tree = tx;
         code = s0;
+        if s0 == 11 {
+            // The missing object (the change, or its tree) is the text `tree_of_change` answers with.
+            buffer.drop(heap, named);
+            borrow old_tree as &ot in {
+                named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(ot));
+            }
+        }
     }
     if code == 0 {
         if len(to) == 0 {
             let scanned = vcsscan.scan(heap, root, scratch);
             let (work, ws, we) = vcsstore.parts(scanned);
             buffer.drop(heap, new_tree);
-            new_tree = work;
+            if ws != 0 {
+                // A refused scan names itself (`vcsscan`): the refusal keeps the detail, where it has one.
+                buffer.drop(heap, named);
+                named = work;
+                new_tree = buffer.empty(heap, 0);
+            } else {
+                new_tree = work;
+            }
             code = ws;
         } else {
             let (tx, s1) = tree_of_change(heap, vcs, scratch, to);
             buffer.drop(heap, new_tree);
             new_tree = tx;
             code = s1;
+            if s1 == 11 {
+                buffer.drop(heap, named);
+                borrow new_tree as &nt in {
+                    named = buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(nt));
+                }
+            }
         }
     }
     var doc = buffer.empty(heap, 0);
@@ -513,8 +546,9 @@ pub fn diff_command[&h, &i, &r, &d, &s, &f, &t, &x](heap: &!h Heap, io: &!i Io, 
     buffer.drop(heap, new_tree);
     if code != 0 {
         buffer.drop(heap, doc);
-        return vcsrepo.failed(heap, code);
+        return vcsstore.keep_id(heap, named, code, 0);
     }
+    buffer.drop(heap, named);
     return vcsstore.Object { bytes: doc, status: 0, errno: 0 };
 }
 
@@ -545,12 +579,18 @@ pub fn show_patch_command[&h, &i, &r, &d, &s, &p](heap: &!h Heap, io: &!i Io, ro
             }
         }
         buffer.drop(heap, old_tree);
-        buffer.drop(heap, new_tree);
-        if code != 0 {
+        if tc != 0 {
             let (old, os, oe) = vcsstore.parts(answer);
             buffer.drop(heap, old);
+            // The missing object answers with its id (`change_trees`), so the refusal can name it.
+            answer = vcsstore.keep_id(heap, new_tree, tc, 0);
+        } else if code != 0 {
+            let (old, os, oe) = vcsstore.parts(answer);
+            buffer.drop(heap, old);
+            buffer.drop(heap, new_tree);
             answer = vcsrepo.failed(heap, code);
         } else {
+            buffer.drop(heap, new_tree);
             borrow patch as &pb in {
                 let doc = vcsrepo.show_document(heap, vcs, scratch, buffer.bytes(ib), true, buffer.bytes(pb));
                 let (old, os, oe) = vcsstore.parts(answer);

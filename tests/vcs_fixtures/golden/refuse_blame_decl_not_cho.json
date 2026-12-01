@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "`notes.md` does not parse as cancho",
+    "path": "notes.md",
     "tag": "binary-file"
   }
 }

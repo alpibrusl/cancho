@@ -133,7 +133,7 @@ refuse refuse_not_a_repository not-a-repository status
 cd "$here" || exit 1; sbx=$here; canon=$(pwd -P)
 # nothing-selected, bad-ref-name, bad-revision
 refuse - nothing-selected record
-refuse - bad-ref-name branch create bad..name
+refuse - bad-ref-name branch create bad..name; same "$(jf name)" bad..name "the refusal names the name given"
 refuse - bad-revision show nonesuch
 # path-escapes
 refuse refuse_path_escapes path-escapes restore ../elsewhere
@@ -155,6 +155,8 @@ quiet restore a.cho
 # file-too-large
 dd if=/dev/zero bs=1048576 count=16 2> /dev/null > big.bin; printf 'x' >> big.bin
 refuse - file-too-large record big.bin
+# The refusal names the file, its size and the limit.
+same "$(jf path)" big.bin "the refusal names the file"; same "$(jf size)" 16777217 "the refusal names its size"; same "$(jf limit)" 16777216 "the refusal names the limit"
 rm big.bin
 # ref-moved: a stale --expect
 put notes.md changed
@@ -163,11 +165,9 @@ head_id=$(jf change)
 put notes.md "changed again"
 rv record --all --expect HEAD~1 --time 1004
 same "$(jf tag)" ref-moved "a stale --expect"
-if [ -z "$(jf current)" ]; then
-    gap "ref-moved says where the winner left the ref" "says the tag and a sentence only" "also says the ref, the head it is at and the one expected"
-else
-    same "$(jf current)" "$head_id" "the loser is told where the winner left the ref"
-fi
+same "$(jf current)" "$head_id" "the loser is told where the winner left the ref"
+same "$(jf ref)" heads/main "the loser is told which ref moved"
+[ -n "$(jf expected)" ] || fail "the loser is told the change it expected"
 quiet restore notes.md
 # ref-protected
 refuse - ref-protected branch delete main --expect HEAD
@@ -230,6 +230,9 @@ refuse refuse_anchor_not_found anchor-not-found apply edits.json
 printf 'x\nx\n' > g.txt
 printf '[{"path": "g.txt", "old": "x\\n", "new": "y\\n"}]' > amb.json
 refuse - anchor-ambiguous apply amb.json
+# The refusal says which file, and how many times the old text occurs in it.
+same "$(jf path)" g.txt "the ambiguous anchor names its file"
+same "$(jf matches)" 2 "the ambiguous anchor counts its two occurrences"
 same "$(cat g.txt)" "x
 x" "nothing was written"
 end

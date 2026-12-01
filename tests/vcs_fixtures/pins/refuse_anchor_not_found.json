@@ -3,6 +3,7 @@
   "ok": false,
   "refused": {
     "message": "the old text of an edit is not in `f.txt`",
+    "path": "f.txt",
     "tag": "anchor-not-found"
   }
 }
