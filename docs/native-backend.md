@@ -930,7 +930,8 @@ used and defined by none of the three is a refusal that names it, and so is a na
 **What the image does not reach is not in it.** The roots are the boot page (all of it), `entry`, and what they name; a
 function or a value is kept when a kept one names it, in code or in a value. This is what `--gc-sections` did for the kernel,
 with a section for each function; here the unit is the function and the value themselves, since the image writer has the
-code generator's tables and needs no sections to know where one ends. The kept ones stay in the module's order.
+code generator's tables and needs no sections to know where one ends. The kept ones stay in the module's order. (The same rule is applied to hosted programs since [`native-link.md`](native-link.md) section 13, at the link and over
+the object's own table of symbols and relocations, which is all the hosted path still has there.)
 
 **Addresses.** A call is the distance to its function (26 bits of words). The address of a name is `adrp` and `add`, the page
 and the 12 bits below it. A name of "another object", which an object reaches through the linker's table of addresses
@@ -1988,7 +1989,9 @@ corrected the same way (346), after the copies of `next`, `smaller` and `larger`
 - **A check proven by another check** of a different value (`i < len` from `i + 1 <= len`), and a check moved out of a loop: loop
   transformations are not in N10's scope.
 - **What is inlined is still written**: a function every call of which was copied stays in the object (its symbol may be called from
-  outside, or its address taken); an internal one could go. The kernel's image grows by that.
+  outside, or its address taken); an internal one could go. The kernel's image grows by that. *For a program `--link own` writes, it goes* ([`native-link.md`](native-link.md) section 13): what no
+  relocation names is left out, so is such a function; the object (`--emit obj`) keeps it. An image `--layout` writes already left it out by the
+  rule of 16.2 (what the image does not reach is not placed), so the sentence before is true of the object and of a kernel the system's linker links.
 - Stage `native` of the gate and cancho-os's own workflow (`netout.sh`, `keys.sh`, `agents.sh`) were not run; nor was anything on an AArch64
   machine or a real board.
 

@@ -83,6 +83,7 @@ native/a64vec.cho
 native/ct.cho
 native/dead.cho
 native/dynexe.cho
+native/dynreach.cho
 native/elf.cho
 native/folding.cho
 native/image.cho
