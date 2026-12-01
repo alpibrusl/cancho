@@ -351,7 +351,8 @@ then Ed25519, then Poly1305.
 *As built (§12): P-256 had left `std.bigmod` before this was built (#397's own field), so P-256, `std.bigmod` and Poly1305 were three
 changes. The table's arithmetic was low for `std.bigmod` (RSA-2048 verification 6.8 times fewer instructions on x86-64 against 3 to
 3.5, P-384 4.2 times) and for Poly1305 (2.3 times on a 16 KiB MAC against 2 to 2.5), and does not apply to P-256, whose field was
-already straight-line: 1.6 times on the multiplication, 1.4 to 1.7 on the operations. Ed25519 was not moved.*
+already straight-line: 1.6 times on the multiplication, 1.4 to 1.7 on the operations. Ed25519 was not moved.* *(Corrected: Ed25519
+moved later, with its verification made one double-scalar multiplication, `docs/ed25519.md` §8.)*
 
 ## 12. As built: P-256, `std.bigmod`, Poly1305 (#381)
 

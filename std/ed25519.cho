@@ -1,6 +1,6 @@
 module std.ed25519;
 import std.crypto;
-import std.field25519;
+import std.field25519_51;
 
 // Ed25519 (RFC 8032). `docs/ed25519.md` is the design; §6 is explicit
 // about what this module does not provide: constant-time execution.
@@ -279,50 +279,38 @@ static l_const: [byte] {
     return k;
 }
 
-// the twisted Edwards curve parameter, -121665/121666 mod p, as
-// `std.field25519` limbs (16 bits each, least significant first): the
-// same value the byte table here held before the field module, converted
-// by a script, not by hand (`docs/x25519.md` §2).
+// The twisted Edwards curve parameter, -121665/121666 mod p, and twice it, as
+// `std.field25519_51` limbs (51 bits each, least significant first): converted
+// by a script from the 16-bit table that was here, and checked against it, not
+// by hand (`docs/ed25519.md` §8.1).
 static d_limbs: [int] {
-    let k = alloc_slice[static](16, 0);
-    k[0] = 0x78a3;
-    k[1] = 0x1359;
-    k[2] = 0x4dca;
-    k[3] = 0x75eb;
-    k[4] = 0xd8ab;
-    k[5] = 0x4141;
-    k[6] = 0x0a4d;
-    k[7] = 0x0070;
-    k[8] = 0xe898;
-    k[9] = 0x7779;
-    k[10] = 0x4079;
-    k[11] = 0x8cc7;
-    k[12] = 0xfe73;
-    k[13] = 0x2b6f;
-    k[14] = 0x6cee;
-    k[15] = 0x5203;
+    let k = alloc_slice[static](5, 0);
+    k[0] = 0x34dca135978a3;
+    k[1] = 0x1a8283b156ebd;
+    k[2] = 0x5e7a26001c029;
+    k[3] = 0x739c663a03cbb;
+    k[4] = 0x52036cee2b6ff;
+    return k;
+}
+
+static d2_limbs: [int] {
+    let k = alloc_slice[static](5, 0);
+    k[0] = 0x69b9426b2f159;
+    k[1] = 0x35050762add7a;
+    k[2] = 0x3cf44c0038052;
+    k[3] = 0x6738cc7407977;
+    k[4] = 0x2406d9dc56dff;
     return k;
 }
 
 // a square root of -1 mod p, needed by point decompression, as limbs.
 static sqrt_m1_limbs: [int] {
-    let k = alloc_slice[static](16, 0);
-    k[0] = 0xa0b0;
-    k[1] = 0x4a0e;
-    k[2] = 0x1b27;
-    k[3] = 0xc4ee;
-    k[4] = 0xe478;
-    k[5] = 0xad2f;
-    k[6] = 0x1806;
-    k[7] = 0x2f43;
-    k[8] = 0xd7a7;
-    k[9] = 0x3dfb;
-    k[10] = 0x0099;
-    k[11] = 0x2b4d;
-    k[12] = 0xdf0b;
-    k[13] = 0x4fc1;
-    k[14] = 0x2480;
-    k[15] = 0x2b83;
+    let k = alloc_slice[static](5, 0);
+    k[0] = 0x61b274a0ea0b0;
+    k[1] = 0xd5a5fc8f189d;
+    k[2] = 0x7ef5e9cbd0c60;
+    k[3] = 0x78595a6804c9e;
+    k[4] = 0x2b8324804fc1d;
     return k;
 }
 
@@ -364,65 +352,200 @@ static base_point_enc: [byte] {
     return k;
 }
 
+// ---- What Ed25519 needs of the field beyond what X25519 did ----
+//
+// Here, not in `std.field25519_51`: an old revision of the field module is
+// checked beside today's other `std` files (`scripts/history.py`), and one
+// without these would stop reading (`docs/ed25519.md` §8.1). Each is built on
+// the field's public functions. Reducing an element so that it can be
+// subtracted is the field's `mul_small(x, x, 1)`: one carry pass, its limbs
+// back under 2^51 (limb 2 under 2^51 + 2^13).
+
+// `o = a` squared `n` times.
+fn fe_square_n[&o](o: &!o [int], n: int) -> [] int {
+    var i = 0;
+    while i < n {
+        field25519_51.square(o, o);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// `o = a^((p-5)/8) = a^(2^252 - 3)`, the exponent of Ed25519's square root
+// (RFC 8032 §5.1.3), by ref10's chain (`fe_pow22523`): the field's
+// inversion's up to `a^(2^250 - 1)`, then two squarings and a multiplication
+// by `a`.
+fn fe_pow2523[&o, &a](o: &!o [int], a: &a [int]) -> [] int {
+    region r {
+        let z2 = alloc_slice[r](5, 0);
+        let z9 = alloc_slice[r](5, 0);
+        let z11 = alloc_slice[r](5, 0);
+        let t = alloc_slice[r](5, 0);
+        let u = alloc_slice[r](5, 0);
+        let v = alloc_slice[r](5, 0);
+        field25519_51.square(z2, a);
+        field25519_51.copy(t, z2);
+        fe_square_n(t, 2);
+        field25519_51.mul(z9, t, a);
+        field25519_51.mul(z11, z9, z2);
+        field25519_51.square(t, z11);
+        field25519_51.mul(t, t, z9);
+        // t = a^(2^5 - 1)
+        field25519_51.copy(u, t);
+        fe_square_n(u, 5);
+        field25519_51.mul(u, u, t);
+        // u = a^(2^10 - 1)
+        field25519_51.copy(v, u);
+        fe_square_n(v, 10);
+        field25519_51.mul(v, v, u);
+        // v = a^(2^20 - 1)
+        field25519_51.copy(t, v);
+        fe_square_n(t, 20);
+        field25519_51.mul(t, t, v);
+        // t = a^(2^40 - 1)
+        fe_square_n(t, 10);
+        field25519_51.mul(t, t, u);
+        // t = a^(2^50 - 1)
+        field25519_51.copy(u, t);
+        fe_square_n(u, 50);
+        field25519_51.mul(u, u, t);
+        // u = a^(2^100 - 1)
+        field25519_51.copy(v, u);
+        fe_square_n(v, 100);
+        field25519_51.mul(v, v, u);
+        // v = a^(2^200 - 1)
+        fe_square_n(v, 50);
+        field25519_51.mul(v, v, t);
+        // v = a^(2^250 - 1)
+        fe_square_n(v, 2);
+        field25519_51.mul(o, v, a);
+    }
+    return 0;
+}
+
+// 1 if `a` and `b` are the same element (compared canonically), 0 otherwise.
+fn fe_equal[&a, &b](a: &a [int], b: &b [int]) -> [] int {
+    var diff = 0;
+    region r {
+        let pa = alloc_slice[r](32, byte_of(0));
+        let pb = alloc_slice[r](32, byte_of(0));
+        field25519_51.pack(pa, a);
+        field25519_51.pack(pb, b);
+        var i = 0;
+        while i < 32 {
+            diff = diff | int_of(pa[i]) ^ int_of(pb[i]);
+            i = i + 1;
+        }
+    }
+    // `diff` is in [0, 255]: `diff - 1` is negative, and its bit 8 set, exactly
+    // when `diff` is 0.
+    return wrapping_sub(diff, 1) >> 8 & 1;
+}
+
+// The low bit of `a`'s canonical encoding: its "sign" in RFC 8032.
+fn fe_parity[&a](a: &a [int]) -> [] int {
+    var bit = 0;
+    region r {
+        let pa = alloc_slice[r](32, byte_of(0));
+        field25519_51.pack(pa, a);
+        bit = int_of(pa[0]) & 1;
+    }
+    return bit;
+}
+
 // ---- Points on the twisted Edwards curve, extended coordinates ----
 //
-// The field arithmetic is `std.field25519` (`docs/x25519.md` §2), which
-// X25519 shares: one copy. A point is one `[int]` of 64: X = p[0..16],
-// Y = p[16..32], Z = p[32..48], T = p[48..64], each a field element (the
-// extended-coordinates identity X*Y = T*Z, RFC 8032's own representation).
-// One slice rather than four, so a point is a single parameter to pass
-// around, not four kept in sync by hand.
+// The field arithmetic is `std.field25519_51` (`docs/ed25519.md` §8), which
+// X25519 shares. A point is one `[int]` of 20: X = p[0..5], Y = p[5..10],
+// Z = p[10..15], T = p[15..20], each a field element (the extended-coordinates
+// identity X*Y = T*Z, RFC 8032's own representation). Every stored coordinate
+// is the output of `mul`, `square` or `mul_small`, so any of them can be
+// subtracted (`docs/ed25519.md` §8.1).
 
-// The unified addition/doubling formula (works for `p == q` too, which
-// is how doubling is done throughout this module -- one formula, no
-// separate doubling code path to keep in sync with it). Checked
-// independently in Python before any of this was written: repeated
-// doubling-and-adding of the base point by the group order returns the
-// identity. `o` is written only at the end, after `p` and `q` are read.
-fn point_add[&p, &q, &o, &w](p: &p [int], q: &q [int], o: &!o [int], w: &!w [int]) -> [] int {
+// The unified addition formula (works for `p == q` too): the ladder's and the
+// tables' addition. `c` is `T1*T2` times the constant `2d`, a product, so that
+// it can be subtracted. `o` is written only at the end, after `p` and `q` are
+// read.
+fn point_add[&p, &q, &o](p: &p [int], q: &q [int], o: &!o [int]) -> [] int {
     region r {
-        let ta = alloc_slice[r](16, 0);
-        let tb = alloc_slice[r](16, 0);
-        let a = alloc_slice[r](16, 0);
-        let b = alloc_slice[r](16, 0);
-        let c = alloc_slice[r](16, 0);
-        let d = alloc_slice[r](16, 0);
-        let e = alloc_slice[r](16, 0);
-        let f = alloc_slice[r](16, 0);
-        let g = alloc_slice[r](16, 0);
-        let h = alloc_slice[r](16, 0);
+        let ta = alloc_slice[r](5, 0);
+        let tb = alloc_slice[r](5, 0);
+        let a = alloc_slice[r](5, 0);
+        let b = alloc_slice[r](5, 0);
+        let c = alloc_slice[r](5, 0);
+        let d = alloc_slice[r](5, 0);
+        let e = alloc_slice[r](5, 0);
+        let f = alloc_slice[r](5, 0);
+        let g = alloc_slice[r](5, 0);
+        let h = alloc_slice[r](5, 0);
 
-        field25519.sub(ta, p[16..32], p[0..16]);
-        field25519.sub(tb, q[16..32], q[0..16]);
-        field25519.mul(a, ta, tb, w);
+        field25519_51.sub(ta, p[5..10], p[0..5]);
+        field25519_51.sub(tb, q[5..10], q[0..5]);
+        field25519_51.mul(a, ta, tb);
 
-        field25519.add(ta, p[16..32], p[0..16]);
-        field25519.add(tb, q[16..32], q[0..16]);
-        field25519.mul(b, ta, tb, w);
+        field25519_51.add(ta, p[5..10], p[0..5]);
+        field25519_51.add(tb, q[5..10], q[0..5]);
+        field25519_51.mul(b, ta, tb);
 
-        field25519.mul(ta, p[48..64], q[48..64], w);
-        field25519.mul(tb, ta, d_limbs, w);
-        field25519.add(c, tb, tb);
+        field25519_51.mul(ta, p[15..20], q[15..20]);
+        field25519_51.mul(c, ta, d2_limbs);
 
-        field25519.mul(ta, p[32..48], q[32..48], w);
-        field25519.add(d, ta, ta);
+        field25519_51.mul(ta, p[10..15], q[10..15]);
+        field25519_51.add(d, ta, ta);
 
-        field25519.sub(e, b, a);
-        field25519.sub(f, d, c);
-        field25519.add(g, d, c);
-        field25519.add(h, b, a);
+        field25519_51.sub(e, b, a);
+        field25519_51.sub(f, d, c);
+        field25519_51.add(g, d, c);
+        field25519_51.add(h, b, a);
 
-        field25519.mul(o[0..16], e, f, w);
-        field25519.mul(o[16..32], g, h, w);
-        field25519.mul(o[48..64], e, h, w);
-        field25519.mul(o[32..48], f, g, w);
+        field25519_51.mul(o[0..5], e, f);
+        field25519_51.mul(o[5..10], g, h);
+        field25519_51.mul(o[15..20], e, h);
+        field25519_51.mul(o[10..15], f, g);
+    }
+    return 0;
+}
+
+// `o = 2p`, ref10's `ge_p2_dbl` and `ge_p1p1_to_p3` for `a = -1`: four
+// squarings and four multiplications, against the addition's nine
+// multiplications. `y1` and `z1` are sums and differences that are subtracted
+// next, so they are reduced first (`docs/ed25519.md` §8.2).
+fn point_double[&p, &o](p: &p [int], o: &!o [int]) -> [] int {
+    region r {
+        let xx = alloc_slice[r](5, 0);
+        let yy = alloc_slice[r](5, 0);
+        let bb = alloc_slice[r](5, 0);
+        let aa = alloc_slice[r](5, 0);
+        let x1 = alloc_slice[r](5, 0);
+        let y1 = alloc_slice[r](5, 0);
+        let z1 = alloc_slice[r](5, 0);
+        let t1 = alloc_slice[r](5, 0);
+
+        field25519_51.square(xx, p[0..5]);
+        field25519_51.square(yy, p[5..10]);
+        field25519_51.square(bb, p[10..15]);
+        field25519_51.add(bb, bb, bb);
+        field25519_51.add(aa, p[0..5], p[5..10]);
+        field25519_51.square(aa, aa);
+
+        field25519_51.add(y1, yy, xx);
+        field25519_51.mul_small(y1, y1, 1);
+        field25519_51.sub(z1, yy, xx);
+        field25519_51.mul_small(z1, z1, 1);
+        field25519_51.sub(x1, aa, y1);
+        field25519_51.sub(t1, bb, z1);
+
+        field25519_51.mul(o[0..5], x1, t1);
+        field25519_51.mul(o[5..10], y1, z1);
+        field25519_51.mul(o[10..15], z1, t1);
+        field25519_51.mul(o[15..20], x1, y1);
     }
     return 0;
 }
 
 fn point_copy[&p, &o](p: &p [int], o: &!o [int]) -> [] int {
     var i = 0;
-    while i < 64 {
+    while i < 20 {
         o[i] = p[i];
         i = i + 1;
     }
@@ -432,44 +555,43 @@ fn point_copy[&p, &o](p: &p [int], o: &!o [int]) -> [] int {
 // The neutral element (0, 1, 1, 0) in extended coordinates.
 fn point_identity[&o](o: &!o [int]) -> [] int {
     var i = 0;
-    while i < 64 {
+    while i < 20 {
         o[i] = 0;
         i = i + 1;
     }
-    o[16] = 1;
-    o[32] = 1;
+    o[5] = 1;
+    o[10] = 1;
     return 0;
 }
 
 // Swaps two points when `bit` is 1, with the same work either way.
 fn point_cswap[&p, &q](p: &!p [int], q: &!q [int], bit: int) -> [] int {
-    field25519.cswap(p[0..16], q[0..16], bit);
-    field25519.cswap(p[16..32], q[16..32], bit);
-    field25519.cswap(p[32..48], q[32..48], bit);
-    field25519.cswap(p[48..64], q[48..64], bit);
+    field25519_51.cswap(p[0..5], q[0..5], bit);
+    field25519_51.cswap(p[5..10], q[5..10], bit);
+    field25519_51.cswap(p[10..15], q[10..15], bit);
+    field25519_51.cswap(p[15..20], q[15..20], bit);
     return 0;
 }
 
 // `o = s * p`, `s` a 32-byte little-endian scalar: a ladder over all 256
 // bits, TweetNaCl's `scalarmult`. Every bit does one addition and one
 // doubling, and the bit only decides a `point_cswap`, so the sequence of
-// operations does not depend on the scalar. It used to be double-and-add
-// with an `if` on each bit (`docs/ed25519.md` §6, `docs/x25519.md` §5).
+// operations does not depend on the scalar (`docs/ed25519.md` §6). For a
+// secret scalar: `verify`, whose scalars are public, uses `point_straus`.
 fn point_scalarmult[&o, &p, &s](o: &!o [int], p: &p [int], s: &s [byte]) -> [] int {
     region r {
-        let acc = alloc_slice[r](64, 0);
-        let other = alloc_slice[r](64, 0);
-        let sum = alloc_slice[r](64, 0);
-        let w = alloc_slice[r](field25519.scratch_len(), 0);
+        let acc = alloc_slice[r](20, 0);
+        let other = alloc_slice[r](20, 0);
+        let sum = alloc_slice[r](20, 0);
         point_identity(acc);
         point_copy(p, other);
         var bit = 255;
         while bit >= 0 {
             let b = int_of(s[bit >> 3]) >> (bit & 7) & 1;
             point_cswap(acc, other, b);
-            point_add(acc, other, sum, w);
+            point_add(acc, other, sum);
             point_copy(sum, other);
-            point_add(acc, acc, sum, w);
+            point_double(acc, sum);
             point_copy(sum, acc);
             point_cswap(acc, other, b);
             bit = bit - 1;
@@ -480,14 +602,77 @@ fn point_scalarmult[&o, &p, &s](o: &!o [int], p: &p [int], s: &s [byte]) -> [] i
 }
 
 // `o = s * B`, the fixed base point -- `point_scalarmult` against
-// `base_point_enc` decompressed once. Kept as its own entry point
-// because every signing and verifying operation needs exactly this,
-// never an arbitrary second base.
+// `base_point_enc` decompressed once.
 fn point_scalarmult_base[&o, &s](o: &!o [int], s: &s [byte]) -> [] int {
     region r {
-        let b = alloc_slice[r](64, 0);
+        let b = alloc_slice[r](20, 0);
         point_unpack(base_point_enc, b);
         point_scalarmult(o, b, s);
+    }
+    return 0;
+}
+
+// `t[20 * i..20 * i + 20] = i * p` for `i` in 0..16.
+fn point_table[&p, &t](p: &p [int], t: &!t [int]) -> [] int {
+    point_identity(t[0..20]);
+    point_copy(p, t[20..40]);
+    var i = 2;
+    while i < 16 {
+        point_add(t[20 * (i - 1)..20 * i], p, t[20 * i..20 * i + 20]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Four bits of a 32-byte little-endian scalar: window `i` (0 the lowest).
+fn nibble_of[&s](s: &s [byte], i: int) -> [] int {
+    return int_of(s[i >> 1]) >> 4 * (i & 1) & 15;
+}
+
+// `o = a * p + b * q`, Straus's method with four-bit windows over the two
+// scalars at once, from the top (`docs/ed25519.md` §8): two tables of 16
+// multiples, then 64 windows of four doublings and two table additions. The
+// window decides which entry is read, so this is for public scalars only:
+// `verify`'s, never a secret's.
+fn point_straus[&o, &p, &a, &q, &b](o: &!o [int], p: &p [int], a: &a [byte], q: &q [int], b: &b [byte]) -> [] int {
+    region r {
+        let tp = alloc_slice[r](320, 0);
+        let tq = alloc_slice[r](320, 0);
+        point_table(p, tp);
+        point_table(q, tq);
+        let acc = alloc_slice[r](20, 0);
+        let sum = alloc_slice[r](20, 0);
+        point_identity(acc);
+        var i = 63;
+        while i >= 0 {
+            if i < 63 {
+                var k = 0;
+                while k < 4 {
+                    point_double(acc, sum);
+                    point_copy(sum, acc);
+                    k = k + 1;
+                }
+            }
+            let x = 20 * nibble_of(a, i);
+            point_add(acc, tp[x..x + 20], sum);
+            let y = 20 * nibble_of(b, i);
+            point_add(sum, tq[y..y + 20], acc);
+            i = i - 1;
+        }
+        point_copy(acc, o);
+    }
+    return 0;
+}
+
+// `o = -p`: X and T negated, each reduced so that it can be subtracted.
+fn point_negate[&p, &o](p: &p [int], o: &!o [int]) -> [] int {
+    region r {
+        let zero = alloc_slice[r](5, 0);
+        point_copy(p, o);
+        field25519_51.sub(o[0..5], zero, p[0..5]);
+        field25519_51.mul_small(o[0..5], o[0..5], 1);
+        field25519_51.sub(o[15..20], zero, p[15..20]);
+        field25519_51.mul_small(o[15..20], o[15..20], 1);
     }
     return 0;
 }
@@ -496,15 +681,14 @@ fn point_scalarmult_base[&o, &s](o: &!o [int], s: &s [byte]) -> [] int {
 // affine `x`'s low bit folded into the top bit of the last byte.
 fn point_pack[&p, &o](p: &p [int], o: &!o [byte]) -> [] int {
     region r {
-        let w = alloc_slice[r](field25519.scratch_len(), 0);
-        let zinv = alloc_slice[r](16, 0);
-        field25519.invert(zinv, p[32..48], w);
-        let x = alloc_slice[r](16, 0);
-        let y = alloc_slice[r](16, 0);
-        field25519.mul(x, p[0..16], zinv, w);
-        field25519.mul(y, p[16..32], zinv, w);
-        field25519.pack(o, y, w);
-        o[31] = byte_of(int_of(o[31]) | field25519.parity(x, w) << 7);
+        let zinv = alloc_slice[r](5, 0);
+        field25519_51.invert(zinv, p[10..15]);
+        let x = alloc_slice[r](5, 0);
+        let y = alloc_slice[r](5, 0);
+        field25519_51.mul(x, p[0..5], zinv);
+        field25519_51.mul(y, p[5..10], zinv);
+        field25519_51.pack(o, y);
+        o[31] = byte_of(int_of(o[31]) | fe_parity(x) << 7);
     }
     return 0;
 }
@@ -524,37 +708,36 @@ fn point_unpack[&enc, &o](enc: &enc [byte], o: &!o [int]) -> [] int {
         ybytes[31] = byte_of(int_of(ybytes[31]) & 0x7f);
 
         if bn_compare(ybytes, p_const) < 0 {
-            let w = alloc_slice[r](field25519.scratch_len(), 0);
-            let y = alloc_slice[r](16, 0);
-            field25519.unpack(y, ybytes);
-            let one = alloc_slice[r](16, 0);
-            field25519.set_small(one, 1);
-            let y2 = alloc_slice[r](16, 0);
-            field25519.square(y2, y, w);
-            let num = alloc_slice[r](16, 0);
-            field25519.sub(num, y2, one);
-            let den = alloc_slice[r](16, 0);
-            field25519.mul(den, d_limbs, y2, w);
-            field25519.add(den, den, one);
-            let deninv = alloc_slice[r](16, 0);
-            field25519.invert(deninv, den, w);
-            let x2 = alloc_slice[r](16, 0);
-            field25519.mul(x2, num, deninv, w);
+            let y = alloc_slice[r](5, 0);
+            field25519_51.unpack(y, ybytes);
+            let one = alloc_slice[r](5, 0);
+            field25519_51.set_small(one, 1);
+            let y2 = alloc_slice[r](5, 0);
+            field25519_51.square(y2, y);
+            let num = alloc_slice[r](5, 0);
+            field25519_51.sub(num, y2, one);
+            let den = alloc_slice[r](5, 0);
+            field25519_51.mul(den, d_limbs, y2);
+            field25519_51.add(den, den, one);
+            let deninv = alloc_slice[r](5, 0);
+            field25519_51.invert(deninv, den);
+            let x2 = alloc_slice[r](5, 0);
+            field25519_51.mul(x2, num, deninv);
 
             // A candidate root, x2^((p+3)/8) = x2^((p-5)/8) * x2.
-            let cand = alloc_slice[r](16, 0);
-            field25519.pow2523(cand, x2, w);
-            field25519.mul(cand, cand, x2, w);
-            let check = alloc_slice[r](16, 0);
-            field25519.square(check, cand, w);
+            let cand = alloc_slice[r](5, 0);
+            fe_pow2523(cand, x2);
+            field25519_51.mul(cand, cand, x2);
+            let check = alloc_slice[r](5, 0);
+            field25519_51.square(check, cand);
 
             var have_root = 0;
-            if field25519.equal(check, x2, w) == 1 {
+            if fe_equal(check, x2) == 1 {
                 have_root = 1;
             } else {
-                field25519.mul(cand, cand, sqrt_m1_limbs, w);
-                field25519.square(check, cand, w);
-                if field25519.equal(check, x2, w) == 1 {
+                field25519_51.mul(cand, cand, sqrt_m1_limbs);
+                field25519_51.square(check, cand);
+                if fe_equal(check, x2) == 1 {
                     have_root = 1;
                 }
             }
@@ -562,18 +745,19 @@ fn point_unpack[&enc, &o](enc: &enc [byte], o: &!o [int]) -> [] int {
             // RFC 8032 §5.1.3 step 4: x = 0 with the sign bit set is not
             // an encoding of any point. Missed until Wycheproof's case 151
             // was run (`docs/x25519.md` §4.2): -0 is 0, so it decoded.
-            let zero = alloc_slice[r](16, 0);
-            if have_root == 1 && sign == 1 && field25519.equal(cand, zero, w) == 1 {
+            let zero = alloc_slice[r](5, 0);
+            if have_root == 1 && sign == 1 && fe_equal(cand, zero) == 1 {
                 have_root = 0;
             }
             if have_root == 1 {
-                if field25519.parity(cand, w) != sign {
-                    field25519.sub(cand, zero, cand);
+                if fe_parity(cand) != sign {
+                    field25519_51.sub(cand, zero, cand);
+                    field25519_51.mul_small(cand, cand, 1);
                 }
-                field25519.copy(o[0..16], cand);
-                field25519.copy(o[16..32], y);
-                field25519.set_small(o[32..48], 1);
-                field25519.mul(o[48..64], cand, y, w);
+                field25519_51.copy(o[0..5], cand);
+                field25519_51.copy(o[5..10], y);
+                field25519_51.set_small(o[10..15], 1);
+                field25519_51.mul(o[15..20], cand, y);
                 ok = 1;
             }
         }
@@ -587,15 +771,14 @@ fn point_unpack[&enc, &o](enc: &enc [byte], o: &!o [int]) -> [] int {
 fn point_equal[&p, &q](p: &p [int], q: &q [int]) -> [] int {
     var same = 0;
     region r {
-        let w = alloc_slice[r](field25519.scratch_len(), 0);
-        let a = alloc_slice[r](16, 0);
-        let b = alloc_slice[r](16, 0);
-        field25519.mul(a, p[0..16], q[32..48], w);
-        field25519.mul(b, q[0..16], p[32..48], w);
-        let xs = field25519.equal(a, b, w);
-        field25519.mul(a, p[16..32], q[32..48], w);
-        field25519.mul(b, q[16..32], p[32..48], w);
-        same = xs & field25519.equal(a, b, w);
+        let a = alloc_slice[r](5, 0);
+        let b = alloc_slice[r](5, 0);
+        field25519_51.mul(a, p[0..5], q[10..15]);
+        field25519_51.mul(b, q[0..5], p[10..15]);
+        let xs = fe_equal(a, b);
+        field25519_51.mul(a, p[5..10], q[10..15]);
+        field25519_51.mul(b, q[5..10], p[10..15]);
+        same = xs & fe_equal(a, b);
     }
     return same;
 }
@@ -618,7 +801,7 @@ pub fn public_key_from_seed[&seed, &o](seed: &seed [byte], o: &!o [byte]) -> [] 
         let a = alloc_slice[r](32, byte_of(0));
         bn_copy_into(a, h[0..32]);
         clamp(a);
-        let point = alloc_slice[r](64, 0);
+        let point = alloc_slice[r](20, 0);
         point_scalarmult_base(point, a);
         point_pack(point, o);
     }
@@ -665,7 +848,7 @@ pub fn sign_with_public[&seed, &pk, &msg, &o](seed: &seed [byte], pk: &pk [byte]
         let rscalar = alloc_slice[r](32, byte_of(0));
         bn_reduce_wide(rscalar, rhash, l_const);
 
-        let point_r = alloc_slice[r](64, 0);
+        let point_r = alloc_slice[r](20, 0);
         point_scalarmult_base(point_r, rscalar);
         let r_enc = alloc_slice[r](32, byte_of(0));
         point_pack(point_r, r_enc);
@@ -705,7 +888,7 @@ pub fn verify[&pk, &msg, &sig](pk: &pk [byte], msg: &msg [byte], sig: &sig [byte
         let s = alloc_slice[r](32, byte_of(0));
         bn_copy_into(s, sig[32..64]);
         if bn_compare(s, l_const) < 0 {
-            let point_a = alloc_slice[r](64, 0);
+            let point_a = alloc_slice[r](20, 0);
             let a_ok = point_unpack(pk, point_a);
             if a_ok == 1 {
                 let hst = alloc_slice[r](crypto.sha512_state_len(), 0);
@@ -718,21 +901,19 @@ pub fn verify[&pk, &msg, &sig](pk: &pk [byte], msg: &msg [byte], sig: &sig [byte
                 let kscalar = alloc_slice[r](32, byte_of(0));
                 bn_reduce_wide(kscalar, khash, l_const);
 
-                let sb = alloc_slice[r](64, 0);
-                point_scalarmult_base(sb, s);
+                // `S·B - k·A` in one pass (`docs/ed25519.md` §8): every input
+                // here is public, so the windows may decide what is read.
+                let point_b = alloc_slice[r](20, 0);
+                point_unpack(base_point_enc, point_b);
+                let neg_a = alloc_slice[r](20, 0);
+                point_negate(point_a, neg_a);
+                let lhs = alloc_slice[r](20, 0);
+                point_straus(lhs, point_b, s, neg_a, kscalar);
 
-                let ka = alloc_slice[r](64, 0);
-                point_scalarmult(ka, point_a, kscalar);
-
-                let point_r = alloc_slice[r](64, 0);
+                let point_r = alloc_slice[r](20, 0);
                 let r_ok = point_unpack(sig[0..32], point_r);
-                if r_ok == 1 {
-                    let rhs = alloc_slice[r](64, 0);
-                    let w = alloc_slice[r](field25519.scratch_len(), 0);
-                    point_add(point_r, ka, rhs, w);
-                    if point_equal(sb, rhs) == 1 {
-                        ok = 1;
-                    }
+                if r_ok == 1 && point_equal(lhs, point_r) == 1 {
+                    ok = 1;
                 }
             }
         }

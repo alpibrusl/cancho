@@ -302,3 +302,22 @@ or without. Measured with apt 2.8 against a local repository whose `.deb` answer
 same server, the script with three tries got the package on its third request, and with two tries it gave up after two. That test is not
 in the gate; it needs root and a free port, and is in the PR that added the script. A mirror that is down for longer than the 3 minutes 20
 seconds the pauses add up to still fails the job.
+
+## 7. Re-recording an answer after a change to `std` (2026-12-01)
+
+The recorded answers of the Rust compiler (`tests/vectors/`) include answers that hash or report `std` itself: `cancho ids --std`
+(`tests/vectors/cli/ids.txt`, `tests/commands/cli_project.expected`), `cancho authority` of a program that imports a changed module
+(`tests/vectors/authority_programs.txt`), and the declarations `vcs sync` counts in `std` (`tests/commands/cli_vcs_sync.expected`). A
+change to `std` changes them, and the Rust compiler that recorded them is gone. `docs/ed25519.md` §8 was the first such change. What it
+did, and the rule for the next:
+
+1. **The recorder is shown faithful first.** On the parent commit, with the compiler in cancho built from it, the four scripts reproduce
+   every recorded answer (`authority_reports`, `cli_check`, `cli_vcs_sync`, `cli_project`: no difference).
+2. **Only the answers the change moves are taken.** Each script is run in its recording mode (`RECORD=1`, `CLI_RECORD=DIR`) with the
+   compiler in cancho built from the change, and a line is replaced only where the old and the new are both answers (not a refusal or a
+   status 3, which the scripts count rather than compare) and the program reaches the changed modules. For §8: 16 of 672 authority
+   reports, every one a program that imports `std.ed25519` (directly, or through `packages/tls`); the 31 `--std` ids; ten `--std` ids of
+   `cli_project`; and `vcs sync`'s count of the declarations in `std`, 10 more, the 10 the change added. A whole re-record also rewrote
+   answers the change does not touch (the programs where the two compilers already answer differently, which the scripts tolerate), so
+   it was not taken.
+3. **The diff is the evidence**, in the PR: every changed line names a program that reaches the changed module, or a `--std` answer.
