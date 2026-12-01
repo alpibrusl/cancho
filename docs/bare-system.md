@@ -652,6 +652,10 @@ The owner took the three points as proposed: `return e` is the program's value; 
 is a quarter of the block, fixed by the compiler (a fourth word in `runs` if cancho-os's table of programs ever wants
 another size).
 
+**Changed (2026-12-01, the owner's decision):** the stack is a quarter of the block, **at most 64 MiB**. A block of 1 GiB
+gave its program 256 MiB of stack and 768 MiB of heap, and the compiler building cancho-os's kernel on its board needs more
+heap than that and nothing like that stack (cancho-os's docs/build.md). Blocks of up to 256 MiB are as they were.
+
 ## 11f. A block that is left to wait, and entered again
 
 For cancho-os `docs/programs.md` slice 3, whose section 12 says what it asks of the compiler and records what its
