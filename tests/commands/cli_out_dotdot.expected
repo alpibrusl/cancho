@@ -1,0 +1,27 @@
+build --backend llvm -o ../out_llvm: status 0
+  build --backend llvm -o ../out_llvm runs: Hello, world!
+build --backend native -o ../out_native: status 0
+  build --backend native -o ../out_native runs: Hello, world!
+build --backend native --link system -o ../out_system: status 0
+  build --backend native --link system -o ../out_system runs: Hello, world!
+build --backend native --link own -o ../out_own (Linux): status 0
+  out_own runs: Hello, world!
+build -o ./../../../two_up from w/deeper/still: status 0
+  two_up runs: Hello, world!
+build --emit obj -o ../x.o: status 0
+  ../x.o is written
+run -o ../ran: status 0
+Hello, world!
+  ../ran is taken away
+build -o sub/../after_name: status 2
+sub/../after_name: the output path takes `..` only at its start (`../out`), wher
+build -o ../a..b: status 2
+../a..b: the output path takes `..` only at its start (`../out`), where it is th
+build -o ../sub/../x: status 2
+../sub/../x: the output path takes `..` only at its start (`../out`), where it i
+run -o sub/../q: status 2
+sub/../q: the output path takes `..` only at its start (`../out`), where it is t
+build --emit obj -o sub/../y.o: status 2
+left in the scratch directory: out_llvm out_native out_own out_system two_up w x.o 
+left in w: deeper hello.cho said.txt sub 
+left in w/sub: 
