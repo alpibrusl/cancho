@@ -1,0 +1,639 @@
+edition 7;
+module selfhost.dynreach;
+
+// dynreach.cho -- what no call reaches, left out of the program `--link own` writes (`docs/native-link.md` section 13; `docs/native-gap.md` section 5,
+// candidate 7). The object `elf.object` wrote, in; the same object with only what `main` reaches, out: each function and value is the piece its symbol
+// says (its section, its place, its size), a relocation belongs to the piece it is in, and a piece is kept when `main` is, or when a kept piece has a
+// relocation to it. That is the system linker's `--gc-sections` with a section a function, and section 16.2 of `native-backend.md` (the image for no
+// system) over the object's own table: the relocations are every name the code and the values use (the generator writes one for each, `llout.relocate`),
+// so what they do not reach no instruction and no value can. `dynexe.make` makes the program of what comes out, so `.symtab`, `.dynsym`, the GOT and the
+// RELRO part are worked out from the kept object alone and agree with it.
+//
+// Pure; no trap on any bytes. An object it cannot follow (not of `elf.object`'s shape, a relocation in no piece, two pieces that overlap, a symbol of a
+// kind `elf.object` does not write) comes back as it went, every byte, and `dynexe` refuses it or makes it as before; so does one where everything is reached.
+
+import std.buffer;
+
+// `n` bytes (at most 8) of `b` at `i`, the low one first; a byte outside `b` is 0. (`dynexe` reads the object with it too.)
+pub fn word_at[&b](b: &b [byte], i: int, n: int) -> [] int {
+    var value = 0;
+    var k = 0;
+    while k < n && i >= 0 && i + k < len(b) {
+        value = value | int_of(b[i + k]) << 8 * k;
+        k = k + 1;
+    }
+    return value;
+}
+
+// A size, an offset or an address of the object: 8 bytes, which must be below 2^40 (no object of ours is near it); -1 otherwise.
+pub fn small_at[&b](b: &b [byte], i: int) -> [] int {
+    let v = word_at(b, i, 8);
+    if v < 0 || v >= 1 << 40 {
+        return 0 - 1;
+    }
+    return v;
+}
+
+// What was kept: the object to make the program of, and how many of its symbols were kept and left out (`dropped` 0: the object as it came).
+pub res struct Kept {
+    object: buffer.Buffer,
+    kept: int,
+    dropped: int,
+}
+
+// ---- the table (`t`): a header, six cells a symbol, then the order, the relocations' owners and targets, and room to walk ----
+
+fn t_symbols() -> [] int {
+    return 0;
+}
+
+// The first cell of each part: the sorted order, each symbol's first relocation (and one more), the relocations' targets in their owner's order, the
+// relocations' owners in the file's order, the stack of the walk, and the room the sort uses.
+fn t_order() -> [] int {
+    return 1;
+}
+
+fn t_first() -> [] int {
+    return 2;
+}
+
+fn t_targets() -> [] int {
+    return 3;
+}
+
+fn t_owners() -> [] int {
+    return 4;
+}
+
+fn t_stack() -> [] int {
+    return 5;
+}
+
+fn t_spare() -> [] int {
+    return 6;
+}
+
+// The sections' offsets and sizes in the object (eleven of each, from cell 16), and their new sizes (from cell 40).
+fn t_sections() -> [] int {
+    return 16;
+}
+
+fn t_new() -> [] int {
+    return 40;
+}
+
+fn t_head() -> [] int {
+    return 56;
+}
+
+// A symbol's six cells: its section (0 for a name of another object), its place in it, its size, whether it is kept, its new place, its new number.
+fn sym(k: int) -> [] int {
+    return t_head() + 6 * k;
+}
+
+fn offset_of[&t](t: &t [int], s: int) -> [] int {
+    return t[t_sections() + 2 * s];
+}
+
+fn size_of[&t](t: &t [int], s: int) -> [] int {
+    return t[t_sections() + 2 * s + 1];
+}
+
+// The type section `s` has in `elf.object`'s order: PROGBITS 1, NOBITS 8 (.bss), SYMTAB 2, STRTAB 3, RELA 4.
+fn kind_of(s: int) -> [] int {
+    if s == 4 {
+        return 8;
+    }
+    if s == 5 {
+        return 2;
+    }
+    if s == 6 || s == 7 {
+        return 3;
+    }
+    if s == 8 || s == 9 {
+        return 4;
+    }
+    return 1;
+}
+
+// The header and the eleven sections, as `dynexe` reads them: false for anything else.
+fn read_sections[&b, &t](b: &b [byte], t: &!t [int]) -> [] bool {
+    if len(b) < 64 || word_at(b, 0, 4) != 0x464c457f || word_at(b, 16, 2) != 1 || word_at(b, 58, 2) != 64 || word_at(b, 60, 2) != 11 {
+        return false;
+    }
+    let at = small_at(b, 40);
+    if at < 0 || at + 11 * 64 > len(b) {
+        return false;
+    }
+    var s = 1;
+    while s < 11 {
+        let h = at + 64 * s;
+        let offset = small_at(b, h + 24);
+        let size = small_at(b, h + 32);
+        if word_at(b, h + 4, 4) != kind_of(s) || offset < 0 || size < 0 || s != 4 && offset + size > len(b) {
+            return false;
+        }
+        if (s == 5 || s == 8 || s == 9) && size % 24 != 0 {
+            return false;
+        }
+        t[t_sections() + 2 * s] = offset;
+        t[t_sections() + 2 * s + 1] = size;
+        s = s + 1;
+    }
+    return true;
+}
+
+// The length of the name at `name` of `.strtab`, to its zero; -1 if it has none.
+fn name_length[&b, &t](b: &b [byte], t: &t [int], name: int) -> [] int {
+    let base = offset_of(t, 6);
+    var k = name;
+    while k >= 0 && k < size_of(t, 6) {
+        if int_of(b[base + k]) == 0 {
+            return k - name;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn is_main[&b, &t](b: &b [byte], t: &t [int], name: int) -> [] bool {
+    let base = offset_of(t, 6) + name;
+    return name_length(b, t, name) == 4 && int_of(b[base]) == 'm' && int_of(b[base + 1]) == 'a' && int_of(b[base + 2]) == 'i' && int_of(b[base + 3]) == 'n';
+}
+
+// Each symbol's section, place and size, each inside its section, and of a type `elf.object` writes (none, an object, a function: not a section's or a
+// file's name, whose relocations would not say which piece they mean). The number of `main`, or 0 when it is not there or a symbol is not one of these.
+fn read_symbols[&b, &t](b: &b [byte], t: &!t [int]) -> [] int {
+    let count = t[t_symbols()];
+    var main = 0;
+    var k = 1;
+    while k < count {
+        let at = offset_of(t, 5) + 24 * k;
+        let name = word_at(b, at, 4);
+        let kind = word_at(b, at + 4, 1) & 15;
+        let section = word_at(b, at + 6, 2);
+        let value = small_at(b, at + 8);
+        let size = small_at(b, at + 16);
+        if name_length(b, t, name) < 0 || kind > 2 || section > 4 || value < 0 || size < 0 || section > 0 && value + size > size_of(t, section) {
+            return 0;
+        }
+        t[sym(k)] = section;
+        t[sym(k) + 1] = value;
+        t[sym(k) + 2] = size;
+        if section == 1 && is_main(b, t, name) {
+            main = k;
+        }
+        k = k + 1;
+    }
+    return main;
+}
+
+// The key the pieces are sorted by: the section, then the place.
+fn key_of[&t](t: &t [int], k: int) -> [] int {
+    return t[sym(k)] << 41 | t[sym(k) + 1];
+}
+
+// The defined symbols in `t[t_order()..]`, sorted by section and place, the earlier symbol first where two are at one place (a merge, from runs of one).
+fn sort_pieces[&t](t: &!t [int], n: int) -> [] int {
+    var width = 1;
+    var from = t[t_order()];
+    var into = t[t_spare()];
+    while width < n {
+        var low = 0;
+        while low < n {
+            var a = low;
+            let middle = min_of(low + width, n);
+            var c = middle;
+            let high = min_of(low + 2 * width, n);
+            var out = low;
+            while out < high {
+                if a < middle && (c >= high || key_of(t, t[from + a]) <= key_of(t, t[from + c])) {
+                    t[into + out] = t[from + a];
+                    a = a + 1;
+                } else {
+                    t[into + out] = t[from + c];
+                    c = c + 1;
+                }
+                out = out + 1;
+            }
+            low = high;
+        }
+        let was = from;
+        from = into;
+        into = was;
+        width = 2 * width;
+    }
+    t[t_order()] = from;
+    t[t_spare()] = into;
+    return 0;
+}
+
+fn min_of(a: int, b: int) -> [] int {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// Pieces of one section that overlap, or an empty one inside another, cannot be told apart by a place: true when there are none.
+fn apart[&t](t: &t [int], n: int) -> [] bool {
+    var section = 0 - 1;
+    var end = 0;
+    var i = 0;
+    while i < n {
+        let k = t[t[t_order()] + i];
+        if t[sym(k)] != section {
+            section = t[sym(k)];
+            end = 0;
+        }
+        let start = t[sym(k) + 1];
+        if start < end {
+            return false;
+        }
+        if t[sym(k) + 2] > 0 {
+            end = start + t[sym(k) + 2];
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The piece of section `s` that holds the `width` bytes at `place`, or 0.
+fn owner_of[&t](t: &t [int], n: int, s: int, place: int, width: int) -> [] int {
+    let wanted = s << 41 | place;
+    var low = 0;
+    var high = n;
+    while low < high {
+        let middle = (low + high) / 2;
+        if key_of(t, t[t[t_order()] + middle]) <= wanted {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    var i = low - 1;
+    while i >= 0 && t[sym(t[t[t_order()] + i]) + 2] == 0 {
+        i = i - 1;
+    }
+    if i < 0 {
+        return 0;
+    }
+    let k = t[t[t_order()] + i];
+    if t[sym(k)] != s || place + width > t[sym(k) + 1] + t[sym(k) + 2] {
+        return 0;
+    }
+    return k;
+}
+
+// The relocations of `.rela.text` (8) and `.rela.data` (9), each given to the piece it is in, and each piece's listed together. False when one is in
+// no piece or names no symbol.
+fn read_relocations[&b, &t](b: &b [byte], t: &!t [int], n: int) -> [] bool {
+    let count = t[t_symbols()];
+    let first = t[t_first()];
+    let texts = size_of(t, 8) / 24;
+    let total = texts + size_of(t, 9) / 24;
+    var r = 0;
+    while r < total {
+        var s = 8;
+        var k = r;
+        if r >= texts {
+            s = 9;
+            k = r - texts;
+        }
+        let at = offset_of(t, s) + 24 * k;
+        let place = small_at(b, at);
+        let target = word_at(b, at + 12, 4);
+        // `.rela.text` is of `.text` (1), with fields of 4 bytes; `.rela.data` of `.data` (3), with addresses of 8.
+        var width = 4;
+        var section = 1;
+        if s == 9 {
+            width = 8;
+            section = 3;
+        }
+        let owner = owner_of(t, n, section, place, width);
+        if place < 0 || owner == 0 || target <= 0 || target >= count {
+            return false;
+        }
+        t[t[t_owners()] + r] = owner;
+        t[first + owner] = t[first + owner] + 1;
+        r = r + 1;
+    }
+    // Counts made places: each piece's relocations start where the ones before it end.
+    var k = 0;
+    var sum = 0;
+    while k <= count {
+        let here = t[first + k];
+        t[first + k] = sum;
+        sum = sum + here;
+        k = k + 1;
+    }
+    // Each target at its owner's next place; the places are then each one's end, and moved back by the counts, which leaves them the starts again.
+    r = 0;
+    while r < total {
+        let owner = t[t[t_owners()] + r];
+        var s = 8;
+        var k2 = r;
+        if r >= texts {
+            s = 9;
+            k2 = r - texts;
+        }
+        t[t[t_targets()] + t[first + owner]] = word_at(b, offset_of(t, s) + 24 * k2 + 12, 4);
+        t[first + owner] = t[first + owner] + 1;
+        r = r + 1;
+    }
+    k = count;
+    while k > 0 {
+        t[first + k] = t[first + k - 1];
+        k = k - 1;
+    }
+    t[first] = 0;
+    return true;
+}
+
+// From `main`, every piece a kept piece's relocations name, and every name of another object they name; the number kept.
+fn walk[&t](t: &!t [int], main: int) -> [] int {
+    let stack = t[t_stack()];
+    let first = t[t_first()];
+    var top = 1;
+    t[stack] = main;
+    t[sym(main) + 3] = 1;
+    var kept = 1;
+    while top > 0 {
+        top = top - 1;
+        let k = t[stack + top];
+        var r = t[first + k];
+        while r < t[first + k + 1] {
+            let target = t[t[t_targets()] + r];
+            if t[sym(target) + 3] == 0 {
+                t[sym(target) + 3] = 1;
+                kept = kept + 1;
+                if t[sym(target)] != 0 {
+                    t[stack + top] = target;
+                    top = top + 1;
+                }
+            }
+            r = r + 1;
+        }
+    }
+    return kept;
+}
+
+fn up(n: int, align: int) -> [] int {
+    return (n + align - 1) / align * align;
+}
+
+// The alignment a piece at `place` may have asked for: the largest power of two (at most 16, the sections' own) that divides it.
+fn align_at(place: int) -> [] int {
+    var a = 1;
+    while a < 16 && place % (2 * a) == 0 {
+        a = 2 * a;
+    }
+    return a;
+}
+
+// The kept pieces of each section, in their order, each moved down to the first place after the one before it that keeps its alignment; the sections'
+// new sizes; and every kept symbol's new number (the null one first, then the kept ones in the object's order, so the `LOCAL` ones stay first).
+fn place_pieces[&t](t: &!t [int], n: int) -> [] int {
+    var i = 0;
+    var section = 0 - 1;
+    var cursor = 0;
+    while i < n {
+        let k = t[t[t_order()] + i];
+        if t[sym(k)] != section {
+            section = t[sym(k)];
+            cursor = 0;
+        }
+        if t[sym(k) + 3] != 0 {
+            let at = up(cursor, align_at(t[sym(k) + 1]));
+            t[sym(k) + 4] = at;
+            cursor = at + t[sym(k) + 2];
+            t[t_new() + section] = cursor;
+        }
+        i = i + 1;
+    }
+    var number = 1;
+    var k = 1;
+    while k < t[t_symbols()] {
+        if t[sym(k) + 3] != 0 {
+            t[sym(k) + 5] = number;
+            number = number + 1;
+        }
+        k = k + 1;
+    }
+    return number;
+}
+
+// `n` bytes of `value` into `s` at `at`, the low one first.
+fn put[&s](s: &!s [byte], at: int, value: int, n: int) -> [] int {
+    var k = 0;
+    while k < n {
+        s[at + k] = byte_of(value >> 8 * k & 255);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The kept pieces of section `s` copied from the object to `into` at `base`, each at its new place.
+fn copy_pieces[&b, &t, &s](b: &b [byte], t: &t [int], n: int, s: int, into: &!s [byte], base: int) -> [] int {
+    var i = 0;
+    while i < n {
+        let k = t[t[t_order()] + i];
+        if t[sym(k)] == s && t[sym(k) + 3] != 0 && t[sym(k) + 2] > 0 {
+            let from = offset_of(t, s) + t[sym(k) + 1];
+            let to = base + t[sym(k) + 4];
+            copy_into(into[to..to + t[sym(k) + 2]], b[from..from + t[sym(k) + 2]]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The kept relocations of section `s` (8 or 9, the `r`th of all the first) at `at`: each place moved with its piece, each symbol renumbered. The place after them.
+fn copy_relocations[&b, &t, &s](b: &b [byte], t: &t [int], s: int, r: int, into: &!s [byte], at: int) -> [] int {
+    var here = at;
+    var k = 0;
+    while k < size_of(t, s) / 24 {
+        let owner = t[t[t_owners()] + r + k];
+        if t[sym(owner) + 3] != 0 {
+            let from = offset_of(t, s) + 24 * k;
+            let place = small_at(b, from) - t[sym(owner) + 1] + t[sym(owner) + 4];
+            let target = word_at(b, from + 12, 4);
+            put(into, here, place, 8);
+            put(into, here + 8, word_at(b, from + 8, 4), 4);
+            put(into, here + 12, t[sym(target) + 5], 4);
+            copy_into(into[here + 16..here + 24], b[from + 16..from + 24]);
+            here = here + 24;
+        }
+        k = k + 1;
+    }
+    return here;
+}
+
+// How many relocations of section `s` (the `r`th of all the first) are kept.
+fn kept_relocations[&t](t: &t [int], s: int, r: int) -> [] int {
+    var n = 0;
+    var k = 0;
+    while k < size_of(t, s) / 24 {
+        if t[sym(t[t[t_owners()] + r + k]) + 3] != 0 {
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+// The kept symbols' names, each with its zero, after the empty one: their total.
+fn names_size[&b, &t](b: &b [byte], t: &t [int]) -> [] int {
+    var n = 1;
+    var k = 1;
+    while k < t[t_symbols()] {
+        if t[sym(k) + 3] != 0 {
+            n = n + name_length(b, t, word_at(b, offset_of(t, 5) + 24 * k, 4)) + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+// The object again, in `elf.object`'s order and alignments, of the kept pieces, symbols and relocations; `into` is its whole size.
+fn write[&b, &t, &s](b: &b [byte], t: &t [int], n: int, symbols: int, into: &!s [byte]) -> [] int {
+    let shoff = small_at(b, 40);
+    let ro_at = up(64 + t[t_new() + 1], 16);
+    let da_at = up(ro_at + t[t_new() + 2], 16);
+    let sy_at = up(da_at + t[t_new() + 3], 8);
+    let st_at = sy_at + 24 * symbols;
+    let sh_at = st_at + names_size(b, t);
+    let rt_at = up(sh_at + size_of(t, 7), 8);
+    let texts = size_of(t, 8) / 24;
+    let rd_at = rt_at + 24 * kept_relocations(t, 8, 0);
+    let headers_at = up(rd_at + 24 * kept_relocations(t, 9, texts), 8);
+    copy_into(into[0..64], b[0..64]);
+    put(into, 40, headers_at, 8);
+    copy_pieces(b, t, n, 1, into, 64);
+    copy_pieces(b, t, n, 2, into, ro_at);
+    copy_pieces(b, t, n, 3, into, da_at);
+    // The symbols, their names, and the first that is not `LOCAL` (`sh_info`): the kept ones before the object's first.
+    let locals_were = word_at(b, shoff + 5 * 64 + 44, 4);
+    var locals = 1;
+    var name = 1;
+    var k = 1;
+    while k < t[t_symbols()] {
+        if t[sym(k) + 3] != 0 {
+            let from = offset_of(t, 5) + 24 * k;
+            let at = sy_at + 24 * t[sym(k) + 5];
+            copy_into(into[at..at + 24], b[from..from + 24]);
+            put(into, at, name, 4);
+            if t[sym(k)] != 0 {
+                put(into, at + 8, t[sym(k) + 4], 8);
+            }
+            let old = word_at(b, from, 4);
+            let length = name_length(b, t, old);
+            copy_into(into[st_at + name..st_at + name + length], b[offset_of(t, 6) + old..offset_of(t, 6) + old + length]);
+            name = name + length + 1;
+            if k < locals_were {
+                locals = locals + 1;
+            }
+        }
+        k = k + 1;
+    }
+    copy_into(into[sh_at..sh_at + size_of(t, 7)], b[offset_of(t, 7)..offset_of(t, 7) + size_of(t, 7)]);
+    let after = copy_relocations(b, t, 8, 0, into, rt_at);
+    let after2 = copy_relocations(b, t, 9, texts, into, after);
+    // The section headers, each as it was but for where it is and its size.
+    copy_into(into[headers_at..headers_at + 11 * 64], b[shoff..shoff + 11 * 64]);
+    section_at(into, headers_at, 1, 64, t[t_new() + 1]);
+    section_at(into, headers_at, 2, ro_at, t[t_new() + 2]);
+    section_at(into, headers_at, 3, da_at, t[t_new() + 3]);
+    section_at(into, headers_at, 4, sy_at, t[t_new() + 4]);
+    section_at(into, headers_at, 5, sy_at, 24 * symbols);
+    section_at(into, headers_at, 6, st_at, name);
+    section_at(into, headers_at, 7, sh_at, size_of(t, 7));
+    section_at(into, headers_at, 8, rt_at, rd_at - rt_at);
+    section_at(into, headers_at, 9, rd_at, after2 - rd_at);
+    section_at(into, headers_at, 10, headers_at, 0);
+    put(into, headers_at + 5 * 64 + 44, locals, 4);
+    return headers_at + 11 * 64;
+}
+
+// Where section `s` is and its size, in its header of the table at `headers`.
+fn section_at[&s](into: &!s [byte], headers: int, s: int, place: int, size: int) -> [] int {
+    put(into, headers + 64 * s + 24, place, 8);
+    return put(into, headers + 64 * s + 32, size, 8);
+}
+
+// The size of what `write` writes.
+fn written_size[&b, &t](b: &b [byte], t: &t [int], symbols: int) -> [] int {
+    let ro_at = up(64 + t[t_new() + 1], 16);
+    let da_at = up(ro_at + t[t_new() + 2], 16);
+    let sy_at = up(da_at + t[t_new() + 3], 8);
+    let sh_at = sy_at + 24 * symbols + names_size(b, t);
+    let rt_at = up(sh_at + size_of(t, 7), 8);
+    let rd_at = rt_at + 24 * kept_relocations(t, 8, 0);
+    return up(rd_at + 24 * kept_relocations(t, 9, size_of(t, 8) / 24), 8) + 11 * 64;
+}
+
+// The object `b` with only what `main` reaches; or `b` itself, copied, when it cannot be followed or everything is reached.
+pub fn keep[&h, &b](heap: &!h Heap, b: &b [byte]) -> [heap] Kept {
+    var count = 0;
+    var relocations = 0;
+    if len(b) >= 64 {
+        let at = small_at(b, 40);
+        if at >= 0 && at + 11 * 64 <= len(b) {
+            count = small_at(b, at + 5 * 64 + 32) / 24;
+            relocations = (small_at(b, at + 8 * 64 + 32) + small_at(b, at + 9 * 64 + 32)) / 24;
+        }
+    }
+    if count < 0 || count > len(b) / 24 || relocations < 0 || relocations > len(b) / 24 {
+        count = 0;
+        relocations = 0;
+    }
+    let table = box_slice(heap, t_head() + 6 * count + 4 * count + 2 * relocations + 8, 0);
+    var object = buffer.empty(heap, 0);
+    var kept = 0;
+    var dropped = 0;
+    borrow mut table as &!tw in {
+        let t = contents(tw);
+        t[t_symbols()] = count;
+        t[t_order()] = sym(count);
+        t[t_spare()] = t[t_order()] + count;
+        t[t_stack()] = t[t_spare()] + count;
+        t[t_first()] = t[t_stack()] + count;
+        t[t_owners()] = t[t_first()] + count + 1;
+        t[t_targets()] = t[t_owners()] + relocations;
+        var main = 0;
+        var n = 0;
+        if count > 0 && read_sections(b, t) && size_of(t, 5) / 24 == count && (size_of(t, 8) + size_of(t, 9)) / 24 == relocations {
+            main = read_symbols(b, t);
+        }
+        if main != 0 {
+            var k = 1;
+            while k < count {
+                if t[sym(k)] != 0 {
+                    t[t[t_order()] + n] = k;
+                    n = n + 1;
+                }
+                k = k + 1;
+            }
+            sort_pieces(t, n);
+            if apart(t, n) && read_relocations(b, t, n) {
+                kept = walk(t, main);
+                dropped = count - 1 - kept;
+            }
+        }
+        if dropped > 0 {
+            let symbols = place_pieces(t, n);
+            let size = written_size(b, t, symbols);
+            object = buffer.reserve(heap, object, size);
+            borrow mut object as &!ow in {
+                write(b, t, n, symbols, buffer.room(ow));
+                buffer.filled(ow, size);
+            }
+        } else {
+            kept = count - 1;
+            dropped = 0;
+            object = buffer.append(heap, object, b);
+        }
+    }
+    unbox_slice(heap, table);
+    return Kept { object: object, kept: kept, dropped: dropped };
+}

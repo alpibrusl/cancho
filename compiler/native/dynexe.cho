@@ -10,6 +10,7 @@ module selfhost.dynexe;
 // The driver calls it for `--link own` (`cliown.cho`, section 9 of the doc); `tests/native/dynexe_link.cho` runs it on a file.
 
 import std.buffer;
+import selfhost.dynreach as reach;
 
 // `n` bytes of `value`, the low one first (as `elf.le`: this file imports nothing of the generator, and reads only an object's bytes).
 fn le[&h](heap: &!h Heap, b: buffer.Buffer, value: int, n: int) -> [heap] buffer.Buffer {
@@ -149,26 +150,6 @@ fn refuse[&r](r: &!r [int], why: int, number: int) -> [] int {
     return 0;
 }
 
-// `n` bytes (at most 8) of `b` at `i`, the low one first; a byte outside `b` is 0.
-fn word_at[&b](b: &b [byte], i: int, n: int) -> [] int {
-    var value = 0;
-    var k = 0;
-    while k < n && i >= 0 && i + k < len(b) {
-        value = value | int_of(b[i + k]) << 8 * k;
-        k = k + 1;
-    }
-    return value;
-}
-
-// A size, an offset or an address of the object: 8 bytes, which must be below 2^40 (no object of ours is near it); -1 otherwise.
-fn small_at[&b](b: &b [byte], i: int) -> [] int {
-    let v = word_at(b, i, 8);
-    if v < 0 || v >= 1 << 40 {
-        return 0 - 1;
-    }
-    return v;
-}
-
 fn section_offset[&r](r: &r [int], k: int) -> [] int {
     return r[r_sections() + 2 * k];
 }
@@ -197,25 +178,25 @@ fn kind_at(k: int) -> [] int {
 // The header and the eleven sections, in the order `elf.object` writes them: none, .text, .rodata, .data, .bss, .symtab, .strtab, .shstrtab, .rela.text,
 // .rela.data, .note.GNU-stack. Each that has bytes must be in the file.
 fn read_sections[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
-    if len(b) < 64 || word_at(b, 0, 4) != 0x464c457f || word_at(b, 4, 2) != 0x0102 || word_at(b, 16, 2) != 1 {
+    if len(b) < 64 || reach.word_at(b, 0, 4) != 0x464c457f || reach.word_at(b, 4, 2) != 0x0102 || reach.word_at(b, 16, 2) != 1 {
         return refuse(r, why_shape(), 0);
     }
-    let machine = word_at(b, 18, 2);
+    let machine = reach.word_at(b, 18, 2);
     if machine == 62 {
         r[r_x64()] = 1;
     } else if machine != 183 {
         return refuse(r, why_shape(), 0);
     }
-    let at = small_at(b, 40);
-    if at < 0 || word_at(b, 58, 2) != 64 || word_at(b, 60, 2) != 11 || at + 11 * 64 > len(b) {
+    let at = reach.small_at(b, 40);
+    if at < 0 || reach.word_at(b, 58, 2) != 64 || reach.word_at(b, 60, 2) != 11 || at + 11 * 64 > len(b) {
         return refuse(r, why_shape(), 0);
     }
     var k = 1;
     while k < 11 {
         let h = at + 64 * k;
-        let offset = small_at(b, h + 24);
-        let size = small_at(b, h + 32);
-        if word_at(b, h + 4, 4) != kind_at(k) || offset < 0 || size < 0 {
+        let offset = reach.small_at(b, h + 24);
+        let size = reach.small_at(b, h + 32);
+        if reach.word_at(b, h + 4, 4) != kind_at(k) || offset < 0 || size < 0 {
             return refuse(r, why_shape(), k);
         }
         if k != 4 && offset + size > len(b) {
@@ -268,9 +249,9 @@ fn read_symbols[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
     var k = 0;
     while k < count {
         let at = section_offset(r, 5) + 24 * k;
-        let name = word_at(b, at, 4);
-        let shndx = word_at(b, at + 6, 2);
-        let value = small_at(b, at + 8);
+        let name = reach.word_at(b, at, 4);
+        let shndx = reach.word_at(b, at + 6, 2);
+        let value = reach.small_at(b, at + 8);
         if name_length(b, r, name) < 0 || shndx > 4 || value < 0 || shndx > 0 && value > section_size(r, shndx) {
             return refuse(r, why_outside(), k);
         }
@@ -291,15 +272,18 @@ fn read_symbols[&b, &r](b: &b [byte], r: &!r [int]) -> [] int {
 // The relocation `k` of section `s` (8 or 9): its place, symbol, kind and addend, each checked.
 fn relocation[&b, &r](b: &b [byte], r: &!r [int], s: int, k: int) -> [] (int, int, int, int) {
     let at = section_offset(r, s) + 24 * k;
-    let place = small_at(b, at);
-    let kind = word_at(b, at + 8, 4);
-    let sym = word_at(b, at + 12, 4);
-    let addend = word_at(b, at + 16, 8);
+    let place = reach.small_at(b, at);
+    let kind = reach.word_at(b, at + 8, 4);
+    let sym = reach.word_at(b, at + 12, 4);
+    let addend = reach.word_at(b, at + 16, 8);
+    // `.rela.text` (8) is of `.text` (1), `.rela.data` (9) of `.data` (3): measured against `.rodata` until section 13 of the doc found it.
     var width = 4;
+    var of = 1;
     if s == 9 {
         width = 8;
+        of = 3;
     }
-    if place < 0 || place + width > section_size(r, s - 7) || sym <= 0 || sym >= r[r_symbols()] || addend >= 1 << 40 || addend <= 0 - (1 << 40) {
+    if place < 0 || place + width > section_size(r, of) || sym <= 0 || sym >= r[r_symbols()] || addend >= 1 << 40 || addend <= 0 - (1 << 40) {
         refuse(r, why_outside(), k);
         return (0, 0, 0, 0);
     }
@@ -669,7 +653,7 @@ fn got_of[&p](p: &p [int], k: int) -> [] int {
 }
 
 fn get32[&c](c: &c [byte], at: int) -> [] int {
-    return word_at(c, at, 4);
+    return reach.word_at(c, at, 4);
 }
 
 fn put32[&c](c: &!c [byte], at: int, value: int) -> [] int {
@@ -977,9 +961,9 @@ fn tables[&h, &b, &r, &p](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], r: &r 
     k = 0;
     while k < section_size(r, 9) / 24 {
         let at = section_offset(r, 9) + 24 * k;
-        let place = small_at(b, at);
-        let sym = word_at(b, at + 12, 4);
-        let addend = word_at(b, at + 16, 8);
+        let place = reach.small_at(b, at);
+        let sym = reach.word_at(b, at + 12, 4);
+        let addend = reach.word_at(b, at + 16, 8);
         o = le(heap, o, address2(p, p[p_data()]) + place, 8);
         o = le(heap, o, relative, 8);
         o = le(heap, o, address_of_symbol(r, p, sym) + addend, 8);
@@ -1044,7 +1028,7 @@ fn strtab_count[&b, &r](b: &b [byte], r: &r [int]) -> [] int {
 
 // The object's `STB_LOCAL` (0) symbols after the null one.
 fn is_local[&b, &r](b: &b [byte], r: &r [int], k: int) -> [] bool {
-    return word_at(b, section_offset(r, 5) + 24 * k + 4, 1) >> 4 == 0;
+    return reach.word_at(b, section_offset(r, 5) + 24 * k + 4, 1) >> 4 == 0;
 }
 
 // The number of the first entry that is not `LOCAL`: `.symtab`'s `sh_info`.
@@ -1069,7 +1053,7 @@ fn symbol_table[&h, &b, &r, &p](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], 
             if is_local(b, r, k) == (pass == 0) {
                 let at = section_offset(r, 5) + 24 * k;
                 let section = r[r_symbol(k)];
-                var info = word_at(b, at + 4, 1);
+                var info = reach.word_at(b, at + 4, 1);
                 var index = 0;
                 var value = 0;
                 var size = 0;
@@ -1088,11 +1072,11 @@ fn symbol_table[&h, &b, &r, &p](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], 
                         index = index + 2;
                     }
                     value = address_of_symbol(r, p, k);
-                    size = word_at(b, at + 16, 8);
+                    size = reach.word_at(b, at + 16, 8);
                 }
                 o = le(heap, o, r[r_symbol(k) + 2], 4);
                 o = le(heap, o, info, 1);
-                o = le(heap, o, word_at(b, at + 5, 1), 1);
+                o = le(heap, o, reach.word_at(b, at + 5, 1), 1);
                 o = le(heap, o, index, 2);
                 o = le(heap, o, value, 8);
                 o = le(heap, o, size, 8);
@@ -1160,14 +1144,34 @@ fn dynamic_section[&h, &r, &p](heap: &!h Heap, f: buffer.Buffer, r: &r [int], p:
     return dynamic(heap, o, 0, 0);
 }
 
-// The executable made of the object `b`.
+// The executable made of the object `b`, of what `main` reaches in it (`dynreach.keep`, section 13 of the doc).
 pub fn make[&h, &b](heap: &!h Heap, b: &b [byte]) -> [heap] Made {
+    let reach.Kept { object, kept, dropped } = reach.keep(heap, b);
     var file = buffer.empty(heap, len(b) + 65536);
+    var why = 0;
+    var number = 0;
+    var imports = 0;
+    var relative = 0;
+    borrow object as &ob in {
+        let (made, w, n, i, r) = whole(heap, file, buffer.bytes(ob));
+        file = made;
+        why = w;
+        number = n;
+        imports = i;
+        relative = r;
+    }
+    buffer.drop(heap, object);
+    return Made { file: file, why: why, number: number, imports: imports, relative: relative };
+}
+
+// The executable made of the object `b`, every piece of it, written after `file`: the file, and `Made`'s other four.
+fn whole[&h, &b](heap: &!h Heap, file_in: buffer.Buffer, b: &b [byte]) -> [heap] (buffer.Buffer, int, int, int, int) {
+    var file = file_in;
     var symbols = 0;
     if len(b) >= 64 {
-        let at = small_at(b, 40);
+        let at = reach.small_at(b, 40);
         if at >= 0 && at + 6 * 64 <= len(b) {
-            symbols = small_at(b, at + 5 * 64 + 32) / 24;
+            symbols = reach.small_at(b, at + 5 * 64 + 32) / 24;
         }
     }
     if symbols < 0 || symbols > len(b) / 24 {
@@ -1224,7 +1228,7 @@ pub fn make[&h, &b](heap: &!h Heap, b: &b [byte]) -> [heap] Made {
     }
     unbox_slice(heap, table);
     unbox_slice(heap, places);
-    return Made { file: file, why: why, number: number, imports: imports, relative: relative };
+    return (file, why, number, imports, relative);
 }
 
 fn write[&h, &b, &r, &p, &c, &v](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], r: &r [int], p: &p [int], c: &c [byte], v: &v [byte]) -> [heap] buffer.Buffer {

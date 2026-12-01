@@ -14,7 +14,7 @@ sum() { (sha256sum "$1" 2> /dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
 field() { od -An -tx1 -j"$2" -N"$3" "$1" | tr -d ' \n'; }
 
 begin the_writer_builds
-if "$cancho" build tests/native/dynexe_link.cho compiler/native/dynexe.cho --std -o "$work/link" > "$work/build.txt" 2>&1; then
+if "$cancho" build tests/native/dynexe_link.cho compiler/native/dynexe.cho compiler/native/dynreach.cho --std -o "$work/link" > "$work/build.txt" 2>&1; then
     :
 else
     fail "building the writer said: $(head -c 300 "$work/build.txt")"
