@@ -579,7 +579,7 @@ So the RELRO part covers what `ld`'s does of these programs (`.dynamic` and the 
 | `readelf --all -W`, `llvm-readobj --all` (and `aarch64-linux-gnu-readelf`) of hello, tally and the compiler, both machines | no warning |
 | hello and tally run (x86-64; AArch64 under `qemu-aarch64`) | they print what they printed |
 | **the self-build with no linker** (9.3's command, `PATH` the directory of `no-linker.sh`, from the compiler of this slice built natively with `--link own`) | stages 1, 2 and 3 **the same 9,396,512 bytes**, 3 min 21 s; origin/main's fixed point, made the same way, is 9,396,376 (136 bytes more: the two headers and this slice's code) |
-| the same, AArch64 under `qemu-aarch64` (as in 9.3: written by the x86-64 compiler, then by itself twice) | A64SELF |
+| the same, AArch64 under `qemu-aarch64` (as in 9.3: written by the x86-64 compiler, then by itself twice) | the three **the same 6,053,904 bytes** (5 min 36 s and 5 min 51 s under qemu, beside the gate); the RELRO part as in the table above |
 | **equivalence** (9.1's 176 programs, system-linked against `--link own` with `PATH=/nonexistent`), x86-64 | **158 the same** (153 exit 0; 2, 7, 244 alike), 0 differ, 18 built by neither; every one of the 158 has `PT_GNU_RELRO` and no warning from `readelf` |
 | the same, AArch64 under `qemu-aarch64` | 157 the same; `process_group_kill` differed because **the linked build** timed out under qemu (status 124), as in sections 6 and 11.3; run three times more, both the same each time |
 | `native_dynexe.sh` | the kept objects' sums changed for the two headers (10,584 and 9,304 bytes); the damaged objects are each refused or made, none traps |
