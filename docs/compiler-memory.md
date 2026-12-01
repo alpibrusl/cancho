@@ -100,3 +100,31 @@ try doubles the room that ran out, and stops at the tokens).
 
 **What is left** is the code: four buffers of 32 words a token at the first try, one byte to a word, 128 of the 152 words a token the
 kernel now asks for. Holding them as bytes would divide that by eight.
+
+## 7. The code: a room for each buffer (the code's memory, first step)
+
+The code is written into four buffers (`compiler/coderoom.cho`, moved out of `ast.cho`): 0 the finished functions, 1 the body of the
+function being written, 2 its `alloca`s, 3 the constants. They all had one room, `per` words a token above a floor. Measured on 2026-11-30
+(the most each held), of cancho-os's kernel, with 33,688,288 words each: 0 held 22,155,183, 3 held 14,640,217, and 1 and 2, which hold one
+function at a time and are emptied after it, 362,743 and 3,482. The largest body of all the programs measured was 347,494 words (a function
+that builds a struct of 256 fields, `command/memory`'s `churn.cho`).
+
+So each buffer has a room of its own, from its base to the next's (`coderoom.room_of`; `st[50]` stays buffer 0's): 0 and 3 by the tokens as
+before; 1 and 2 from a fixed room (`body_first`, 524,288 words; `allocas_first`, 65,536) that grows with `per` as the program is written
+again, never more than 0's. A mode that does not write the program again, and the last try of one that does, give every buffer the room it
+had before.
+
+| program | after section 6 | after this | tries |
+|---|---|---|---|
+| `src/fat.cho` | 26.3 MB | 23.7 MB | 1 |
+| `sim/netpeer.cho src/inet.cho` | 34.9 MB | 29.6 MB | 1 |
+| `command/memory`'s `churn.cho` | | 18.1, 20.3, 24.8 MB | 3 |
+| cancho-os's kernel | 1,232.5 MB | **722.9 MB** | 1 |
+| the compiler's own sources | 1,265.4 MB | 745.1 MB | 1 |
+
+The output is the same: the compiler's own object and cancho-os's kernel module, built by the compiler at main (768e2bd) and by this one,
+are the same bytes. (Compared first with a compiler built before #924 had changed the native backend, the objects differed by 241
+functions, which #924 had made smaller: the comparison is with the compiler of the same main, or it compares two backends.)
+
+What is left of the kernel's 723 MB is buffers 0 and 3, 32 words a token each (about 540 MB), one byte to a word: holding them as bytes would
+divide that by eight.
