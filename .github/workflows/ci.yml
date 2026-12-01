@@ -54,8 +54,9 @@ jobs:
           [ "${{ needs.gate-darwin-parts.result }}" = success ]
 
   # docs/native-backend.md section 13: stage `native` of the gate, on each machine the native backend writes code for. The fixtures, the examples and the
-  # `cancho test` runs are built with `--backend native` (no clang and no LLVM between a program and its object; the system's linker links it) and held to
-  # what each says it prints. The other stages run in the job above, where they have always run.
+  # `cancho test` runs are built with `--backend native` (no clang and no LLVM between a program and its object) and held to what each says it prints. On
+  # Linux the compiler writes each executable itself (`--link own`, docs/native-link.md) with no linker and no C compiler on the PATH; on macOS the system's
+  # linker links it. The other stages run in the job above, where they have always run.
   gate-native:
     name: gate, stage native (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -86,6 +87,7 @@ jobs:
   # docs/native-backend.md section 15: the compiler built by its own backend. Stage 1 is built as always; stage 2 by stage 1 with `--backend native`, stage 3
   # by stage 2 the same way, and the script fails unless the two are the same file. Stage `walk` of the gate is then run with that compiler: a compiler the
   # native backend miscompiled would refuse, accept or build some fixture differently. The times and sizes it prints are the document's numbers for a real machine.
+  # On Linux the job then takes the linker and the C compilers off the machine and builds the compiler three times more with `--link own` (issue #917).
   native-self-build:
     name: the compiler built by its own backend (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -107,6 +109,27 @@ jobs:
           ls -l target/native/stages/1/cancho target/native/stages/2/cancho
       - name: the gate's walk, with the compiler the native backend built
         run: time scripts/gate.sh --cancho target/native/cancho --only walk
+      # docs/native-link.md section 8, issue #917 (the epic's first condition): on a machine with no linker and no C compiler, the compiler builds a compiler
+      # that builds the same compiler. The compiler the native backend built above (the seed and stage 1 needed clang and the linker, decision O3) is stage 0;
+      # every linker and C compiler is then moved off the machine and shown absent, and stages 1 to 3 are each written by the compiler itself.
+      - name: every linker and C compiler taken off the machine
+        if: runner.os == 'Linux'
+        run: |
+          sudo env PATH="$PATH" sh scripts/no-linker.sh --remove "$RUNNER_TEMP/hidden"
+          for tool in ld ld.lld ld.bfd ld.gold gcc cc c++ clang clang++; do
+            if command -v "$tool"; then echo "$tool is still here"; exit 1; fi
+          done
+          ls -l /usr/bin/clang /usr/bin/ld /usr/bin/gcc 2>&1 || true
+          # What needs a linker cannot be done here any more: the LLVM backend's build of a program.
+          if target/native/cancho build examples/hello.cho -o "$RUNNER_TEMP/hello-llvm"; then echo "a program was linked"; exit 1; fi
+      - name: scripts/build-standalone.sh --backend native --link own, with no linker installed
+        if: runner.os == 'Linux'
+        run: |
+          time sh scripts/build-standalone.sh --cancho0 target/native/cancho --out target/own --rev "$(git rev-parse HEAD)" --backend native --link own
+          ls -l target/native/cancho target/own/stages/1/cancho target/own/stages/2/cancho target/own/stages/3/cancho
+          # Stage 1 was written by the compiler that the system's linker linked, and stage 2 by stage 1: the same code, the same bytes.
+          cmp target/own/stages/1/cancho target/own/stages/2/cancho
+          target/own/cancho run examples/hello.cho --backend native --link own
 
   # docs/tls-performance.md §6: the cost of each primitive the TLS stack is made of, against the baseline recorded in
   # `benches/tls_baseline.json`. A change that makes a primitive 1.3 times dearer in instructions (counted under valgrind, so the
