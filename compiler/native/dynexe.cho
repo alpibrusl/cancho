@@ -977,6 +977,145 @@ fn tables[&h, &b, &r, &p](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], r: &r 
     return o;
 }
 
+// The program's own table of names, for people and their tools (`.symtab`, section 11.2 of the doc): every symbol of the object, the `LOCAL` ones first, a
+// defined one at its address in the program's section that holds it, an undefined one typed as in `.dynsym`; after the object's `LOCAL` ones, one `LOCAL`
+// `NAME@plt` for each stub (the name `objdump` gives a linker's PLT entry); then `_start`, and `__libc_start_main` when the object did not name it. Their
+// names are the object's `.strtab`, copied whole, with `_start`, `__libc_start_main` when it is added, and the stubs' after it.
+fn symbol_count[&r](r: &r [int]) -> [] int {
+    var n = r[r_symbols()] + called_count(r);
+    if import_symbol(r, r[r_start_main()]) < 0 {
+        n = n + 1;
+    }
+    return n;
+}
+
+// The imports a call reaches, each of which has a stub that is named; and `_start`, one more.
+fn called_count[&r](r: &r [int]) -> [] int {
+    var n = 1;
+    var k = 1;
+    while k <= r[r_imports()] {
+        if import_called(r, k) {
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+// Where the stubs' names begin in `.strtab`.
+fn stub_names_at[&r](r: &r [int]) -> [] int {
+    var n = section_size(r, 6) + len("_start") + 1;
+    if import_symbol(r, r[r_start_main()]) < 0 {
+        n = n + len("__libc_start_main") + 1;
+    }
+    return n;
+}
+
+fn strtab_count[&b, &r](b: &b [byte], r: &r [int]) -> [] int {
+    var n = stub_names_at(r);
+    var k = 1;
+    while k <= r[r_imports()] {
+        if import_called(r, k) {
+            n = n + import_name_length(b, r, k) + len("@plt") + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+// The object's `STB_LOCAL` (0) symbols after the null one.
+fn is_local[&b, &r](b: &b [byte], r: &r [int], k: int) -> [] bool {
+    return word_at(b, section_offset(r, 5) + 24 * k + 4, 1) >> 4 == 0;
+}
+
+// The number of the first entry that is not `LOCAL`: `.symtab`'s `sh_info`.
+fn local_count[&b, &r](b: &b [byte], r: &r [int]) -> [] int {
+    var n = called_count(r);
+    var k = 1;
+    while k < r[r_symbols()] {
+        if is_local(b, r, k) {
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+fn symbol_table[&h, &b, &r, &p](heap: &!h Heap, f: buffer.Buffer, b: &b [byte], r: &r [int], p: &p [int], first: int) -> [heap] buffer.Buffer {
+    var o = zeros(heap, f, 24);
+    var pass = 0;
+    while pass < 2 {
+        var k = 1;
+        while k < r[r_symbols()] {
+            if is_local(b, r, k) == (pass == 0) {
+                let at = section_offset(r, 5) + 24 * k;
+                let section = r[r_symbol(k)];
+                var info = word_at(b, at + 4, 1);
+                var index = 0;
+                var value = 0;
+                var size = 0;
+                if section == 0 {
+                    // A name of the library: FUNC (2) if a call reaches it, OBJECT (1) if its value is read, as the object left it if neither.
+                    let number = r[r_symbol(k) + 3];
+                    if number > 0 && import_called(r, number) {
+                        info = info & 0xf0 | 2;
+                    } else if number > 0 {
+                        info = info & 0xf0 | 1;
+                    }
+                } else {
+                    // .text, .rodata, .data and .bss of the object are the program's sections `first` + 1, 2, 5 and 6.
+                    index = first + section;
+                    if section >= 3 {
+                        index = index + 2;
+                    }
+                    value = address_of_symbol(r, p, k);
+                    size = word_at(b, at + 16, 8);
+                }
+                o = le(heap, o, r[r_symbol(k) + 2], 4);
+                o = le(heap, o, info, 1);
+                o = le(heap, o, word_at(b, at + 5, 1), 1);
+                o = le(heap, o, index, 2);
+                o = le(heap, o, value, 8);
+                o = le(heap, o, size, 8);
+            }
+            k = k + 1;
+        }
+        if pass == 0 {
+            // The stubs a call reaches: LOCAL (0) FUNC (2), in `.text`.
+            var name = stub_names_at(r);
+            var n = 1;
+            while n <= r[r_imports()] {
+                if import_called(r, n) {
+                    o = le(heap, o, name, 4);
+                    o = le(heap, o, 2, 2);
+                    o = le(heap, o, first + 1, 2);
+                    o = le(heap, o, stub_of(r, p, n), 8);
+                    o = le(heap, o, stub_size(r), 8);
+                    name = name + import_name_length(b, r, n) + len("@plt") + 1;
+                }
+                n = n + 1;
+            }
+        }
+        pass = pass + 1;
+    }
+    // `_start`: GLOBAL (1) FUNC (2), its code 34 bytes on x86-64 and 12 words on AArch64.
+    var start = 48;
+    if r[r_x64()] == 1 {
+        start = 34;
+    }
+    o = le(heap, o, section_size(r, 6), 4);
+    o = le(heap, o, 0x12, 2);
+    o = le(heap, o, first + 1, 2);
+    o = le(heap, o, p[p_start()], 8);
+    o = le(heap, o, start, 8);
+    if import_symbol(r, r[r_start_main()]) < 0 {
+        o = le(heap, o, section_size(r, 6) + len("_start") + 1, 4);
+        o = le(heap, o, 0x12, 2);
+        o = zeros(heap, o, 18);
+    }
+    return o;
+}
+
 fn dynamic_section[&h, &r, &p](heap: &!h Heap, f: buffer.Buffer, r: &r [int], p: &p [int]) -> [heap] buffer.Buffer {
     let imports = r[r_imports()];
     var o = dynamic(heap, f, 1, 1);
@@ -1075,13 +1214,19 @@ fn write[&h, &b, &r, &p, &c, &v](heap: &!h Heap, f: buffer.Buffer, b: &b [byte],
     if r[r_x64()] == 1 {
         machine = 62;
     }
-    let names = "\0.interp\0.dynsym\0.dynstr\0.hash\0.gnu.version\0.gnu.version_r\0.rela.dyn\0.text\0.rodata\0.dynamic\0.got\0.data\0.bss\0.shstrtab\0";
-    var sections = 13;
+    let names = "\0.interp\0.dynsym\0.dynstr\0.hash\0.gnu.version\0.gnu.version_r\0.rela.dyn\0.text\0.rodata\0.dynamic\0.got\0.data\0.bss\0.shstrtab\0.symtab\0.strtab\0";
+    // The number of `.rela.dyn`, which the sections after it count from (section 11.2 of the doc).
+    var first = 5;
     if r[r_versioned()] != 0 {
-        sections = 15;
+        first = 7;
     }
+    let sections = first + 10;
     let names_at = p[p_sections()];
-    let headers_at = up(names_at + len(names), 8);
+    let symtab_at = up(names_at + len(names), 8);
+    let symtab_size = 24 * symbol_count(r);
+    let strtab_at = symtab_at + symtab_size;
+    let strtab_size = strtab_count(b, r);
+    let headers_at = up(strtab_at + strtab_size, 8);
     // The identification: ELF, 64 bits, the low byte first; a shared object (3), which a PIE is, for the machine; the entry is `_start`.
     var o = le(heap, f, 127, 1);
     o = buffer.append(heap, o, "ELF");
@@ -1128,6 +1273,21 @@ fn write[&h, &b, &r, &p, &c, &v](heap: &!h Heap, f: buffer.Buffer, b: &b [byte],
     o = buffer.append(heap, o, v);
     o = pad_to(heap, o, p[p_sections()]);
     o = buffer.append(heap, o, names);
+    o = pad_to(heap, o, symtab_at);
+    o = symbol_table(heap, o, b, r, p, first);
+    o = buffer.append(heap, o, b[section_offset(r, 6)..section_offset(r, 6) + section_size(r, 6)]);
+    o = buffer.append(heap, o, "_start\0");
+    if import_symbol(r, r[r_start_main()]) < 0 {
+        o = buffer.append(heap, o, "__libc_start_main\0");
+    }
+    var n = 1;
+    while n <= r[r_imports()] {
+        if import_called(r, n) {
+            o = append_import_name(heap, o, b, r, n);
+            o = buffer.append(heap, o, "@plt\0");
+        }
+        n = n + 1;
+    }
     o = pad_to(heap, o, headers_at);
     // The sections, for readers and debuggers; the loader reads none of them. The numbers after the first are where each name is in `names`.
     let imports = r[r_imports()];
@@ -1153,6 +1313,9 @@ fn write[&h, &b, &r, &p, &c, &v](heap: &!h Heap, f: buffer.Buffer, b: &b [byte],
     o = section_header(heap, o, 92, 1, 3, address2(p, p[p_got()]), p[p_got()], 8 * imports, 0, 0, 8, 8);
     o = section_header(heap, o, 97, 1, 3, address2(p, p[p_data()]), p[p_data()], section_size(r, 3), 0, 0, 16, 0);
     o = section_header(heap, o, 103, 8, 3, address2(p, p[p_bss()]), p[p_bss()], section_size(r, 4), 0, 0, 16, 0);
+    // For debuggers and profilers: the names, in no part that is loaded.
+    o = section_header(heap, o, 118, 2, 0, 0, symtab_at, symtab_size, first + 8, local_count(b, r), 8, 24);
+    o = section_header(heap, o, 126, 3, 0, 0, strtab_at, strtab_size, 0, 0, 1, 0);
     o = section_header(heap, o, 108, 3, 0, 0, names_at, len(names), 0, 0, 1, 0);
     return o;
 }

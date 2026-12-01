@@ -27,14 +27,14 @@ unhex tests/native/gen/tricky-x64.o.hex > "$work/tricky-x64.o"
 unhex tests/native/gen/tricky.o.hex > "$work/tricky-a64.o"
 "$work/link" "$work/tricky-x64.o" > "$work/tricky-x64" 2> "$work/x64.txt"
 same "$?" 0 "the status for x86-64"
-same "$(cat "$work/x64.txt")" "ok: imports 2 relative 0 bytes 9560" "what it says for x86-64"
+same "$(cat "$work/x64.txt")" "ok: imports 2 relative 0 bytes 10472" "what it says for x86-64"
 "$work/link" "$work/tricky-a64.o" > "$work/tricky-a64" 2> "$work/a64.txt"
 same "$?" 0 "the status for AArch64"
-same "$(cat "$work/a64.txt")" "ok: imports 2 relative 0 bytes 8280" "what it says for AArch64"
+same "$(cat "$work/a64.txt")" "ok: imports 2 relative 0 bytes 9192" "what it says for AArch64"
 same "$(field "$work/tricky-x64" 16 4)" "03003e00" "a PIE for x86-64"
 same "$(field "$work/tricky-a64" 16 4)" "0300b700" "a PIE for AArch64"
-same "$(sum "$work/tricky-x64")" "287927fb02a99759d31adfa73ab6bd964e76372b4c4f63e1ac178cc94b88ce10" "the bytes for x86-64"
-same "$(sum "$work/tricky-a64")" "dad58d938994f01d7cd2009c309d7c1b38651b8d1cf604d9a088df67f6469046" "the bytes for AArch64"
+same "$(sum "$work/tricky-x64")" "59cba1c23e215f0699e0a118d8ddf951129999f857d1d89bf517f1a365d126ff" "the bytes for x86-64"
+same "$(sum "$work/tricky-a64")" "cf0191599c736ed25c3abe2b2e4320261d6f05a559a8c6cab2a5aeba36eaa39a" "the bytes for AArch64"
 end
 
 # What the readers of ELF say of the two: nothing but the file (and `readelf`'s name for a version needed, which holds the word `error` in `ferror`).
