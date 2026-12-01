@@ -113,7 +113,7 @@ fn read_whole[&h, &i, &f, &p](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), path: &
 
 // The image of the module `ir`, written at `out`. `path` is the program's first file, for what is said. 0; 1 for a refusal, which has been said; 3 for a
 // file that cannot be read or written.
-pub fn make[&h, &i, &a, &f, &r, &o, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), ir: &r [byte], out: &o [byte], path: &p [byte]) -> [heap, io_write, err_write, args, fs_read(""), fs_write(""), file_read, file_write] int {
+pub fn make[&h, &i, &a, &f, &r, &o, &p](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), ir: &r [byte], out: &o [byte], path: &p [byte]) -> [heap, io_write, err_write, args, fs_read(""), dir_write, file_read, file_write] int {
     let at = layout_at(args);
     if at < 0 {
         return 3;
@@ -156,7 +156,7 @@ pub fn make[&h, &i, &a, &f, &r, &o, &p](heap: &!h Heap, io: &!i Io, args: &a Arg
                     buffer.drop(heap, words);
                 } else {
                     borrow file as &fb in {
-                        if filewrite.store(fs, out, buffer.bytes(fb)) != 0 {
+                        if filewrite.replace(fs, out, buffer.bytes(fb)) != 0 {
                             clibase.complain(heap, io, out, "cannot write the file");
                             status = 3;
                         }

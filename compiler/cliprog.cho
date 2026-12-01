@@ -521,7 +521,7 @@ pub fn files_of_args[&h, &a](heap: &!h Heap, args: &a Args, build: bool, run: bo
         let word = arg(args, n);
         if clibase.takes_value(word, build) {
             n = n + 1;
-        } else if !(run && bytes.equal(word, "--stdin")) && !bytes.equal(word, "--std") && !bytes.equal(word, "--edges") && !bytes.equal(word, "--no-registers") && !bytes.equal(word, "--keep-checks") && !bytes.equal(word, "--report-checks") && !bytes.equal(word, "--program") {
+        } else if !(run && bytes.equal(word, "--stdin")) && !bytes.equal(word, "--std") && !bytes.equal(word, "--edges") && !bytes.equal(word, "--no-registers") && !bytes.equal(word, "--keep-checks") && !bytes.equal(word, "--report-checks") && !bytes.equal(word, "--program") && !(build && bytes.equal(word, "--progress")) {
             names = buffer.append(heap, buffer.append(heap, names, word), "\0");
         }
         n = n + 1;
@@ -801,6 +801,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
     var no_registers = false;
     var program = false;
     var tuned = false;
+    var progress = false;
     var files = 0;
     var n = 2;
     while n < arg_count(args) {
@@ -876,6 +877,10 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             } else if n >= arg_count(args) || !bytes.equal(arg(args, n), "exe") {
                 return clibase.usage_error(heap, io, "`--emit` needs exe, obj, ll or image");
             }
+        } else if build && !run && bytes.equal(word, "--progress") {
+            // How far the build has got, said on the way (`driver.progress`): a system whose programs give it the processor back only when they call it
+            // (cancho-os) is given it while the program is checked and written.
+            progress = true;
         } else if build && !run && bytes.equal(word, "--program") {
             // A program for a system that keeps it apart: every call of a system is an `svc` (`docs/program-target.md`).
             program = true;
@@ -1026,6 +1031,10 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             if program {
                 // (bit 128 of the target: a program whose calls of a system are `svc`s, `docs/program-target.md`)
                 written_for = written_for + 128;
+            }
+            if progress && mode == 5 {
+                // (bit 256: the build's progress on the standard output, `driver.progress`)
+                written_for = written_for + 256;
             }
             let built = driver.run_many(heap, io, buffer.bytes(r), mode, written_for);
             borrow built as &b in {

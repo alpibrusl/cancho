@@ -674,3 +674,34 @@ whole state in one allocation, 877 words a token (`ast.size_for` and `ast.emit_s
 buffers; a 64 MB program block holds the state of about 10 KB of source and no `--std` (which alone asks for 1.1 GB).
 On a system with paging the pages never touched cost nothing; with none, they all must be there. Sizing that state
 to what a program uses is the next step for compiling on a board.
+
+## 42. `build` of an image with no `Exec` (`compiler/clibuild.cho`), and `--progress`
+
+cancho-os#35, step 2, the compiler's half: the board builds its own kernel (that repository's `docs/build.md`). The
+native backend writes an image a layout places with no linker (`cliimage.make`, `docs/native-backend.md` section 16),
+so that build needs no process. `clibuild.run(heap, args, fs, io)` is `build --target aarch64-none-elf --backend native
+--layout FILE -o OUT` alone, with `--emit image|exe`, `--std`, `--std-dir`, `--progress` and the native backend's own
+options; any other line is a usage error (2) or "not in this build". It calls what `cliprog.program_command` calls for
+that line (`cliprog.load_program`, `driver.run_many` in mode 5 for no system and the native backend, `clibase.report_check`,
+`cliimage.make`), so what it writes is what `cancho build` writes. It is a program of its own and not more of
+`clifront.cho`: its row writes (`args dir_write err_write file_read file_write fs_read("") heap io_write`), and a system
+may let one who may only read run `check`. Not in `cancho.files`.
+
+**The image is put whole.** `cliimage.make` writes through `filewrite.replace`: `OUT.cancho-tmp` made new beside it
+(`dir_open_new`), written, kept (`file_sync`), and renamed over `OUT` (`dir_rename`), beneath the directory's handle; a
+temporary a stopped write left is removed once. A reader of `OUT` sees the old image or the new one. On the bare target
+the path-taking `open_write` is not lent (`docs/bare-system.md`), so this is also the only way the image can be
+written there. The other writers of the command line keep `filewrite.store`.
+
+**`--progress`** (of `build`): `progress: N functions` on the standard output before the first function the build
+writes and after each 64 more (`driver.said_progress`, `compiler/progress.cho`), each line flushed. A system whose
+programs give it the processor back only when they call it has its turn at each line. Nothing that is built changes:
+cancho-os's kernel, 190 files, built with and without it, is the same 4,035,392 bytes. Measured on an M-series Mac
+(8.1 s in all): 93 lines, at most 0.19 s apart (median 0.04 s); but 1.9 s pass before the first (reading, parsing, the
+signatures: `checker.check`) and 2.2 s after the last (pruning and the native backend, `llback.bare_image`), with no
+line. Those two are where a line would go next, if a board needs them.
+
+`tests/commands/cli_board_build.sh` builds `clibuild` for this machine and holds seven lines (the image, as an
+executable, with its progress, a layout not there, a file not there, no file, an unknown option) to the same bytes
+written, on both streams, and the same status as `cancho`; then that `--progress` writes the same image, that an
+image is written over an old one with nothing left beside it, and that a stale temporary is taken away.

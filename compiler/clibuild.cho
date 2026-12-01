@@ -1,0 +1,153 @@
+edition 7;
+module selfhost.clibuild;
+
+// clibuild.cho -- `build` of the command line for a machine with no system under the program, by the native backend, to an image a layout places, with
+// nothing else: what a system that lends a program its heap, its streams, its arguments and files it may read and write can run (cancho-os's program
+// `build`, its docs/build.md; `docs/bare-system.md`).
+//
+// `cli.run` takes an `Exec` and a `Clock` as well, because the other ways of building start a linker or a compiler; this one writes the image itself
+// (`cliimage.make`, `docs/native-backend.md` section 16), so it can be lent by a kernel that has no processes. What it writes is what `cancho build`
+// writes for the same line, byte for byte, through the same functions (`cliprog.load_program`, `driver.run_many`, `clibase.report_check`,
+// `cliimage.make`). The options are those of that build, less the ones that need what is not lent:
+//
+//     build --target aarch64-none-elf --backend native --layout FILE -o OUT [--emit image|exe] [--std | --std-dir DIR] [--progress]
+//           [--no-registers] [--inline N] [--without PASS] [--keep-checks] FILE...
+//
+// It is a program of its own and not more of `clifront.cho`, whose row writes nothing: a system may let one who may only read run that one.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.driver;
+import selfhost.lexcore as lc;
+import selfhost.clibase;
+import selfhost.cliprog;
+import selfhost.cliimage;
+
+// The command of the line (its second word, as for `cancho`): `build`, or the usage. The status is the command's.
+pub fn run[&h, &a, &f, &i](heap: &!h Heap, args: &a Args, fs: &f Fs(""), io: &!i Io) -> [heap, io_write, err_write, args, fs_read(""), dir_write, file_read, file_write] int {
+    if arg_count(args) >= 2 && bytes.equal(arg(args, 1), "build") {
+        return build_command(heap, io, args, fs);
+    }
+    // (the usage of `cancho` names commands this build does not have, so it is not printed)
+    console.error_all(io, "error: this cancho has `build` only, of an image\nusage: cancho build --target aarch64-none-elf --backend native --layout FILE -o OUT [--std | --std-dir DIR] [--progress] FILE...\n");
+    return 2;
+}
+
+// `cliprog.program_command` for `build --layout`, with no linker and no process: the same options read the same way, the same mode of the driver,
+// the same report, the same writer of the image.
+pub fn build_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs("")) -> [heap, io_write, err_write, args, fs_read(""), dir_write, file_read, file_write] int {
+    var bare = false;
+    var native = false;
+    var out_at = 0 - 1;
+    var layout = false;
+    var progress = false;
+    var std_dir = 0 - 1;
+    var files = 0;
+    var n = 2;
+    while n < arg_count(args) {
+        let word = arg(args, n);
+        if bytes.equal(word, "--target") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--target` needs a triple");
+            }
+            if !bytes.equal(arg(args, n), "aarch64-none-elf") {
+                return clibase.not_in_this_build(heap, io, "--target", arg(args, n));
+            }
+            bare = true;
+        } else if bytes.equal(word, "--backend") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--backend` needs llvm or native, and is of `check`, `build`, `run` and `test`");
+            }
+            if !bytes.equal(arg(args, n), "native") {
+                return clibase.not_in_this_build(heap, io, "--backend", arg(args, n));
+            }
+            native = true;
+        } else if bytes.equal(word, "--layout") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--layout` needs a file");
+            }
+            layout = true;
+        } else if bytes.equal(word, "-o") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`-o` needs a path");
+            }
+            out_at = n;
+        } else if bytes.equal(word, "--emit") {
+            n = n + 1;
+            if n >= arg_count(args) || !(bytes.equal(arg(args, n), "image") || bytes.equal(arg(args, n), "exe")) {
+                return clibase.usage_error(heap, io, "`--emit` of this build needs image or exe");
+            }
+        } else if bytes.equal(word, "--std-dir") {
+            n = n + 1;
+            if n >= arg_count(args) {
+                return clibase.usage_error(heap, io, "`--std-dir` needs a directory");
+            }
+            std_dir = n;
+        } else if bytes.equal(word, "--std") {
+            std_dir = n;
+        } else if bytes.equal(word, "--progress") {
+            progress = true;
+        } else if bytes.equal(word, "--no-registers") || bytes.equal(word, "--keep-checks") {
+            // (read by `clibase.registers` and `clibase.has_flag`, as the build reads them)
+        } else if bytes.equal(word, "--inline") {
+            n = n + 1;
+            if n >= arg_count(args) || clibase.small_number(arg(args, n)) < 0 {
+                return clibase.usage_error(heap, io, "`--inline` needs the size of the functions the native backend copies, a number of at most 4096");
+            }
+        } else if bytes.equal(word, "--without") {
+            n = n + 1;
+            if n >= arg_count(args) || clibase.pass_named(arg(args, n)) == 0 {
+                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength or dead");
+            }
+        } else if len(word) > 0 && lc.at(word, 0) == '-' {
+            return clibase.unknown_option(heap, io, word);
+        } else {
+            files = files + 1;
+        }
+        n = n + 1;
+    }
+    if files == 0 {
+        return clibase.usage_error(heap, io, "no file given");
+    }
+    if !bare || !native || !layout || out_at < 0 {
+        return clibase.usage_error(heap, io, "this build makes an image only: it needs `--target aarch64-none-elf --backend native --layout FILE -o OUT`");
+    }
+    let loaded = cliprog.load_program(heap, io, args, fs, true, false, std_dir, "", "", true);
+    let cliprog.Loaded { names, raw, laid, lens, count, read_status } = loaded;
+    var status = read_status;
+    if status == 0 {
+        borrow raw as &r in {
+            // mode 5 of the driver, written for no system (3) and the native backend (64), as `cliprog.program_command` asks; 256, the progress
+            var written_for = 3 + 64;
+            if progress {
+                written_for = written_for + 256;
+            }
+            let built = driver.run_many(heap, io, buffer.bytes(r), 5, written_for);
+            borrow built as &b in {
+                borrow laid as &lt in {
+                    borrow mut lens as &!lb in {
+                        borrow names as &nm in {
+                            status = clibase.report_check(heap, io, buffer.bytes(nm), buffer.bytes(lt), contents(lb), false, b.status, b.rule, b.from, b.to, buffer.bytes(b.more));
+                        }
+                    }
+                }
+                if status == 0 {
+                    borrow names as &nm in {
+                        status = cliimage.make(heap, io, args, fs, buffer.bytes(b.ir), arg(args, out_at), clibase.name_at(buffer.bytes(nm), 0));
+                    }
+                }
+            }
+            driver.discard(heap, built);
+        }
+    }
+    buffer.drop(heap, raw);
+    buffer.drop(heap, laid);
+    buffer.drop(heap, names);
+    unbox_slice(heap, lens);
+    return status;
+}
