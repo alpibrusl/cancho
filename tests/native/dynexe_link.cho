@@ -2,8 +2,8 @@ edition 7;
 module dynexe_link;
 
 // dynexe_link.cho -- the native backend's ELF relocatable object made into an executable that the dynamic loader starts, with no linker
-// (`compiler/native/dynexe.cho`, `docs/native-link.md`). The driver does not do this yet; this takes the object a test made, so that the writer can be held to
-// what the system's linker makes of the same object.
+// (`compiler/native/dynexe.cho`, `docs/native-link.md`). The driver does this for `--link own`; this takes the object a test made, so that the writer can be
+// held to what the system's linker makes of the same object.
 //
 //     cancho build tests/native/dynexe_link.cho compiler/native/dynexe.cho --std -o EXE
 //     EXE OBJECT.o > PROGRAM

@@ -1,0 +1,173 @@
+edition 9;
+module selfhost.cliown;
+
+// cliown.cho -- `--link own` (`docs/native-link.md` section 8, slice 1; issue #917, N16): the object the native backend wrote for Linux made into the
+// executable by the compiler itself (`dynexe.cho`), with no linker started and no file of the C library read. What it cannot honour is refused by
+// `unsupported-by-backend` before anything is written: a library beyond the C library (`-l`, `-L`), macOS, and a program for no system.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clibase;
+import selfhost.filewrite;
+import selfhost.dynexe;
+
+// The value of `--link` at argument `n`: 0 for `system` (the linker, started through `--clang`), 1 for `own`, -1 for anything else or nothing.
+pub fn link_of[&a](args: &a Args, n: int) -> [args] int {
+    if n < arg_count(args) && bytes.equal(arg(args, n), "system") {
+        return 0;
+    }
+    if n < arg_count(args) && bytes.equal(arg(args, n), "own") {
+        return 1;
+    }
+    return 0 - 1;
+}
+
+// Was `--link own` asked for? (The last `--link` given counts.)
+pub fn asked[&a](args: &a Args) -> [args] bool {
+    var own = false;
+    var n = 2;
+    while n + 1 < arg_count(args) {
+        if bytes.equal(arg(args, n), "--link") {
+            own = link_of(args, n + 1) == 1;
+            n = n + 1;
+        }
+        n = n + 1;
+    }
+    return own;
+}
+
+// Is a library beyond the C library named (`-l`, `-L`)?
+fn other_libraries[&a](args: &a Args) -> [args] bool {
+    var n = 2;
+    while n < arg_count(args) {
+        if bytes.equal(arg(args, n), "-l") || bytes.equal(arg(args, n), "-L") {
+            return true;
+        }
+        n = n + 1;
+    }
+    return false;
+}
+
+// What `--link own` cannot honour for a program of `target` (as `cliprog.program_command`'s host: 1 macOS, 3 no system), refused by `unsupported-by-backend`
+// with the reason: 1, which has been said; or 0.
+pub fn refused[&h, &i, &a, &p](heap: &!h Heap, io: &!i Io, args: &a Args, target: int, path: &p [byte]) -> [heap, err_write, args] int {
+    if target == 3 {
+        return clibase.refuse_backend_saying(heap, io, path, "`--link own` writes a program for Linux, which its dynamic loader starts: a program for no system is placed by `--layout` (docs/native-backend.md section 16)");
+    }
+    if target == 1 {
+        return clibase.refuse_backend_saying(heap, io, path, "`--link own` writes an ELF program for Linux: on macOS the system's linker makes the program (docs/native-link.md section 8)");
+    }
+    if other_libraries(args) {
+        return clibase.refuse_backend_saying(heap, io, path, "`--link own` links the C library alone: `-l` and `-L` name other libraries, which only the system's linker links (docs/native-link.md section 8)");
+    }
+    return 0;
+}
+
+// The object `made` written by the native backend made into the executable at `out` by `dynexe.make`, with no program started. 0; 1 for an object the writer
+// refuses (`path` is the program's first file, for what is said); 3 for a file that cannot be written.
+pub fn link[&h, &i, &f, &r, &o, &p](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), made: &r [byte], out: &o [byte], path: &p [byte]) -> [heap, err_write, fs_read(""), dir_write, file_write] int {
+    let written = dynexe.make(heap, made);
+    let dynexe.Made { file, why, number, imports, relative } = written;
+    var status = 0;
+    if why != 0 {
+        var said = buffer.append(heap, buffer.empty(heap, 128), "the executable (`--link own`): ");
+        said = buffer.append(heap, said, dynexe.why_text(why));
+        said = buffer.append(heap, said, " (");
+        said = buffer.push_nat(heap, said, number);
+        said = buffer.append(heap, said, ")");
+        borrow said as &sb in {
+            status = clibase.refuse_backend_saying(heap, io, path, buffer.bytes(sb));
+        }
+        buffer.drop(heap, said);
+    } else {
+        borrow file as &fb in {
+            if store_program(heap, fs, out, buffer.bytes(fb)) != 0 {
+                clibase.complain(heap, io, out, "cannot write the file");
+                status = 3;
+            }
+        }
+    }
+    buffer.drop(heap, file);
+    return status;
+}
+
+// `bytes` as the file at `out`, which a program can be started from: made whole under `NAME.cancho-link` with the mode 0755 (the umask applies, as it does to
+// what a linker writes) and renamed over `NAME`, so that what was at `out` is replaced in one step. 0, or the errno.
+fn store_program[&h, &f, &o, &b](heap: &!h Heap, fs: &f Fs(""), out: &o [byte], bytes: &b [byte]) -> [heap, fs_read(""), dir_write, file_write] int {
+    var cut = len(out);
+    while cut > 0 && int_of(out[cut - 1]) != '/' {
+        cut = cut - 1;
+    }
+    var folder = buffer.empty(heap, len(out) + 2);
+    if cut == 0 {
+        folder = buffer.append(heap, folder, ".");
+    } else if cut == 1 {
+        folder = buffer.append(heap, folder, "/");
+    } else {
+        folder = buffer.append(heap, folder, out[0..cut - 1]);
+    }
+    var errno = 0;
+    borrow folder as &wb in {
+        match open_dir(fs, buffer.bytes(wb)) {
+            DirOpened::Ok(opened) => {
+                var dir = opened;
+                borrow dir as &d in {
+                    errno = write_whole(heap, d, out[cut..len(out)], bytes);
+                }
+                dir_close(dir);
+            }
+            DirOpened::Failed(e) => {
+                errno = e;
+            }
+        }
+    }
+    buffer.drop(heap, folder);
+    return errno;
+}
+
+fn write_whole[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, name: &n [byte], bytes: &b [byte]) -> [heap, dir_write, file_write] int {
+    var temporary = buffer.append(heap, buffer.empty(heap, len(name) + 16), name);
+    temporary = buffer.append(heap, temporary, ".cancho-link");
+    var errno = 0;
+    borrow temporary as &tb in {
+        let tmp = buffer.bytes(tb);
+        remove(dir, tmp);
+        match dir_open_new_mode(dir, tmp, 493) {
+            Opened::Ok(opened) => {
+                var file = opened;
+                borrow mut file as &!f in {
+                    errno = filewrite.write_all(f, bytes);
+                }
+                file_close(file);
+                if errno == 0 {
+                    match dir_rename(dir, tmp, name) {
+                        Done::Ok(k) => {
+                        }
+                        Done::Failed(e) => {
+                            errno = e;
+                        }
+                    }
+                }
+                if errno != 0 {
+                    remove(dir, tmp);
+                }
+            }
+            Opened::Failed(e) => {
+                errno = e;
+            }
+        }
+    }
+    buffer.drop(heap, temporary);
+    return errno;
+}
+
+fn remove[&d, &n](dir: &d Dir, name: &n [byte]) -> [dir_write] int {
+    match dir_remove(dir, name) {
+        Done::Ok(k) => {
+            return 0;
+        }
+        Done::Failed(e) => {
+            return e;
+        }
+    }
+}
