@@ -1,0 +1,18 @@
+S1 f changed, h calls f: merged
+--- status merged
+--- rule 0
+fn f() -> [] int {
+    return 5;
+}
+
+fn g() -> [] int {
+    return f() + 1;
+}
+
+fn h() -> [] int {
+    return f() * 2;
+}
+
+S2 f and g changed to bool, h calls f as int
+--- status gate-failed
+--- rule 3
