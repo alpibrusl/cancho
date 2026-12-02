@@ -18,7 +18,7 @@ refused() {
 
 begin what_clangs_assembler_made_of_a_source_is_what_the_assembler_makes
 if "$cancho" build tests/native/asm_check.cho compiler/native/a64asm.cho compiler/native/a64asmops.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/llmod.cho --std -o "$work/check" > "$work/build.txt" 2>&1; then
-    for source in forms virt; do
+    for source in forms virt virt_el0; do
         "$work/check" "tests/native/asm/$source.S" > "$work/$source.txt" 2> "$work/$source.err"
         same "$?" 0 "the status for $source.S"
         same "$(cmp "$work/$source.txt" "tests/native/asm/$source.expected" 2>&1)" "" "$source.S"

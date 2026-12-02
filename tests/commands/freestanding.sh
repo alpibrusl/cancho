@@ -610,3 +610,89 @@ same "$?" 1 "the status of a program with a system block"
 same "$(grep -c 'The program reaches something this target cannot do' "$work/lends.txt")" 1 "the rule"
 same "$(ls "$work" | grep -c '^lends.o$\|^hosted-program.o$')" 0 "no object is written"
 end
+
+# The way down to a program (docs/cpu.md section 7): `cpu_run_el0` is one call of `@cancho_el0_run`, and the module has that function and
+# `@cancho_el0_left`, which a kernel's vector table branches to by name, so it is not `internal`. Both are written by hand, as naked
+# functions of one string of assembly, for either backend. The words below are what clang's assembler made of the two lists of
+# instructions (`llvm-objdump -d`, as bytes): each object must hold them, and the two disassemble to the same instructions.
+el0_run=ffc302d1f35300a9f55b01a9f76302a9f96b03a9fb7304a9fd7b05a9e827066dea2f076dec37086dee3f096de05300f9017c40f9014118d5018040f9214018d5018440f9210c6492014018d5019040f901441bd5019440f921441bd5008449ad028c4aad04944bad069c4cad08a44dad0aac4ead0cb44fad0ebc50ad10c451ad12cc52ad14d453ad16dc54ad18e455ad1aec56ad1cf457ad1efc58ad020c41a9041442a9061c43a9082444a90a2c45a90c3446a90e3c47a9104448a9124c49a914544aa9165c4ba918644ca91a6c4da91c744ea91e7840f9000440a9e0039fd6
+el0_left=e15b40f9220c01a9241402a9261c03a9282404a92a2c05a92c3406a92e3c07a9304408a9324c09a934540aa9365c0ba938640ca93a6c0da93c740ea93e7800f9e20fc1a8220c00a9024138d5227c00f9224038d5228000f9024038d5228400f9025238d5228800f9026038d5228c00f902443bd5229000f922443bd5229400f9208409ad228c0aad24940bad269c0cad28a40dad2aac0ead2cb40fad2ebc10ad30c411ad32cc12ad34d413ad36dc14ad38e415ad3aec16ad3cf417ad3efc18adf35340a9f55b41a9f76342a9f96b43a9fb7344a9fd7b45a9e827466dea2f476dec37486dee3f496dffc30291c0035fd6
+# has FILE WORDS: how many times the bytes are in the file
+has() { od -An -tx1 -v "$1" | tr -d ' \n' | grep -o "$2" | wc -l | tr -d ' '; }
+# el0_code OBJECT: the instructions of the two functions, one a line, without their addresses
+el0_code() {
+    for f in cancho_el0_run cancho_el0_left; do
+        llvm-objdump -d --no-show-raw-insn "$1" | sed -n "/<$f>:/,/^\$/p" | sed 1d | grep -v '^$' | sed 's/^ *[0-9a-f]*: *//; s/^[[:space:]]*//' | tr -s ' \t' ' '
+    done
+}
+begin the_way_down_to_a_program_is_the_same_two_functions_by_both_backends
+for b in llvm native; do
+    if "$cancho" build tests/probes/bare_el0.cho --target aarch64-none-elf --backend $b --emit ll -o "$work/el0-$b.ll" > "$work/el0-$b.txt" 2>&1; then
+        same "$(calls_undefined "$work/el0-$b.ll")" "" "what the module calls and does not define, --backend $b"
+        same "$(grep -c '^define i64 @cancho_el0_run(ptr %regs) naked noinline {$' "$work/el0-$b.ll")" 1 "the way down, --backend $b"
+        same "$(grep -c '^define void @cancho_el0_left() naked noinline {$' "$work/el0-$b.ll")" 1 "the way back, which is not internal, --backend $b"
+        same "$(grep -c '^module asm' "$work/el0-$b.ll")" 0 "no assembly of the module's own, --backend $b"
+        same "$(grep -c 'call i64 @cancho_el0_run(ptr %t[0-9]*)$' "$work/el0-$b.ll")" 1 "the builtin is one call, --backend $b"
+        same "$(grep -B8 'call i64 @cancho_el0_run(ptr %t' "$work/el0-$b.ll" | grep -c 'icmp ult i64 %t[0-9]*, 102$')" 1 "after the check that the registers are 102 words, --backend $b"
+    else
+        fail "--backend $b --emit ll said: $(head -c 300 "$work/el0-$b.txt")"
+    fi
+    if "$cancho" build tests/probes/bare_el0.cho --target aarch64-none-elf --backend $b --emit obj -o "$work/el0-$b.o" > "$work/el0-$b.txt" 2>&1; then
+        same "$(has "$work/el0-$b.o" "$el0_run")" 1 "the 56 words of the way down, --backend $b"
+        same "$(has "$work/el0-$b.o" "$el0_left")" 1 "the 60 words of the way back, --backend $b"
+        same "$(nm "$work/el0-$b.o" | awk '$3 == "cancho_el0_left" || $3 == "cancho_el0_run" { printf "%s %s;", $2, $3 }')" "T cancho_el0_left;T cancho_el0_run;" "both are the link's to name, --backend $b"
+    else
+        fail "--backend $b --emit obj said: $(head -c 300 "$work/el0-$b.txt")"
+    fi
+done
+# a program that never goes down has neither function
+same "$(grep -c 'cancho_el0' "$work/runs.ll")" 0 "a module that does not go down has neither"
+if command -v llvm-objdump > /dev/null 2>&1 && [ -f "$work/el0-llvm.o" ] && [ -f "$work/el0-native.o" ]; then
+    el0_code "$work/el0-llvm.o" > "$work/el0-llvm.code"
+    el0_code "$work/el0-native.o" > "$work/el0-native.code"
+    same "$(wc -l < "$work/el0-llvm.code" | tr -d ' ')" 116 "the instructions of the two functions"
+    same "$(cmp "$work/el0-native.code" "$work/el0-llvm.code" 2>&1)" "" "the native backend's instructions against clang's"
+    same "$(sed -n '1p;56p;57p;116p' "$work/el0-native.code" | tr '\n' ';')" "sub sp, sp, #0xb0;eret;ldr x1, [sp, #0xb0];ret;" "where each begins and ends"
+else
+    echo "freestanding: no llvm-objdump here: the way down was not disassembled" >&2
+fi
+# on another machine there is no program to go down to: a trap, and neither function
+if "$cancho" build tests/probes/bare_el0.cho --emit ll -o "$work/el0-host.ll" > "$work/el0-host.txt" 2>&1; then
+    same "$(grep -c 'cancho_el0\|eret' "$work/el0-host.ll")" 0 "nothing of it in the module for this machine"
+else
+    fail "--emit ll for this machine said: $(head -c 300 "$work/el0-host.txt")"
+fi
+end
+
+# The probe booted (docs/cpu.md section 7): a program of seven instructions run at EL0 twice, the second from where the first left.
+# Each line is why it left (0: a synchronous exception), x0, x8, the exception's class (21: `svc`), the program counter from the
+# program's start, and three words of the vector registers (one the program wrote, two it did not). The boot page with the vector
+# table is tests/native/asm/virt_el0.S, assembled by clang for the two objects and by the compiler for its own executable.
+el0_line="0 42 7 21 16 42 7 9 0 43 7 21 24 42 7 9 d "
+begin a_program_runs_at_el0_and_the_kernel_is_entered_again_when_it_asks
+if [ $booting = yes ] && [ -f "$work/el0-llvm.o" ] && [ -f "$work/el0-native.o" ]; then
+    clang --target=aarch64-none-elf -c tests/native/asm/virt_el0.S -o "$work/el0boot.o"
+    for b in llvm native; do
+        ld.lld -T tests/probes/bare_runs/virt.ld "$work/el0boot.o" "$work/el0-$b.o" -o "$work/el0-$b.elf"
+        boot_runs "$work/el0-$b.elf" "el0-$b"
+        same "$(tr '\n' ' ' < "$work/el0-$b.serial")" "$el0_line" "what the probe prints on the serial line, --backend $b"
+    done
+    if "$cancho" build tests/probes/bare_el0.cho --target aarch64-none-elf --backend native --layout tests/native/asm/virt_el0.layout --emit exe -o "$work/el0x.elf" > "$work/el0x.txt" 2>&1; then
+        boot_runs "$work/el0x.elf" el0x
+        same "$(tr '\n' ' ' < "$work/el0x.serial")" "$el0_line" "what the native executable prints on the serial line"
+    else
+        fail "an executable of the probe said: $(head -c 300 "$work/el0x.txt")"
+    fi
+    # the test can fail: with the second `svc` an instruction that is not one, the program leaves for another reason (class 0)
+    sed 's/mmio_write32(m, start + 20, 0xd4000001);/mmio_write32(m, start + 20, 0x00000000);/' tests/probes/bare_el0.cho > "$work/el0bad.cho"
+    if "$cancho" build "$work/el0bad.cho" --target aarch64-none-elf --emit obj -o "$work/el0bad.o" > "$work/el0bad.txt" 2>&1; then
+        ld.lld -T tests/probes/bare_runs/virt.ld "$work/el0boot.o" "$work/el0bad.o" -o "$work/el0bad.elf"
+        boot_runs "$work/el0bad.elf" el0bad
+        same "$(tr '\n' ' ' < "$work/el0bad.serial")" "0 42 7 21 16 42 7 9 0 43 7 0 20 42 7 9 d " "what a program with an instruction that is not one prints"
+    else
+        fail "the changed probe said: $(head -c 300 "$work/el0bad.txt")"
+    fi
+else
+    echo "freestanding: no qemu-system-aarch64 or ld.lld here: the way down was built and not booted" >&2
+fi
+end

@@ -1,0 +1,16 @@
+//~ ERROR `el1` is not where `cpu_run_el0` goes: `el0`
+//~ RULE capability-misused
+// `docs/cpu.md` 7: the second argument is the literal `"el0"`, the one level there is a way down to; it is what the row says.
+edition 15;
+
+fn down[&c, &r](cpu: &!c Cpu, regs: &!r [int]) -> [cpu("el1")] int {
+    return cpu_run_el0(cpu, "el1", regs);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio);
+    release(cpu);
+    return 0;
+}

@@ -89,7 +89,7 @@ calls a system.
 What needs a system does not, and **is refused by a rule** (`unsupported-on-target`), where the call is written: a builtin whose
 code calls the hosted runtime (`putchar`, `write_bytes`, the files, the sockets, the processes, the clock, `spawn`, and the
 ciphers and hashes, whose support is not written for this target). `bare.needs_system` says which, by the builtin's number: of the
-197, 52 do not need one (the capabilities, the slices, the bits, the arithmetic, the floats, `Mmio`, `Cpu`, and since section 8
+198, 53 do not need one (the capabilities, the slices, the bits, the arithmetic, the floats, `Mmio`, `Cpu`, and since section 8
 the five of the heap: `box`, `unbox`, `contents`, `box_slice`, `unbox_slice`).
 
 - **Only a call the program reaches is refused.** The checker writes every function of every module the program imports, so a
