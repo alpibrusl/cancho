@@ -19,6 +19,7 @@ import selfhost.a64call as cc;
 import selfhost.share as sh;
 import selfhost.a64vec as vec;
 import selfhost.wide;
+import selfhost.rotate as rot;
 
 // The cells of an instruction's record: its number, flags, the local it defines, the type of its result, its number of the instruction's own, how many
 // operands, and operand `k` (four cells).
@@ -1641,6 +1642,22 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
         let b = fr.source(m, o, opnd(m, rec, 1), 10, false);
         let d = target(m, o, rec, 9);
         out.emit(o, a64.mulh(1, d, a, b));
+        return put(m, o, rec, type_of(m, rec), d);
+    }
+    if op == rot.op_rotr() || op == rot.op_rotr32() {
+        // A rotation right by a number (`rotate.cho`, `docs/native-backend.md` section 33): `ror`, which is `extr` of one register; of a `w` register
+        // for 32 bits, whose write clears the bits above.
+        let k = number(m, o, opnd(m, rec, 1), false);
+        var sf = 1;
+        if op == rot.op_rotr32() {
+            sf = 0;
+        }
+        if !k.good || k.offset < 1 || k.offset >= 32 + 32 * sf {
+            return out.fail(o, out.why_operand());
+        }
+        let a = fr.source(m, o, opnd(m, rec, 0), 9, false);
+        let d = target(m, o, rec, 9);
+        out.emit(o, a64.extr(sf, d, a, a, k.offset));
         return put(m, o, rec, type_of(m, rec), d);
     }
     if op >= 45 {

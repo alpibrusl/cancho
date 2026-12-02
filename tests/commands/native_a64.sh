@@ -1,6 +1,6 @@
 # native_a64.sh -- the script of tests/commands/script_tests.cho for the AArch64 encoder (docs/native-backend.md section 11, epic #840 N2).
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository.
-# tests/native/a64.vectors is 7,944 instructions, each as the operands of a form of compiler/native/a64.cho or a64simd.cho (docs/native-ciphers.md section 5) and the word clang's assembler made of it
+# tests/native/a64.vectors is 8,038 instructions, each as the operands of a form of compiler/native/a64.cho or a64simd.cho (docs/native-ciphers.md section 5) and the word clang's assembler made of it
 # (tests/native/a64_vectors.py wrote it, and is not run here: the gate needs no assembler). tests/native/a64_check.cho calls the encoder for each and compares.
 cancho=$1
 work=$2
@@ -10,7 +10,7 @@ begin every_vector_of_clangs_assembler_is_the_word_the_encoder_gives
 if "$cancho" build tests/native/a64_check.cho tests/native/a64_forms.cho compiler/native/a64.cho compiler/native/a64simd.cho compiler/native/a64sys.cho --std -o "$work/check" > "$work/build.txt" 2>&1; then
     "$work/check" tests/native/a64.vectors > "$work/said.txt" 2> "$work/wrong.txt"
     same "$?" 0 "the status"
-    same "$(cat "$work/said.txt")" "vectors 7944 forms 52 registers 284 of a table of 171 wrong 0" "what it says"
+    same "$(cat "$work/said.txt")" "vectors 8038 forms 52 registers 284 of a table of 171 wrong 0" "what it says"
     same "$(head -3 "$work/wrong.txt")" "" "the vectors that are wrong"
 else
     fail "building the check said: $(head -c 300 "$work/build.txt")"
@@ -33,7 +33,7 @@ sed '1000s/\([0-9a-f]\{7\}\)\([0-9a-f]\) ; /\1X ; /' tests/native/a64.vectors | 
 same "$(cmp -s tests/native/a64.vectors "$work/one.vectors"; echo $?)" 1 "the changed file differs"
 "$work/check" "$work/one.vectors" > "$work/one.txt" 2> "$work/one.err"
 same "$?" 1 "the status with one word changed"
-same "$(cat "$work/one.txt")" "vectors 7944 forms 52 registers 284 of a table of 171 wrong 1" "what it says"
+same "$(cat "$work/one.txt")" "vectors 8038 forms 52 registers 284 of a table of 171 wrong 1" "what it says"
 same "$(grep -c '^wrong: ' "$work/one.err")" 1 "the line is given"
 "$work/check" "$work/missing.vectors" > /dev/null 2>&1
 same "$?" 2 "the status for a file that is not there"

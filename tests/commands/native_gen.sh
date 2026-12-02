@@ -8,7 +8,7 @@
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/rotate.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho"
 
 begin the_generator_writes_the_code_that_was_run
 # shellcheck disable=SC2086
@@ -114,6 +114,34 @@ if command -v qemu-aarch64 > /dev/null && command -v aarch64-linux-gnu-gcc > /de
     timeout 60 qemu-aarch64 -L /usr/aarch64-linux-gnu "$work/copies" > "$work/copies.out" 2>&1
     echo "status $?" >> "$work/copies.out"
     same "$(cmp -s "$work/copies.out" tests/native/gen/copies.run; echo $?)" 0 "what copies.ll printed"
+fi
+end
+
+# A rotation by a number as one instruction (docs/native-backend.md section 33): tests/native/gen/rotate.ll has the rotations of 64 bits that
+# `std.crypto.rotr64`'s copies leave (`ashr`, the mask, `shl`, `or`; `lshr` for the masked `ashr`; the mask a phi of an inlined copy whose branch folding
+# decided; a shift used again after it), those of 32 bits of a value below 2^32 (`m32(x << n | x >> 32 - n)`, its mirror, one of the other), and shapes
+# that are not rotations (two values, a mask one bit short, `ashr` unmasked, a 32-bit shape of a value with bits above 32 or not cut to 32 bits). With the
+# clean-ups nine are one `ror` each (`extr` of one register: 64 bits `0x93c`/`0x93d`, 32 bits `0x138`/`0x139`), and without the pass (the mask 23) none;
+# tests/native/gen/rotate-registers.s is that code. Where there is an AArch64 toolchain and qemu-aarch64 both are run, and print tests/native/gen/
+# rotate.run, what clang's build of the module prints.
+begin a_rotation_by_a_number_is_one_ror
+"$work/dump" tests/native/gen/rotate.ll registers counts clean > "$work/rotate.s" 2> "$work/rotate.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/rotate.txt")" "ok: words 223 functions 15 relocations 31 promoted 1 allocated 68 spilled 0 without 0 shared 0 again 0 folded 1 decided 1 reduced 0 removed 27 unreached 1" "what it says"
+same "$(grep -cE '\.inst 0x(93[cd]|13[89])' "$work/rotate.s")" 9 "the rotations"
+"$work/dump" tests/native/gen/rotate.ll registers counts clean 23 > "$work/rotate-kept.s" 2> /dev/null
+same "$(grep -cE '\.inst 0x(93[cd]|13[89])' "$work/rotate-kept.s")" 0 "the rotations without the pass"
+same "$(cmp -s "$work/rotate.s" tests/native/gen/rotate-registers.s; echo $?)" 0 "the assembly against tests/native/gen/rotate-registers.s"
+if command -v qemu-aarch64 > /dev/null && command -v aarch64-linux-gnu-gcc > /dev/null && command -v clang > /dev/null && command -v python3 > /dev/null; then
+    python3 tests/native/gen_data.py tests/native/gen/rotate.ll "$work/rotate-data.ll"
+    clang --target=aarch64-linux-gnu -O1 -Wno-override-module -c "$work/rotate-data.ll" -o "$work/rotate-data.o"
+    for v in rotate rotate-kept; do
+        clang --target=aarch64-linux-gnu -c "$work/$v.s" -o "$work/$v.o"
+        aarch64-linux-gnu-gcc "$work/$v.o" "$work/rotate-data.o" -o "$work/$v" > "$work/$v.link" 2>&1 || fail "linking $v said: $(head -c 300 "$work/$v.link")"
+        timeout 60 qemu-aarch64 -L /usr/aarch64-linux-gnu "$work/$v" > "$work/$v.out" 2>&1
+        echo "status $?" >> "$work/$v.out"
+        same "$(cmp -s "$work/$v.out" tests/native/gen/rotate.run; echo $?)" 0 "what $v printed"
+    done
 fi
 end
 

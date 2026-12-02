@@ -12,6 +12,7 @@ import selfhost.lllayout as ly;
 import selfhost.llout as out;
 import selfhost.llvalue as lv;
 import selfhost.wide;
+import selfhost.rotate as rot;
 import selfhost.x64;
 import selfhost.x64emit as e;
 import selfhost.x64frame as fr;
@@ -1490,6 +1491,25 @@ pub fn lower[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -
         fr.operand(m, o, opnd(m, rec, 1), fr.rc(), false);
         e.unary_r(o, 4, 8, fr.rc());
         fr.mov(o, fr.ra(), fr.rd());
+        return put(m, o, rec, type_of(m, rec));
+    }
+    if op == rot.op_rotr() || op == rot.op_rotr32() {
+        // A rotation right by a number (`rotate.cho`, `docs/native-backend.md` section 33): `ror` by an immediate, worked out in the result's register when it
+        // has one; of the 32-bit register for 32 bits, whose write clears the bits above.
+        let k = lv.number(m, o, opnd(m, rec, 1), false);
+        var w = 8;
+        if op == rot.op_rotr32() {
+            w = 4;
+        }
+        if !k.good || k.offset < 1 || k.offset >= 8 * w {
+            return out.fail(o, out.why_operand());
+        }
+        let d = work(m, o, rec, op);
+        fr.operand(m, o, opnd(m, rec, 0), d, false);
+        e.shift_ri(o, 1, w, d, k.offset);
+        if d != fr.ra() {
+            return 0;
+        }
         return put(m, o, rec, type_of(m, rec));
     }
     if op == lr.op_icmp() {
