@@ -94,11 +94,10 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `tests/vcs_fixtures/merge/driver.cho`: A (both changes taken), C (a conflict on the changed declaration, the other
    taken), B (both taken with an unchanged key between them), D (a conflict on the name added twice), a removal, and no
    change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
-3. Writing the merged program text. Read from the code, **not measured yet**. A declaration's text is `text[nstart..nend]`
-   of its node: `nstart`/`nend` (`compiler/ast.cho`, slots 1 and 2) are byte offsets, since a token's `tstart`/`tend` are
-   byte indices into the text (`identity.cho` `name_hash`). The span of a declaration is the node's span. Correction: an
-   earlier note here said slot 13 is the declaration's offset. It is not: `ast.place` writes `st[9]` into slot 13, the
-   module index, and `identity.print` passes it as the module of the key. The key's name is slot 4. So nothing in the
-   identity code gives an offset; the span comes from `nstart`/`nend`. Still to do: a driver that prints each
-   declaration's span text, measured against the fixtures of §2; the assembly of the merged text in base order; the gate
-   on the merged result; the command; the op records.
+3. Writing the merged program text. **Span measured**: a function declaration's node span `nstart`..`nend` (byte offsets,
+   `compiler/ast.cho` slots 1 and 2) covers exactly its text from `fn` to the closing `}`, with no surrounding whitespace.
+   Measured by parsing a two-function program (`ast.parse` through `ast.size_for`, `coderoom.layout_emit`, `ast.set_file`):
+   the spans were 0..38 and 40..89, and the text each covered was `fn first() ... }` and `fn second(x: int) ... }`. Slot 13
+   of a declaration is its module index (`ast.place` writes `st[9]`), not an offset, as an earlier note wrongly said. Still
+   to do: assembling the merged text from the decisions in base order; the gate on the merged result; the command; the op
+   records. Measured for the common case only (no imports, no module header, no nested items).
