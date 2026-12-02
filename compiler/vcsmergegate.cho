@@ -1,0 +1,64 @@
+edition 12;
+module selfhost.vcsmergegate;
+
+// vcsmergegate.cho -- the gate of the structural merge (#520, `docs/vcs-merge.md` section 3 and section 6, slice 3): the merged program text is checked as `cancho check`
+// checks it (the driver's mode 10), and nothing is written when it does not check.
+//
+//   merge(heap, io, base_view, variant_views, base_text, variant_texts) -> (text, conflicts, status, rule)
+//
+// The arguments are as `vcsassemble.assemble` takes them. `status` is 0 for a merge that checks (`text` is the merged program), 1 for conflicts (`conflicts` names them, and
+// `text` is empty), 2 for a refusal of the assembly (a declaration that is not a root-module function, an import, or a module line that differs: `text` is empty), and 3 for
+// `gate-failed`: the merged text does not check, `rule` is the rule of its first refusal, and `text` is empty. Nothing is written in the last two cases.
+
+import std.buffer;
+import selfhost.driver;
+import selfhost.vcsassemble;
+
+// Whether the program `text` checks as `cancho check` says (driver mode 10), and the rule of its first refusal (0 when it checks).
+fn checks[&h, &i, &x](heap: &!h Heap, io: &!i Io, text: &x [byte]) -> [heap, io_write] (bool, int) {
+    var raw = buffer.append(heap, buffer.empty(heap, len(text) + 24), "FILE ");
+    raw = buffer.push_nat(heap, raw, len(text));
+    raw = buffer.push(heap, raw, byte_of(10));
+    raw = buffer.append(heap, raw, text);
+    var passes = false;
+    var refused = 0;
+    borrow raw as &rb in {
+        let built = driver.run_many(heap, io, buffer.bytes(rb), 10, 0);
+        let driver.Built { ir, status, rule, from, to, more } = built;
+        buffer.drop(heap, more);
+        buffer.drop(heap, ir);
+        passes = status == 0;
+        refused = rule;
+    }
+    buffer.drop(heap, raw);
+    return (passes, refused);
+}
+
+// The merge of the base and the variants, checked (see the header).
+pub fn merge[&h, &i, &b, &v, &t, &u](heap: &!h Heap, io: &!i Io, base_view: &b [byte], variant_views: &v [byte], base_text: &t [byte], variant_texts: &u [byte]) -> [heap, io_write] (buffer.Buffer, buffer.Buffer, int, int) {
+    let (text, conflicts, assembled) = vcsassemble.assemble(heap, base_view, variant_views, base_text, variant_texts);
+    if !assembled {
+        buffer.drop(heap, text);
+        return (buffer.empty(heap, 0), conflicts, 2, 0);
+    }
+    var clash = false;
+    borrow conflicts as &cf in {
+        clash = len(buffer.bytes(cf)) > 0;
+    }
+    if clash {
+        buffer.drop(heap, text);
+        return (buffer.empty(heap, 0), conflicts, 1, 0);
+    }
+    var passes = false;
+    var refused = 0;
+    borrow text as &tt in {
+        let (ok, rule) = checks(heap, io, buffer.bytes(tt));
+        passes = ok;
+        refused = rule;
+    }
+    if passes {
+        return (text, conflicts, 0, 0);
+    }
+    buffer.drop(heap, text);
+    return (buffer.empty(heap, 0), conflicts, 3, refused);
+}

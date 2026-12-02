@@ -1,0 +1,165 @@
+module gate_driver;
+
+// The gate of the structural merge (#520, `docs/vcs-merge.md` section 6, slice 3, step 2) on real views, from the fixtures of `tests/vcs_fixtures/assemble/gate`:
+// `base.cho`, the variant `f_five.cho` (f changed to 5) or `f_bool.cho` (f and g changed to bool), and the variant `h_uses_f.cho` (h calls f as an int). Each variant
+// checks alone; the merge of f_bool with h_uses_f does not check, and is refused `gate-failed`. Run by `tests/commands/vcs_merge_gate.sh` from the root of the repository.
+// It prints each merge's status, its rule (when refused) and its text.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.clibase;
+import selfhost.vcsdecl;
+import selfhost.vcsmergegate;
+
+// The one variant `x` as `vcsmerge.decide` takes the variants: its bytes, then byte 1.
+fn one_variant[&h, &x](heap: &!h Heap, x: &x [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(x) + 1), x);
+    return buffer.push(heap, out, byte_of(1));
+}
+
+// Two variants `x` then `y`, each followed by byte 1.
+fn two_variants[&h, &x, &y](heap: &!h Heap, x: &x [byte], y: &y [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(x) + len(y) + 2), x);
+    out = buffer.push(heap, out, byte_of(1));
+    out = buffer.append(heap, out, y);
+    return buffer.push(heap, out, byte_of(1));
+}
+
+// The contents of the file at `path`, or `failed` set when it cannot be read.
+fn load[&h, &f, &p](heap: &!h Heap, fs: &f Fs(""), path: &p [byte]) -> [heap, fs_read(""), file_read] (buffer.Buffer, bool) {
+    let read = clibase.read_file(heap, fs, path);
+    let clibase.Contents { bytes, failed } = read;
+    return (bytes, failed != 0);
+}
+
+// The merge of the base (its view and text) and the variants `variants` (their views and texts), printed.
+fn show[&h, &i, &n, &a, &b, &c, &d](heap: &!h Heap, io: &!i Io, name: &n [byte], base_view: &a [byte], views: &b [byte], base_text: &c [byte], texts: &d [byte]) -> [heap, io_write] int {
+    console.write_all(io, name);
+    console.newline(io);
+    let (text, conflicts, status, rule) = vcsmergegate.merge(heap, io, base_view, views, base_text, texts);
+    console.write_all(io, "--- status ");
+    if status == 0 {
+        console.write_all(io, "merged\n");
+    } else if status == 1 {
+        console.write_all(io, "conflicts\n");
+    } else if status == 2 {
+        console.write_all(io, "refused\n");
+    } else {
+        console.write_all(io, "gate-failed\n");
+    }
+    console.write_all(io, "--- rule ");
+    let number = buffer.push_nat(heap, buffer.empty(heap, 8), rule);
+    borrow number as &nb in {
+        console.write_all(io, buffer.bytes(nb));
+    }
+    buffer.drop(heap, number);
+    console.newline(io);
+    borrow text as &tb in {
+        console.write_all(io, buffer.bytes(tb));
+    }
+    borrow conflicts as &cb in {
+        console.write_all(io, buffer.bytes(cb));
+    }
+    buffer.drop(heap, text);
+    buffer.drop(heap, conflicts);
+    return 0;
+}
+
+fn run[&h, &i, &f](heap: &!h Heap, io: &!i Io, fs: &f Fs("")) -> [heap, io_write, fs_read(""), file_read] int {
+    let (base_bytes, base_failed) = load(heap, fs, "tests/vcs_fixtures/assemble/gate/base.cho");
+    let (five_bytes, five_failed) = load(heap, fs, "tests/vcs_fixtures/assemble/gate/f_five.cho");
+    let (bool_bytes, bool_failed) = load(heap, fs, "tests/vcs_fixtures/assemble/gate/f_bool.cho");
+    let (uses_bytes, uses_failed) = load(heap, fs, "tests/vcs_fixtures/assemble/gate/h_uses_f.cho");
+    if base_failed || five_failed || bool_failed || uses_failed {
+        buffer.drop(heap, base_bytes);
+        buffer.drop(heap, five_bytes);
+        buffer.drop(heap, bool_bytes);
+        buffer.drop(heap, uses_bytes);
+        console.write_all(io, "cannot read the fixtures\n");
+        return 1;
+    }
+    var status = 0;
+    borrow base_bytes as &bb in {
+        borrow five_bytes as &fb in {
+            borrow bool_bytes as &bob in {
+                borrow uses_bytes as &ub in {
+                    let (bv, bok) = vcsdecl.view(heap, io, buffer.bytes(bb));
+                    let (fv, fok) = vcsdecl.view(heap, io, buffer.bytes(fb));
+                    let (bov, book) = vcsdecl.view(heap, io, buffer.bytes(bob));
+                    let (uv, uok) = vcsdecl.view(heap, io, buffer.bytes(ub));
+                    if !bok || !fok || !book || !uok {
+                        buffer.drop(heap, bv);
+                        buffer.drop(heap, fv);
+                        buffer.drop(heap, bov);
+                        buffer.drop(heap, uv);
+                        console.write_all(io, "a fixture does not check\n");
+                        status = 1;
+                    } else {
+                        // The variant that changes f only, and h's variant: both are taken, and their merge checks.
+                        borrow fv as &fvb in {
+                            borrow uv as &uvb in {
+                                let views_ok = one_variant(heap, buffer.bytes(fvb));
+                                buffer.drop(heap, views_ok);
+                                let both = two_variants(heap, buffer.bytes(fvb), buffer.bytes(uvb));
+                                let texts = two_variants(heap, buffer.bytes(fb), buffer.bytes(ub));
+                                borrow both as &bo in {
+                                    borrow texts as &tx in {
+                                        borrow bv as &bvb in {
+                                            status = show(heap, io, "S1 f changed, h calls f: merged", buffer.bytes(bvb), buffer.bytes(bo), buffer.bytes(bb), buffer.bytes(tx));
+                                        }
+                                    }
+                                }
+                                buffer.drop(heap, both);
+                                buffer.drop(heap, texts);
+                            }
+                        }
+                        // The variant that changes f and g to bool, and h's variant: each checks alone, and the merge does not.
+                        borrow bov as &bovb in {
+                            borrow uv as &uvb2 in {
+                                let both2 = two_variants(heap, buffer.bytes(bovb), buffer.bytes(uvb2));
+                                let texts2 = two_variants(heap, buffer.bytes(bob), buffer.bytes(ub));
+                                borrow both2 as &bo2 in {
+                                    borrow texts2 as &tx2 in {
+                                        borrow bv as &bvc in {
+                                            status = show(heap, io, "S2 f and g changed to bool, h calls f as int", buffer.bytes(bvc), buffer.bytes(bo2), buffer.bytes(bb), buffer.bytes(tx2));
+                                        }
+                                    }
+                                }
+                                buffer.drop(heap, both2);
+                                buffer.drop(heap, texts2);
+                            }
+                        }
+                        buffer.drop(heap, bv);
+                        buffer.drop(heap, fv);
+                        buffer.drop(heap, bov);
+                        buffer.drop(heap, uv);
+                    }
+                }
+            }
+        }
+    }
+    buffer.drop(heap, base_bytes);
+    buffer.drop(heap, five_bytes);
+    buffer.drop(heap, bool_bytes);
+    buffer.drop(heap, uses_bytes);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(ffi);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!j in {
+            borrow mut fs as &!f in {
+                status = run(h, j, f);
+            }
+        }
+    }
+    release(fs);
+    release(io);
+    release(heap);
+    return status;
+}
