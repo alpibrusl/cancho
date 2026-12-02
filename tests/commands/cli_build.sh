@@ -104,6 +104,12 @@ same "$(cb bad.cho)" 1 "a refused program"
 same "$(cb)" 2 "build with no file"
 same "$(cb --emit wasm h.cho)" 2 "build --emit wasm"
 same "$(cb h.cho -o)" 2 "build h.cho -o"
+# A path with `..` is refused, not given to an `Fs` that traps on it (status 132 before); an absolute path is the way out of the directory.
+same "$(cb h.cho -o ../up)" 2 "build h.cho -o ../up"
+grep -q 'needs a path without' "$work/o/e.txt" || fail "-o ../up: $(head -1 "$work/o/e.txt")"
+same "$(cb h.cho -o sub/../up)" 2 "build h.cho -o sub/../up"
+same "$(cb h.cho -o "$work/up")" 0 "build h.cho -o an absolute path"
+[ -f "$work/up" ] || fail "-o an absolute path"
 end
 
 # --- the_command_line_in_cancho_runs_like_cancho_run

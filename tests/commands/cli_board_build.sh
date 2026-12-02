@@ -77,6 +77,9 @@ same "an unknown option" build freestanding.cho --frobnicate
 # The progress changes nothing that is written; it is lines on the standard output.
 (cd a && "$cancho" $line -o plain.img > /dev/null 2>&1 && "$cancho" $line --progress -o said.img > said.txt 2>&1)
 if cmp -s a/plain.img a/said.img && [ "$(head -1 a/said.txt)" = 'progress: 0 functions' ]; then echo "ok --progress writes the same image, and says how far it got"; else echo "FAILS --progress: $(head -2 a/said.txt)"; fi
+# A path with `..` after `-o` is refused before anything is read (status 2), not handed to an `Fs` that traps on it: a trap here is the kernel's.
+(cd b && ../board $line -o ../up.img > ../up.out 2> ../up.err; echo $? > ../up.status)
+if [ "$(cat up.status)" = 2 ] && grep -q 'needs a path without' up.err && [ ! -e up.img ]; then echo "ok -o ../up.img is refused"; else echo "FAILS -o ../up.img: status $(cat up.status), $(head -1 up.err)"; fi
 # The image is put whole: an old one is replaced, and no temporary is left beside it.
 (cd b && echo old > out.img && ../board $line -o out.img > /dev/null 2>&1)
 if cmp -s a/plain.img b/out.img && [ ! -e b/out.img.cancho-tmp ]; then echo "ok an image written over an old one, with nothing left beside it"; else echo "FAILS the write over an old image"; ls b; fi

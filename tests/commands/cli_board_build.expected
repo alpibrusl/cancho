@@ -8,6 +8,7 @@ ok a file not there (status 2)
 ok no file (status 2)
 ok an unknown option (status 2)
 ok --progress writes the same image, and says how far it got
+ok -o ../up.img is refused
 ok an image written over an old one, with nothing left beside it
 ok a temporary left by a write that stopped is taken away
 check freestanding.cho: status 2, error: this cancho has `build` only, of an image

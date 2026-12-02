@@ -654,6 +654,13 @@ path before `clibase.read_file` opens it (lexically: a link in `a` is not looked
 no current directory to look it up in. **Not done:** the same for directories (`fmt dir/../x`, `is_directory`, `below`), for paths that are written (`-o`, `store`), and for a leading `..`, which the Rust command
 accepts. `selfhost::cli::the_command_line_in_cancho_reads_a_path_with_dot_dot_like_cancho` compares `check`, `fmt --check` and `build` on four spellings against the Rust command and pins the refusal of `../p.cho`.
 
+**Corrected (2026-12-02):** a written path was not refused, it reached the trap. `cancho build -o ../p` and `-o sub/../p` handed the path to
+`open_write` and the `Fs` trapped (status 132, with either backend). `clibuild`, cancho-os's `build`, did not trap but said "cannot write the file"
+(status 3) after building. `cliprog.program_command` and `clibuild.build_command` now both refuse an `-o` with `..` in it as a usage error (status 2,
+"`-o` needs a path without `..`"), before anything is read; an absolute path is the way out of the directory. `-o` is not collapsed as a read path is: what is written is named exactly as typed. Every
+other path option was tried with `..` (`--layout`, `--std-dir`, `--cache`, `fetch -o`, `lock -o`, `test -o`, the files of `run`, `test`, `fmt`,
+`check`, `authority`): each was already refused or collapsed. `tests/commands/cli_build.sh` and `cli_board_build.sh` pin it.
+
 ## 41. `check` and `authority` with no `Exec` (`compiler/clifront.cho`)
 
 A kernel that lends a program its heap, its streams, its arguments and files to read (`docs/bare-system.md`) cannot

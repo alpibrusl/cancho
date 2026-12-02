@@ -865,6 +865,9 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             if n >= arg_count(args) {
                 return clibase.usage_error(heap, io, "`-o` needs a path");
             }
+            if walk.dotdot(arg(args, n)) {
+                return clibase.usage_error(heap, io, "`-o` needs a path without `..`: the program is written through the current directory, which cannot name the one above it; give an absolute path instead");
+            }
             out_at = n;
         } else if build && bytes.equal(word, "--emit") {
             n = n + 1;

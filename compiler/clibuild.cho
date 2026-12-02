@@ -23,6 +23,7 @@ import selfhost.lexcore as lc;
 import selfhost.clibase;
 import selfhost.cliprog;
 import selfhost.cliimage;
+import selfhost.walk;
 
 // The command of the line (its second word, as for `cancho`): `build`, or the usage. The status is the command's.
 pub fn run[&h, &a, &f, &i](heap: &!h Heap, args: &a Args, fs: &f Fs(""), io: &!i Io) -> [heap, io_write, err_write, args, fs_read(""), dir_write, file_read, file_write] int {
@@ -75,6 +76,9 @@ pub fn build_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, 
             n = n + 1;
             if n >= arg_count(args) {
                 return clibase.usage_error(heap, io, "`-o` needs a path");
+            }
+            if walk.dotdot(arg(args, n)) {
+                return clibase.usage_error(heap, io, "`-o` needs a path without `..`: the program is written through the current directory, which cannot name the one above it; give an absolute path instead");
             }
             out_at = n;
         } else if bytes.equal(word, "--emit") {
