@@ -129,6 +129,9 @@ within 16 instructions, and each rotation by a constant is three calls, six chec
 in those three functions** (5,304,480 of 7,678,429), 68 % on x86-64. clang inlines them, folds the constant `n` through the branch and the checks, and
 writes `ror`. ChaCha20's `rotl32(x, n)` is the same in 32 bits (`m32(x << n | x >> 32 - n)`): 1,480,320 of the seal's 7,429,829 (20 %), 3,042,880 of
 12,600,446 on x86-64, plus its `m32`. So the rotations are not lowered badly; they are never seen as rotations, because they are calls.
+*Corrected by [`native-backend.md`](native-backend.md) 33.1*: ChaCha20's is not "the same in 32 bits". `m32(x << n | x >> 32 - n)` is a rotation of
+`x`'s low 32 bits only when `x`'s bits from 32 up are zero, and `quarter` rotates words loaded from memory, which nothing in the text bounds: clang does
+not write a 32-bit rotation for it either (its builds of the bench have none, on either machine). Once copied, it stays two shifts, an `or` and an `and`.
 
 ### 3.4 What is not a cause
 
@@ -211,7 +214,7 @@ through its slot, 5); X25519 from 4.82 million to about 2.7 million, P-256's ver
   callee's branches and checks, is not copied, since the size is counted in the text before either. Counting after them is a change of what 21.7
   measured (the compiler's code and time, the kernel's image and frames) and needs that curve again; it is the largest item left for SHA-384 and ChaCha20.
 - **P6, `adc`**: an `add` of the `zext` of the carry an `adds` just set, with nothing between that writes the flags.
-- **A rotation**: `or` of a shift right and a shift left by `64 - n` as `ror`, which needs P7 first to see a constant.
+- **A rotation**: `or` of a shift right and a shift left by `64 - n` as `ror`, which needs P7 first to see a constant. *Done* ([`native-backend.md`](native-backend.md) 33).
 - ~~**x86-64's F2** (section 5); F1 applies to it already.~~ Done (section 8).
 
 ## 7. What will say it worked
@@ -367,7 +370,8 @@ objects for both machines byte for byte as the clang-built one does.
   *Done* ([`native-backend.md`](native-backend.md) 21.9 and 21.10): a leaf is counted by what its copy leaves, with the parameters every call gives a
   number; `mac`, the rotations and their callees are copied at the default limit. In instructions on AArch64, SHA-384 went from 11.6 to 5.1 times
   LLVM's, X25519 from 4.7 to 3.3, the seal from 4.1 to 3.4, P-256 verify from 4.0 to 3.1; the curve was measured again.
-- **P6, `adc`**, and a rotation as `ror` (now the copies' shift, mask, shift and `or`: `native-backend.md` 21.11).
+- **P6, `adc`**, and a rotation as `ror` (now the copies' shift, mask, shift and `or`: `native-backend.md` 21.11). *The rotation done*
+  ([`native-backend.md`](native-backend.md) 33): SHA-384's 64-bit ones are one `ror`; ChaCha20's 32-bit ones are not rotations the text proves (3.3).
 - **The frame of a leaf**: `mac`'s `stp`, `mov`, `sub`, `mov sp`, `ldp` (5 of 14) are for a function that calls nothing and keeps nothing.
 - **An overflow check written alone** with its flag unused is refused by both generators with the clean-ups on (section 9); found by the new shapes of
   the random differential, present at 3f48eb5.

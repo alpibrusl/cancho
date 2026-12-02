@@ -275,6 +275,15 @@ def generate():
             add("setcc", [cc, r], "set%s %s" % (CC[cc], g(r, 1)))
 
 
+def generate_rotations():
+    """`ror` of a 32-bit and a 64-bit register by every number, the form `x64gen.lower` writes for a rotation (docs/native-backend.md section 33). Made
+    after every other vector, so the lines before them are what they were."""
+    for w in (4, 8):
+        for k in range(1, 8 * w):
+            r = (5 * k + w) % 16
+            add("shift_ri", [1, w, r, k], "ror%s $%d, %s" % (SUFFIX[w], k, g(r, w)))
+
+
 def generate_simd():
     """The forms of compiler/native/x64simd.cho (docs/native-ciphers.md section 13): the instructions of the hardware ciphers. Made after every other
     vector, so the lines before them are what they were."""
@@ -343,6 +352,7 @@ def objects(lines):
 def main():
     generate()
     generate_simd()
+    generate_rotations()
     enc = [v for v in vectors if v[3] == "enc"]
     obj = [v for v in vectors if v[3] == "obj"]
     made = dict(zip((id(v) for v in enc), encodings([v[2] for v in enc])))

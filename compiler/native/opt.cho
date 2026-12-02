@@ -36,6 +36,11 @@ pub fn p_no_widen() -> [] int {
     return 8;
 }
 
+// Set, a rotation by a number is left as its shifts (`rotate.cho`, `docs/native-backend.md` section 33): like `p_no_widen`, a bit that leaves it out.
+pub fn p_no_rotate() -> [] int {
+    return 16;
+}
+
 // ---- the module ----
 
 pub fn op_of[&m](m: &m [int], rec: int) -> [] int {
@@ -48,6 +53,18 @@ pub fn count_of[&m](m: &m [int], rec: int) -> [] int {
 
 pub fn opnd(rec: int, k: int) -> [] int {
     return rec + lb.instr_head() + 4 * k;
+}
+
+// The record of the instruction that defines the local at operand `at`, when it is kept: 0 for none.
+pub fn defined_by[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0;
+    }
+    let i = m2.instruction_of(s, lm.cell(m, at + 2));
+    if i < 0 || m2.action(s, i) != m2.a_keep() {
+        return 0;
+    }
+    return m2.record_of(s, i);
 }
 
 // The width of an integer type of at most 64 bits, or 0 for any other type.

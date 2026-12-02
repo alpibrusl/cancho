@@ -11,8 +11,8 @@ import selfhost.llvalue as lv;
 import selfhost.mem2reg as m2;
 import selfhost.opt;
 
-// The block of label operand `at`, or -1.
-fn target[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
+// The block of label operand `at`, or -1 (`rotate.cho` asks it too).
+pub fn target[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
     if lm.cell(m, at + 1) != lr.o_label() {
         return 0 - 1;
     }

@@ -1,6 +1,6 @@
 # native_x64.sh -- the script of tests/commands/script_tests.cho for the x86-64 encoder (docs/native-x64.md section 4, epic #840 N14).
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository.
-# tests/native/x64.vectors is 11,831 instructions, each as the operands of a form of compiler/native/x64.cho (or x64simd.cho, the hardware ciphers') and the bytes LLVM's assembler made of it
+# tests/native/x64.vectors is 11,925 instructions, each as the operands of a form of compiler/native/x64.cho (or x64simd.cho, the hardware ciphers') and the bytes LLVM's assembler made of it
 # (tests/native/x64_vectors.py wrote it, and is not run here: the gate needs no assembler). tests/native/x64_check.cho calls the encoder for each and compares.
 cancho=$1
 work=$2
@@ -10,7 +10,7 @@ begin every_vector_of_llvms_assembler_is_the_bytes_the_encoder_writes
 if "$cancho" build tests/native/x64_check.cho tests/native/x64_forms.cho compiler/native/x64.cho compiler/native/x64simd.cho --std -o "$work/check" > "$work/build.txt" 2>&1; then
     "$work/check" tests/native/x64.vectors > "$work/said.txt" 2> "$work/wrong.txt"
     same "$?" 0 "the status"
-    same "$(cat "$work/said.txt")" "vectors 11831 forms 54 bytes 62210 wrong 0" "what it says"
+    same "$(cat "$work/said.txt")" "vectors 11925 forms 54 bytes 62569 wrong 0" "what it says"
     same "$(head -3 "$work/wrong.txt")" "" "the vectors that are wrong"
 else
     fail "building the check said: $(head -c 300 "$work/build.txt")"
@@ -34,12 +34,12 @@ sed '500s/\([0-9a-f]\) ; /X ; /' tests/native/x64.vectors | awk 'NR == 500 { sub
 same "$(cmp -s tests/native/x64.vectors "$work/one.vectors"; echo $?)" 1 "the changed file differs"
 "$work/check" "$work/one.vectors" > "$work/one.txt" 2> "$work/one.err"
 same "$?" 1 "the status with one byte changed"
-same "$(cat "$work/one.txt")" "vectors 11831 forms 54 bytes 62210 wrong 1" "what it says"
+same "$(cat "$work/one.txt")" "vectors 11925 forms 54 bytes 62569 wrong 1" "what it says"
 same "$(grep -c '^wrong: ' "$work/one.err")" 1 "the line is given"
 sed '600s/[0-9a-f][0-9a-f] ; / ; /' tests/native/x64.vectors > "$work/short.vectors"
 "$work/check" "$work/short.vectors" > "$work/short.txt" 2> /dev/null
 same "$?" 1 "the status with one byte taken away"
-same "$(cat "$work/short.txt")" "vectors 11831 forms 54 bytes 62209 wrong 1" "what it says of that"
+same "$(cat "$work/short.txt")" "vectors 11925 forms 54 bytes 62568 wrong 1" "what it says of that"
 "$work/check" "$work/missing.vectors" > /dev/null 2>&1
 same "$?" 2 "the status for a file that is not there"
 end

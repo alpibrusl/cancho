@@ -10,7 +10,7 @@ cancho=$1
 work=$2
 . tests/commands/script_lib.sh
 hex() { od -An -v -tx1 "$1" | tr -s ' \n' '\n\n' | grep . | awk '{ printf "%s%s", $0, (NR % 16 == 0 ? "\n" : " ") } END { if (NR % 16) print "" }'; }
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/llvector.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/wide.cho compiler/native/elf.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/llvector.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/wide.cho compiler/native/rotate.cho compiler/native/elf.cho"
 
 begin the_generator_writes_the_object_that_was_run
 # shellcheck disable=SC2086
@@ -74,6 +74,15 @@ same "$?" 0 "the status"
 same "$(cat "$work/scratch-r.txt")" "ok: bytes 1991 functions 6 relocations 26 promoted 0 allocated 99 spilled 1 folded 0 reduced 0 removed 0" "what it says"
 end
 
+# A rotation by a number as one instruction (docs/native-backend.md section 33): tests/native/gen/rotate.ll with registers and the clean-ups has nine
+# rotations, each `ror` by an immediate of a 64-bit or a 32-bit register (`c1 /1`, or `d1 /1` by one); it is run below, and prints tests/native/gen/rotate.run.
+begin a_rotation_by_a_number_is_one_ror
+"$work/object" tests/native/gen/rotate.ll registers > "$work/rotate-r.o" 2> "$work/rotate-r.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/rotate-r.txt")" "ok: bytes 1114 functions 15 relocations 30 promoted 1 allocated 68 spilled 0 folded 1 reduced 0 removed 27" "what it says"
+same "$(hex "$work/rotate-r.o" | tr '\n' ' ' | grep -oE 'c1 c[89a-f] [0-9a-f]{2}|d1 c[89a-f]' | grep -c .)" 9 "the rotations"
+end
+
 # One instruction changed is other bytes: the comparison above can fail.
 begin a_changed_module_is_another_object
 sed 's/^  %d = sub i64 %b, %m$/  %d = add i64 %b, %m/' tests/native/gen/tricky.ll > "$work/code.ll"
@@ -87,7 +96,7 @@ begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
     "$work/object" tests/native/gen/pcopy.ll > "$work/pcopy.o" 2> /dev/null
     "$work/object" tests/native/gen/pcopy.ll registers > "$work/pcopy-r.o" 2> /dev/null
-    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r copies-r scratch-r; do
+    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r copies-r scratch-r rotate-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"
