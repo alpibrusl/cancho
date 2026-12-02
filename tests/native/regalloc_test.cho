@@ -577,9 +577,9 @@ fn damage[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap
     return had;
 }
 
-// A register x86-64's allocation may give: `rdi`, or one a callee keeps (`rbx`, `r12` to `r15`).
+// A register x86-64's allocation may give: `rsi`, `rdi`, `r8`, `r9` (`docs/native-backend.md` section 32), or one a callee keeps (`rbx`, `r12` to `r15`).
 fn x64_general(r: int) -> [] bool {
-    return r == 7 || r == 3 || r >= 12 && r <= 15;
+    return r == 6 || r == 7 || r == 8 || r == 9 || r == 3 || r >= 12 && r <= 15;
 }
 
 fn test_the_processors_descriptions_keep_the_registers_the_generators_work_in_out[&h](heap: &!h Heap) -> [heap] int {
@@ -598,6 +598,9 @@ fn test_the_processors_descriptions_keep_the_registers_the_generators_work_in_ou
     let x = regs.of(regs.x86_64());
     test.assert_eq((x.callee_gp | x.caller_gp) & (1 | 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5), 0);
     test.assert_eq(x.scratch & (1 | 1 << 1 | 1 << 2), 1 | 1 << 1 | 1 << 2);
+    // Section 32: the generator works in `rax`, `rcx`, `rdx`, `r10`, `r11`, `xmm0`, `xmm1` and nothing else; `rsi`, `rdi`, `r8`, `r9` are a caller's to give.
+    test.assert_eq(x.scratch, 1 | 1 << 1 | 1 << 2 | 1 << 10 | 1 << 11 | 1 << 32 | 1 << 33);
+    test.assert_eq(x.caller_gp, 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9);
     test.assert_eq(regs.argument(1, 1, 0), 1 << 7);
     test.assert_eq(regs.argument(1, 1, 1), 1 << 6);
     test.assert_eq(regs.argument(1, 1, 2), 1 << 2);
@@ -911,9 +914,11 @@ fn test_no_copy_in_another_register_of_a_narrow_value_or_with_a_result_in_memory
 fn test_a_copy_gives_its_register_to_a_value_that_would_have_none_a_caller_keeps[&h](heap: &!h Heap) -> [heap] int {
     let a64 = regs.aarch64();
     let x = regs.x86_64();
-    // On x86-64 `v1` wants `rdi`, the one register a caller keeps it may have, and takes it from the copy, which then has none.
+    // On x86-64 `v1` to `v3` take `r9`, `r8` and `rsi`, and `v4` wants `rdi`, the last register a caller keeps it may have (section 32), and takes it
+    // from the copy, which then has none.
     test.assert_eq(said(heap, copy_crowded(), x, "a", 0), 0 - 1);
-    test.assert_eq(said(heap, copy_crowded(), x, "v1", 1), 7);
+    test.assert_eq(said(heap, copy_crowded(), x, "v1", 1), 9);
+    test.assert_eq(said(heap, copy_crowded(), x, "v4", 1), 7);
     // On AArch64 the ninth of them takes `x0` from it.
     test.assert_eq(said(heap, copy_crowded(), a64, "a", 0), 0 - 1);
     test.assert_eq(said(heap, copy_crowded(), a64, "a", 3), 0);
