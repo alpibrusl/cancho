@@ -1,0 +1,233 @@
+edition 12;
+module selfhost.vcsassemble;
+
+// vcsassemble.cho -- the merged program text of a structural merge (#520, `docs/vcs-merge.md` section 6, slice 3): for each key that `vcsmerge.decide` takes, the text of the
+// function of that key in the source whose view has exactly the value taken.
+//
+//   assemble(heap, base_view, variant_views, base_text, variant_texts) -> (text, conflicts, ok)
+//
+// The views are as `vcsmerge.decide` takes them (a line per key: `KEY NUL SIG NUL BODY`, a newline each), the variants one after another, each followed by byte 1. The texts
+// are the programs of the same views, in the same form. `text` is each taken function, from its `fn` to its closing brace, in key order, each followed by a blank line.
+// `conflicts` is what `decide` names; when there is one, `text` is empty. `ok` is false, and nothing is written, when a taken key is not a root-module function (`fn NAME`)
+// or a text it takes a declaration from has something that is not a function, which the assembly does not write yet (a text no taken declaration comes from is not read).
+//
+// Not kept: comments and blank lines between declarations (`spans` takes the declarations only). The key order is `decide`'s, not the base order that section 3 names: a
+// deliberate simplification, recorded in `docs/vcs-merge.md` section 6.
+
+import std.buffer;
+import std.bytes;
+import selfhost.ast;
+import selfhost.kinds;
+import selfhost.coderoom;
+import selfhost.vcsmerge;
+
+// The end of the piece of `s` that starts at `from`: its byte 1, or the length of `s`.
+fn piece_end[&s](s: &s [byte], from: int) -> [] int {
+    return vcsmerge.next_byte(s, from, 1);
+}
+
+// The number written in the digits of `s` from `from` up to `to`.
+fn number[&s](s: &s [byte], from: int, to: int) -> [] int {
+    var n = 0;
+    var i = from;
+    while i < to {
+        n = n * 10 + (int_of(s[i]) - 48);
+        i = i + 1;
+    }
+    return n;
+}
+
+// The function declarations of `text`, one line each: `NAME NUL START NUL END` and a newline, the span of the declaration from its `fn` to its closing brace. `ok` is false
+// when the text does not parse, has an import (`st[12]`), or has a declaration that is not a function.
+fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool) {
+    var out = buffer.empty(heap, 64);
+    var ok = true;
+    let tokens = ast.count_tokens(text) + 1;
+    let state = box_slice(heap, ast.size_for(tokens, 1) + coderoom.emit_size(tokens), 0);
+    borrow mut state as &!b in {
+        let st = contents(b);
+        coderoom.layout_emit(st, tokens, 1);
+        ast.set_file(st, 0, 0, len(text));
+        if ast.parse(st, text) != 0 || st[12] != 0 {
+            ok = false;
+        } else {
+            var id = st[15];
+            while id >= 0 {
+                if ast.is_kind(st, id, kinds.NK::IFn) {
+                    let name = ast.get(st, id, 4);
+                    out = buffer.append(heap, out, text[ast.tstart(st, name)..ast.tend(st, name)]);
+                    out = buffer.push(heap, out, byte_of(0));
+                    out = buffer.push_nat(heap, out, ast.nstart(st, id));
+                    out = buffer.push(heap, out, byte_of(0));
+                    out = buffer.push_nat(heap, out, ast.nend(st, id));
+                    out = buffer.push(heap, out, byte_of(10));
+                } else {
+                    ok = false;
+                }
+                id = ast.next(st, id);
+            }
+        }
+    }
+    unbox_slice(heap, state);
+    return (out, ok);
+}
+
+// The text of the function `name` in `text`, from its `fn` to its closing brace. `ok` is false when `text` does not parse as functions or has no such function.
+fn span_of[&h, &x, &n](heap: &!h Heap, text: &x [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
+    let (lines, parsed) = spans(heap, text);
+    var out = buffer.empty(heap, 0);
+    var found = false;
+    if parsed {
+        borrow lines as &ls in {
+            let lb = buffer.bytes(ls);
+            var at = 0;
+            while !found && at < len(lb) {
+                let eol = vcsmerge.next_byte(lb, at, 10);
+                let nul = vcsmerge.next_byte(lb, at, 0);
+                let nul2 = vcsmerge.next_byte(lb, nul + 1, 0);
+                if bytes.equal(lb[at..nul], name) {
+                    let start = number(lb, nul + 1, nul2);
+                    let end = number(lb, nul2 + 1, eol);
+                    buffer.drop(heap, out);
+                    out = buffer.append(heap, buffer.empty(heap, end - start), text[start..end]);
+                    found = true;
+                }
+                at = eol + 1;
+            }
+        }
+    }
+    buffer.drop(heap, lines);
+    return (out, found);
+}
+
+// The header of `text`: the text before its first declaration (its `module` line). `ok` is false when the text does not parse as functions.
+fn header_of[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool) {
+    let (lines, parsed) = spans(heap, text);
+    var end = len(text);
+    if parsed {
+        borrow lines as &ls in {
+            let lb = buffer.bytes(ls);
+            if len(lb) > 0 {
+                let nul = vcsmerge.next_byte(lb, 0, 0);
+                end = number(lb, nul + 1, vcsmerge.next_byte(lb, nul + 1, 0));
+            }
+        }
+    }
+    buffer.drop(heap, lines);
+    if !parsed {
+        return (buffer.empty(heap, 0), false);
+    }
+    return (buffer.append(heap, buffer.empty(heap, end), text[0..end]), true);
+}
+
+// Whether the header of `text` is the header `base`.
+fn same_header[&h, &b, &x](heap: &!h Heap, base: &b [byte], text: &x [byte]) -> [heap] bool {
+    let (hd, ok) = header_of(heap, text);
+    var same = false;
+    if ok {
+        borrow hd as &hb in {
+            same = bytes.equal(buffer.bytes(hb), base);
+        }
+    }
+    buffer.drop(heap, hd);
+    return same;
+}
+
+// Whether the view `view` has the key `key` with exactly the value `value` (the bytes from its NUL on, as `vcsmerge.lookup` gives them).
+fn has_value[&h, &v, &k, &w](heap: &!h Heap, view: &v [byte], key: &k [byte], value: &w [byte]) -> [heap] bool {
+    let (found, has) = vcsmerge.lookup(heap, view, key);
+    var same = false;
+    if has {
+        borrow found as &fb in {
+            same = bytes.equal(buffer.bytes(fb), value);
+        }
+    }
+    buffer.drop(heap, found);
+    return same;
+}
+
+// The text for the taken key `key` (`fn NAME`) with the view value `value`: from the base if its view has that value, else from the first variant that does.
+fn take[&h, &b, &v, &t, &u, &k, &w](heap: &!h Heap, base_view: &b [byte], variant_views: &v [byte], base_text: &t [byte], variant_texts: &u [byte], key: &k [byte], value: &w [byte]) -> [heap] (buffer.Buffer, bool) {
+    if len(key) < 4 || !bytes.equal(key[0..3], "fn ") {
+        return (buffer.empty(heap, 0), false);
+    }
+    let name = key[3..len(key)];
+    if has_value(heap, base_view, key, value) {
+        return span_of(heap, base_text, name);
+    }
+    var va = 0;
+    var ta = 0;
+    while va <= len(variant_views) {
+        let ve = piece_end(variant_views, va);
+        let te = piece_end(variant_texts, ta);
+        if has_value(heap, variant_views[va..ve], key, value) {
+            return span_of(heap, variant_texts[ta..te], name);
+        }
+        va = ve + 1;
+        ta = te + 1;
+    }
+    return (buffer.empty(heap, 0), false);
+}
+
+// The merged program text (see the header) and the conflicts of the base and the variants.
+pub fn assemble[&h, &b, &v, &t, &u](heap: &!h Heap, base_view: &b [byte], variant_views: &v [byte], base_text: &t [byte], variant_texts: &u [byte]) -> [heap] (buffer.Buffer, buffer.Buffer, bool) {
+    let (merged, conflicts) = vcsmerge.decide(heap, base_view, variant_views);
+    var clash = false;
+    borrow conflicts as &cf in {
+        clash = len(buffer.bytes(cf)) > 0;
+    }
+    if clash {
+        buffer.drop(heap, merged);
+        return (buffer.empty(heap, 0), conflicts, true);
+    }
+    // The header of the base is the header of the program; each variant's header must be the same, or nothing is written.
+    let (bh, bok) = header_of(heap, base_text);
+    var headers_ok = bok;
+    borrow bh as &hb in {
+        var va = 0;
+        while headers_ok && va < len(variant_texts) {
+            let te = piece_end(variant_texts, va);
+            if !same_header(heap, buffer.bytes(hb), variant_texts[va..te]) {
+                headers_ok = false;
+            }
+            va = te + 1;
+        }
+    }
+    if !headers_ok {
+        buffer.drop(heap, bh);
+        buffer.drop(heap, merged);
+        return (buffer.empty(heap, 0), conflicts, false);
+    }
+    var text = buffer.empty(heap, 256);
+    var ok = true;
+    borrow bh as &hb2 in {
+        text = buffer.append(heap, text, buffer.bytes(hb2));
+    }
+    buffer.drop(heap, bh);
+    borrow merged as &mg in {
+        let mb = buffer.bytes(mg);
+        var at = 0;
+        while ok && at < len(mb) {
+            let eol = vcsmerge.next_byte(mb, at, 10);
+            let nul = vcsmerge.next_byte(mb, at, 0);
+            let (part, found) = take(heap, base_view, variant_views, base_text, variant_texts, mb[at..nul], mb[nul..eol]);
+            if found {
+                borrow part as &pb in {
+                    text = buffer.append(heap, text, buffer.bytes(pb));
+                }
+                text = buffer.push(heap, text, byte_of(10));
+                text = buffer.push(heap, text, byte_of(10));
+            } else {
+                ok = false;
+            }
+            buffer.drop(heap, part);
+            at = eol + 1;
+        }
+    }
+    buffer.drop(heap, merged);
+    if !ok {
+        buffer.drop(heap, text);
+        return (buffer.empty(heap, 0), conflicts, false);
+    }
+    return (text, conflicts, true);
+}

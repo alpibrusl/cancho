@@ -1,0 +1,115 @@
+module assemble_driver;
+
+// The merged program text of `selfhost.vcsassemble.assemble` on three scenarios of root-module functions, run through `cancho run` (`tests/commands/vcs_assemble.sh`).
+// Each view is written by hand, one line per function (`fn NAME NUL SIG NUL BODY`), and each text holds the functions those lines name: the test checks the assembly, not
+// the views of `vcsdecl.view`. Each scenario prints its name, the merged text, `--- conflicts` and the conflicts, and `--- ok` with 1 or 0.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.vcsassemble;
+
+// The views or texts of the variants joined as `vcsmerge.decide` takes them: each one, then byte 1.
+fn joined[&h, &x, &y](heap: &!h Heap, first: &x [byte], second: &y [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(first) + len(second) + 2), first);
+    out = buffer.push(heap, out, byte_of(1));
+    return buffer.append(heap, out, second);
+}
+
+fn show[&h, &j, &x, &y, &z, &p, &q](heap: &!h Heap, io: &!j Io, name: &x [byte], base_view: &y [byte], variant_views: &z [byte], base_text: &p [byte], variant_texts: &q [byte]) -> [heap, io_write] int {
+    console.write_all(io, name);
+    console.newline(io);
+    let (text, conflicts, ok) = vcsassemble.assemble(heap, base_view, variant_views, base_text, variant_texts);
+    borrow text as &tb in {
+        console.write_all(io, buffer.bytes(tb));
+    }
+    console.write_all(io, "--- conflicts\n");
+    borrow conflicts as &cb in {
+        console.write_all(io, buffer.bytes(cb));
+    }
+    console.write_all(io, "--- ok ");
+    if ok {
+        console.write_all(io, "1\n");
+    } else {
+        console.write_all(io, "0\n");
+    }
+    buffer.drop(heap, text);
+    buffer.drop(heap, conflicts);
+    return 0;
+}
+
+fn run[&h, &j](heap: &!h Heap, io: &!j Io) -> [heap, io_write] int {
+    let base_view = "fn f\0s\0b1\nfn g\0s\0b2\n";
+    let base_text = "fn f() -> [] int {\n    return 1;\n}\n\nfn g() -> [] int {\n    return 2;\n}\n";
+    // A: one variant changes f, the other adds h: f is the changed body, h is added, g is kept.
+    let f_changed = "fn f\0s\0b3\nfn g\0s\0b2\n";
+    let f_text = "fn f() -> [] int {\n    return 3;\n}\n\nfn g() -> [] int {\n    return 2;\n}\n";
+    let h_added = "fn f\0s\0b1\nfn g\0s\0b2\nfn h\0s\0b7\n";
+    let h_text = "fn f() -> [] int {\n    return 1;\n}\n\nfn g() -> [] int {\n    return 2;\n}\n\nfn h() -> [] int {\n    return 7;\n}\n";
+    let vv = joined(heap, f_changed, h_added);
+    let vt = joined(heap, f_text, h_text);
+    borrow vv as &vvb in {
+        borrow vt as &vtb in {
+            show(heap, io, "A f changed, h added", base_view, buffer.bytes(vvb), base_text, buffer.bytes(vtb));
+        }
+    }
+    buffer.drop(heap, vv);
+    buffer.drop(heap, vt);
+    // B: both variants change f to different bodies: a conflict on f, and no text.
+    let p_view = "fn f\0s\0b8\nfn g\0s\0b2\n";
+    let p_text = "fn f() -> [] int {\n    return 8;\n}\n\nfn g() -> [] int {\n    return 2;\n}\n";
+    let q_view = "fn f\0s\0b9\nfn g\0s\0b2\n";
+    let q_text = "fn f() -> [] int {\n    return 9;\n}\n\nfn g() -> [] int {\n    return 2;\n}\n";
+    let pq = joined(heap, p_view, q_view);
+    let pqt = joined(heap, p_text, q_text);
+    borrow pq as &pqb in {
+        borrow pqt as &pqtb in {
+            show(heap, io, "B f changed two ways", base_view, buffer.bytes(pqb), base_text, buffer.bytes(pqtb));
+        }
+    }
+    buffer.drop(heap, pq);
+    buffer.drop(heap, pqt);
+    // C: a variant changes g and has an import in its text, which is not a function: the assembly does not write it.
+    let c_view = "fn f\0s\0b1\nfn g\0s\0b5\n";
+    let c_text = "import std.io;\nfn f() -> [] int {\n    return 1;\n}\n\nfn g() -> [] int {\n    return 5;\n}\n";
+    let c_none = "fn f\0s\0b1\nfn g\0s\0b2\n";
+    let cc = joined(heap, c_none, c_view);
+    let cct = joined(heap, base_text, c_text);
+    borrow cc as &ccb in {
+        borrow cct as &cctb in {
+            show(heap, io, "C an import in the variant that changes g", base_view, buffer.bytes(ccb), base_text, buffer.bytes(cctb));
+        }
+    }
+    buffer.drop(heap, cc);
+    buffer.drop(heap, cct);
+    // D: a variant with another module line: its header is not the base's, so nothing is written.
+    let d_base = "module m;\n\nfn f() -> [] int {\n    return 1;\n}\n";
+    let d_view = "fn f\0s\0b1\n";
+    let d_text = "module n;\n\nfn f() -> [] int {\n    return 1;\n}\n";
+    let dd = joined(heap, d_view, d_view);
+    let ddt = joined(heap, d_text, d_text);
+    borrow dd as &ddb in {
+        borrow ddt as &ddtb in {
+            show(heap, io, "D a variant with another module line", d_view, buffer.bytes(ddb), d_base, buffer.bytes(ddtb));
+        }
+    }
+    buffer.drop(heap, dd);
+    buffer.drop(heap, ddt);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!j in {
+            status = run(h, j);
+        }
+    }
+    release(io);
+    release(heap);
+    return status;
+}

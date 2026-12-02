@@ -1,0 +1,25 @@
+A f changed, h added
+fn f() -> [] int {
+    return 3;
+}
+
+fn g() -> [] int {
+    return 2;
+}
+
+fn h() -> [] int {
+    return 7;
+}
+
+--- conflicts
+--- ok 1
+B f changed two ways
+--- conflicts
+fn f
+--- ok 1
+C an import in the variant that changes g
+--- conflicts
+--- ok 0
+D a variant with another module line
+--- conflicts
+--- ok 0
