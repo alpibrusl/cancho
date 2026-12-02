@@ -167,6 +167,56 @@ fn test_a_mask_of_an_inlined_copy_is_its_phi_on_the_edge_taken[&h](heap: &!h Hea
     let both = seen(heap, "  %slot = alloca i64\n  %c = icmp eq i64 %y, 63\n  br i1 %c, label %top, label %low\ntop:\n  store i64 9223372036854775807, ptr %slot\n  br label %join\nlow:\n  store i64 35184372088831, ptr %slot\n  br label %join\njoin:\n  %k = load i64, ptr %slot\n  %a = ashr i64 %x, 19\n  %m = and i64 %a, %k\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n");
     test.assert_eq(both.wide, 0);
     test.assert_eq(both.ror_x, 0);
+    // The edge not taken is from a block that is reached: the entry's branch, decided, goes to `low`, not to `join`.
+    let direct = seen(heap, "  %slot = alloca i64\n  store i64 9223372036854775807, ptr %slot\n  %c = icmp eq i64 45, 63\n  br i1 %c, label %join, label %low\nlow:\n  store i64 35184372088831, ptr %slot\n  br label %join\njoin:\n  %k = load i64, ptr %slot\n  %a = ashr i64 %x, 19\n  %m = and i64 %a, %k\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n");
+    test.assert_eq(direct.wide, 1);
+    test.assert_eq(direct.amount, 19);
+    return 0;
+}
+
+// The amounts `k` and `n` of a shift right and a shift left, each a phi whose value on the edge taken is that number (and on the other 5 and 59), so that
+// folding does not make a shift by 0 the value itself before the pass sees it.
+fn amounts() -> [] &static [byte] {
+    return "  %sk = alloca i64\n  %sn = alloca i64\n  %c = icmp eq i64 45, 63\n  br i1 %c, label %top, label %low\ntop:\n  store i64 5, ptr %sk\n  store i64 59, ptr %sn\n  br label %join\n";
+}
+
+fn shifted_by[&h](heap: &!h Heap, k: &static [byte], n: &static [byte], tail: &static [byte]) -> [heap] Seen {
+    var b = buffer.append(heap, buffer.empty(heap, 1024), "define i64 @f(i64 %x, i64 %y) {\nentry:\n");
+    b = buffer.append(heap, b, amounts());
+    b = buffer.append(heap, b, "low:\n  store i64 ");
+    b = buffer.append(heap, b, k);
+    b = buffer.append(heap, b, ", ptr %sk\n  store i64 ");
+    b = buffer.append(heap, b, n);
+    b = buffer.append(heap, b, ", ptr %sn\n  br label %join\njoin:\n  %k = load i64, ptr %sk\n  %n = load i64, ptr %sn\n  %v = and i64 %x, 4294967295\n");
+    b = buffer.append(heap, b, tail);
+    b = buffer.append(heap, b, "  ret i64 %r\n}\n");
+    var found = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    borrow b as &bb in {
+        found = generated(heap, buffer.bytes(bb), opt.p_all());
+    }
+    buffer.drop(heap, b);
+    return found;
+}
+
+fn wide_by() -> [] &static [byte] {
+    return "  %a = lshr i64 %x, %k\n  %l = shl i64 %x, %n\n  %r = or i64 %a, %l\n";
+}
+
+fn narrow_by() -> [] &static [byte] {
+    return "  %l = shl i64 %v, %n\n  %a = lshr i64 %v, %k\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n";
+}
+
+fn test_amounts_of_0_and_of_the_width_are_no_rotation[&h](heap: &!h Heap) -> [heap] int {
+    // Amounts that are numbers only on the edge taken are numbers to the pass: 19 and 45 is a rotation, 7 and 25 one of 32 bits.
+    let good = shifted_by(heap, "19", "45", wide_by());
+    test.assert_eq(good.wide, 1);
+    test.assert_eq(good.amount, 19);
+    test.assert_eq(shifted_by(heap, "25", "7", narrow_by()).narrow, 1);
+    // 0 and the width, either way round: the shifts stay (`shl` and `lshr` by the width are LLVM's poison; a rotation by 0 or 64 is none).
+    test.assert_eq(shifted_by(heap, "0", "64", wide_by()).wide, 0);
+    test.assert_eq(shifted_by(heap, "64", "0", wide_by()).wide, 0);
+    test.assert_eq(shifted_by(heap, "0", "32", narrow_by()).narrow, 0);
+    test.assert_eq(shifted_by(heap, "32", "0", narrow_by()).narrow, 0);
     return 0;
 }
 
