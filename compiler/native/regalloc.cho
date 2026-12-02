@@ -150,6 +150,22 @@ fn c_machine() -> [] int {
     return 27;
 }
 
+// How long each array of a value is: twice the values, since the copy of value `v` (`docs/native-backend.md` section 31.2) is the interval `u + v`, whose
+// call (the record of the call it ends at) is its cell of `c_callpos` and whose register is the bit of its cell of `c_callbit`.
+fn c_room() -> [] int {
+    return 28;
+}
+
+// By block, what its end leaves to a block whose only predecessor it is (section 31.2): 1 when a call has come since the function began on every way to it
+// (0 none), and the value the last call before its end, with no call after it, made (-1: none).
+fn c_bcalled() -> [] int {
+    return 29;
+}
+
+fn c_bmade() -> [] int {
+    return 30;
+}
+
 // What the processor says (`regs.cho`, `docs/native-x64.md` section 9): the registers a callee keeps; those a caller keeps that the code generator leaves
 // alone between a call, the entry and a `ret` (section 20.1); and of those the ones nothing but a call writes. On AArch64 they are `x19` to `x28` and `d8` to
 // `d15`; `x0` to `x8`, `d0` to `d7` and `d18` to `d31`; and `d18` on. The registers the code generator works in are taken out of each.
@@ -292,7 +308,7 @@ fn value[&s](s: &s [int], id: int) -> [] int {
 }
 
 fn kind[&s](s: &s [int], v: int) -> [] int {
-    if v < 0 || v >= top(s, c_values()) {
+    if v < 0 || v >= top(s, c_room()) {
         return 0;
     }
     return get(s, c_kind(), v) & 3;
@@ -300,10 +316,10 @@ fn kind[&s](s: &s [int], v: int) -> [] int {
 
 // ---- the room ----
 
-// The cells a function of `u` values, `nb` blocks and `ni` instructions needs.
+// The cells a function of `u` values, `nb` blocks and `ni` instructions needs: eleven arrays of a value, each twice as long for the copies (section 31.3).
 fn need(u: int, nb: int, ni: int) -> [] int {
     let words = (u + 63) / 64;
-    return head_cells() + 11 * u + 2 * nb + 4 * nb * words + 2 * (2 * (ni + nb) + 8) + 64;
+    return head_cells() + 22 * u + 4 * nb + 4 * nb * words + 2 * (2 * (ni + nb) + 8) + 64;
 }
 
 // ---- what it says ----
@@ -340,6 +356,36 @@ pub fn register[&s](s: &s [int], id: int) -> [] int {
         return 0 - 1;
     }
     return get(s, c_reg(), v);
+}
+
+// The register of the copy of local `id` (`docs/native-backend.md` section 31.2: `x<r>` or `d<r>` by its type, which holds it from where it is made to
+// the call `copy_call` says, where it is read as an argument from there), or -1: it has none.
+pub fn copy_register[&s](s: &s [int], id: int) -> [] int {
+    let v = value(s, id);
+    if status(s) != 1 || v < 0 {
+        return 0 - 1;
+    }
+    let q = top(s, c_values()) + v;
+    if get(s, c_kind(), q) & 4 == 0 {
+        return 0 - 1;
+    }
+    return get(s, c_reg(), q);
+}
+
+// The record of the call the copy of local `id` is read at, or -1.
+pub fn copy_call[&s](s: &s [int], id: int) -> [] int {
+    if copy_register(s, id) < 0 {
+        return 0 - 1;
+    }
+    return get(s, c_callpos(), top(s, c_values()) + value(s, id));
+}
+
+// Where the interval of the copy of local `id` ends in the order (the position of its call), or -1.
+pub fn copy_end[&s](s: &s [int], id: int) -> [] int {
+    if copy_register(s, id) < 0 {
+        return 0 - 1;
+    }
+    return get(s, c_end(), top(s, c_values()) + value(s, id));
 }
 
 // Where the interval of local `id` begins and ends in the order (-1: it has none), and whether it is live into or out of block `b` (its number in the text).
@@ -416,24 +462,26 @@ pub fn allocate_for[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func
     }
     let words = (u + 63) / 64;
     let positions = 2 * (ni + nb) + 8;
+    let room = 2 * u;
     set_top(s, c_values(), u);
+    set_top(s, c_room(), room);
     set_top(s, c_blocks(), nb);
     set_top(s, c_words(), words);
     set_top(s, c_positions(), positions);
     // The arrays, one after another.
     var at = head_cells();
     set_top(s, c_kind(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_alias(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_start(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_end(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_reg(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_next(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_bstart(), at);
     at = at + nb;
     set_top(s, c_bend(), at);
@@ -449,15 +497,19 @@ pub fn allocate_for[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func
     set_top(s, c_head(), at);
     at = at + positions;
     set_top(s, c_active(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_callpos(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_callbit(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_arrive(), at);
-    at = at + u;
+    at = at + room;
     set_top(s, c_prefer(), at);
-    at = at + u;
+    at = at + room;
+    set_top(s, c_bcalled(), at);
+    at = at + nb;
+    set_top(s, c_bmade(), at);
+    at = at + nb;
     set_top(s, c_calls(), at);
     var k = 0;
     while k < 4 * nb * words {
@@ -468,6 +520,8 @@ pub fn allocate_for[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func
     while k < nb {
         put(s, c_bstart(), k, 0 - 1);
         put(s, c_bend(), k, 0 - 1);
+        put(s, c_bcalled(), k, 1);
+        put(s, c_bmade(), k, 0 - 1);
         k = k + 1;
     }
     k = 0;
@@ -476,12 +530,23 @@ pub fn allocate_for[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func
         k = k + 1;
     }
     kinds(m, s, func, n, phis, promoted);
+    k = 0;
+    while k < u {
+        // No value has a copy until a call says so (section 31.2).
+        put(s, c_kind(), u + k, 0);
+        put(s, c_alias(), u + k, u + k);
+        put(s, c_start(), u + k, 0 - 1);
+        put(s, c_end(), u + k, 0 - 1);
+        put(s, c_reg(), u + k, 0 - 1);
+        fresh(s, u + k);
+        k = k + 1;
+    }
     arrivals(m, s, func);
     sets(m, s, n, promoted);
     if !live(s, func, m, n) {
         return 0;
     }
-    intervals(text, m, s, n, promoted);
+    intervals(text, m, s, func, n, promoted);
     scan(s, u, positions);
     set_top(s, c_status(), 1);
     return allocated(s);
@@ -623,8 +688,13 @@ pub fn calls_out[&t, &m](text: &t [byte], m: &m [int], rec: int) -> [] bool {
 }
 
 // The call at `rec`, at position `here`: counted there, and each value it reads told so, with the register it is passed in (the first time it is read there).
-fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int) -> [] int {
+// `first` says it is the first call of the function and in its first block, `made` is the value the call before it in its block made (-1: none): an
+// argument that is one of those, passed in the register it was made in, is given a copy that ends here (section 31.2).
+fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int, first: bool, made: int) -> [] int {
     put(s, c_calls(), here, 1);
+    // A call whose result is in parts or in memory may pass its arguments in other registers than the count says (on x86-64 the address of the result
+    // is the first): none of its arguments is read from a copy.
+    let plain = plain_result(m, s, lm.cell(m, rec + 6));
     var gp = 0;
     var fp = 0;
     var counting = true;
@@ -644,6 +714,9 @@ fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int) -> [] int {
             }
         }
         let v = used_value(m, s, at);
+        if v >= 0 && bit > 0 && plain && whole(m, lm.cell(m, at)) && (first && get(s, c_arrive(), v) == bit || v == made && v >= 0 && bit == result_bit(s, kind(s, v))) {
+            copy(s, v, here, rec, bit);
+        }
         if v >= 0 && get(s, c_callpos(), v) != here {
             put(s, c_callpos(), v, here);
             if k == 0 {
@@ -659,6 +732,46 @@ fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int) -> [] int {
         k = k + 1;
     }
     return 0;
+}
+
+// Is a value of type `ty` a whole register's worth (section 31.2, condition 4): an integer of 64 bits, a pointer or a `double`, which the register it is
+// made in holds as its own register would?
+fn whole[&m](m: &m [int], ty: int) -> [] bool {
+    let t = lm.resolved(m, ty);
+    let kind = lm.type_kind(m, t);
+    return kind == lm.k_ptr() || kind == lm.k_double() || kind == lm.k_int() && lm.type_count(m, t) == 64;
+}
+
+// Are the arguments of a call, or the parameters of a function, whose result is of type `ty` in the registers they are counted in? Not on a processor that
+// passes the address of a result in memory first (x86-64, `regs.cho`) when the result is neither nothing nor one register's worth: then none of them has a
+// copy (section 31.2).
+fn plain_result[&m, &s](m: &m [int], s: &s [int], ty: int) -> [] bool {
+    return !target(s).result_first || ty == lm.ty_void() || class_of(m, ty) != 0;
+}
+
+// The bit of the register a call leaves a result of kind `k` in.
+fn result_bit[&s](s: &s [int], k: int) -> [] int {
+    if k == 2 {
+        return target(s).result_fp;
+    }
+    return target(s).result_gp;
+}
+
+// Value `v`, made in the register of `bit`, given a copy in it from where `v` begins to the call at `here` (record `rec`), unless it has one already or
+// the register is not one a value of its kind may have (section 31.2).
+fn copy[&s](s: &!s [int], v: int, here: int, rec: int, bit: int) -> [] int {
+    let u = top(s, c_values());
+    let q = u + v;
+    let a = get(s, c_start(), v);
+    if v < 0 || v >= u || get(s, c_kind(), q) != 0 || a < 0 || a >= here || bit & kept_by_caller(s, kind(s, v)) != bit {
+        return 0;
+    }
+    put(s, c_kind(), q, kind(s, v) | 4);
+    put(s, c_start(), q, a);
+    put(s, c_end(), q, here);
+    put(s, c_callpos(), q, rec);
+    put(s, c_callbit(), q, bit);
+    return put(s, c_prefer(), q, bit);
 }
 
 // The values of the operand at `at` (four cells of the module): the value it is, or -1 for a constant or a value with no register to have.
@@ -877,13 +990,22 @@ fn extend[&s](s: &!s [int], v: int, pos: int) -> [] int {
 // Each value's interval: the blocks in reverse postorder, each beginning at a position and each instruction two after the one before. A value is defined at
 // its instruction's position and one (a `phi`, and a value live into the block, at the block's), used at it, and used by an edge one after the block's last
 // instruction, where the values live out of it are too.
-fn intervals[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], n: int, promoted: bool) -> [] int {
+fn intervals[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], func: int, n: int, promoted: bool) -> [] int {
     let words = top(s, c_words());
     var p = 0;
     var j = 0;
     while j < m2.reached_blocks(s) {
         let b = m2.in_order(s, j);
         let begins = p;
+        // The value the last call before here made, and whether a call has come yet in the function, on the one way here (section 31.2): from the
+        // end of the block's only predecessor, which comes before it in the order; a block with more ways in knows neither.
+        var made = 0 - 1;
+        var called = j > 0 || !plain_result(m, s, lm.cell(m, func + 5));
+        if j > 0 && m2.predecessors(s, b) == 1 {
+            let from = m2.predecessor_of(s, b, 0);
+            made = get(s, c_bmade(), from);
+            called = get(s, c_bcalled(), from) != 0;
+        }
         put(s, c_bstart(), b, begins);
         p = p + 2;
         var w = 0;
@@ -925,8 +1047,10 @@ fn intervals[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], n: int, pro
             }
             let d = defined(m, s, rec);
             if what == 0 && calls_out(text, m, rec) {
-                call_at(m, s, rec, here);
+                call_at(m, s, rec, here, !called, made);
                 best(s, d);
+                made = d;
+                called = true;
             }
             if what == 0 && op_of(m, rec) == lr.op_ret() && count_of(m, rec) > 0 {
                 best(s, used_value(m, s, opnd(rec, 0)));
@@ -939,6 +1063,10 @@ fn intervals[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], n: int, pro
             i = i + 1;
         }
         put(s, c_bend(), b, p - 2);
+        put(s, c_bmade(), b, made);
+        if !called {
+            put(s, c_bcalled(), b, 0);
+        }
         w = 0;
         while w < words {
             var bits = get(s, c_out(), b * words + w);
@@ -977,8 +1105,8 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
         put(s, c_calls(), p, get(s, c_calls(), p) + get(s, c_calls(), p - 1));
         p = p + 1;
     }
-    // Pushed from the last value, so that each list is in the order of the values.
-    var v = u - 1;
+    // Pushed from the last value, so that each list is in the order of the values, the copies after them (section 31.2).
+    var v = 2 * u - 1;
     while v >= 0 {
         let a = get(s, c_start(), v);
         if get(s, c_kind(), v) & 4 != 0 && kind(s, v) != 0 && a >= 0 && a < positions && get(s, c_end(), v) > a {
@@ -1008,32 +1136,61 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
                     k = k + 1;
                 }
             }
-            let mask = allowed(s, w, positions);
-            let bit = choose(free & mask, get(s, c_prefer(), w), kept_by_caller(s, kind(s, w)));
-            if bit >= 0 {
-                free = free & (1 << bit ^ 0 - 1);
-                used_regs = used_regs | 1 << bit;
-                put(s, c_reg(), w, bit & 31);
-                put(s, c_active(), active, w);
-                active = active + 1;
-                given = given + 1;
-            } else {
-                // The active interval of this kind, in a register this one may have, that ends last.
-                var last = 0 - 1;
-                k = 0;
-                while k < active {
-                    let a = get(s, c_active(), k);
-                    if kind(s, a) == kind(s, w) && mask & reg_bit(get(s, c_reg(), a), kind(s, a)) != 0 && (last < 0 || get(s, c_end(), a) > get(s, c_end(), get(s, c_active(), last))) {
-                        last = k;
-                    }
-                    k = k + 1;
+            if w >= u {
+                // A copy: its one register when it is free, else nothing. It takes no register from another, and gives its own to an interval that
+                // would otherwise have one a callee keeps or none (below).
+                let want = get(s, c_callbit(), w);
+                if want != 0 && free & want == want {
+                    free = free & (want ^ 0 - 1);
+                    used_regs = used_regs | want;
+                    put(s, c_reg(), w, lowest(want) & 31);
+                    put(s, c_active(), active, w);
+                    active = active + 1;
                 }
-                spilt = spilt + 1;
-                if last >= 0 && get(s, c_end(), get(s, c_active(), last)) > get(s, c_end(), w) {
-                    let a = get(s, c_active(), last);
-                    put(s, c_reg(), w, get(s, c_reg(), a));
-                    put(s, c_reg(), a, 0 - 1);
-                    put(s, c_active(), last, w);
+            } else {
+                let mask = allowed(s, w, positions);
+                let caller = kept_by_caller(s, kind(s, w));
+                var bit = choose(free & mask, get(s, c_prefer(), w), caller);
+                if bit < 0 || 1 << bit & caller == 0 {
+                    // A register a caller keeps that a copy holds is taken from the copy, which then has none (section 31.2).
+                    let taken = give_up_copy(s, active, u, mask & caller);
+                    if taken >= 0 {
+                        k = 0;
+                        while k < active && get(s, c_active(), k) != taken {
+                            k = k + 1;
+                        }
+                        bit = lowest(reg_bit(get(s, c_reg(), taken), kind(s, taken)));
+                        put(s, c_reg(), taken, 0 - 1);
+                        active = active - 1;
+                        put(s, c_active(), k, get(s, c_active(), active));
+                        free = free | 1 << bit;
+                    }
+                }
+                if bit >= 0 {
+                    free = free & (1 << bit ^ 0 - 1);
+                    used_regs = used_regs | 1 << bit;
+                    put(s, c_reg(), w, bit & 31);
+                    put(s, c_active(), active, w);
+                    active = active + 1;
+                    given = given + 1;
+                } else {
+                    // The active interval of this kind, in a register this one may have, that ends last.
+                    var last = 0 - 1;
+                    k = 0;
+                    while k < active {
+                        let a = get(s, c_active(), k);
+                        if a < u && kind(s, a) == kind(s, w) && mask & reg_bit(get(s, c_reg(), a), kind(s, a)) != 0 && (last < 0 || get(s, c_end(), a) > get(s, c_end(), get(s, c_active(), last))) {
+                            last = k;
+                        }
+                        k = k + 1;
+                    }
+                    spilt = spilt + 1;
+                    if last >= 0 && get(s, c_end(), get(s, c_active(), last)) > get(s, c_end(), w) {
+                        let a = get(s, c_active(), last);
+                        put(s, c_reg(), w, get(s, c_reg(), a));
+                        put(s, c_reg(), a, 0 - 1);
+                        put(s, c_active(), last, w);
+                    }
                 }
             }
             w = get(s, c_next(), w);
@@ -1044,6 +1201,20 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
     set_top(s, c_spilled(), spilt);
     set_top(s, c_used(), used_regs);
     return 0;
+}
+
+// Of the `active` intervals, a copy (an interval past the `u` values) whose register is one of `bits`, or -1: the one that ends first.
+fn give_up_copy[&s](s: &s [int], active: int, u: int, bits: int) -> [] int {
+    var found = 0 - 1;
+    var k = 0;
+    while k < active {
+        let a = get(s, c_active(), k);
+        if a >= u && bits & reg_bit(get(s, c_reg(), a), kind(s, a)) != 0 && (found < 0 || get(s, c_end(), a) < get(s, c_end(), found)) {
+            found = a;
+        }
+        k = k + 1;
+    }
+    return found;
 }
 
 // The registers the interval of value `w` may have (section 20.2, rule 2 as section 29.3 has it), as bits: those a callee keeps always; of those a caller

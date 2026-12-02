@@ -3176,3 +3176,217 @@ compilers; none builds with the native backend. `--only reject` passes (436 prog
   by 30.4's rule, and is a guess.
 - The groups of a constant index (`state[0]` to `state[7]`, which `compress` reads once a block) and of the `ugt` checks of a range's ends.
 - cancho-os's kernel and the real board were not measured.
+
+## 31. The part of a value before its first call, in the register it was passed in (after the epic): the design
+
+Candidate 4 of [`native-gap.md`](native-gap.md) ("an interval split at a call, rather than a value kept whole in a register a callee keeps"), left by
+20.5, 22.10 and 29.7. Written before the code; what was measured is 31.6, and where building showed a claim here wrong it is corrected in place and says so.
+
+### 31.1 Where it starts: what a split could reach, counted first
+
+Counted at origin/main (a2a8f7b) on the compiler's own sources at that commit, for AArch64 (`--backend native --emit obj --host linux-aarch64`,
+`llvm-objdump -d`) and for x86-64 (`--host linux`), by the scripts `a64count.py` and `x64count.py` of 31.6:
+
+| the compiler's object | AArch64 | x86-64 |
+|---|---|---|
+| instructions | 896,554 | 1,466,142 |
+| moves between two registers | 108,495 | 150,165 |
+| calls (`bl`, `blr`; `call`) | 59,797 | 59,797 |
+| moves from a register a callee keeps into an argument's, in the run of moves before a call | 47,346 | |
+| **a copy back**: `mov xK, xR` where `xR` was set by `mov xR, xK` before it, in the same straight line (no label, no call, neither register written between) | **2,055** | **379** (`rdi` only) |
+| the same, letting the copy flow across labels (unsound; a ceiling) | 2,471 | |
+
+The moves 29.6 left (a value passed to a call and live after it) are **not** what a split reaches. A value live after a call must be somewhere the call
+does not write, a register a callee keeps or its slot, and it is passed in a register the call does: one move per call is the least, whatever the
+allocator does, unless the value is made again. clang pays it too: the same module (`--emit ll`) built by clang `-O2` for AArch64 has 49,625 such moves
+for 32,782 calls (1.51 a call, inlining having removed calls), where the native code has 47,346 for 59,797 (0.79). So candidate 4's premise, as
+`native-gap.md` and 29.6 put it, is wrong: those moves are the price of the values, not of the allocation.
+
+What a split *does* reach is the copy back of the table: a value that is **made in a register an argument goes in** (a parameter, which arrives in one; a
+call's result, which is left in `x0` or `d0`), is moved into a register a callee keeps because it is live across a later call, and is then passed, at
+the first call after it is made, **in the register it was made in**. The first move is needed (the value must survive that call); the second moves it
+back to where it still is. In the code of a function such as
+
+```
+mov x19, x0        // s, a parameter, kept for after the call
+mov x20, x1
+mov x0, x19        // the copy back
+mov x1, x20        // the copy back
+bl  ...
+```
+
+the two last moves are no work. That is 0.23 % of the compiler's instructions on AArch64 and 0.03 % on x86-64, where the only general register an
+argument goes in that the allocator gives is `rdi` (29.3). Run, it is more, since such functions are small and called often: the natively built
+x86-64 compiler building `tests/native/gen_dump.cho` and the generator's 28 modules (to an object, under `valgrind --tool=callgrind`, 56.8 billion
+instructions) runs a copy back for **0.14 %** of its instructions. *Corrected when it was measured again:* this table first said 2,058 and 1,199 and the
+run 0.53 %; the x86-64 script took `mov rax, rdi` followed by `mov edi, eax` (a value narrowed to 32 bits through `rax`) for a copy back, and both
+scripts took a move of 32 bits for one. Counted as moves of 64 bits into a register a callee keeps and back, they are the numbers above. For comparison, in the same run the saves and restores of `rbx` and `r12` to `r15`
+are 8.3 % (3.96 % and 4.31 %): the cost of a register a callee keeps is in the entry and the end of small functions, which a split at a call does
+not change (it would take values out of those registers only by storing them around a call instead, which costs more where the call runs; on x86-64 the
+cause is that the allocator has one register a caller keeps to give, `rdi`, which is the generator's choice of registers, not the allocation's).
+
+So the guess of `native-gap.md` (a few per cent of time in call-heavy code) is **wrong before anything is built**: the ceiling of what a split at a
+call can take off the compiler is about a quarter of a per cent of its instructions on AArch64 and three hundredths of one on x86-64, a seventh of a
+per cent of the instructions run on x86-64. What is built below is the smallest change that takes that part, since it is cheap and sound; nothing larger is.
+
+### 31.2 The copy
+
+A value `v` of a function gets, beside its interval `[a, e]` and the register (or slot) the allocation gives it, a **copy**: a second interval
+`[a, c]`, in one fixed register `R`, when all of these hold:
+
+1. `v` is **made in `R`**: it is a parameter that arrives in `R` (20.2, rule 4), or it is the result of a call that calls at position `c0` (20.1),
+   which leaves it in `R`, the register a result of its kind is left in (`x0`, `d0`; on x86-64 `rax` and `xmm0` are the generator's, so only a
+   parameter in `rdi` or in `xmm2` to `xmm7` can have one);
+2. `c` is **the first call that calls after `v` is made, on a straight line**: for a parameter, the first call of the function; for a result, the
+   next call after `c0`, with no call between; and every block from `v`'s to `c`'s is **the only way into the next** (the next has one
+   predecessor, the one before it). So every way to `c` comes through `v`'s definition and no call: no join, no back edge (a block with an edge back
+   into it has two predecessors) and no other way in, and nothing else writes `R` there (20.1: only a call that calls, the entry and a `ret` write the
+   registers an argument goes in; what else may have `R` is the allocator's to give). *Corrected when it was built:* this said "in the same block".
+   The inliner (21.2) puts a callee's body in blocks of its own, so the first call of a function is often in the second or third block of a straight
+   line: the same block took 2,271 of AArch64's instructions off the compiler, the straight line 3,061;
+3. `v` is **read at `c` as an argument passed in `R`** (not only as the callee's address);
+4. `v` is a whole register's worth: an integer of 64 bits, a pointer or a `double`. A narrower value is held zero-extended in its register (17.3), and
+   the register it was made in need not be (a parameter's or a result's bits above its width are the caller's or the callee's), so a copy of it could
+   be another number;
+5. `R` is free over `[a, c]` when the copy's interval is met in the order of 17.3's scan. A copy never takes a register from another interval: when
+   `R` is taken, there is no copy. *Corrected when it was measured:* a copy then held `R` against every interval after it, and on x86-64, where `rdi`
+   is the only register a caller keeps that a value may have, values that would have had `rdi` went to a register a callee keeps or to their slot:
+   the compiler's accesses to memory grew by 408. So an interval that would otherwise have a register a callee keeps, or none, **takes `R` from a
+   copy** (the copy that ends first), which then has none; the accesses to memory then went down (31.6);
+6. *Found by the self-build, and added:* on x86-64 a function whose result is written to memory is given the address to write it to in `rdi`, and
+   its parameters one register later than the allocator counts them (20.2's count, which rule 4 had never needed to be exact: the entry moves each from
+   where the generator knows it is). Such a function's parameters have no copy, nor do the arguments of such a call. On AArch64 that address is in
+   `x8` and nothing moves. The first build of this slice gave the compiler's function that returns three words a copy of its first parameter in `rdi`,
+   passed the address in its place, and the compiler built by it trapped building itself.
+
+The copy's interval holds `R` from `a` to `c` inclusive, so no other value is given `R` there; `v` itself, which is live after `c`, is given a
+register a callee keeps or its slot as before (it meets `c`). Nothing in the generator changes but one thing: **at the call `c`, an argument that is `v`
+is read from `R`** instead of from `v`'s register or slot. When it is passed in `R`, which rule 3 asks, the parallel copy of 29.2 has no move for it
+(`add_argument` leaves out a move into the register it is from). The move that put `v` in its own register at the entry or after `c0` is still made, as
+before: `R` is not written by it.
+
+It is a split of `v`'s interval at `c` (the part before `c` in `R`, the whole after it where it was), made in the one case where it costs no move: the
+value is already in `R` when it is made and is wanted there at `c`. A split that moved `v` into a register a callee keeps *at* `c` rather than at its
+definition would take the same moves and need the generator to read `v` from two places by where an instruction is; the copy needs neither.
+
+### 31.3 Where it is
+
+- `regalloc.cho`: the arrays of a value are made twice as long; the copy of value `v` is the interval `u + v` (`u` the values), which the scan meets
+  in its order like any other, with the one register it may have. While the intervals are walked, a call records its arguments that are copies (1 to 6,
+  by the register each is passed in, counted as `call_at` does), and the copy's call is kept as the record of the call; each block keeps what its end
+  leaves to a block whose only predecessor it is (whether a call has come, and the value the last call made: two cells a block). `copy_register(s, id)`
+  and `copy_call(s, id)` answer for a local (an alias answers for the value it is). `mem2reg.alloc_room` grows to match `need`. `regs.cho` says of a
+  processor whether the address of a result in memory comes first (`result_first`, condition 6).
+- `llout.cho`: two cells more for each local, the copy's register and its call; `a64fn.cho` and `x64fn.cho` fill them where they fill `reg`.
+- `llvalue.cho`: `argument_register(m, o, at, rec)`, the register an argument at the call `rec` is read from; `a64gen.arguments_copied` and
+  `x64gen.direct_call` read the arguments of the parallel copy through it. Nothing else reads a copy.
+
+### 31.4 Not in this slice
+
+- A copy across a join (a value made before a branch whose first call is after the join, with no call on any way there): a copy would need every
+  predecessor's end to agree. 31.1's ceiling that lets copies flow across every label is 416 moves above the count in straight lines; what is left of
+  it after 31.2's straight lines was not counted.
+- A spill around a call (a value in a register a caller keeps between calls, stored before one and loaded after): it trades a save at the entry and a
+  restore at the end, which run once a call of the function, for a store and a load at each call the value crosses, so it pays only for a call that
+  runs less often than the function; without a measure of which calls those are it is a guess, and was not built.
+- 22.5 (common subexpressions): what made it lose (22.9) is a value found again living across the calls between its two places, which this slice does
+  not make cheaper (31.1: a value live across a call costs a move per call either way). It is not tried again here.
+- On x86-64, more registers a caller keeps to give (the generator works in seven of the nine): the 8.3 % of 31.1 is there, not in the allocation.
+
+### 31.5 What will say it is right
+
+- Unit tests (`native_regalloc`): a parameter passed at the first call in its own register and live after it has a copy and a register a callee keeps;
+  a call's result passed in `x0` at the next call and live after it has one; none for a value whose first call is in a loop the entry jumps to (a back
+  edge), none past a join, none across a call between (the result of the first call passed at the third), none for a value passed in another register,
+  none for an `i32`, none when another interval has the register; and on x86-64 the parameter in `rdi`.
+- A module of the cases (`tests/native/gen/copies.ll`) whose `.run` is what clang's build of it prints, run under qemu by `native_gen` and natively by
+  `native_x64gen`: each case of the unit tests as a program that prints what it was passed, so that a copy read where the register no longer holds the
+  value prints another number.
+- Each shown able to fail, on each machine where the case exists: the copy allowed across a call between (a register a caller keeps assumed to survive
+  a call); the copy allowed in any block (a back edge, a join); the copy not holding its register (another value given `R` before `c`); the copy read at
+  every call that passes the value, not only `c`; the copy given to an `i32`. This design has no reload (the value is never stored and loaded back
+  around a call), so "a value not reloaded" and "reloaded from the wrong slot" have no code to break; that is said where they would be.
+- `tricky.ll`, `vars.ll`, `pcopy.ll`, `merge.ll` still print what clang's build prints; the random differentials of 17.9 and 18.6 on both machines; the
+  176 programs against LLVM's builds on both machines; the self-build's fixed point with no linker on both.
+
+### 31.6 What was measured
+
+On the machine of `native-gap.md` section 1 (x86-64, 4 cores, Linux 6.18; AArch64 under `qemu-aarch64` 8.2.2), 2026-12-02. "Before" is origin/main at
+a2a8f7b, "after" this change (before the merge of origin/main), each the compiler `build-standalone.sh` stamps; every count is of the **same sources**,
+the compiler of a2a8f7b and cancho-tools at cc18da9, written by each, so that only the code generator differs. Counted by `llvm-objdump -d` over the
+objects (`--backend native --emit obj`) with two scripts kept beside the measurements, not in the tree: "moves" as in 29.6; "loads and stores" every
+`ld*`/`st*` on AArch64, and on x86-64 every instruction with an operand in memory; "a copy back" as in 31.1 (64-bit moves only).
+
+| | before | after |
+|---|---|---|
+| the compiler, AArch64: instructions | 896,554 | **893,493 (−3,061, −0.34 %)** |
+| moves / loads and stores / copies back | 108,495 / 317,412 / 2,055 | 106,252 / 317,003 / 75 |
+| moves from a register a callee keeps into an argument's before a call | 47,346 | 45,366 |
+| saves and restores of `x19` to `x28` (`stp`/`ldp`) | 28,031 | 28,031 |
+| the compiler, x86-64: instructions | 1,466,142 | **1,465,560 (−582, −0.04 %)** |
+| moves / accesses to memory / copies back | 150,165 / 897,065 / 379 | 149,818 / 896,830 / 33 |
+| `hash`, AArch64 / x86-64: instructions | 47,491 / 83,075 | 47,427 / 83,069 |
+| `seek`, AArch64 / x86-64: instructions | 51,127 / 91,047 | 51,060 / 91,041 |
+| **instructions run**, the x86-64 compiler of a2a8f7b's sources (built natively by each) building `gen_dump.cho` and the generator's 28 modules of a2a8f7b to an object, `callgrind` | 56,799,797,306 | **56,715,670,144 (−0.15 %)**; copies back run 78,677,108 → 172,663; the same object |
+
+The loads and stores AArch64 lost (409) are of values whose own place is their slot: an argument read from a copy needs no load. The saves did not
+move: a value with a copy is still live after its call, in the register a callee keeps it had.
+
+| time (median, least, most) | before | after |
+|---|---|---|
+| the self-build, x86-64: the compiler of a2a8f7b built natively by each, building those sources to an object (the same bytes), 5 rounds, the two in turn | 49.87 s (46.80, 52.08) | 50.26 s (46.86, 53.89): **inside the noise** |
+| the self-build, AArch64 under qemu, 3 rounds (the same object both ways) | 287.7 s (261.9, 292.9) | 276.8 s (268.6, 287.1): inside the noise (the second of each pair was the slower in every round) |
+| `hash` of the 128 MiB corpus of 30.1, x86-64, 5 rounds | 1.711 s (1.680, 1.779) | 1.781 s (1.729, 1.895) |
+| `seek gamma` / `seek omega`, x86-64 | 1.162 s / 0.286 s | 1.108 s / 0.280 s |
+| `hash`, AArch64 under qemu, 3 rounds | 3.180 s (3.021, 3.182) | 3.359 s (3.087, 3.603) |
+| `seek gamma` / `seek omega`, AArch64 under qemu | 4.701 s / 1.085 s | 5.115 s / 1.122 s |
+
+None of the tools' rows is the code's. `hash` on x86-64 lost six instructions, each a `mov rdi, rbx` outside `compress`; everything else of it is the
+same instructions at addresses a few bytes lower. Under qemu, with chaining off (`-d nochain`, two runs each), `seek gamma` is 10.10 s and 11.71 s
+before, 11.29 s and 11.29 s after; `hash` 6.40 s and 6.38 s, 6.59 s and 6.06 s; `seek omega` 2.97 s and 2.61 s, 2.98 s and 2.87 s: the same, so the
+rows above are 29.6's page and chaining artefact. Each answer was checked: `hash` gave `sha256sum`'s hash, and each tool's output was the same bytes
+before and after and on both machines.
+
+Sizes of the compiler of a2a8f7b built natively by each: 9,129,504 → 9,127,136 bytes (x86-64), 5,807,488 → 5,795,312 (AArch64).
+
+**The guess, measured.** `native-gap.md` guessed "a few per cent of time in call-heavy code (the compiler)". It is wrong by more than ten: the most a
+split at a call could take off was counted before anything was built (31.1), a quarter of a per cent of AArch64's instructions and a twentieth of
+x86-64's, and what was built takes a third of a per cent and four hundredths, 0.15 % of the instructions run on x86-64; no time moved outside the noise.
+The moves 29.6 attributed to candidate 4 are a value's price, paid by clang too (31.1).
+
+| check | result |
+|---|---|
+| `native_regalloc` (19 tests: 5 new), `native_gen`, `native_x64gen` (`copies.ll`) | pass |
+| `copies.ll` with registers, AArch64 under qemu and x86-64 natively | prints `copies.run`, which clang's build of it prints (clang `-O0` on x86-64, `-O1` for AArch64 under qemu); 469 → 461 words on AArch64, 2,159 → 2,144 bytes on x86-64 |
+| `tricky.ll`, `vars.ll`, `pcopy.ll`, `merge.ll`, `narrow.ll`, `flag.ll` | the same code as before, and what clang's build prints |
+| The random differentials: 60 modules of `regalloc_random.py` of 50 functions and 30 of `share_random.py` of 20, on AArch64 under qemu and on x86-64 (`x64_random.sh`) | **all the same** (clang, with registers, without); the copies change a module of 50 functions by about five words |
+| The 176 programs of `tests/accept` and `examples`, built with `--backend native` (no linker) and with the LLVM backend, run with no arguments, `/dev/null` in and 30 s | x86-64: **158 the same**, 0 differ, 18 built by neither; AArch64 under qemu: **157 the same**, 1 differs, 18 built by neither: `process_group_kill`, its race under qemu (17.8), which ran out of time natively in that run and then, in three runs each, passed three times natively and once with LLVM |
+| **The self-build with no linker** (`build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`) | x86-64: stages 1, 2 and 3 **the same 9,138,216 bytes**, 2 min 4 s |
+| the same, AArch64 under qemu (written by the x86-64 stage with `--host linux-aarch64`, then by itself twice, each with `--link own` and that `PATH`) | the three **the same 5,801,464 bytes** (290 s and 273 s under qemu) |
+
+**The tests, each shown able to fail** (the mistake put into a copy of the sources; `native_regalloc` run with `cancho test` on it, and the command
+tests `native_gen` and `native_x64gen` given the base compiler, which builds the generator from those sources as it always does):
+
+| the mistake | caught by |
+|---|---|
+| a register a caller keeps assumed to survive a call: the value a call made kept as "made" past the next call | `native_regalloc` (no copy across a call); `native_gen`: `copies.ll`'s words, its assembly, and what it printed (`between`: x0 is `clob`'s result). On x86-64 no result has a copy, and nothing changes |
+| the same for a parameter: "a call has come" not set | `native_regalloc` (a parameter after a call); `native_gen` and `native_x64gen`: the code and what `copies.ll` printed (`late`) |
+| a block with more ways in taken as a straight line (a back edge, a join) | `native_regalloc`; both command tests: the code and what was printed (`looped`, `joined`) |
+| the copy not holding its register (another value given `R` before the call) | `native_regalloc` (the copy's register taken by a value that would have none); both: what was printed (`crowded`) |
+| the copy read at every call that passes the value, not only at its own | both command tests: the code and what was printed (`twice`) |
+| an `i32` given a copy | `native_regalloc`; both command tests: the code (it prints the same here: the caller's bits above the `i32` happened to be zeros) |
+| on x86-64, the address of a result in memory not counted (condition 6) | `native_regalloc`; `native_x64gen`: the bytes and what was printed (`inmem`: the address passed for the parameter) |
+| a copy in a register other than the one the value was made in | `native_regalloc`; `native_gen` (`pcopy.ll`'s code and what it printed, `copies.ll`'s code); `native_x64gen`: the bytes |
+| the copy never read (the generator's half undone) | both command tests: the code (the right answer, longer) |
+| a value not reloaded after a call; reloaded from the wrong slot | **nothing to break**: this design stores and loads nothing around a call (31.2) |
+
+`scripts/gate.sh` with the compiler stamped at this change after the merge of origin/main (58e9d33): `--only native` passes (30 command tests);
+`--skip native --jobs 3 --keep-going` (26 minutes) passes every stage but `tests`, where the three command tests that fail in this container on `main`
+too fail (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no IPv6 port); `--only reject` passes (436 programs).
+
+### 31.7 What is left
+
+- A copy across a join, and a spill around a call that runs less often than its function (31.4): the second needs to know which calls those are.
+- On x86-64 the saves and restores of the registers a callee keeps run for 8.3 % of the compiler's instructions; their cause is that the generator works
+  in seven of the nine registers a caller keeps, which no allocation can change.
+- 22.5 and 22.6 stay out: this slice does not make a value live across a call any cheaper, which is what made them lose.

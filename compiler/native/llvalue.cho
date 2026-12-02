@@ -257,6 +257,19 @@ pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
     return out.reg(o, lm.cell(m, at + 2));
 }
 
+// The register the argument at `at` of the call whose record is `rec` is read from: a local's copy when the copy is read at that call (`docs/native-backend.md`
+// section 31.2: it holds the local from where the local is made to that call), else `register_of`'s.
+pub fn argument_register[&m, &o](m: &m [int], o: &o [int], at: int, rec: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    let id = lm.cell(m, at + 2);
+    if out.copy_reg(o, id) >= 0 && out.copy_call(o, id) == rec {
+        return out.copy_reg(o, id);
+    }
+    return out.reg(o, id);
+}
+
 // ---- what the variables made values leave (`mem2reg.cho`), for every code generator ----
 
 // Is local `id` one that has no slot of its own once the variables are values (`promoted`): a promoted `alloca`, or a promoted `load` that is another local,

@@ -57,6 +57,14 @@ same "$?" 0 "the status"
 same "$(cat "$work/merge-r.txt")" "ok: bytes 1025 functions 6 relocations 28 promoted 0 allocated 50 spilled 3 folded 0 reduced 0 removed 1" "what it says"
 end
 
+# A value's copy before its first call (docs/native-backend.md section 31): tests/native/gen/copies.ll with registers. On x86-64 only a parameter in
+# `rdi` or in `xmm2` to `xmm7` can have one; it is run below, and prints tests/native/gen/copies.run.
+begin a_value_is_passed_from_its_copy_at_its_first_call
+"$work/object" tests/native/gen/copies.ll registers > "$work/copies-r.o" 2> "$work/copies-r.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/copies-r.txt")" "ok: bytes 2144 functions 18 relocations 44 promoted 0 allocated 96 spilled 7 folded 0 reduced 0 removed 0" "what it says"
+end
+
 # One instruction changed is other bytes: the comparison above can fail.
 begin a_changed_module_is_another_object
 sed 's/^  %d = sub i64 %b, %m$/  %d = add i64 %b, %m/' tests/native/gen/tricky.ll > "$work/code.ll"
@@ -70,7 +78,7 @@ begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
     "$work/object" tests/native/gen/pcopy.ll > "$work/pcopy.o" 2> /dev/null
     "$work/object" tests/native/gen/pcopy.ll registers > "$work/pcopy-r.o" 2> /dev/null
-    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r; do
+    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r copies-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"

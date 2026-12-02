@@ -42,6 +42,7 @@ pub struct Target {
     result_gp: int,
     result_fp: int,
     scratch: int,
+    result_first: bool,
 }
 
 // The bits `from` to `to - 1`.
@@ -56,9 +57,12 @@ fn bits(from: int, to: int) -> [] int {
 // between a call, the entry and a `ret`, and writes `d18` to `d31` never; it works in `x9` to `x17` and `d16`, `d17`. Eight arguments of each kind, a result
 // in `x0` or `d0`.
 fn of_aarch64() -> [] Target {
-    return Target { callee_gp: bits(19, 29), callee_fp: bits(40, 48), caller_gp: bits(0, 9), caller_fp: bits(32, 40) | bits(50, 64), free_gp: 0, free_fp: bits(50, 64), args_gp: 8, args_fp: 8, result_gp: 1, result_fp: 1 << 32, scratch: bits(9, 18) | bits(48, 50) };
+    return Target { callee_gp: bits(19, 29), callee_fp: bits(40, 48), caller_gp: bits(0, 9), caller_fp: bits(32, 40) | bits(50, 64), free_gp: 0, free_fp: bits(50, 64), args_gp: 8, args_fp: 8, result_gp: 1, result_fp: 1 << 32, scratch: bits(9, 18) | bits(48, 50), result_first: false };
 }
 
+// `result_first`: the address a result in memory is written to is passed as the first argument, before the ones the count of the arguments sees (x86-64;
+// AArch64 passes it in `x8`), so that a parameter's register is not the one counted (`docs/native-backend.md` section 31.2).
+//
 // x86-64 with the System V convention (`docs/native-x64.md` section 14): a callee keeps `rbx` and `r12` to `r15` (and `rbp`, the frame pointer), and no
 // `xmm` register; the generator works in `rax`, `rcx`, `rdx`, `rsi`, `r8` to `r11` and `xmm0`, `xmm1` (section 10), and writes `rdi` and `xmm2` to `xmm7`
 // only at a call, the entry (the parameters, the address of a result in memory) and a `ret`, and `xmm8` to `xmm15` never. Six arguments of one kind and
@@ -66,7 +70,7 @@ fn of_aarch64() -> [] Target {
 fn of_x86_64() -> [] Target {
     let callee = 1 << 3 | bits(12, 16);
     let scratch = 1 | 1 << 1 | 1 << 2 | 1 << 6 | bits(8, 12) | bits(32, 34);
-    return Target { callee_gp: callee, callee_fp: 0, caller_gp: 1 << 7, caller_fp: bits(34, 48), free_gp: 0, free_fp: bits(40, 48), args_gp: 6, args_fp: 8, result_gp: 1, result_fp: 1 << 32, scratch: scratch };
+    return Target { callee_gp: callee, callee_fp: 0, caller_gp: 1 << 7, caller_fp: bits(34, 48), free_gp: 0, free_fp: bits(40, 48), args_gp: 6, args_fp: 8, result_gp: 1, result_fp: 1 << 32, scratch: scratch, result_first: true };
 }
 
 // `x18`, the platform's register on Apple's convention (`docs/native-macho.md` section 2), which a program must not write. It is in no set above for either
@@ -83,11 +87,11 @@ pub fn of(machine: int) -> [] Target {
     }
     if machine == x86_64_vectors() {
         let t = of_x86_64();
-        return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 3 << 34 };
+        return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 3 << 34, result_first: t.result_first };
     }
     if machine == aarch64_vectors() {
         let t = of_aarch64();
-        return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 1 << 50 };
+        return Target { callee_gp: t.callee_gp, callee_fp: t.callee_fp, caller_gp: t.caller_gp, caller_fp: t.caller_fp, free_gp: t.free_gp, free_fp: t.free_fp, args_gp: t.args_gp, args_fp: t.args_fp, result_gp: t.result_gp, result_fp: t.result_fp, scratch: t.scratch | 1 << 50, result_first: t.result_first };
     }
     return of_aarch64();
 }
