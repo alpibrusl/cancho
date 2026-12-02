@@ -3454,8 +3454,9 @@ around a value already there, not a clobber. And `rsi`, `r8`, `r9` are not given
 nine kinds of instruction (a value in parts loaded, stored, taken apart, put together, a `phi`'s, a `ret`'s, a staged argument, a `select` of parts, a
 `bitcast` through memory) and from the walk of a constant's parts; describing which ones copy, and how long, to the allocator would be a second account of the
 generator that can drift from it without a test failing. Moving the generator's uses out of the three registers costs no instruction (a piece in `rax` is
-the same `mov`, one byte shorter for a piece of four bytes or fewer, which needs no REX prefix), and leaves the allocator's contract as it was: no
-instruction writes a register a value may have, but a call, the entry and a `ret`.
+the same `mov`, of the same length: *corrected when it was built*, this said one byte shorter for a piece of four bytes or fewer, but the address in `r10`
+or `r11` needs the REX prefix either way, and `tricky.ll`'s object with every value in memory is 7,623 bytes before and after), and leaves the allocator's
+contract as it was: no instruction writes a register a value may have, but a call, the entry and a `ret`.
 
 **A function whose result is in memory.** Its parameters arrive one register later than the allocator counts them (31.2, condition 6), so with `rsi`
 given, parameter `k` may be given the register parameter `k − 1` really arrives in (the one the allocator thinks is `k`'s). That is safe as the entry is
@@ -3485,7 +3486,9 @@ value that meets no call; it is left for a measure of what the three give first.
   result is in memory (32.2); `phi`s that swap values among those registers.
 - Each shown able to fail: the piece left in `r9`, the count in `r8`, `r11` kept in `rsi` (each the old line with the new row); `r11` put back by the wrong
   distance (the offset left out); `mul` of 128 bits with `r9`; `x64vec` with `r8`; the large addend through `r9`, and through `rax` without the `push`; the row
-  with `r10` given, or `rdx`; the entry's parameters moved in the reverse order.
+  with `r10` given, or `rdx`; the entry's parameters moved in the reverse order. *Corrected when it was built:* the last is a rewrite of the entry's
+  walk, not a mistake one line makes; rule 4 left out (a parameter given any register a caller keeps, not only the one it arrives in) is the mistake that
+  order guards against, and was planted in its place (32.6).
 - `tricky.ll`, `vars.ll`, `narrow.ll`, `pcopy.ll`, `merge.ll`, `copies.ll` print what clang's build prints (their objects change, and the kept ones,
   `tricky-x64.o.hex` and `tricky-x64-registers.o.hex`, are written again after they ran); `native_x64reg`; the random differentials of `x64_random.sh` (60
   modules of `regalloc_random.py`, 30 of `share_random.py`); the 176 programs against LLVM's builds on x86-64; the self-build's fixed point with no linker
@@ -3495,3 +3498,76 @@ value that meets no call; it is left for a measure of what the three give first.
 
 - `r10` given to values (32.2), and `rcx`, `rdx` as arguments' registers a parameter could stay in (they are every instruction's).
 - The exact count of the parameters of a function whose result is in memory (32.2).
+
+### 32.6 What was measured
+
+On the machine of `native-gap.md` section 1 (x86-64, 4 cores, Linux 6.18), 2026-12-02. "Before" is 16232b4 (PR #950's head), "after" this change (9f38137),
+each the compiler `build-standalone.sh` stamps; every count is of the **same sources**, the compiler of 16232b4 and cancho-tools at cc18da9, written by each,
+so that only the code generator differs. Static counts by `objdump -d -M intel` over the objects (`--backend native --emit obj --host linux`) with the scripts
+of 31.6 (`x64count.py`, `x64dyn.py`) and `regnames.py` of 32.1, kept beside the measurements, not in the tree.
+
+| the compiler's object, x86-64 | before | after |
+|---|---|---|
+| instructions | 1,475,121 | **1,457,646 (−17,475, −1.18 %)** |
+| moves between two registers | 151,043 | 153,630 |
+| accesses to memory (of which at `rsp`/`rbp`) | 902,219 (403,919) | 882,064 (387,489) |
+| `rbx`, `r12` to `r15` stored at `rsp` / loaded from it (the saves and restores, and the few loads of a value of theirs) | 23,877 / 22,531 | 21,169 / 17,210 |
+| instructions that name `rdi` / `rsi` / `r8` / `r9` | 167,891 / 38,974 / 18,952 / 329,483 | 52,439 / 42,479 / 52,382 / 143,050 |
+| `hash` / `seek`: instructions | 83,069 / 91,041 | 81,779 / 89,780 |
+| the compiler of 16232b4 built natively, `hash`, `seek` (`--link own`): bytes | 9,179,760, 390,944, 426,416 | 9,089,808, 386,624, 422,592 |
+| AArch64: the compiler's object, `hash`'s and `seek`'s | | **the same bytes** |
+
+| instructions run (`callgrind`), the x86-64 compiler of 16232b4's sources built natively by each, building `gen_dump.cho` and the generator's 28 modules of 16232b4 to an object (the same object) | before | after |
+|---|---|---|
+| all | 58,850,055,078 | **55,286,815,579 (−6.05 %)** |
+| the saves of `rbx`, `r12` to `r15` / their restores (`x64dyn.py`, of the code's own instructions) | 2,364,556,582 / 2,566,024,324: **8.38 %** | 1,473,081,716 / 1,643,191,186: **5.64 %** |
+| accesses to memory | 16,830,034,904 | 13,701,275,249 |
+| register moves | 12,086,854,467 | 11,622,635,081 |
+
+So the three registers took a third of the 8.3 % of 31.1 (1.81 billion of 4.93 billion saves and restores), and 1.32 billion other accesses to memory (values
+that were left in their slots and now have a register); what is left of the saves is the values that live across a call, which must be in a register a
+callee keeps or in memory whatever the generator works in.
+
+| time (median, least, most) | before | after |
+|---|---|---|
+| the self-build, x86-64: the compiler of 16232b4 built natively by each, building those sources to an object (the same bytes), ten rounds, the two in turn | 49.76 s (46.81, 52.88) | 49.34 s (46.10, 50.88): **inside the noise** |
+| `hash` of the 128 MiB corpus of 30.1, five rounds | 1.882 s (1.819, 2.129) | 1.796 s (1.784, 2.284) |
+| `seek gamma` / `seek omega` | 1.212 s (1.006, 1.371) / 0.288 s (0.258, 0.308) | 1.001 s (0.975, 1.208) / 0.266 s (0.257, 0.294) |
+
+None of the times is outside the noise: 6 % fewer instructions run is not 6 % less time here, since a save or a restore is a store or a load of a line the
+cache has, which the processor overlaps with the rest. Each answer was checked: `hash` gave `sha256sum`'s hash, each tool's output was the same bytes before
+and after, and the self-build's object the same.
+
+| check | result |
+|---|---|
+| `native_regalloc` (19 tests: 2 changed), `native_x64reg` (11), `native_x64gen` (one block new: `scratch.ll`), `native_ciphers`, `native_dynexe` | pass; the kept objects written again (`tricky-x64.o.hex`, `tricky-x64-registers.o.hex` 5,444 → 5,217 bytes of code, `ciphers-x64.o.hex` 34,043 → 33,574, `ciphers-x64-no-registers.o.hex` the same size), each run where it was run before and printing what it printed |
+| `scratch.ll` with registers | prints `scratch.run`, which clang's build (`-O0`) prints; 2,284 → 1,991 bytes, values given registers 92 → 99 |
+| the cipher drivers built natively for x86-64 (`crypto_builtins.sh`, `sha256_builtins.sh` given a compiler that adds `--backend native --link own`) | every recorded case |
+| The random differentials, natively (`x64_random.sh`): 60 modules of `regalloc_random.py` of 50 functions with their inlined copies (`INLINE=`), 30 of `share_random.py` of 20, 20 of `vector_random.py` of 20 | **all the same** (clang, with registers, without); over the 60, values given registers 120,300 → 125,888 and left in their slots 11,755 → 6,167, code 2,448,217 → 2,304,783 bytes |
+| The 176 programs of `tests/accept` and `examples`, built with `--backend native` (no linker) and with the LLVM backend, run with no arguments, `/dev/null` in and 30 s | **158 the same**, 0 differ, 18 built by neither |
+| **The self-build with no linker** (`build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`) | stages 1, 2 and 3 **the same 9,088,504 bytes**, 1 min 47 s |
+
+**The tests, each shown able to fail** (the mistake put into a copy of the sources; `native_regalloc` and `native_x64reg` run with `cancho test` on it, and
+`native_x64gen` given the compiler of 16232b4, which builds the generator from those sources as it always does):
+
+| the mistake | caught by |
+|---|---|
+| a copy's piece left in `r9` | `native_x64gen`: the bytes of both kept objects, and what `tricky`, `merge`, `copies` and `scratch` printed with registers |
+| a long copy's count left in `r8` | `native_x64gen`: `scratch.ll`'s code and what it printed |
+| `r11` kept in `rsi` across a long copy or zeroing (the old lines) | `native_x64gen`: the bytes of both kept objects, `copies.ll`'s and `scratch.ll`'s code, and what `scratch` printed |
+| `r11` put back by the wrong distance (the offset left out) | `native_x64gen`: what `scratch` printed (the part after the zeros written 8 bytes early) |
+| the `mul` of 128 bits with `r9` for its fourth register | `native_x64gen`: the bytes of the kept object, and what `scratch` printed |
+| `x64vec.cho`'s fourth register left `r8` | `native_ciphers`: the bytes of both cipher objects; and the random differential of `vector_random.py` (11 of 20 modules differ). The cipher drivers built natively still answer every case: no value is in `r8` where the cipher module uses it, so the bytes and the random modules are what hold it |
+| the large addend through `r9` | `native_x64gen`: `scratch.ll`'s code and what it printed (the loop's counter, in `r9`, overwritten) |
+| the large addend through `rax` with no `push` and `pop` | `native_x64gen`: `scratch.ll`'s code and what it printed (the first operand, in `rax`, overwritten) |
+| the row with `r10` given | `native_regalloc` (2 tests), `native_x64reg` (the swap through `r10`), `native_x64gen`: refusals, the bytes, and what was printed |
+| the row with `rdx` given (a fixed register) | `native_regalloc` (2 tests), `native_x64gen`: the bytes and what `tricky`, `narrow`, `scratch` printed |
+| rule 4 left out (a parameter given any register a caller keeps) | `native_x64gen`: the bytes, and what `pcopy` and `scratch` printed (32.4: in place of the entry's order) |
+
+### 32.7 What is left
+
+- On x86-64 the saves and restores of the registers a callee keeps are still 5.6 % of the compiler's instructions run: the values live across a call. A
+  spill around a call that runs less often than its function (31.4) is what reaches them, and needs to know which calls those are.
+- `r10` given to values (32.5): one more register for a value that meets no call, after copies' sources, cycles, callees and `cpuid` move to `rdx` and `r11`.
+- The time: the instructions run fell by 6 % and the self-build by nothing this machine resolves; a machine that measures cycles (`perf`) would say where
+  the saves cost.
