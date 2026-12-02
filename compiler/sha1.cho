@@ -19,8 +19,11 @@ pub fn size() -> [] int {
     return 152;
 }
 
+// The word is cut to 32 bits before it is rotated, which changes nothing (every word here is) and lets the native backend prove the rotation
+// (`docs/native-backend.md` section 34).
 fn rotl(x: int, n: int) -> [] int {
-    return (x << n | x >> 32 - n) & mask();
+    let w = x & mask();
+    return (w << n | w >> 32 - n) & mask();
 }
 
 // The round function and the constant of the round `t`.

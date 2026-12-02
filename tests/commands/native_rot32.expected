@@ -1,0 +1,3 @@
+ok the_rotations_of_32_bits_are_one_ror_each_on_aarch64
+ok the_rotations_of_32_bits_are_one_ror_each_on_x86_64
+ok the_rotated_code_answers_the_published_vectors

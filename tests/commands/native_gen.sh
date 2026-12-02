@@ -119,16 +119,16 @@ end
 
 # A rotation by a number as one instruction (docs/native-backend.md section 33): tests/native/gen/rotate.ll has the rotations of 64 bits that
 # `std.crypto.rotr64`'s copies leave (`ashr`, the mask, `shl`, `or`; `lshr` for the masked `ashr`; the mask a phi of an inlined copy whose branch folding
-# decided; a shift used again after it), those of 32 bits of a value below 2^32 (`m32(x << n | x >> 32 - n)`, its mirror, one of the other), and shapes
-# that are not rotations (two values, a mask one bit short, `ashr` unmasked, a 32-bit shape of a value with bits above 32 or not cut to 32 bits). With the
-# clean-ups nine are one `ror` each (`extr` of one register: 64 bits `0x93c`/`0x93d`, 32 bits `0x138`/`0x139`), and without the pass (the mask 23) none;
+# decided; a shift used again after it), those of 32 bits of a value below 2^32 (`m32(x << n | x >> 32 - n)`, its mirror, one of the other; section 34's
+# word cut to 32 bits first, whose cut the rotation then reads past, and a cut of 16 bits, which it must not), and shapes that are not rotations (two
+# values, a mask one bit short, `ashr` unmasked, a 32-bit shape of a value with bits above 32 or not cut to 32 bits). With the clean-ups eleven are one `ror` each (`extr` of one register: 64 bits `0x93c`/`0x93d`, 32 bits `0x138`/`0x139`), and without the pass (the mask 23) none;
 # tests/native/gen/rotate-registers.s is that code. Where there is an AArch64 toolchain and qemu-aarch64 both are run, and print tests/native/gen/
 # rotate.run, what clang's build of the module prints.
 begin a_rotation_by_a_number_is_one_ror
 "$work/dump" tests/native/gen/rotate.ll registers counts clean > "$work/rotate.s" 2> "$work/rotate.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/rotate.txt")" "ok: words 223 functions 15 relocations 31 promoted 1 allocated 68 spilled 0 without 0 shared 0 again 0 folded 1 decided 1 reduced 0 removed 27 unreached 1" "what it says"
-same "$(grep -cE '\.inst 0x(93[cd]|13[89])' "$work/rotate.s")" 9 "the rotations"
+same "$(cat "$work/rotate.txt")" "ok: words 253 functions 17 relocations 35 promoted 1 allocated 75 spilled 0 without 0 shared 0 again 0 folded 1 decided 1 reduced 0 removed 36 unreached 1" "what it says"
+same "$(grep -cE '\.inst 0x(93[cd]|13[89])' "$work/rotate.s")" 11 "the rotations"
 "$work/dump" tests/native/gen/rotate.ll registers counts clean 23 > "$work/rotate-kept.s" 2> /dev/null
 same "$(grep -cE '\.inst 0x(93[cd]|13[89])' "$work/rotate-kept.s")" 0 "the rotations without the pass"
 same "$(cmp -s "$work/rotate.s" tests/native/gen/rotate-registers.s; echo $?)" 0 "the assembly against tests/native/gen/rotate-registers.s"

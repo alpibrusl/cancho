@@ -115,9 +115,8 @@ signed:
 rotl7:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd100c3ff
-	.inst 0x92407c08
-	.inst 0x13886500
+	.inst 0xd10083ff
+	.inst 0x13806400
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -126,9 +125,8 @@ rotl7:
 rotr6:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd100c3ff
-	.inst 0x92407c08
-	.inst 0x13881900
+	.inst 0xd10083ff
+	.inst 0x13801800
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
@@ -172,12 +170,34 @@ uncut:
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0
+	.globl cut
+	.p2align 2
+cut:
+	.inst 0xa9bf7bfd
+	.inst 0x910003fd
+	.inst 0xd100c3ff
+	.inst 0xca010008
+	.inst 0x13886500
+	.inst 0x910003bf
+	.inst 0xa8c17bfd
+	.inst 0xd65f03c0
+	.globl fewer
+	.p2align 2
+fewer:
+	.inst 0xa9bf7bfd
+	.inst 0x910003fd
+	.inst 0xd100c3ff
+	.inst 0x92403c08
+	.inst 0x13883100
+	.inst 0x910003bf
+	.inst 0xa8c17bfd
+	.inst 0xd65f03c0
 	.globl main
 	.p2align 2
 main:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd10203ff
+	.inst 0xd10243ff
 	.inst 0xd299bde0
 	.inst 0xf2b13560
 	.inst 0xf2c8ace0
@@ -262,6 +282,22 @@ main:
 	.inst 0xf2d530e0
 	.inst 0xf2fdb960
 	bl uncut
+	bl show
+	.inst 0xd2864220
+	.inst 0xf2adea80
+	.inst 0xf2d530e0
+	.inst 0xf2fdb960
+	.inst 0xd299bde1
+	.inst 0xf2b13561
+	.inst 0xf2c8ace1
+	.inst 0xf2e02461
+	bl cut
+	bl show
+	.inst 0xd2864220
+	.inst 0xf2adea80
+	.inst 0xf2d530e0
+	.inst 0xf2fdb960
+	bl fewer
 	bl show
 	.inst 0xd2800000
 	.inst 0x910003bf

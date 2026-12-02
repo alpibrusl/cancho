@@ -7,7 +7,8 @@ module selfhost.rotate;
 // `op_rotr` of `x` by `k` (an instruction this pass makes, never one of the text, as `wide.op_umulh` is); the shifts and the `and` are then used by nothing,
 // and dead code, run again, removes them. The 32-bit shape is `and (or (shl x, a), (ashr x, 32 - a)), 0xffffffff` (`m32(x << a | x >> 32 - a)`), which is
 // a rotation of `x`'s low 32 bits only when the bits of `x` from 32 up are zero: it is made `op_rotr32` only when that is proven from how `x` is made
-// (`high_zero`). Anything else is left as it is. It runs after dead code has found which blocks are reached (`passes.after`), because the mask of an inlined
+// (`high_zero`); and since the rotation reads only `x`'s low 32 bits, a cut `x = and y, 0xffffffff` is read past (`low_of`, section 34: the library cuts
+// a word before it rotates it, to prove the rotation). Anything else is left as it is. It runs after dead code has found which blocks are reached (`passes.after`), because the mask of an inlined
 // `low_mask64` is a phi of two numbers until then, one of them on an edge a decided branch no longer takes. Only a code generator that writes both may run
 // it (AArch64's and x86-64's do). Pure, and no trap on any module the reader read.
 
@@ -171,6 +172,29 @@ pub fn high_zero[&m, &s](m: &m [int], s: &s [int], w: opt.Room, at: int, depth: 
     return false;
 }
 
+// The local whose low 32 bits are those of the local `x`: `y` when `x` is made by a kept `and y, 0xffffffff` (either way round), else `x`. A rotation of
+// 32 bits reads only its operand's low 32 bits, so it may rotate `y` in place of `x`, and the `and` is then left to dead code if nothing else uses it: the
+// library cuts a word to 32 bits before it rotates it (`std.chacha20.rotl32`, section 34), which proves the rotation and so costs nothing.
+fn low_of[&m, &s](m: &m [int], s: &s [int], w: opt.Room, x: int) -> [] int {
+    let i = m2.instruction_of(s, x);
+    if i < 0 || m2.action(s, i) != m2.a_keep() {
+        return x;
+    }
+    let a = m2.record_of(s, i);
+    if a <= 0 || opt.op_of(m, a) != 7 || opt.count_of(m, a) != 2 || opt.width_of(m, lm.cell(m, a + 6)) != 64 {
+        return x;
+    }
+    var side = 0;
+    while side < 2 {
+        let y = local_at(m, s, w, opt.opnd(a, 1 - side));
+        if y >= 0 && number_at(m, s, w, opt.opnd(a, side)) == 0xffffffff {
+            return y;
+        }
+        side = side + 1;
+    }
+    return x;
+}
+
 // The record `rec` made `op` of local `x` by the number `k`, its type (64 bits) kept: each operand's type cell as it was, then the local and the number.
 fn make[&m](m: &!m [int], rec: int, op: int, x: int, k: int) -> [] int {
     lm.set(m, rec + 2, op);
@@ -218,7 +242,7 @@ fn rotation32[&m, &s](m: &!m [int], s: &s [int], w: opt.Room, rec: int) -> [] bo
                     let b = number_at(m, s, w, opt.opnd(r, 1));
                     let x = local_at(m, s, w, opt.opnd(r, 0));
                     if a > 0 && a < 32 && b == 32 - a && x >= 0 && x == local_at(m, s, w, opt.opnd(l, 0)) && high_zero(m, s, w, opt.opnd(r, 0), 6) {
-                        make(m, rec, op_rotr32(), x, b);
+                        make(m, rec, op_rotr32(), low_of(m, s, w, x), b);
                         return true;
                     }
                 }

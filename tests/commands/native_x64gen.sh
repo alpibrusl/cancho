@@ -74,13 +74,13 @@ same "$?" 0 "the status"
 same "$(cat "$work/scratch-r.txt")" "ok: bytes 1991 functions 6 relocations 26 promoted 0 allocated 99 spilled 1 folded 0 reduced 0 removed 0" "what it says"
 end
 
-# A rotation by a number as one instruction (docs/native-backend.md section 33): tests/native/gen/rotate.ll with registers and the clean-ups has nine
-# rotations, each `ror` by an immediate of a 64-bit or a 32-bit register (`c1 /1`, or `d1 /1` by one); it is run below, and prints tests/native/gen/rotate.run.
+# A rotation by a number as one instruction (docs/native-backend.md section 33): tests/native/gen/rotate.ll with registers and the clean-ups has eleven
+# rotations (nine of section 33, two of section 34), each `ror` by an immediate of a 64-bit or a 32-bit register (`c1 /1`, or `d1 /1` by one); it is run below, and prints tests/native/gen/rotate.run.
 begin a_rotation_by_a_number_is_one_ror
 "$work/object" tests/native/gen/rotate.ll registers > "$work/rotate-r.o" 2> "$work/rotate-r.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/rotate-r.txt")" "ok: bytes 1114 functions 15 relocations 30 promoted 1 allocated 68 spilled 0 folded 1 reduced 0 removed 27" "what it says"
-same "$(hex "$work/rotate-r.o" | tr '\n' ' ' | grep -oE 'c1 c[89a-f] [0-9a-f]{2}|d1 c[89a-f]' | grep -c .)" 9 "the rotations"
+same "$(cat "$work/rotate-r.txt")" "ok: bytes 1224 functions 17 relocations 34 promoted 1 allocated 75 spilled 0 folded 1 reduced 0 removed 36" "what it says"
+same "$(hex "$work/rotate-r.o" | tr '\n' ' ' | grep -oE 'c1 c[89a-f] [0-9a-f]{2}|d1 c[89a-f]' | grep -c .)" 11 "the rotations"
 end
 
 # One instruction changed is other bytes: the comparison above can fail.
