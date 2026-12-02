@@ -226,6 +226,7 @@ guesses, and the order is by what they would buy the users above.
 | 8 | **Optimism in folding** (SCCP: a loop's back edge) | 22.10 (1,659 branches decided against 1,545) | under 1 % |
 | 9 | **An `alloca`'s address from `sp`** | 20.4, 20.5 (0.3 % of the kernel) | under 1 % |
 | 10 | **Scheduling** for an in-order core (the Pi 3's Cortex-A53) | not designed | nothing QEMU can show (it models no pipeline); 0 to 10 % on the A53, less on the Pi 4's A72: to be measured on the board or not at all |
+| 11 | **More registers a caller keeps on x86-64**: the generator works in seven of the nine (`rax`, `rcx`, `rdx`, `rsi`, `r8` to `r11`), so the allocator gives `rdi` alone to a value that meets no call and puts the rest in the registers a callee keeps, saved and restored in every function that uses one | [`native-x64.md`](native-x64.md) 14.5; [`native-backend.md`](native-backend.md) 31.1, 31.7 | x86-64 only. The **measured ceiling**: the saves and restores of `rbx` and `r12` to `r15` are 8.3 % of the compiler's instructions run on x86-64 (31.1, callgrind); what giving `rsi`, `r8`, `r9` takes of that is the question ([`native-backend.md`](native-backend.md) section 32) |
 
 ## 6. Not done
 
