@@ -3668,7 +3668,9 @@ allowed in a marked function, and a row says so in 23.3's table.
 
 `compiler/native/rotate.cho` (new: the shapes, the proof of the 32-bit one, the rewrite), `passes.cho` (run after dead code, and dead code again),
 `opt.cho` (`defined_by`, moved out of `wide.cho`, which both use; `p_no_rotate`), `a64gen.cho` and `x64gen.cho` (the two instructions), `clibase.cho`
-(`--without rotate`). The file lists that name `wide.cho` name `rotate.cho` after it.
+(`--without rotate`). The file lists that name `wide.cho` name `rotate.cho` after it. *Corrected when it was built*: `compiler/cancho.files` is the
+sorted import closure, so `rotate.cho` is in its sorted place there; and `rotate.cho` asks a label's block with `dead.target` (made public), since a copy
+of it is a body duplicated across files, which the gate's `duplication` refuses.
 
 ### 33.4 What will say it is right
 
