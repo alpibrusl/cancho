@@ -79,7 +79,7 @@ pub fn decide[&h, &b, &v](heap: &!h Heap, base: &b [byte], variants: &v [byte]) 
     // Every key that any view has, one per line. Then the keys in order, each once: a selection of the least key after the last one taken.
     var keys = collect_keys(heap, buffer.empty(heap, 256), base);
     var at = 0;
-    while at <= len(variants) {
+    while at < len(variants) {
         let end = next_view(variants, at);
         keys = collect_keys(heap, keys, variants[at..end]);
         at = end + 1;
@@ -136,7 +136,7 @@ pub fn decide[&h, &b, &v](heap: &!h Heap, base: &b [byte], variants: &v [byte]) 
                 var taken = false;
                 var conflict = false;
                 var q = 0;
-                while q <= len(variants) {
+                while q < len(variants) {
                     let end = next_view(variants, q);
                     let (value, has) = lookup(heap, variants[q..end], buffer.bytes(lk));
                     var changed = has != base_has;
