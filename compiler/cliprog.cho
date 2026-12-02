@@ -851,7 +851,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             // A clean-up of the native backend left out (`docs/native-backend.md` section 22.7), for bisection; not in `--help`.
             n = n + 1;
             if n >= arg_count(args) || clibase.pass_named(arg(args, n)) == 0 {
-                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength or dead");
+                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength, dead or widen");
             }
             tuned = true;
         } else if !ids && !layout && authority == 0 && bytes.equal(word, "--inline") {

@@ -30,6 +30,12 @@ pub fn p_all() -> [] int {
     return 7;
 }
 
+// Set, the index checks of a stretch are not merged (`widen.cho`, `docs/native-backend.md` section 30.3): the one bit of the mask that leaves something out
+// rather than runs it, so that a mask of the three clean-ups (7, or `p_all`) merges them.
+pub fn p_no_widen() -> [] int {
+    return 8;
+}
+
 // ---- the module ----
 
 pub fn op_of[&m](m: &m [int], rec: int) -> [] int {

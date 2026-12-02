@@ -6,7 +6,9 @@ module checks_needed_test;
 // each proven never to fail (every element in a loop, masks and remainders below the length, a counter stepped below a bound, constants and whole ranges)
 // must still exit 0. The first kind are the ways an interval could be taken too narrow: an index one past the end, a mask or a
 // remainder as wide as the length, an index below zero, a bound of another length, a counter stepped past the bound it was checked against, a sum and a
-// product that overflow at their last step, a counter that counts down, an index and a bound read from memory. With LLVM (stage `tests`) they say what
+// product that overflow at their last step, a counter that counts down, an index and a bound read from memory; and for the checks merged into the first
+// of their stretch (section 30.3), a group past the end in a run that wrote before it, a write between two checks, an index below zero in a group, a
+// static's slice read in pairs past its end, and every group in bounds, which must exit 0 with its sum. With LLVM (stage `tests`) they say what
 // the program does; with the native backend (stage `native`, `tests/native/commands.txt`) they say the analysis removed no check a program needs.
 //
 //     cancho build tests/commands/checks_needed.cho tests/support/harness.cho --std -o EXE && EXE CANCHO [--compiler NAME] [--cache DIR]
@@ -30,6 +32,30 @@ fn one[&h, &x, &c, &f, &b, &e, &d, &n, &t](heap: &!h Heap, exec: &x Exec(""), cl
             rep = harness.failure(heap, rep, "checks_needed", name, "should be killed by a signal, not exit", buffer.bytes(eb));
         } else if !trap && (kind != 0 || code != 0) {
             rep = harness.failure(heap, rep, "checks_needed", name, "should exit 0", buffer.bytes(eb));
+        }
+    }
+    buffer.drop(heap, out);
+    buffer.drop(heap, err);
+    return rep;
+}
+
+// `text` built and run as `one` says, and what it wrote to its standard error (which is not buffered, so a trap loses none of it) must be `printed`: a check merged into an earlier one (section 30.3) traps
+// in the run it trapped in, after what that run wrote before it.
+fn printing[&h, &x, &c, &f, &b, &e, &d, &n, &t, &p](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, fs: &f Fs(""), bin: &b [byte], env: &e [byte], dir: &d [byte], name: &n [byte], text: &t [byte], trap: bool, printed: &p [byte], report: buffer.Buffer) -> [heap, exec(""), clock, poll, fs_write("")] buffer.Buffer {
+    var rep = report;
+    let ended = harness.rt_build_run(heap, exec, clock, fs, bin, env, dir, name, text, "");
+    let harness.Ended { out, err, kind, code } = ended;
+    borrow err as &eb in {
+        borrow out as &ob in {
+            if kind == 6 || kind == 5 {
+                rep = harness.failure(heap, rep, "checks_needed", name, "should compile (the value is a runtime one), but the compiler said", buffer.bytes(eb));
+            } else if trap && kind != 1 {
+                rep = harness.failure(heap, rep, "checks_needed", name, "should be killed by a signal, not exit", buffer.bytes(eb));
+            } else if !trap && (kind != 0 || code != 0) {
+                rep = harness.failure(heap, rep, "checks_needed", name, "should exit 0", buffer.bytes(eb));
+            } else if !bytes.equal(buffer.bytes(eb), printed) {
+                rep = harness.failure(heap, rep, "checks_needed", name, "should have written what it wrote before the check that fails, and wrote", buffer.bytes(eb));
+            }
         }
     }
     buffer.drop(heap, out);
@@ -80,6 +106,18 @@ fn check[&h, &x, &c, &f, &b, &m, &k](heap: &!h Heap, exec: &x Exec(""), clock: &
                 report = one(heap, exec, clock, fs, bin, e, d, "a_counter_stepped_by_three_below_ten", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var t = 0;\n    region a {\n        let xs = alloc_slice[a](12, 2);\n        var i = 0;\n        while i < 10 {\n            t = t + xs[i];\n            i = i + 3;\n        }\n    }\n    if t != 8 { return 1; }\n    return 0;\n}\n", false, report);
                 // the slice's last element and the whole of it as a range, with constants
                 report = one(heap, exec, clock, fs, bin, e, d, "the_last_element_and_whole_ranges", "fn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](5, 2);\n        let ys = xs[0..len(xs)];\n        n = xs[4] + ys[len(ys) - 1] + len(xs[2..5]);\n    }\n    if n != 7 { return 1; }\n    return 0;\n}\n", false, report);
+                // Checks merged into the first of their stretch (section 30.3): `xs[i]`, `xs[i + 1]` and `xs[i + 2]` after a write in each run; the third
+                // is past the end in the third run, which must write before it traps, as the run of each check where it was would.
+                report = printing(heap, exec, clock, fs, bin, e, d, "a_merged_group_traps_in_its_run_after_its_output", "fn walk[&i, &r](io: &!i Io, xs: &r [int]) -> [err_write] int {\n    var t = 0;\n    var i = 0;\n    while i < len(xs) {\n        write_err(io, \"run\\n\");\n        t = t + xs[i] + xs[i + 1] + xs[i + 2];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi);\n    var n = 0;\n    var out = io;\n    borrow mut out as &!o in {\n        region a { let xs = alloc_slice[a](4, 1); n = walk(o, xs); }\n    }\n    release(out);\n    return n;\n}\n", true, "run\nrun\nrun\n", report);
+                // A write between two checks of one stretch (the loop's bound is not the length, so neither is proven): the second is past the end in the second run,
+                // after its write.
+                report = printing(heap, exec, clock, fs, bin, e, d, "a_write_between_two_checks_keeps_the_second", "fn walk[&i, &r](io: &!i Io, xs: &r [int], n: int) -> [err_write] int {\n    var t = 0;\n    var i = 0;\n    while i < n {\n        t = t + xs[i];\n        write_err(io, \"run\\n\");\n        t = t + xs[i + 2];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi);\n    var n = 0;\n    var out = io;\n    borrow mut out as &!o in {\n        region a { let xs = alloc_slice[a](3, 1); n = walk(o, xs, len(xs)); }\n    }\n    release(out);\n    return n;\n}\n", true, "run\nrun\n", report);
+                // A group whose least index is below zero in the first run (the loop's bound is not the length, so `xs[i]` is not proven): `xs[i - 1]` must still trap.
+                report = one(heap, exec, clock, fs, bin, e, d, "a_group_with_an_index_below_zero", "fn back[&r](xs: &r [int], n: int) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < n {\n        t = t + xs[i] + xs[i - 1];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](3, 1); n = back(xs, len(xs)); }\n    return n;\n}\n", true, report);
+                // A static's slice read in pairs past its end: its length loaded again for each read.
+                report = one(heap, exec, clock, fs, bin, e, d, "a_static_read_in_pairs_past_its_end", "static ks: [int] {\n    let k = alloc_slice[static](6, 0);\n    k[5] = 7;\n    return k;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var t = 0;\n    var i = 0;\n    while i < 8 {\n        t = t + ks[i] + ks[i + 1];\n        i = i + 2;\n    }\n    return t;\n}\n", true, report);
+                // Every group in bounds: the merged check, at the last run, is the last element's and passes.
+                report = printing(heap, exec, clock, fs, bin, e, d, "every_merged_group_in_bounds", "fn sum3[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i + 2 < len(xs) {\n        t = t + xs[i] + xs[i + 1] + xs[i + 2];\n        i = i + 1;\n    }\n    return t;\n}\nstatic ks: [int] {\n    let k = alloc_slice[static](8, 1);\n    return k;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 2); n = sum3(xs); }\n    var i = 0;\n    while i < 8 {\n        n = n + ks[i] + ks[i + 1];\n        i = i + 2;\n    }\n    var out = io;\n    borrow mut out as &!o in {\n        if n == 26 {\n            write_err(o, \"26\\n\");\n        }\n    }\n    release(out);\n    return 0;\n}\n", false, "26\n", report);
                 harness.remove_tree(heap, exec, clock, d);
             }
         }

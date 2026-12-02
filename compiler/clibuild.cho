@@ -102,7 +102,7 @@ pub fn build_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, 
         } else if bytes.equal(word, "--without") {
             n = n + 1;
             if n >= arg_count(args) || clibase.pass_named(arg(args, n)) == 0 {
-                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength or dead");
+                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength, dead or widen");
             }
         } else if len(word) > 0 && lc.at(word, 0) == '-' {
             return clibase.unknown_option(heap, io, word);

@@ -1990,7 +1990,8 @@ corrected the same way (346), after the copies of `next`, `smaller` and `larger`
   `j < i < len` are not proven (the relational facts are of two values, not of a value and an offset). The `other` checks (a division by
   zero, the least number divided by -1, a float's conversion) are not looked at.
 - **A check proven by another check** of a different value (`i < len` from `i + 1 <= len`), and a check moved out of a loop: loop
-  transformations are not in N10's scope.
+  transformations are not in N10's scope. *Taken up in section 30*: the index checks of one `x + c` in a stretch with no effect merged into the first; a
+  check moved out of a loop weighed there and not done.
 - **What is inlined is still written**: a function every call of which was copied stays in the object (its symbol may be called from
   outside, or its address taken); an internal one could go. The kernel's image grows by that. *For a program `--link own` writes, it goes* ([`native-link.md`](native-link.md) section 13): what no
   relocation names is left out, so is such a function; the object (`--emit obj`) keeps it. An image `--layout` writes already left it out by the
@@ -2531,6 +2532,8 @@ unswitched on a value, a case split on a range. Each pass of N9 to N11, read for
 | folding (22.3) | a value found to be a number; a branch on a number made a jump; blocks no longer reached removed | allowed: what is decided is decided for every input. The barrier is a call, so it is not folded, whatever its operand |
 | dead code (22.4) | an instruction of no use with no effect removed | allowed: it removes; a call (the barrier) is kept |
 | strength reduction (22.6) | a multiplication or division by a constant written as shifts, a multiplication by a magic number | allowed: by a constant only, and the sequence is the same for every operand (it removes a `sdiv`, whose time depends on its operands on many cores) |
+| checks merged in a stretch (30.3) | an index check given a constant to add to its index; the checks after it in the stretch removed | allowed: it removes branches and adds none; the constant is the same for every input, and which checks are merged is decided from the text |
+| a jump to an empty block's successor (30.4) | a jump of distance 0 left out | allowed: no branch on a value is added or removed |
 | the code generator's `select` (12, 18) | of a scalar, `csel` or `fcsel`; **of an aggregate, a `tbz` on the condition over one copy, then the other** | scalar: allowed. **Aggregate: not allowed**: it is a branch on a value the text used as data. In a marked function it is refused (`unsupported-by-backend`), since no branch-free copy is written today; 23.4 counts how often the front end writes one |
 
 So **no rewrite of N9 to N11 is skipped in a marked function**: none turns data into control. The one thing that does is the code
@@ -2938,3 +2941,238 @@ under the parallel load and passed alone (2 passed); `--only reject` passes (436
   or one no argument goes in (AArch64 920,545 instructions, x86-64 1,482,674: little better than before, and worse than this); and to its own or the one
   it arrives in (920,737; 1,482,674). Steering `choose` to try registers no argument goes in first, before another's, changed nothing measurable
   (916,520; 1,481,030).
+
+## 30. Checks merged in a stretch, and the jump a removed check left (after the epic): the design
+
+Candidate 5 of [`native-gap.md`](native-gap.md), left by 21.8 ("lengths the text does not show, and a check moved out of a loop"). Written before the
+code; what was measured is 30.7, and where building showed a claim here wrong it is corrected in place and says so.
+
+### 30.1 Where it starts
+
+Measured at origin/main (f1d8f96), on the machine of `native-gap.md` section 1, with cancho-tools at cc18da9 (cancho-os's `TOOLS_REF`). The tools were
+built natively for x86-64 (`--backend native --link own`) and run under `valgrind --tool=callgrind --dump-instr=yes` over the first 4,000,000 bytes of
+the 128 MiB corpus `measure-gap.sh` makes. A check's instructions were counted per instruction from that, by a script over `objdump -d`: the conditional
+jump that goes to, or over, a `call cancho_trap`, the `cmp` before it, and the length's `mov` from the frame when it ran as often.
+
+| | instructions run | of them a check's | where |
+|---|---|---|---|
+| `hash` | 1,172 million | **7.1 %** | 99.5 % of the run is one function, SHA-256's `compress`: 18,667 instructions for each 64-byte block |
+| `seek gamma` (lines that match, to a file) | 402 million | 4.8 % | spread over ten functions, none above 30 % of the run |
+| `seek omega` (no match) | 52.5 million | **20.1 %** | 77.5 % of the run is `horspool`: of the 45 instructions of its loop, 9 are checks |
+
+A second count, found while reading the code: **a check that 21.4 removed still costs a jump.** Its `br` becomes a jump to the block it goes to when
+it holds (`a_jump`), and the trap block between, which nothing reaches any more, is written as its label only (22.4). So the jump goes to the next
+instruction, and is still written: 18.3 leaves out a jump to *the next block of the table*, and the next block is the empty trap. In `hash` such
+jumps are **7.6 %** of the instructions run (89 million; 936 of them in the code), in `seek gamma` 2.0 %, in `seek omega` 1.0 %.
+
+**What removing every index check would buy**, measured before designing anything: a compiler built from f1d8f96 with `index_proven` answering yes
+to every index check (unsound; only for this measurement, not kept), `hash` and `seek` built by it and by f1d8f96, each run on the 128 MiB corpus,
+the two builds in turn:
+
+| | x86-64, 5 rounds: f1d8f96 | no index check | AArch64 under qemu, 3 rounds: f1d8f96 | no index check |
+|---|---|---|---|---|
+| `hash` | 3.107 s (2.901, 3.221) | 2.882 s (2.722, 3.309): −7 % | 9.384 s (8.906, 9.471) | **6.481 s** (6.342, 6.545): **−31 %** |
+| `seek gamma` | 1.565 s (1.459, 2.090) | 1.615 s (1.459, 1.769) | 7.382 s (7.332, 7.722) | 7.401 s (7.002, 7.672) |
+| `seek omega` | 0.376 s (0.368, 0.395) | 0.375 s (0.367, 0.409) | 1.933 s (1.925, 2.125) | **1.404 s** (1.351, 1.405): **−27 %** |
+
+So the guess of `native-gap.md` ("a tenth to a third of their time") is the right size **under qemu** for `hash` and `seek omega`, and is not for
+`seek gamma` (nothing), nor on x86-64 (`hash` 7 %, `seek` nothing): a check is a compare and a branch that is always predicted, which a processor that
+runs ahead hides and qemu, which ends a translated block at every branch, does not. That is a ceiling, and an unsound one.
+
+**Which checks they are.** In `compress` (`contract/sha.cho` of cancho-tools), for each 64-byte block:
+
+| loop | runs | the index checks of one run | lengths |
+|---|---|---|---|
+| the message, `w[t] = block[i] << 24 \| ... block[i + 3]` | 16 | 5: `block[i]` to `block[i + 3]`, then `w[t]` | parameters (`block`, `w`) |
+| the schedule, `w[t] = ... w[t - 16], s0, w[t - 7], s1` | 48 | 5: `w[t - 15]`, `w[t - 2]`, `w[t - 16]`, `w[t - 7]`, then the store `w[t]` | the parameter `w` |
+| the rounds, eight to a run | 8 | 16: `sha256_k[t + 0]`, `w[t + 0]`, ... `sha256_k[t + 7]`, `w[t + 7]` | `w`; `sha256_k`'s is loaded from its global each time |
+
+448 index checks a block in the loops (*corrected when it was measured*: this said 464; and 8 more, of `state`, once a block: 456 run, counted in
+30.7), and none can be proven by 21.3: `len(w)` is a parameter, and what the caller passed (80, from `box_slice`) is a field read
+from memory. In `horspool` (`tools/seek/seek.cho`) the loop's checks are `text[at + last]`, `table[c]` (`c` a byte, `table` a parameter whose
+length is 256 at every call), and three overflows (`at + m`, `at + last`, `at + table[c]`), each once a run.
+
+### 30.2 What is not done, and why
+
+**A check moved out of a loop** (before the loop, once, for every run) is sound only if the trap it makes happens in exactly the cases, and with
+nothing observable before it, that the checks in the loop would have: the loop must have no effect at all (no store, no call: a store before the trap
+is seen by whatever reads that memory after it, a kernel that lent it to a program for one), it must reach the run whose check fails (no other way
+out, no inner loop that might not end), and its runs must be known. Of the three loops of `compress`, only the rounds have no store; and after 30.3 the
+rounds have 2 checks a run left, 16 a block. Moving those out would take 16 of the 456 (3.5 %), for a branch made in the block before the loop,
+which the reader's table cannot say today. Not done.
+
+**`horspool`'s checks** cannot be removed soundly by anything the text shows: `table[c]` is in bounds because every caller made the table 256 long,
+which only a copy of the loop for that case (versioning) could use; `text[at + last]` needs `at` at least 0, and `at` grows by `table[c]`, whose
+values are read from memory. `seek omega`'s ceiling above is not reachable by this slice, and is said so.
+
+**Lengths as facts of a value and an offset** (21.8: `i < len - 1` proving `s[i + 1]`): no loop of `hash` or `seek` that runs often needs one; not
+done.
+
+### 30.3 Checks merged in a stretch
+
+A **stretch** is a run of blocks the code goes through in one way: from a check's `br`, the block it goes to when the check holds, if no other block
+jumps to it; then, from each such block, the same again, through its last instruction when that is another check (of any kind: an index, an
+overflow, another), or a plain `br label`. A stretch ends at any other last instruction (a `br` on a condition that is not a check, a `switch`, a
+`ret`), at a block with another way in, and **at the first instruction with an effect**: anything but the arithmetic and the conversions (a division
+or remainder only by a constant that is neither 0 nor -1), `icmp`, `fcmp`, `select`, a `phi`, `getelementptr`, `extractvalue`, `insertvalue`, a
+`load` that is neither `volatile` nor `atomic`, and a call of `llvm.*.with.overflow.*` (22.4's list of what has no effect, without the divisions it
+allows). A store, any other call, an atomic or volatile access end it. In a stretch, every path either goes through every block of it or ends in a
+trap, and every trap is the same `call void @cancho_trap()`: so a trap *earlier in the stretch* than the one that would have happened is the same
+end, with nothing observable lost between them.
+
+An index check `icmp uge X, L` whose `X` is `x + c` (a value `x` and a constant `c`: `x` itself, `add x, c`, `sub x, c`, or the first part of
+`llvm.sadd/ssub.with.overflow.i64(x, c)`) is **merged** with the index checks after it in the same stretch that have the same `x` and the same length.
+Two lengths are the same when they are one value, or when each is the second part of a `load {ptr, i64}` of the same global, the second load in the
+stretch and nothing with an effect from the first load to the first check (no store between the two loads: a static's slice, read again each time,
+as `sha256_k` is). The first check of the group (the **anchor**) is made the check of the largest of them: `x + cmax <u L` where it
+was `x + cA <u L` (its compare given `cmax - cA` to add to its first operand; the instruction and its operands are as they were), and every other
+check of the group is removed as a proven one is (21.4). The conditions, at the anchor's block, by the intervals of 21.3:
+
+- `x`'s least number plus the least `c` of the group is at least 0, so that every index of the group is a number at least 0. Then each index, read
+  without its sign as the check reads it, is exactly `x + c`: `x` is at most the largest signed number and every `c` at most 2^40, so no sum reaches
+  2^64 and none wraps, whether the front end made it with a plain `add` or with `llvm.sadd.with.overflow` (whose check, which stays, traps first when
+  the signed sum overflows). So `x + cmax <u L`, which the anchor computes in 64 bits with no wrap, says `x + c <u L` for every `c` of the group;
+- `cmax - cA` is at most 4,095 (one `add` of an immediate on AArch64, one `add` on x86-64), and every `c` at most 2^40 either way;
+- the anchor's compare has no other use than its `br` (it means something else now).
+
+*Corrected when it was built*, in three places. The first draft asked that `x + cmax` not overflow as a signed number; that is not needed (the first
+condition above says why) and it left out every loop of `i < len(xs)`, whose `i` may be as large as the largest number less one. The first length
+load was asked to be in the anchor's own block; in `compress` it is in the block before the overflow check of `t + 0`, so it may be in any block the
+stretch walked backwards reaches (each the only way into the next, through a check that holds or a jump). And `x + c` is found through a chain of
+them (eight at most), so that `x + 1` and `(x + 1) - 1` are of one `x`.
+
+Why it is sound. If the anchor's new check holds, every check of the group would have held: each is removed and the program does what it did. If it
+does not hold, the original would have reached the check of the largest `c` (or another trap before it) with nothing observable done between,
+since that is the stretch; it traps there, and the anchor traps now, the same trap, earlier. And nothing that runs only after the anchor runs any
+more where it did not: the anchor only traps more, and only where the program was going to trap anyway.
+
+In `compress`: the message's 5 checks become 2 (`block[i + 3]` at `block[i]`; `w[t]`), the schedule's 5 become 1 (`w[t]` at `w[t - 15]`:
+`t` is 16 to 63, so `t - 16` is at least 0), the rounds' 16 become 2. 448 a block become 96 (measured, 30.7: 456 run become 104, with the 8 of
+`state`). `horspool` has no group: no change.
+
+**Where it is.** `compiler/native/widen.cho`, run after `ranges.decide` (whose intervals and facts it reads) in both code generators, with the counts
+of 21.5: a check merged is counted as removed. `--without widen` builds without it, as `--without fold` builds without folding (22.7), and
+`--keep-checks` without it and without 21.4. The amount the anchor's compare adds is kept in the `icmp`'s flags in the reader's table (bits from
+32: an `icmp` has no other flag), written by the pass and read by `compare` and `condition` of both generators; the pass clears it on every
+function it is given first, so a function written a second time (18.4's long branches) is decided again from nothing.
+
+### 30.4 The jump a removed check left
+
+When 18.3 decides whether a block's last jump goes to the next block, the next block is the next one **that writes something**: a block every
+instruction of which was removed (22.4: the trap of a removed check, a block no jump reaches) and with no `phi` of `mem2reg`'s is written as its
+label alone, at the address of what follows it, so a jump to what follows it goes to the next instruction and is left out. The same in both
+generators (`begin_block` of `a64fn.cho` and `x64fn.cho`), the same rule (`mem2reg.writes_nothing`). It changes no instruction's meaning: it leaves
+out jumps whose distance is 0 words (AArch64) or bytes (x86-64).
+
+### 30.5 Not in this slice
+
+A check moved out of a loop, `horspool`'s checks and the facts of a value and an offset (30.2); a group whose lengths are two loads of one field of a
+structure (no hot loop here has one); the `ugt` checks of a range's ends, which could be merged the same way.
+
+### 30.6 What will say it is right
+
+- A module of the cases (`tests/native/gen/merge.ll`) run by both generators' command tests against what clang's build of it prints: a group
+  merged in a loop that ends by its condition; a group whose largest index fails at the last run, after output was written each run before it (the
+  trap at that run, after that output, with the trap's status); groups that must not be merged, each a check that must stay: a store between, a
+  call between, a block with another way in, a `br` on a condition between, a least index that may be below 0, two different lengths, a length
+  loaded again after a store, and a compare used again; and a group whose `x` may be as large as the largest number, which is merged.
+- Unit tests of the pass (`native_ranges`) counting what is merged and what is kept in each case, each shown able to fail by the mistake put in:
+  a store taken as having no effect, a call taken so, a block with two ways in taken as one, the lower end not asked for, the anchor given
+  `cmax - cA - 1` (one too few), two loads of one global taken as one length across a store.
+- `tests/commands/checks_needed.cho` and `traps.cho`, natively, as at 21.7: every program that must trap traps, with its status.
+- The 176 programs against LLVM's builds on both machines, the random differentials, the self-build's fixed point with no linker on both.
+
+### 30.7 What was measured
+
+On the machine of `native-gap.md` section 1 (x86-64, 4 cores, Linux 6.18; AArch64 under `qemu-aarch64` 8.2.2), 2026-12-02. "Before" is origin/main at
+f1d8f96, "after" this change, each the compiler `build-standalone.sh` stamps. Every count is of the **same sources**: the compiler of f1d8f96, and
+cancho-tools at cc18da9, written by each, so that only the code generator differs. Instructions are counted by `llvm-objdump -d` over the objects
+(`--backend native --emit obj`); "a jump to the next" is a `b` or `jmp` whose target is the instruction after it. Instructions *run* are callgrind's,
+of the tools built natively for x86-64 (`--link own`), over the first 4,000,000 bytes of the corpus of 30.1.
+
+| | before | after |
+|---|---|---|
+| index checks removed, the compiler (`--report-checks`, both machines) | 4,194 of 15,713 | **4,220** (26 merged) |
+| the same, `hash` / `seek` | 176 of 720 / 149 of 536 | **210** (34 merged) / **153** (4 merged) |
+| the compiler's instructions, AArch64 / x86-64 | 919,068 / 1,484,711 | **891,010 (−3.05 %)** / **1,456,600 (−1.89 %)** |
+| of them a jump to the next, AArch64 / x86-64 | 29,802 / 29,800 | 1,855 / 1,858 |
+| `hash`'s instructions, AArch64 / x86-64 | 48,540 / 84,222 | 47,491 / 83,078 |
+| `seek`'s instructions, AArch64 / x86-64 | 51,795 / 91,720 | 51,127 / 91,050 |
+| **`hash`, instructions run** | 1,172,228,618 | **995,211,324 (−15.1 %)** |
+| of them a check's / a jump to the next | 83,005,410 / 89,003,121 | **20,004,773** / 25 |
+| index checks run in `compress`, each 64-byte block | 456 | **104** |
+| `seek gamma`, instructions run | 381,901,226 | 374,084,209 (−2.0 %) |
+| `seek omega`, instructions run | 48,413,869 | 48,146,265 (−0.6 %): its loop's checks are not of a group (30.2) |
+
+The 26 checks merged in the compiler are few, as the compiler's loops read a few elements each and are bounded by lengths 21.3 already proves:
+almost all of its gain is the jumps (30.4), 27,947 of them on AArch64.
+
+| time (median, least, most) | before | after |
+|---|---|---|
+| **`hash` of the 128 MiB corpus, x86-64**, 5 rounds, the two in turn | 2.925 s (2.829, 3.011) | **2.248 s** (2.199, 2.355): **−23 %** |
+| `seek gamma`, x86-64 | 1.547 s (1.435, 1.680) | 1.480 s (1.374, 1.573): inside the noise |
+| `seek omega`, x86-64 | 0.357 s (0.352, 0.378) | 0.358 s (0.357, 0.369): the same |
+| **`hash`, AArch64 under qemu**, 3 rounds | 9.040 s (8.946, 9.319) | **4.803 s** (4.693, 5.571): **−47 %** |
+| `seek gamma`, AArch64 under qemu | 8.277 s (7.535, 8.423) | 7.432 s (7.190, 7.771): −10 % |
+| `seek omega`, AArch64 under qemu | 1.920 s (1.920, 2.005) | 1.541 s (1.527, 1.562): −20 %, but see below |
+| **the self-build, x86-64**: the compiler of f1d8f96 built natively by each, building those sources to an object (the same bytes, `7c8572ec...`), 5 rounds | 74.43 s (73.78, 75.78) | **65.71 s** (64.45, 66.87): **−11.7 %** |
+| the self-build, AArch64 under qemu, 3 rounds (the first before a restart of the machine, which stopped that series; two more after it; the same object both ways, `9216cfcd...`) | 290.67 s (289.62, 326.26) | 288.09 s (283.33, 317.60): **inside the noise** |
+
+Each answer was checked: `hash` gave the hash `sha256sum` gives on both machines, and each tool's output was the same bytes before and after.
+
+**qemu, as 29.6 warns.** With block chaining off (`-d nochain`, two runs each), `seek omega` is 4.00 s and 4.26 s before, 3.70 s and 4.48 s after:
+inside the noise, so its 20 % above is not claimed. `hash` is 10.5 s against 2.2 s there: a jump to the next instruction ends one of qemu's translated
+blocks, so under qemu it costs far more than an instruction, which is why `hash` gains twice as much there as on x86-64.
+
+**The ceiling, against what was taken.** 30.1's unsound compiler, with no index check at all, made `hash` 7 % faster on x86-64 and 31 % under qemu.
+This change, sound, makes it 23 % and 47 % faster: more than the ceiling, because the larger part was not the checks that fail to be proven but the
+jumps the proven ones left (30.4). Measured apart, on a compiler with only 30.4 and one with an earlier build of 30.3 (before `x + c` was found through a chain; the machine less quiet): `hash` on x86-64 from 3.244 s to
+2.454 s, under qemu from 9.431 s to 6.858 s; 30.3 then took qemu's to 5.295 s and left x86-64's where it was (2.465 s). So on x86-64 the merging
+buys nothing that five rounds can see: a processor that runs ahead hides an always-predicted compare and branch, as 30.1 found.
+
+Sizes of the compiler of f1d8f96 built natively by each: 9,226,280 → 9,087,096 bytes (x86-64), 5,896,392 → 5,785,240 (AArch64).
+
+| check | result |
+|---|---|
+| `native_widen` (8 tests) and `native_ranges`, `native_opt`, `native_branch`, `native_regalloc`, `native_mem2reg`, `native_x64reg`, `native_gen`, `native_share`, `native_ct`, `native_wide`, `native_macho` | pass |
+| `native_gen` and `native_x64gen` (`merge.ll`): 7 checks left on AArch64 (10 when none is merged), no jump to the next; run under qemu and natively | print `merge.run`, which clang's build prints (the trap's line and status 3 included) |
+| `checks_needed`, with LLVM and natively (the wrapper of stage native: `--backend native --link own`) | `ok` both ways, the five new programs included |
+| The 176 programs of `tests/accept` and `examples`, each built with `--backend native` (no linker: `PATH=/nonexistent`, `--clang /nonexistent`) and with the LLVM backend (clang `-O2`), run with no arguments, `/dev/null` in and 30 s | x86-64: **158 the same**, 0 differ, 18 built by neither; AArch64 under qemu: **158 the same**, 0 differ, 18 built by neither |
+| **The self-build with no linker** (`build-standalone.sh --cancho0 C --backend native --link own`, `PATH` the directory of `no-linker.sh`, `C` the stamped compiler) | x86-64: stages 1, 2 and 3 **the same 9,129,552 bytes**, 2 min 34 s |
+| the same, AArch64 under qemu (written by the x86-64 stage 3 with `--host linux-aarch64`, then by itself twice, each with `--link own` and that `PATH`) | the three **the same 5,807,536 bytes** (8 min 51 s and 5 min 48 s under qemu, the first beside the gate) |
+
+**The tests, each shown able to fail** (the mistake put into the source; for the unit tests, `cancho test` given the mutated `widen.cho`; for the
+programs, a compiler built from the mutated sources, given `checks_needed` natively; for the code, the command tests run with the generator mutated):
+
+| the mistake | caught by |
+|---|---|
+| a store taken as having no effect | `native_widen`: 2 tests (an effect between; a length loaded again after a store) |
+| any call taken as having no effect | `native_widen`, 1 test; `checks_needed`: `a_write_between_two_checks_keeps_the_second` wrote one line, not two |
+| a division by a value taken as having no effect | `native_widen`, 1 test |
+| a block with two ways in taken as one | `native_widen`, 1 test |
+| a branch on a condition that is not a check gone through | `native_widen`, 1 test (a branch that may leave before the second check). *Found when it was measured:* the first test of it lived, since its blocks joined again and the join had two ways in; the branch to a `ret` was added |
+| the lower end not asked for | `native_widen`, 1 test; `checks_needed`: `a_group_with_an_index_below_zero` exits where it trapped. *Found when it was measured:* that program first bounded its loop by the length, so `xs[i]` was proven and there was no group; its bound is now another argument |
+| the anchor given one too few | `native_widen`, 4 tests; `checks_needed`: `a_merged_group_traps_in_its_run_after_its_output` wrote four lines, not three |
+| the anchor given one too many | `checks_needed`: the same program wrote two lines, and `every_merged_group_in_bounds` trapped |
+| two loads of a global taken as one length across a store | `native_widen`, 1 test |
+| two different lengths taken as one | `native_widen`, 1 test |
+| a compare used again changed | `native_widen`, 1 test |
+| AArch64: the compare's addition not written | `native_gen`: the words, `merge-registers.s`, and what `merge.ll` printed under qemu |
+| x86-64: the compare's addition not written | `native_x64gen`: the bytes, and what `merge-r` printed |
+| 30.4 undone (the next block the table's next) | `native_gen`: 5 jumps to the next instruction, 206 words; `native_x64gen`: 1,050 bytes where 1,025 |
+
+`scripts/gate.sh` with the compiler stamped at this change: `--only native` passes; `--skip native --jobs 3 --keep-going` passes every stage but
+`tests`, where the three command tests that fail in this container on `main` too fail (`cli_origin`, `cli_vcs_lock`: no origin for git;
+`conn_peer_sock`: no IPv6 port), and five more: `project` and `directory_rename_new`, which fail here alone with f1d8f96's compiler too (git's
+`bad config line 1 in file /dev/null`; the rename's second case), and `vcs_remote`, `cli_vcs_log`, `vcs_roundtrip`, which pass alone with both
+compilers; none builds with the native backend. `--only reject` passes (436 programs).
+
+### 30.8 What is left
+
+- A check moved out of a loop, `horspool`'s checks and the facts of a value and an offset (30.2): `seek omega`'s ceiling (27 % under qemu, nothing on
+  x86-64) is not reached.
+- 1,855 jumps to the next instruction are left in the compiler, and one in `seek omega`'s loop (232,547 runs for 4 MB), after a block that ends the
+  function. What they are was not looked at; a block that writes only its jump, or an empty one with a `phi` of `mem2reg`'s, still writes something
+  by 30.4's rule, and is a guess.
+- The groups of a constant index (`state[0]` to `state[7]`, which `compress` reads once a block) and of the `ugt` checks of a range's ends.
+- cancho-os's kernel and the real board were not measured.
