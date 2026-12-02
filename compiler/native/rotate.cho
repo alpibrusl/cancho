@@ -1,0 +1,258 @@
+edition 7;
+module selfhost.rotate;
+
+// rotate.cho -- a rotation by a number as one instruction (`docs/native-backend.md` section 33). The language has no rotate: `std.crypto.rotr64` is
+// `lshr64(x, n) | x << 64 - n`, and once the inliner has copied it with `n` a number and folding has worked out the rest (21.9, 22.3), what is left is
+// `or (and (ashr x, k), 2^(64-k) - 1), (shl x, 64 - k)`. Each such `or` of the function `mem2reg` was last given is rewritten, in the reader's record, as
+// `op_rotr` of `x` by `k` (an instruction this pass makes, never one of the text, as `wide.op_umulh` is); the shifts and the `and` are then used by nothing,
+// and dead code, run again, removes them. The 32-bit shape is `and (or (shl x, a), (ashr x, 32 - a)), 0xffffffff` (`m32(x << a | x >> 32 - a)`), which is
+// a rotation of `x`'s low 32 bits only when the bits of `x` from 32 up are zero: it is made `op_rotr32` only when that is proven from how `x` is made
+// (`high_zero`). Anything else is left as it is. It runs after dead code has found which blocks are reached (`passes.after`), because the mask of an inlined
+// `low_mask64` is a phi of two numbers until then, one of them on an edge a decided branch no longer takes. Only a code generator that writes both may run
+// it (AArch64's and x86-64's do). Pure, and no trap on any module the reader read.
+
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+
+// `x` rotated right by the number `k`, 0 < `k` < 64: `ror` (AArch64's `extr` of one register), x86-64's `ror`.
+pub fn op_rotr() -> [] int {
+    return 49;
+}
+
+// `x`'s low 32 bits rotated right by the number `k`, 0 < `k` < 32, and the bits above them zero: `ror` of a `w` register, of a 32-bit register.
+pub fn op_rotr32() -> [] int {
+    return 50;
+}
+
+// The block of label operand `at`, or -1.
+fn target[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_label() {
+        return 0 - 1;
+    }
+    return m2.block_of(s, lm.cell(m, at + 2));
+}
+
+// May block `to` be come to from block `from`: `from` reached (dead code's mark) and its branch, if folding or the intervals decided it, going to `to`.
+fn edge[&m, &s](m: &m [int], s: &s [int], w: opt.Room, from: int, to: int) -> [] bool {
+    if from < 0 || from >= w.nb || opt.rd(s, w, opt.r_live(), from) != 1 {
+        return false;
+    }
+    let last = m2.block_after(s, from) - 1;
+    if last < m2.block_first(s, from) {
+        return true;
+    }
+    let rec = m2.record_of(s, last);
+    if rec <= 0 || opt.op_of(m, rec) != lr.op_br() || opt.count_of(m, rec) != 3 {
+        return true;
+    }
+    if m2.action(s, last) == m2.a_take() {
+        return target(m, s, opt.opnd(rec, 1)) == to;
+    }
+    if m2.action(s, last) == m2.a_jump() {
+        return target(m, s, opt.opnd(rec, 2)) == to;
+    }
+    return true;
+}
+
+// The number the operand at `at` (64 bits) is, or -1 (every number this pass asks for is at least 0): an integer written so, a local found to be one, or a
+// phi of `mem2reg` whose values on every edge that may be taken are that number.
+fn number_at[&m, &s](m: &m [int], s: &s [int], w: opt.Room, at: int) -> [] int {
+    if opt.width_of(m, lm.cell(m, at)) != 64 {
+        return 0 - 1;
+    }
+    let v = opt.value_at(m, s, w, at);
+    if v.kind == 2 && v.x >= 0 {
+        return v.x;
+    }
+    let n = m2.names(s);
+    if v.kind != 1 || v.x < n || v.x - n >= m2.phis(s) {
+        return 0 - 1;
+    }
+    let k = v.x - n;
+    var found = 0 - 1;
+    var j = 0;
+    while j < m2.phi_values(s, k) {
+        if edge(m, s, w, m2.phi_from(s, k, j), m2.phi_block(s, k)) {
+            let x = opt.of_side(m, s, w, m2.phi_value(s, k, j), 64);
+            if x.kind != 2 || x.x < 0 || found >= 0 && found != x.x {
+                return 0 - 1;
+            }
+            found = x.x;
+        }
+        j = j + 1;
+    }
+    return found;
+}
+
+// The local the operand at `at` is, after what the passes replaced, or -1.
+fn local_at[&m, &s](m: &m [int], s: &s [int], w: opt.Room, at: int) -> [] int {
+    if lm.cell(m, at + 1) != lr.o_local() {
+        return 0 - 1;
+    }
+    let v = opt.value_at(m, s, w, at);
+    if v.kind != 1 {
+        return 0 - 1;
+    }
+    return v.x;
+}
+
+// The record of the kept instruction that defines the local at operand `at`, when it is `op` of two operands on 64 bits: 0 for none.
+fn made_by[&m, &s](m: &m [int], s: &s [int], at: int, op: int) -> [] int {
+    let rec = opt.defined_by(m, s, at);
+    if rec <= 0 || opt.op_of(m, rec) != op || opt.count_of(m, rec) != 2 || opt.width_of(m, lm.cell(m, rec + 6)) != 64 {
+        return 0;
+    }
+    return rec;
+}
+
+// The shift right by a number (`ashr` or `lshr`) at operand `at`: its record, or 0.
+fn shifted_right[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
+    let a = made_by(m, s, at, 11);
+    if a > 0 {
+        return a;
+    }
+    return made_by(m, s, at, 12);
+}
+
+// The logical shift right of 64 bits at operand `at`: `lshr x, k`, or `and` of `ashr x, k` (or `lshr`) and the number 2^(64-k) - 1, either way round, which
+// clears exactly the `k` bits `ashr` copied the sign into. Its shift's record, or 0.
+fn logical_right[&m, &s](m: &m [int], s: &s [int], w: opt.Room, at: int) -> [] int {
+    let l = made_by(m, s, at, 12);
+    if l > 0 {
+        return l;
+    }
+    let a = made_by(m, s, at, 7);
+    if a == 0 {
+        return 0;
+    }
+    var side = 0;
+    while side < 2 {
+        let r = shifted_right(m, s, opt.opnd(a, side));
+        if r > 0 {
+            let k = number_at(m, s, w, opt.opnd(r, 1));
+            if k > 0 && k < 64 && number_at(m, s, w, opt.opnd(a, 1 - side)) == wrapping_sub(1 << 64 - k, 1) {
+                return r;
+            }
+        }
+        side = side + 1;
+    }
+    return 0;
+}
+
+// Are the bits from 32 up of the operand at `at` zero, by how it is made: a number below 2^32; `zext` of 32 bits or fewer; `and` with such a value; `or`,
+// `xor` of two; `lshr` of such a value, or by 32 or more; a 32-bit rotation this pass made. `depth` bounds the walk.
+pub fn high_zero[&m, &s](m: &m [int], s: &s [int], w: opt.Room, at: int, depth: int) -> [] bool {
+    let x = number_at(m, s, w, at);
+    if x >= 0 {
+        return x <= 0xffffffff;
+    }
+    let rec = opt.defined_by(m, s, at);
+    if depth <= 0 || rec <= 0 || opt.width_of(m, lm.cell(m, rec + 6)) == 0 {
+        return false;
+    }
+    let op = opt.op_of(m, rec);
+    if op == 23 && opt.count_of(m, rec) >= 1 {
+        let from = opt.width_of(m, lm.cell(m, opt.opnd(rec, 0)));
+        return from > 0 && from <= 32;
+    }
+    if op == op_rotr32() {
+        return true;
+    }
+    if opt.count_of(m, rec) != 2 {
+        return false;
+    }
+    let a = opt.opnd(rec, 0);
+    let b = opt.opnd(rec, 1);
+    if op == 7 {
+        return high_zero(m, s, w, a, depth - 1) || high_zero(m, s, w, b, depth - 1);
+    }
+    if op == 8 || op == 9 {
+        return high_zero(m, s, w, a, depth - 1) && high_zero(m, s, w, b, depth - 1);
+    }
+    if op == 12 {
+        let k = number_at(m, s, w, b);
+        return k >= 32 && k < 64 || k >= 0 && k < 64 && high_zero(m, s, w, a, depth - 1);
+    }
+    return false;
+}
+
+// The record `rec` made `op` of local `x` by the number `k`, its type (64 bits) kept: each operand's type cell as it was, then the local and the number.
+fn make[&m](m: &!m [int], rec: int, op: int, x: int, k: int) -> [] int {
+    lm.set(m, rec + 2, op);
+    lm.set(m, opt.opnd(rec, 0) + 1, lr.o_local());
+    lm.set(m, opt.opnd(rec, 0) + 2, x);
+    lm.set(m, opt.opnd(rec, 1) + 1, lr.o_int());
+    lm.set(m, opt.opnd(rec, 1) + 2, k);
+    return 0;
+}
+
+// The `or` at `rec` as a rotation of 64 bits: `shl x, c` on one side and the logical shift right of the same `x` by `64 - c` on the other. Whether it was
+// made one.
+fn rotation64[&m, &s](m: &!m [int], s: &s [int], w: opt.Room, rec: int) -> [] bool {
+    var side = 0;
+    while side < 2 {
+        let l = made_by(m, s, opt.opnd(rec, side), 10);
+        let r = logical_right(m, s, w, opt.opnd(rec, 1 - side));
+        if l > 0 && r > 0 {
+            let c = number_at(m, s, w, opt.opnd(l, 1));
+            let k = number_at(m, s, w, opt.opnd(r, 1));
+            let x = local_at(m, s, w, opt.opnd(r, 0));
+            if c > 0 && c < 64 && k == 64 - c && x >= 0 && x == local_at(m, s, w, opt.opnd(l, 0)) {
+                make(m, rec, op_rotr(), x, k);
+                return true;
+            }
+        }
+        side = side + 1;
+    }
+    return false;
+}
+
+// The `and` at `rec` as a rotation of 32 bits: the number 0xffffffff on one side and on the other the `or` of `shl x, a` and a shift right of the same `x`
+// by `32 - a`, with `x`'s bits from 32 up zero. Whether it was made one.
+fn rotation32[&m, &s](m: &!m [int], s: &s [int], w: opt.Room, rec: int) -> [] bool {
+    var side = 0;
+    while side < 2 {
+        let o = made_by(m, s, opt.opnd(rec, 1 - side), 8);
+        if o > 0 && number_at(m, s, w, opt.opnd(rec, side)) == 0xffffffff {
+            var t = 0;
+            while t < 2 {
+                let l = made_by(m, s, opt.opnd(o, t), 10);
+                let r = shifted_right(m, s, opt.opnd(o, 1 - t));
+                if l > 0 && r > 0 {
+                    let a = number_at(m, s, w, opt.opnd(l, 1));
+                    let b = number_at(m, s, w, opt.opnd(r, 1));
+                    let x = local_at(m, s, w, opt.opnd(r, 0));
+                    if a > 0 && a < 32 && b == 32 - a && x >= 0 && x == local_at(m, s, w, opt.opnd(l, 0)) && high_zero(m, s, w, opt.opnd(r, 0), 6) {
+                        make(m, rec, op_rotr32(), x, b);
+                        return true;
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        side = side + 1;
+    }
+    return false;
+}
+
+// The pass over the function `mem2reg` was last given, after dead code has marked the blocks reached: how many rotations were made.
+pub fn run[&m, &s](m: &!m [int], s: &!s [int], w: opt.Room) -> [] int {
+    if !opt.fits(s, w) {
+        return 0;
+    }
+    var made = 0;
+    var i = 0;
+    while i < w.ni {
+        let rec = m2.record_of(s, i);
+        if rec > 0 && m2.action(s, i) == m2.a_keep() && opt.count_of(m, rec) == 2 && opt.width_of(m, lm.cell(m, rec + 6)) == 64 {
+            let op = opt.op_of(m, rec);
+            if op == 8 && rotation64(m, s, w, rec) || op == 7 && rotation32(m, s, w, rec) {
+                made = made + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return made;
+}

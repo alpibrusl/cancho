@@ -14,7 +14,12 @@ compares what they print.
 With WIDE=1 (or WIDE=x64, for x86-64's generator: no `lshr` by 63) in the environment, an `i64` is sometimes made by the shapes of the field code (docs/native-wide.md section 5): the product of two words
 taken apart (`zext` to `i128`, `mul`, `trunc`, `lshr` by 64 and `trunc`, as `mul_wide` is written), an unsigned sum or difference with its carry, of a
 word and of 0 or of another (`add_carry`), a pair made with `insertvalue` and taken apart, and a call of a function that returns a pair of words made
-right before its `ret` (`@mac`, as `std.field25519_51.mac`). Without it the module of a seed is what it always was."""
+right before its `ret` (`@mac`, as `std.field25519_51.mac`). Without it the module of a seed is what it always was.
+
+With ROTATE=1 an `i64` is sometimes made by the shapes of a rotation by a number (docs/native-backend.md section 33): the 64-bit one as
+`std.crypto.rotr64`'s copies leave it (`ashr`, its mask, `shl`, `or`, either way round, or `lshr` for the masked `ashr`), the 32-bit one of a value cut to
+32 bits or of one that is not, and the shapes one step from them (amounts that do not add up, a mask a bit off, two values, `xor` for `or`), which must
+be left as they are. Without it the module of a seed is what it always was."""
 import os
 import random
 import struct
@@ -23,6 +28,7 @@ import sys
 WIDE = os.environ.get("WIDE") in ("1", "x64")
 # x86-64's generator refuses an `lshr` of 128 bits by less than 64 (docs/native-x64.md section 3), which AArch64's writes: WIDE=x64 leaves it out.
 SHIFTS = ["64"] if os.environ.get("WIDE") == "x64" else ["64", "64", "64", "63"]
+ROTATE = os.environ.get("ROTATE") == "1"
 
 INTS = ["i64", "i32", "i16", "i8"]
 FPS = ["double", "float"]
@@ -114,6 +120,8 @@ class Fn:
             else:
                 c = self.pick("i1")
                 self.emit("%s = select i1 %s, %s %s, %s %s" % (d, c, t, self.pick(t), t, self.pick(t)))
+        elif ROTATE and t == "i64" and r.random() < 0.15:
+            self.rotation(d)
         else:
             k = r.random()
             b = BITS[t]
@@ -161,6 +169,59 @@ class Fn:
                 self.emit("%s = %s %s %s, %s" % (d, r.choice(["add", "xor"]), t, self.pick(t), const(r, t)))
         self.pool.append((d, t))
         return d
+
+    def rotation(self, d):
+        """`d`, an i64, by a shape of a rotation by a number or one a step from it (ROTATE=1)."""
+        r = self.r
+        x, y = self.pick("i64"), self.pick("i64")
+        near = r.random() < 0.3
+        if r.random() < 0.6:
+            k = r.randrange(1, 64)
+            c = 64 - k
+            mask = (1 << c) - 1
+            how = r.randrange(6) if near else -1
+            if how == 0:
+                c = (c + r.choice([1, 63])) % 64
+            elif how == 1:
+                mask = mask >> 1 if r.random() < 0.5 else (mask << 1) | 1
+            if mask >= 1 << 63:
+                mask -= 1 << 64
+            a, m, l = (self.new() for _ in range(3))
+            right = "lshr" if r.random() < 0.3 else "ashr"
+            self.emit("%s = %s i64 %s, %d" % (a, right, x, k))
+            if how == 2:
+                m = a
+            elif right == "lshr" and r.random() < 0.5:
+                m = a
+            elif r.random() < 0.5:
+                self.emit("%s = and i64 %s, %d" % (m, a, mask))
+            else:
+                self.emit("%s = and i64 %d, %s" % (m, mask, a))
+            self.emit("%s = shl i64 %s, %d" % (l, y if how == 3 else x, c))
+            op = "xor" if how == 4 else "or"
+            if r.random() < 0.5:
+                self.emit("%s = %s i64 %s, %s" % (d, op, m, l))
+            else:
+                self.emit("%s = %s i64 %s, %s" % (d, op, l, m))
+            return
+        v, l, a, o = (self.new() for _ in range(4))
+        cut = r.random() < 0.7
+        if cut:
+            self.emit("%s = and i64 %s, 4294967295" % (v, x))
+        else:
+            self.emit("%s = add i64 %s, 0" % (v, x))
+        n = r.randrange(1, 32)
+        other = 32 - n
+        how = r.randrange(4) if near else -1
+        if how == 0:
+            other = (other + r.choice([1, 31])) % 32
+        self.emit("%s = shl i64 %s, %d" % (l, v, n))
+        self.emit("%s = %s i64 %s, %d" % (a, r.choice(["ashr", "lshr"]), y if how == 1 else v, other))
+        self.emit("%s = or i64 %s, %s" % (o, l, a) if r.random() < 0.5 else "%s = or i64 %s, %s" % (o, a, l))
+        if how == 2:
+            self.emit("%s = add i64 %s, 0" % (d, o))
+        else:
+            self.emit("%s = and i64 %s, %d" % (d, o, 2147483647 if how == 3 else 4294967295))
 
     def wide(self, d):
         """`d`, an i64, by one of the shapes of the field code (WIDE=1)."""

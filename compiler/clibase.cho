@@ -237,18 +237,24 @@ pub fn pass_named[&w](word: &w [byte]) -> [] int {
         // The index checks of a stretch merged (section 30.3): its bit is set to leave it out.
         return 8;
     }
+    if bytes.equal(word, "rotate") {
+        // A rotation by a number as one instruction (section 33): its bit is set to leave it out.
+        return 16;
+    }
     return 0;
 }
 
-// The clean-ups the native backend runs: all of them (7), but each the command line names with `--without NAME`; `--without widen` sets bit 8.
+// The clean-ups the native backend runs: all of them (7), but each the command line names with `--without NAME`; `--without widen` sets bit 8 and
+// `--without rotate` bit 16.
 pub fn passes[&a](args: &a Args) -> [args] int {
     var set = 7;
     var n = 2;
     while n + 1 < arg_count(args) {
-        if bytes.equal(arg(args, n), "--without") && pass_named(arg(args, n + 1)) == 8 {
-            set = set | 8;
+        let named = pass_named(arg(args, n + 1));
+        if bytes.equal(arg(args, n), "--without") && (named == 8 || named == 16) {
+            set = set | named;
         } else if bytes.equal(arg(args, n), "--without") {
-            set = set & (15 ^ pass_named(arg(args, n + 1)));
+            set = set & (31 ^ named);
         }
         n = n + 1;
     }

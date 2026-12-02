@@ -1,0 +1,371 @@
+// rotate_test.cho -- a rotation by a number as one instruction (`docs/native-backend.md` section 33): the shapes `rotate.cho` makes a rotation of, the
+// `ror` each machine writes for it with the shifts gone, and the shapes it must leave as they are (two values, amounts that do not add up to the width, a
+// mask one bit off, amounts of 0 and of the width, a 32-bit shape whose operand may have bits above 32 or that is not cut to 32 bits, the pass left out).
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/rotate.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho tests/native/rotate_test.cho
+
+import std.test;
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.a64fn;
+import selfhost.x64fn;
+import selfhost.mem2reg as m2;
+import selfhost.opt;
+import selfhost.rotate;
+
+// What the native backend made of the module's last function on AArch64: how many instructions of the table are rotations of 64 and of 32 bits, the
+// amount of the last one, how many shifts are left; and of its code the `ror`s of an `x` register and of a `w` register (`extr` of one register), the
+// amount of the last, and the shifts by an immediate (`ubfm`, `sbfm`).
+pub struct Seen {
+    wide: int,
+    narrow: int,
+    amount: int,
+    shifts: int,
+    ror_x: int,
+    ror_w: int,
+    lsb: int,
+    shift_words: int,
+}
+
+fn generated[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] Seen {
+    let table = box_slice(heap, lm.room(text), 0);
+    var seen = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 1), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let code = box_slice(heap, out.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                let s = contents(sw);
+                test.assert_eq(a64fn.generate_cleaned(text, m, s, o, true, passes), 0);
+                var wide = 0;
+                var narrow = 0;
+                var amount = 0 - 1;
+                var shifts = 0;
+                var i = 0;
+                while i < m2.instructions(s) {
+                    let rec = m2.record_of(s, i);
+                    let op = lm.cell(m, rec + 2);
+                    if m2.action(s, i) == m2.a_keep() {
+                        if op == rotate.op_rotr() || op == rotate.op_rotr32() {
+                            amount = lm.cell(m, opt.opnd(rec, 1) + 2);
+                        }
+                        if op == rotate.op_rotr() {
+                            wide = wide + 1;
+                        } else if op == rotate.op_rotr32() {
+                            narrow = narrow + 1;
+                        } else if op >= 10 && op <= 12 {
+                            shifts = shifts + 1;
+                        }
+                    }
+                    i = i + 1;
+                }
+                var ror_x = 0;
+                var ror_w = 0;
+                var lsb = 0 - 1;
+                var shift_words = 0;
+                var k = 0;
+                while k < out.here(o) {
+                    let w = out.word(o, k);
+                    // `extr` (64 bits `93c...`, 32 bits `138...`) with `rn` and `rm` the same register: `ror`.
+                    let one = w >> 16 & 31 == w >> 5 & 31;
+                    if w & 0xffe00000 == 0x93c00000 && one {
+                        ror_x = ror_x + 1;
+                        lsb = w >> 10 & 63;
+                    } else if w & 0xffe00000 == 0x13800000 && one {
+                        ror_w = ror_w + 1;
+                        lsb = w >> 10 & 63;
+                    }
+                    // `ubfm` and `sbfm` of either width: `lsl`, `lsr`, `asr` by an immediate.
+                    if w & 0x7f800000 == 0x53000000 || w & 0x7f800000 == 0x13000000 {
+                        shift_words = shift_words + 1;
+                    }
+                    k = k + 1;
+                }
+                seen = Seen { wide: wide, narrow: narrow, amount: amount, shifts: shifts, ror_x: ror_x, ror_w: ror_w, lsb: lsb, shift_words: shift_words };
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return seen;
+}
+
+// `define i64 @f(i64 %x, i64 %y)`, `body` (its blocks, the first `entry:`) then `ret i64 %r`, with the passes `passes`.
+fn module_of[&h](heap: &!h Heap, body: &static [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 1024), "define i64 @f(i64 %x, i64 %y) {\nentry:\n");
+    b = buffer.append(heap, b, body);
+    return buffer.append(heap, b, "  ret i64 %r\n}\n");
+}
+
+fn made[&h](heap: &!h Heap, body: &static [byte], passes: int) -> [heap] Seen {
+    let b = module_of(heap, body);
+    var found = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    borrow b as &bb in {
+        found = generated(heap, buffer.bytes(bb), passes);
+    }
+    buffer.drop(heap, b);
+    return found;
+}
+
+fn seen[&h](heap: &!h Heap, body: &static [byte]) -> [heap] Seen {
+    return made(heap, body, opt.p_all());
+}
+
+// `std.crypto.rotr64(x, 19)` as its copies are once folded: `ashr`, `and` with 2^45 - 1, `shl` by 45, `or`.
+fn rotr19() -> [] &static [byte] {
+    return "  %a = ashr i64 %x, 19\n  %m = and i64 %a, 35184372088831\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n";
+}
+
+fn test_a_rotation_of_64_bits_is_one_ror[&h](heap: &!h Heap) -> [heap] int {
+    let s = seen(heap, rotr19());
+    test.assert_eq(s.wide, 1);
+    test.assert_eq(s.narrow, 0);
+    test.assert_eq(s.amount, 19);
+    // The shifts and the mask are removed with the `or`'s operands: one `ror x0, x0, #19` and no shift.
+    test.assert_eq(s.shifts, 0);
+    test.assert_eq(s.ror_x, 1);
+    test.assert_eq(s.ror_w, 0);
+    test.assert_eq(s.lsb, 19);
+    test.assert_eq(s.shift_words, 0);
+    return 0;
+}
+
+fn test_the_other_spellings_of_a_rotation_of_64_bits[&h](heap: &!h Heap) -> [heap] int {
+    // `lshr` for the masked `ashr`, the `or`'s operands the other way round, by 1.
+    let l = seen(heap, "  %l = shl i64 %x, 63\n  %a = lshr i64 %x, 1\n  %r = or i64 %l, %a\n");
+    test.assert_eq(l.wide, 1);
+    test.assert_eq(l.amount, 1);
+    test.assert_eq(l.lsb, 1);
+    // By 63: the mask is 1. The `and`'s operands the other way round.
+    let top = seen(heap, "  %a = ashr i64 %x, 63\n  %m = and i64 1, %a\n  %l = shl i64 %x, 1\n  %r = or i64 %l, %m\n");
+    test.assert_eq(top.wide, 1);
+    test.assert_eq(top.amount, 63);
+    test.assert_eq(top.lsb, 63);
+    test.assert_eq(top.shift_words, 0);
+    // A shift used elsewhere too stays for that use; the rotation is made all the same.
+    let kept = seen(heap, "  %a = ashr i64 %x, 8\n  %m = and i64 %a, 72057594037927935\n  %l = shl i64 %x, 56\n  %o = or i64 %m, %l\n  %r = xor i64 %o, %l\n");
+    test.assert_eq(kept.wide, 1);
+    test.assert_eq(kept.amount, 8);
+    test.assert_eq(kept.shifts, 1);
+    return 0;
+}
+
+fn test_a_mask_of_an_inlined_copy_is_its_phi_on_the_edge_taken[&h](heap: &!h Heap) -> [heap] int {
+    // `low_mask64(45)` copied: a branch on `45 == 63` that folding decides, and the mask a variable stored on both sides; its phi has 2^63 - 1 on the edge
+    // not taken and 2^45 - 1 on the one taken.
+    let s = seen(heap, "  %slot = alloca i64\n  %c = icmp eq i64 45, 63\n  br i1 %c, label %top, label %low\ntop:\n  store i64 9223372036854775807, ptr %slot\n  br label %join\nlow:\n  store i64 35184372088831, ptr %slot\n  br label %join\njoin:\n  %k = load i64, ptr %slot\n  %a = ashr i64 %x, 19\n  %m = and i64 %a, %k\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n");
+    test.assert_eq(s.wide, 1);
+    test.assert_eq(s.amount, 19);
+    test.assert_eq(s.ror_x, 1);
+    // The branch not decided: the mask is either number, and nothing is made.
+    let both = seen(heap, "  %slot = alloca i64\n  %c = icmp eq i64 %y, 63\n  br i1 %c, label %top, label %low\ntop:\n  store i64 9223372036854775807, ptr %slot\n  br label %join\nlow:\n  store i64 35184372088831, ptr %slot\n  br label %join\njoin:\n  %k = load i64, ptr %slot\n  %a = ashr i64 %x, 19\n  %m = and i64 %a, %k\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n");
+    test.assert_eq(both.wide, 0);
+    test.assert_eq(both.ror_x, 0);
+    return 0;
+}
+
+fn test_what_is_not_a_rotation_of_64_bits_stays[&h](heap: &!h Heap) -> [heap] int {
+    // The two shifts of two values.
+    test.assert_eq(seen(heap, "  %a = ashr i64 %y, 19\n  %m = and i64 %a, 35184372088831\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n").wide, 0);
+    // Amounts that do not add up to 64.
+    test.assert_eq(seen(heap, "  %a = ashr i64 %x, 19\n  %m = and i64 %a, 35184372088831\n  %l = shl i64 %x, 44\n  %r = or i64 %m, %l\n").wide, 0);
+    test.assert_eq(seen(heap, "  %a = lshr i64 %x, 20\n  %l = shl i64 %x, 45\n  %r = or i64 %a, %l\n").wide, 0);
+    // The mask one bit short and one bit long: `ashr`'s sign bits are not, or a bit of the value is, cleared.
+    test.assert_eq(seen(heap, "  %a = ashr i64 %x, 19\n  %m = and i64 %a, 17592186044415\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n").wide, 0);
+    test.assert_eq(seen(heap, "  %a = ashr i64 %x, 19\n  %m = and i64 %a, 70368744177663\n  %l = shl i64 %x, 45\n  %r = or i64 %m, %l\n").wide, 0);
+    // `ashr` alone: its sign bits are not cleared.
+    test.assert_eq(seen(heap, "  %a = ashr i64 %x, 19\n  %l = shl i64 %x, 45\n  %r = or i64 %a, %l\n").wide, 0);
+    // Amounts of 0 and of the width (the `shl` and the `lshr` by 64 are LLVM's poison; no rotation is made of them).
+    test.assert_eq(seen(heap, "  %a = lshr i64 %x, 0\n  %l = shl i64 %x, 64\n  %r = or i64 %a, %l\n").wide, 0);
+    test.assert_eq(seen(heap, "  %a = lshr i64 %x, 64\n  %l = shl i64 %x, 0\n  %r = or i64 %a, %l\n").wide, 0);
+    // `xor` and `add` of the two halves are the same bits, but no program writes them (section 33.1): left as they are.
+    test.assert_eq(seen(heap, "  %a = lshr i64 %x, 19\n  %l = shl i64 %x, 45\n  %r = xor i64 %a, %l\n").wide, 0);
+    test.assert_eq(seen(heap, "  %a = lshr i64 %x, 19\n  %l = shl i64 %x, 45\n  %r = add i64 %a, %l\n").wide, 0);
+    // The amount not a number.
+    test.assert_eq(seen(heap, "  %n = sub i64 64, %y\n  %a = lshr i64 %x, %y\n  %l = shl i64 %x, %n\n  %r = or i64 %a, %l\n").wide, 0);
+    return 0;
+}
+
+// `m32(x << 7 | x >> 25)`, `std.chacha20.rotl32(x, 7)`, of `%v`, which the lines before it make.
+fn rotl7() -> [] &static [byte] {
+    return "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n";
+}
+
+fn of32[&h](heap: &!h Heap, before: &static [byte], body: &static [byte]) -> [heap] Seen {
+    var b = buffer.append(heap, buffer.empty(heap, 1024), "define i64 @f(i64 %x, i64 %y) {\nentry:\n");
+    b = buffer.append(heap, b, before);
+    b = buffer.append(heap, b, body);
+    b = buffer.append(heap, b, "  ret i64 %r\n}\n");
+    var s = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    borrow b as &bb in {
+        s = generated(heap, buffer.bytes(bb), opt.p_all());
+    }
+    buffer.drop(heap, b);
+    return s;
+}
+
+fn test_a_rotation_of_32_bits_of_a_value_below_2_32_is_one_ror_of_a_w_register[&h](heap: &!h Heap) -> [heap] int {
+    let s = of32(heap, "  %v = and i64 %x, 4294967295\n", rotl7());
+    test.assert_eq(s.narrow, 1);
+    test.assert_eq(s.wide, 0);
+    test.assert_eq(s.amount, 25);
+    test.assert_eq(s.shifts, 0);
+    test.assert_eq(s.ror_w, 1);
+    test.assert_eq(s.ror_x, 0);
+    test.assert_eq(s.lsb, 25);
+    // `SHA-256`'s spelling, `mask32(x >> n | x << 32 - n)`: right by 6.
+    let right = of32(heap, "  %v = and i64 %x, 65535\n", "  %a = lshr i64 %v, 6\n  %l = shl i64 %v, 26\n  %o = or i64 %a, %l\n  %r = and i64 4294967295, %o\n");
+    test.assert_eq(right.narrow, 1);
+    test.assert_eq(right.amount, 6);
+    // The value proven by how it is made: `zext` of 32 bits, `xor` of two such, `lshr` by 32, a rotation of 32 bits made before it.
+    test.assert_eq(of32(heap, "  %t = trunc i64 %x to i32\n  %v = zext i32 %t to i64\n", rotl7()).narrow, 1);
+    test.assert_eq(of32(heap, "  %p = and i64 %x, 4294967295\n  %q = lshr i64 %y, 32\n  %v = xor i64 %p, %q\n", rotl7()).narrow, 1);
+    test.assert_eq(of32(heap, "  %p = and i64 %x, 4294967295\n  %pl = shl i64 %p, 16\n  %pa = lshr i64 %p, 16\n  %po = or i64 %pl, %pa\n  %v = and i64 %po, 4294967295\n", rotl7()).narrow, 2);
+    return 0;
+}
+
+fn test_a_32_bit_shape_whose_value_may_have_high_bits_stays[&h](heap: &!h Heap) -> [heap] int {
+    // A parameter: its bits from 32 up may be set, and `x >> 25` brings them down into the low 32 (`std.chacha20.rotl32` of a word loaded from memory).
+    let p = of32(heap, "  %v = add i64 %x, 0\n", rotl7());
+    test.assert_eq(p.narrow, 0);
+    test.assert_eq(p.ror_w, 0);
+    // `and` with a mask of 33 bits; `or` of a proven value and a parameter; `lshr` by 31.
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 8589934591\n", rotl7()).narrow, 0);
+    test.assert_eq(of32(heap, "  %p = and i64 %x, 4294967295\n  %v = or i64 %p, %y\n", rotl7()).narrow, 0);
+    test.assert_eq(of32(heap, "  %v = lshr i64 %x, 31\n", rotl7()).narrow, 0);
+    // Not cut to 32 bits: the `or` alone, or cut with another mask.
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %r = or i64 %l, %a\n").narrow, 0);
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %o = or i64 %l, %a\n  %r = and i64 %o, 2147483647\n").narrow, 0);
+    // Amounts that do not add up to 32, of 0 and of 32, and two values.
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 24\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n").narrow, 0);
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 0\n  %a = ashr i64 %v, 32\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n").narrow, 0);
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 32\n  %a = ashr i64 %v, 0\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n").narrow, 0);
+    test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n  %w = and i64 %y, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %w, 25\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n").narrow, 0);
+    return 0;
+}
+
+fn test_without_the_pass_or_without_folding_the_shifts_stay[&h](heap: &!h Heap) -> [heap] int {
+    let off = made(heap, rotr19(), opt.p_all() | opt.p_no_rotate());
+    test.assert_eq(off.wide, 0);
+    test.assert_eq(off.ror_x, 0);
+    test.assert_eq(off.shifts, 2);
+    let unfolded = made(heap, rotr19(), opt.p_dead());
+    test.assert_eq(unfolded.wide, 0);
+    test.assert_eq(unfolded.ror_x, 0);
+    return 0;
+}
+
+// x86-64 (`x64fn`, every pass but those `off` names): the `ror`s by an immediate other than 1 in the code of the last function, `c1 /1`, of a 64-bit
+// register (after `REX.W`, `48` or `49`) and of a 32-bit one, as 64 times the first and the second; and the amount of the last.
+fn x64_rors[&h, &t](heap: &!h Heap, text: &t [byte], off: int) -> [heap] (int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var found = 0 - 1;
+    var amount = 0 - 1;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        let room = box_slice(heap, x64fn.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut room as &!ow in {
+                let o = contents(ow);
+                test.assert_eq(x64fn.generate_cleaned(text, m, contents(sw), o, true, opt.p_all() | off), 0);
+                found = 0;
+                let fns = out.functions(o);
+                let to = out.function(o, fns - 1, 2);
+                var k = out.function(o, fns - 1, 1) + 1;
+                while k + 2 < to {
+                    if out.word(o, k) == 0xc1 && out.word(o, k + 1) & 0xf8 == 0xc8 {
+                        if out.word(o, k - 1) & 0xf8 == 0x48 {
+                            found = found + 64;
+                        } else {
+                            found = found + 1;
+                        }
+                        amount = out.word(o, k + 2);
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, room);
+    }
+    unbox_slice(heap, table);
+    return (found, amount);
+}
+
+fn test_on_x86_64_a_rotation_is_ror_of_its_width[&h](heap: &!h Heap) -> [heap] int {
+    let b = module_of(heap, rotr19());
+    borrow b as &bb in {
+        let (n, k) = x64_rors(heap, buffer.bytes(bb), 0);
+        test.assert_eq(n, 64);
+        test.assert_eq(k, 19);
+        let (none, unused) = x64_rors(heap, buffer.bytes(bb), opt.p_no_rotate());
+        test.assert_eq(none, 0);
+    }
+    buffer.drop(heap, b);
+    let c = module_of(heap, "  %v = and i64 %x, 4294967295\n  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %o = or i64 %l, %a\n  %r = and i64 %o, 4294967295\n");
+    borrow c as &cb in {
+        let (n, k) = x64_rors(heap, buffer.bytes(cb), 0);
+        test.assert_eq(n, 1);
+        test.assert_eq(k, 25);
+    }
+    buffer.drop(heap, c);
+    return 0;
+}
+
+fn test_no_damaged_module_reaches_a_trap[&h](heap: &!h Heap) -> [heap] int {
+    // Every truncation of a module with both shapes, read and (when it reads) generated with every pass on both machines: no trap, whatever is refused.
+    var b = buffer.append(heap, buffer.empty(heap, 2048), "define i64 @f(i64 %x, i64 %y) {\nentry:\n");
+    b = buffer.append(heap, b, rotr19());
+    b = buffer.append(heap, b, "  %v = and i64 %r, 4294967295\n");
+    b = buffer.append(heap, b, "  %l2 = shl i64 %v, 7\n  %a2 = ashr i64 %v, 25\n  %o2 = or i64 %l2, %a2\n  %q = and i64 %o2, 4294967295\n  ret i64 %q\n}\n");
+    borrow b as &bb in {
+        let whole = buffer.bytes(bb);
+        var cut = 0;
+        while cut <= len(whole) {
+            let text = whole[0..cut];
+            let table = box_slice(heap, lm.room(text), 0);
+            borrow mut table as &!tw in {
+                let m = contents(tw);
+                if lt.read(text, m, 1) == 0 {
+                    let side = box_slice(heap, m2.room(m), 0);
+                    let code = box_slice(heap, out.room(m), 0);
+                    borrow mut side as &!sw in {
+                        borrow mut code as &!cw in {
+                            a64fn.generate_cleaned(text, m, contents(sw), contents(cw), true, opt.p_all());
+                        }
+                    }
+                    unbox_slice(heap, side);
+                    unbox_slice(heap, code);
+                }
+            }
+            unbox_slice(heap, table);
+            let again = box_slice(heap, lm.room(text), 0);
+            borrow mut again as &!tw in {
+                let m = contents(tw);
+                if lt.read(text, m, 0) == 0 {
+                    let side = box_slice(heap, m2.room(m), 0);
+                    let code = box_slice(heap, x64fn.room(m), 0);
+                    borrow mut side as &!sw in {
+                        borrow mut code as &!cw in {
+                            x64fn.generate_cleaned(text, m, contents(sw), contents(cw), true, opt.p_all());
+                        }
+                    }
+                    unbox_slice(heap, side);
+                    unbox_slice(heap, code);
+                }
+            }
+            unbox_slice(heap, again);
+            cut = cut + 5;
+        }
+    }
+    buffer.drop(heap, b);
+    return 0;
+}

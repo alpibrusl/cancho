@@ -291,6 +291,15 @@ def generate_simd():
         add("carry", [sf, sub, s, gd, gn, gm], "%s%s %s, %s, %s" % (["adc", "sbc"][sub], "s" if s else "", x(gd, sf), x(gn, sf), x(gm, sf)))
 
 
+def generate_rotations():
+    """`ror` by every number of both widths, written as clang reads the alias: the `extr` of one register that `a64gen.lower` writes for a rotation
+    (docs/native-backend.md section 33). Made after every other vector, so the lines before them are what they were."""
+    for sf in (0, 1):
+        for k in range(1, 32 + 32 * sf):
+            rd, rn = (3 * k + sf) % 31, (7 * k + 5) % 31
+            add("extr", [sf, rd, rn, rn, k], "ror %s, %s, #%d" % (x(rd, sf), x(rn, sf), k))
+
+
 def registers():
     """The names `Cpu` accepts, from compiler/bare.cho's three lists: (name, readable, writable)."""
     text = open(os.path.join(ROOT, "compiler", "bare.cho")).read()
@@ -328,6 +337,7 @@ def main():
         if writable:
             add("system_register", [0, 9, -1], "msr %s, x9" % name)
     generate_simd()
+    generate_rotations()
     words = assemble([v[2] for v in vectors])
     lines = []
     for (form, operands, text), word in zip(vectors, words):
