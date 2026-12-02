@@ -96,8 +96,11 @@ fn permuted(i: int) -> [] int {
     return 8;
 }
 
+// The word is cut to 32 bits before it is rotated, which changes nothing (every word here is) and lets the native backend prove the rotation
+// (`docs/native-backend.md` section 34).
 fn rotr(x: int, n: int) -> [] int {
-    return (x >> n | x << 32 - n) & mask();
+    let w = x & mask();
+    return (w >> n | w << 32 - n) & mask();
 }
 
 // The mixing function on the words `a`, `b`, `c`, `d` of the state at `v`, with the message words `mx` and `my`.

@@ -396,12 +396,18 @@ fn shift_rows[&q](q: &!q [int]) -> [] int {
     return 0;
 }
 
+// Every word of the bitsliced state is in `[0, 2^32)`; each is cut to 32
+// bits first all the same, which changes nothing and says it in the text,
+// so the native backend can prove the rotation and write one `ror`
+// (`docs/native-backend.md` section 34).
 fn rotr8(x: int) -> [] int {
-    return x >> 8 | m32(x << 24);
+    let w = m32(x);
+    return m32(w >> 8 | w << 24);
 }
 
 fn rotr16(x: int) -> [] int {
-    return x >> 16 | m32(x << 16);
+    let w = m32(x);
+    return m32(w >> 16 | w << 16);
 }
 
 fn mix_columns[&q](q: &!q [int]) -> [] int {

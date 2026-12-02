@@ -76,8 +76,12 @@ fn m32(x: int) -> [] int {
 
 // Every word this rotates is in `[0, 2^32)`, so `x >> 32 - n` is the
 // logical shift (`docs/sha512.md` §2) and `x << n` stays under 2^48.
+// The word is cut to 32 bits first all the same: that changes nothing
+// here and says it in the text, so the native backend can prove the
+// rotation and write one `ror` (`docs/native-backend.md` section 34).
 fn rotl32(x: int, n: int) -> [] int {
-    return m32(x << n | x >> 32 - n);
+    let w = m32(x);
+    return m32(w << n | w >> 32 - n);
 }
 
 fn le32[&s](s: &s [byte], at: int) -> [] int {

@@ -16,7 +16,7 @@ import selfhost.opt;
 import selfhost.rotate;
 
 // What the native backend made of the module's last function on AArch64: how many instructions of the table are rotations of 64 and of 32 bits, the
-// amount of the last one, how many shifts are left; and of its code the `ror`s of an `x` register and of a `w` register (`extr` of one register), the
+// amount of the last one, how many shifts and how many `and`s are left; and of its code the `ror`s of an `x` register and of a `w` register (`extr` of one register), the
 // amount of the last, and the shifts by an immediate (`ubfm`, `sbfm`).
 pub struct Seen {
     wide: int,
@@ -27,11 +27,12 @@ pub struct Seen {
     ror_w: int,
     lsb: int,
     shift_words: int,
+    masks: int,
 }
 
 fn generated[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] Seen {
     let table = box_slice(heap, lm.room(text), 0);
-    var seen = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    var seen = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0, masks: 0 };
     borrow mut table as &!tw in {
         let m = contents(tw);
         test.assert_eq(lt.read(text, m, 1), 0);
@@ -46,6 +47,7 @@ fn generated[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] See
                 var narrow = 0;
                 var amount = 0 - 1;
                 var shifts = 0;
+                var masks = 0;
                 var i = 0;
                 while i < m2.instructions(s) {
                     let rec = m2.record_of(s, i);
@@ -60,6 +62,8 @@ fn generated[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] See
                             narrow = narrow + 1;
                         } else if op >= 10 && op <= 12 {
                             shifts = shifts + 1;
+                        } else if op == 7 {
+                            masks = masks + 1;
                         }
                     }
                     i = i + 1;
@@ -86,7 +90,7 @@ fn generated[&h, &t](heap: &!h Heap, text: &t [byte], passes: int) -> [heap] See
                     }
                     k = k + 1;
                 }
-                seen = Seen { wide: wide, narrow: narrow, amount: amount, shifts: shifts, ror_x: ror_x, ror_w: ror_w, lsb: lsb, shift_words: shift_words };
+                seen = Seen { wide: wide, narrow: narrow, amount: amount, shifts: shifts, ror_x: ror_x, ror_w: ror_w, lsb: lsb, shift_words: shift_words, masks: masks };
             }
         }
         unbox_slice(heap, side);
@@ -105,7 +109,7 @@ fn module_of[&h](heap: &!h Heap, body: &static [byte]) -> [heap] buffer.Buffer {
 
 fn made[&h](heap: &!h Heap, body: &static [byte], passes: int) -> [heap] Seen {
     let b = module_of(heap, body);
-    var found = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    var found = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0, masks: 0 };
     borrow b as &bb in {
         found = generated(heap, buffer.bytes(bb), passes);
     }
@@ -190,7 +194,7 @@ fn shifted_by[&h](heap: &!h Heap, k: &static [byte], n: &static [byte], tail: &s
     b = buffer.append(heap, b, ", ptr %sn\n  br label %join\njoin:\n  %k = load i64, ptr %sk\n  %n = load i64, ptr %sn\n  %v = and i64 %x, 4294967295\n");
     b = buffer.append(heap, b, tail);
     b = buffer.append(heap, b, "  ret i64 %r\n}\n");
-    var found = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    var found = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0, masks: 0 };
     borrow b as &bb in {
         found = generated(heap, buffer.bytes(bb), opt.p_all());
     }
@@ -252,7 +256,7 @@ fn of32[&h](heap: &!h Heap, before: &static [byte], body: &static [byte]) -> [he
     b = buffer.append(heap, b, before);
     b = buffer.append(heap, b, body);
     b = buffer.append(heap, b, "  ret i64 %r\n}\n");
-    var s = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0 };
+    var s = Seen { wide: 0 - 1, narrow: 0, amount: 0 - 1, shifts: 0, ror_x: 0, ror_w: 0, lsb: 0 - 1, shift_words: 0, masks: 0 };
     borrow b as &bb in {
         s = generated(heap, buffer.bytes(bb), opt.p_all());
     }
@@ -280,6 +284,31 @@ fn test_a_rotation_of_32_bits_of_a_value_below_2_32_is_one_ror_of_a_w_register[&
     return 0;
 }
 
+fn test_a_word_cut_to_32_bits_is_rotated_in_place_of_its_cut[&h](heap: &!h Heap) -> [heap] int {
+    // `rotl32(x, 7)` as the library writes it since section 34: the word cut first, `m32(w << 7 | w >> 25)` of `w = m32(x)`. The cut proves the rotation,
+    // and the rotation reads only the low 32 bits, so it rotates `%x` itself and the cut is left to dead code: no `and` stays.
+    let s = of32(heap, "  %v = and i64 %x, 4294967295\n", rotl7());
+    test.assert_eq(s.narrow, 1);
+    test.assert_eq(s.masks, 0);
+    test.assert_eq(s.ror_w, 1);
+    // The cut the other way round, of an `xor` of two words nothing bounds (`x[d] ^ x[a]` in ChaCha20's `quarter`): the same.
+    let loaded = of32(heap, "  %w = xor i64 %x, %y\n  %v = and i64 4294967295, %w\n", rotl7());
+    test.assert_eq(loaded.narrow, 1);
+    test.assert_eq(loaded.masks, 0);
+    // The cut used again after the rotation: the rotation is made all the same, and the cut stays for that use.
+    let used = of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %o = or i64 %l, %a\n  %t = and i64 %o, 4294967295\n  %r = add i64 %t, %v\n");
+    test.assert_eq(used.narrow, 1);
+    test.assert_eq(used.masks, 1);
+    // A cut of fewer bits proves the rotation too, but it is not the low 32 bits of `%x`: the rotation is of the cut, which stays.
+    let fewer = of32(heap, "  %v = and i64 %x, 65535\n", rotl7());
+    test.assert_eq(fewer.narrow, 1);
+    test.assert_eq(fewer.masks, 1);
+    let odd = of32(heap, "  %v = and i64 %x, 4294967294\n", rotl7());
+    test.assert_eq(odd.narrow, 1);
+    test.assert_eq(odd.masks, 1);
+    return 0;
+}
+
 fn test_a_32_bit_shape_whose_value_may_have_high_bits_stays[&h](heap: &!h Heap) -> [heap] int {
     // A parameter: its bits from 32 up may be set, and `x >> 25` brings them down into the low 32 (`std.chacha20.rotl32` of a word loaded from memory).
     let p = of32(heap, "  %v = add i64 %x, 0\n", rotl7());
@@ -289,6 +318,14 @@ fn test_a_32_bit_shape_whose_value_may_have_high_bits_stays[&h](heap: &!h Heap) 
     test.assert_eq(of32(heap, "  %v = and i64 %x, 8589934591\n", rotl7()).narrow, 0);
     test.assert_eq(of32(heap, "  %p = and i64 %x, 4294967295\n  %v = or i64 %p, %y\n", rotl7()).narrow, 0);
     test.assert_eq(of32(heap, "  %v = lshr i64 %x, 31\n", rotl7()).narrow, 0);
+    // A word loaded from memory: nothing the function says bounds it, whatever was stored there before (section 34.2 (b)).
+    let mem = buffer.append(heap, buffer.empty(heap, 512), "define i64 @f(ptr %p, i64 %y) {\nentry:\n  %v = load i64, ptr %p\n");
+    let mem2 = buffer.append(heap, mem, rotl7());
+    let mem3 = buffer.append(heap, mem2, "  ret i64 %r\n}\n");
+    borrow mem3 as &mb in {
+        test.assert_eq(generated(heap, buffer.bytes(mb), opt.p_all()).narrow, 0);
+    }
+    buffer.drop(heap, mem3);
     // Not cut to 32 bits: the `or` alone, or cut with another mask.
     test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %r = or i64 %l, %a\n").narrow, 0);
     test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %o = or i64 %l, %a\n  %r = and i64 %o, 2147483647\n").narrow, 0);

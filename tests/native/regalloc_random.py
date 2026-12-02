@@ -18,7 +18,7 @@ right before its `ret` (`@mac`, as `std.field25519_51.mac`). Without it the modu
 
 With ROTATE=1 an `i64` is sometimes made by the shapes of a rotation by a number (docs/native-backend.md section 33): the 64-bit one as
 `std.crypto.rotr64`'s copies leave it (`ashr`, its mask, `shl`, `or`, either way round, or `lshr` for the masked `ashr`), the 32-bit one of a value cut to
-32 bits or of one that is not, and the shapes one step from them (amounts that do not add up, a mask a bit off, two values, `xor` for `or`), which must
+32 bits (read past, section 34), cut to fewer (not read past) or of one that is not, and the shapes one step from them (amounts that do not add up, a mask a bit off, two values, `xor` for `or`), which must
 be left as they are. Without it the module of a seed is what it always was."""
 import os
 import random
@@ -207,7 +207,9 @@ class Fn:
         v, l, a, o = (self.new() for _ in range(4))
         cut = r.random() < 0.7
         if cut:
-            self.emit("%s = and i64 %s, 4294967295" % (v, x))
+            # Mostly the library's cut (section 34), which the rotation reads past; sometimes a cut of fewer bits, which it must not.
+            mask = 4294967295 if r.random() < 0.7 else r.choice([65535, 4294967294])
+            self.emit("%s = and i64 %s, %d" % (v, x, mask))
         else:
             self.emit("%s = add i64 %s, 0" % (v, x))
         n = r.randrange(1, 32)

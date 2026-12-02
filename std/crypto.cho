@@ -102,8 +102,13 @@ fn mask32(x: int) -> [] int {
 
 // A 32-bit rotate built out of two opposite shifts and a masked `|` —
 // this language has no dedicated rotate operator (`docs/crypto.md` §2).
+// Every word it is given is in `[0, 2^32)`; it is cut to 32 bits first
+// all the same, which changes nothing and says it in the text, so the
+// native backend can prove the rotation and write one `ror`
+// (`docs/native-backend.md` section 34).
 fn rotr32(x: int, n: int) -> [] int {
-    return mask32(x >> n | x << 32 - n);
+    let w = mask32(x);
+    return mask32(w >> n | w << 32 - n);
 }
 
 // The 32-bit bitwise complement of a value already confined to
