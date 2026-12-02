@@ -324,6 +324,46 @@ pub fn add_move[&m, &o](m: &m [int], o: &!o [int], moves: int, phi: int, ty: int
     return moves + 1;
 }
 
+// A move of a call's argument (`docs/native-backend.md` section 29): into the register `d`, numbered as above, from the register `from` (-1: the operand `at`,
+// a constant or a value in its slot, is loaded), of type `ty`: how many moves there are now. One whose source is its destination is none.
+pub fn add_argument[&o](o: &!o [int], moves: int, d: int, from: int, ty: int, at: int) -> [] int {
+    if d == from {
+        return moves;
+    }
+    set_move(o, moves, 0, d);
+    set_move(o, moves, 1, from);
+    set_move(o, moves, 2, ty);
+    set_move(o, moves, 3, 0);
+    set_move(o, moves, 4, at);
+    return moves + 1;
+}
+
+// Of the first `moves` moves, the first one left (its register not yet written) whose register no move left reads, or -1. With `stuck`, the first one
+// left at all, or -1 (when no move can be made, every one left is on a cycle of registers: `docs/native-backend.md` section 17.3).
+pub fn ready[&o](o: &o [int], moves: int, stuck: bool) -> [] int {
+    var k = 0;
+    while k < moves {
+        let d = move_cell(o, k, 0);
+        if d >= 0 && (stuck || !read_by(o, moves, d)) {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// The moves left that read the register `r` read `temp` instead (a cycle broken through `temp`).
+pub fn redirect[&o](o: &!o [int], moves: int, r: int, temp: int) -> [] int {
+    var j = 0;
+    while j < moves {
+        if move_cell(o, j, 0) >= 0 && move_cell(o, j, 1) == r {
+            set_move(o, j, 1, temp);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // Is a register any of the first `moves` moves still has to read?
 pub fn read_by[&o](o: &o [int], moves: int, r: int) -> [] bool {
     var k = 0;
@@ -354,4 +394,13 @@ pub fn argument_operand[&m](m: &m [int], rec: int, k: int) -> [] int {
         i = i + 1;
     }
     return rec + lb.instr_head() + 4 * (n - 1);
+}
+
+// What the compare at `rec` adds to its first operand before it compares (`widen.cho`, `docs/native-backend.md` section 30.3): the bits from 32 of an
+// `icmp`'s flags, 0 for none, at most 4,095.
+pub fn widened[&m](m: &m [int], rec: int) -> [] int {
+    if lm.cell(m, rec + 2) != lr.op_icmp() {
+        return 0;
+    }
+    return lm.cell(m, rec + 3) >> 32 & 4095;
 }

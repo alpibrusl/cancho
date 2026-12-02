@@ -1250,12 +1250,12 @@ fn guards[&t, &m, &s](text: &t [byte], m: &m [int], s: &!s [int], w: Room, func:
 
 // The checks of the function at `func` that cannot fail, removed (section 21.4): each `br` a jump to its second block, the compare or the flag that only it
 // used removed, and the trap's call, which nothing reaches then. With the side table of `mem2reg` for this function (which promoted something); counted
-// into the header of `o`. How many were removed.
+// into the header of `o`. How many were removed, or -1 when the function was not analysed (no room, or no fixed point): then no interval of it may be read.
 pub fn decide[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], func: int) -> [] int {
     let n = m2.names(s);
     let w = Room { base: m2.range_base(s), nv: n + m2.phis(s), ni: m2.instructions(s), nb: m2.blocks(s) };
     if m2.status(s) != 0 || w.nb < 1 || need(w.nv, w.ni, w.nb) > m2.range_cells(s) || len(o) < out.header() {
-        return 0;
+        return 0 - 1;
     }
     // Every value is every number (2), but those the iteration gives an interval, which start empty: an `i64` an instruction that stays defines, and a new
     // phi of an `i64`.
@@ -1292,7 +1292,7 @@ pub fn decide[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o
     facts(m, s, w);
     guards(text, m, s, w, func);
     if !settle(text, m, s, w) {
-        return 0;
+        return 0 - 1;
     }
     var removed = 0;
     var i = 0;
@@ -1331,6 +1331,55 @@ pub fn decide[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o
         i = i + 1;
     }
     return removed;
+}
+
+// ---- for `widen.cho` (section 30.3), after `decide` has analysed the function ----
+
+pub fn room_of[&s](s: &s [int]) -> [] Room {
+    return Room { base: m2.range_base(s), nv: m2.names(s) + m2.phis(s), ni: m2.instructions(s), nb: m2.blocks(s) };
+}
+
+// The value the operand at `at` is, after `mem2reg`'s replacements.
+pub fn value_of_operand[&m, &s](m: &m [int], s: &s [int], at: int) -> [] Val {
+    return value_at(m, s, at);
+}
+
+pub fn same_value(a: Val, b: Val) -> [] bool {
+    return same(a, b);
+}
+
+// The record of the instruction that stays and defines `v`, or 0.
+pub fn definition_of[&s](s: &s [int], v: Val) -> [] int {
+    return defining(s, v);
+}
+
+// The interval of `v` in block `u`, with the facts of the blocks that dominate it.
+pub fn interval_at[&m, &s](m: &m [int], s: &s [int], w: Room, v: Val, u: int) -> [] Iv {
+    return at_block(m, s, w, v, u);
+}
+
+// The block of instruction `i`, or -1.
+pub fn block_at[&s](s: &s [int], w: Room, i: int) -> [] int {
+    if i < 0 || i >= w.ni {
+        return 0 - 1;
+    }
+    return rd(s, w, r_block(), i);
+}
+
+pub fn dominates_block[&s](s: &s [int], w: Room, d: int, u: int) -> [] bool {
+    return dominates(s, w, d, u);
+}
+
+pub fn the_way_in[&s](s: &s [int], d: int) -> [] int {
+    return one_way_in(s, d);
+}
+
+pub fn uses[&m, &s](m: &m [int], s: &s [int], id: int) -> [] int {
+    return uses_of(m, s, id);
+}
+
+pub fn sum_fits(a: int, b: int) -> [] bool {
+    return add_fits(a, b);
 }
 
 // The interval of local `id` of the function `decide` was last given (for the tests, and for reading what it found).

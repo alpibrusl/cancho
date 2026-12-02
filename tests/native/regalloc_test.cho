@@ -337,7 +337,7 @@ fn test_a_value_live_across_a_call_is_in_a_register_the_callee_keeps_saved_and_r
     return 0;
 }
 
-fn test_a_value_passed_in_another_register_than_its_own_is_in_one_the_callee_keeps[&h](heap: &!h Heap) -> [heap] int {
+fn test_two_parameters_passed_each_in_the_others_register_stay_and_are_swapped_through_x17[&h](heap: &!h Heap) -> [heap] int {
     let text = crossed();
     let table = box_slice(heap, lm.room(text), 0);
     borrow mut table as &!tw in {
@@ -351,16 +351,57 @@ fn test_a_value_passed_in_another_register_than_its_own_is_in_one_the_callee_kee
                 let o = contents(cw);
                 test.assert_eq(a64fn.generate(text, m, contents(sw), o), 0);
                 let s = contents(sw);
-                // `a` arrives in `x0` and is passed in `x1`, `b` the other way: the arguments are moved one at a time, so neither may stay where it is
-                // (section 20.2, rules 2 and 4); `x`, made for the call, is made in `x2`, where it is passed, and moved nowhere.
-                let a = reg_of(text, m, s, func, "a");
-                let b = reg_of(text, m, s, func, "b");
-                test.assert(kept(a) && kept(b));
+                // `a` arrives in `x0` and is passed in `x1`, `b` the other way: the arguments are one parallel copy, so each stays where it arrives
+                // (section 29.3) and the two are swapped through `x17` just before the call; `x`, made for the call, is made in `x2`, where it is passed.
+                test.assert_eq(reg_of(text, m, s, func, "a"), 0);
+                test.assert_eq(reg_of(text, m, s, func, "b"), 1);
                 test.assert_eq(reg_of(text, m, s, func, "x"), 2);
                 test.assert_eq(reg_of(text, m, s, func, "r"), 0);
+                test.assert_eq(o[out.h_saved()], 0);
                 let from = out.function(o, 0, 1);
                 let to = out.function(o, 0, 2);
-                test.assert(has_word(o, from, to, mov_word(0, b)) && has_word(o, from, to, mov_word(1, a)));
+                var k = from;
+                var found = false;
+                while k + 2 < to {
+                    if out.word(o, k) == mov_word(17, 0) && out.word(o, k + 1) == mov_word(0, 1) && out.word(o, k + 2) == mov_word(1, 17) {
+                        found = true;
+                    }
+                    k = k + 1;
+                }
+                test.assert(found);
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return 0;
+}
+
+// A pointer that arrives in `x0` and is called with arguments, the first of which goes in `x0`.
+fn called_through() -> [] &static [byte] {
+    return "define i64 @f(ptr %p, i64 %a, i64 %b) {\nentry:\n  %r = call i64 %p(i64 %b, i64 %a)\n  ret i64 %r\n}\n";
+}
+
+fn test_a_value_called_through_is_in_a_register_the_callee_keeps_and_the_arguments_stay[&h](heap: &!h Heap) -> [heap] int {
+    let text = called_through();
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 0), 0);
+        let func = last_function(m);
+        let code = box_slice(heap, out.room(m), 0);
+        let side = box_slice(heap, m2.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let o = contents(cw);
+                test.assert_eq(a64fn.generate(text, m, contents(sw), o), 0);
+                let s = contents(sw);
+                // The callee's address is loaded after the copy has written `x0`, so `p` may have no register a caller keeps (section 29.3); `a` and
+                // `b`, which end at the call, stay where they arrive.
+                test.assert(kept(reg_of(text, m, s, func, "p")));
+                test.assert_eq(reg_of(text, m, s, func, "a"), 1);
+                test.assert_eq(reg_of(text, m, s, func, "b"), 2);
             }
         }
         unbox_slice(heap, side);

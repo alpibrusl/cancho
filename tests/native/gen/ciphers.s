@@ -3721,6 +3721,8 @@ cancho_gcm_tag_value:
 	.inst 0x910383ee
 	.inst 0x3d8001c0
 	.inst 0xaa1303e0
+	.inst 0xaa1403e1
+	.inst 0xaa1503e2
 	.inst 0x9100c3ee
 	.inst 0xaa0e03eb
 	.inst 0x910001ce
@@ -3729,16 +3731,14 @@ cancho_gcm_tag_value:
 	.inst 0xaa0b03ee
 	.inst 0x9100c3ee
 	.inst 0x3dc001c0
-	.inst 0xaa1403e1
-	.inst 0xaa1503e2
 	bl cancho_gh_absorb
 	.inst 0x9103c3ee
 	.inst 0x3d8001c0
 	.inst 0xaa1303e0
-	.inst 0x9103c3ee
-	.inst 0x3dc001c0
 	.inst 0xaa1603e1
 	.inst 0xaa1703e2
+	.inst 0x9103c3ee
+	.inst 0x3dc001c0
 	bl cancho_gh_absorb
 	.inst 0x910403ee
 	.inst 0x3d8001c0

@@ -4,7 +4,7 @@
 // ranges, the last two sorted), its pairs of relocations (an ARM64_RELOC_ADDEND before the one it adds to) and the addend of an address in the place;
 // no register set names `x18`; refusals for a module that was not read and for code of another processor; and no truncation of the module reaches a trap.
 //
-//     cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,llvector,a64fn,mem2reg,regs,regalloc,share,ranges,opt,folding,dead,passes,reduce,ct,elf,macho}.cho tests/native/macho_test.cho
+//     cancho test --std compiler/native/{llmod,llread,llbody,lltop,lllayout,llout,llvalue,a64,a64sys,a64frame,a64call,a64gen,a64simd,a64vec,llvector,a64fn,mem2reg,regs,regalloc,share,ranges,widen,opt,folding,dead,passes,reduce,ct,elf,macho}.cho tests/native/macho_test.cho
 
 import std.test;
 import std.buffer;

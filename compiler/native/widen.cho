@@ -1,0 +1,387 @@
+edition 7;
+module selfhost.widen;
+
+// widen.cho -- the index checks of a stretch merged into the first of them (`docs/native-backend.md` section 30.3). A stretch is the blocks the code goes
+// through in one way from a check: each the block the one before goes to when its check holds (or by a plain jump), with no other way in, up to the first
+// instruction with an effect. Every trap in it is the same `call void @cancho_trap()`, so a trap earlier in it is the same end as a later one, with nothing
+// observable lost between. An index check `x + cA <u L` there is made the check of the largest of the checks `x + c <u L` after it in the stretch (its compare
+// adds `cmax - cA` to its first operand, kept in the `icmp`'s flags from bit 32, `llvalue.widened`), and those are removed as a proven check is, when the
+// intervals of `ranges.cho` say every `x + c` of them is at least 0. Pure, and no trap on any module the reader read.
+
+import std.math;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.llbody as lb;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.mem2reg as m2;
+import selfhost.ranges as rg;
+
+fn op_of[&m](m: &m [int], rec: int) -> [] int {
+    return lm.cell(m, rec + 2);
+}
+
+fn opnd(rec: int, k: int) -> [] int {
+    return rec + lb.instr_head() + 4 * k;
+}
+
+// The most a compare adds to its first operand: one `add` of an immediate on AArch64.
+fn most_added() -> [] int {
+    return 4095;
+}
+
+// The most instructions a stretch is walked through from one check, so that a long function of checks and no effect costs a bounded walk from each.
+fn longest_walk() -> [] int {
+    return 4096;
+}
+
+// The largest constant taken as an offset, so that no sum of two of them, or of one and its negation, can overflow.
+fn largest_offset() -> [] int {
+    return 1 << 40;
+}
+
+// Every `icmp` of the function at `func` given nothing to add: a function written again is decided again from nothing.
+pub fn clear[&m](m: &!m [int], func: int) -> [] int {
+    var at = lm.next_record(m, func);
+    let top = lm.cell(m, lm.h_top());
+    while at < top && at > 0 && lm.cell(m, at) != lr.r_end() {
+        if lm.cell(m, at) == lr.r_instr() && op_of(m, at) == lr.op_icmp() && at + 3 < len(m) {
+            m[at + 3] = m[at + 3] & 0xffffffff;
+        }
+        at = lm.next_record(m, at);
+    }
+    return 0;
+}
+
+// Does the instruction at `rec`, which stays, have no effect but its value (and no way to stop the program but a check's trap)? 22.4's list, but a division
+// or a remainder only by a constant that is not 0 (nor -1, for the signed two).
+fn quiet[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], rec: int) -> [] bool {
+    let op = op_of(m, rec);
+    if op == 4 || op == 5 || op == 6 {
+        let d = rg.value_of_operand(m, s, opnd(rec, 1));
+        return lm.cell(m, rec + 9) == 2 && d.kind == 2 && d.x != 0 && (op == 6 || d.x != 0 - 1);
+    }
+    if op >= 1 && op <= 31 || op == lr.op_gep() || op == lr.op_extractvalue() || op == lr.op_insertvalue() {
+        return true;
+    }
+    if op == lr.op_load() {
+        return lm.cell(m, rec + 3) & (lr.f_volatile() | lr.f_atomic()) == 0;
+    }
+    return op == lr.op_call() && lv.overflow_name(text, m, rec) >= 0;
+}
+
+// An index as a value and a constant: `x + c`.
+pub struct Part {
+    x: rg.Val,
+    c: int,
+}
+
+fn small(c: int) -> [] bool {
+    return c >= 0 - largest_offset() && c <= largest_offset();
+}
+
+// The index `v` as `x + c`, through each `add x, c`, `sub x, c` and first part of `llvm.sadd/ssub.with.overflow.i64(x, c)` that makes it (eight at most), so
+// that two indices of one `x` are found to be whatever way each was made. As a number of 64 bits each is `x + c` taken modulo 2^64, which is what each
+// of those instructions gives (the first part of the overflow intrinsics too: the sum wrapped).
+fn parts_of[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], v: rg.Val) -> [] Part {
+    var p = Part { x: v, c: 0 };
+    var steps = 0;
+    while steps < 8 {
+        let q = one_part(text, m, s, p.x);
+        if q.c == 0 && rg.same_value(q.x, p.x) || !small(p.c + q.c) {
+            return p;
+        }
+        p = Part { x: q.x, c: p.c + q.c };
+        steps = steps + 1;
+    }
+    return p;
+}
+
+// One step of `parts_of`: `v` as `x + c` by the instruction that makes it, or `v + 0`.
+fn one_part[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], v: rg.Val) -> [] Part {
+    let whole = Part { x: v, c: 0 };
+    let def = rg.definition_of(s, v);
+    if def == 0 || lm.cell(m, def + 6) != lm.ty_i64() {
+        return whole;
+    }
+    let op = op_of(m, def);
+    if (op == 1 || op == 2) && lm.cell(m, def + 9) == 2 {
+        let a = rg.value_of_operand(m, s, opnd(def, 0));
+        let b = rg.value_of_operand(m, s, opnd(def, 1));
+        if b.kind == 2 && a.kind == 1 && small(b.x) {
+            if op == 1 {
+                return Part { x: a, c: b.x };
+            }
+            return Part { x: a, c: 0 - b.x };
+        }
+        if op == 1 && a.kind == 2 && b.kind == 1 && small(a.x) {
+            return Part { x: b, c: a.x };
+        }
+        return whole;
+    }
+    if op == lr.op_extractvalue() && lm.cell(m, def + 9) == 2 && lm.cell(m, opnd(def, 1) + 1) == lr.o_index() && lm.cell(m, opnd(def, 1) + 2) == 0 {
+        let pair = rg.definition_of(s, rg.value_of_operand(m, s, opnd(def, 0)));
+        let from = lv.overflow_name(text, m, pair);
+        if pair == 0 || from < 0 || lm.cell(m, pair + 9) != 3 || lm.at(text, from) != 's' {
+            return whole;
+        }
+        let what = lm.at(text, from + 1);
+        let a = rg.value_of_operand(m, s, opnd(pair, 1));
+        let b = rg.value_of_operand(m, s, opnd(pair, 2));
+        if a.kind == 1 && b.kind == 2 && small(b.x) && (what == 'a' || what == 's') {
+            if what == 'a' {
+                return Part { x: a, c: b.x };
+            }
+            return Part { x: a, c: 0 - b.x };
+        }
+    }
+    return whole;
+}
+
+// The global a length `v` is the second part of a load of (`extractvalue (load {ptr, i64}, ptr @G), 1`): the record of that load, or 0.
+fn loaded_length[&m, &s](m: &m [int], s: &s [int], v: rg.Val) -> [] int {
+    let def = rg.definition_of(s, v);
+    if def == 0 || op_of(m, def) != lr.op_extractvalue() || lm.cell(m, def + 9) != 2 || lm.cell(m, opnd(def, 1) + 1) != lr.o_index() || lm.cell(m, opnd(def, 1) + 2) != 1 {
+        return 0;
+    }
+    let load = rg.definition_of(s, rg.value_of_operand(m, s, opnd(def, 0)));
+    if load == 0 || op_of(m, load) != lr.op_load() || lm.cell(m, load + 9) != 1 || lm.cell(m, opnd(load, 0) + 1) != lr.o_global() {
+        return 0;
+    }
+    if lm.cell(m, load + 3) & (lr.f_volatile() | lr.f_atomic()) != 0 {
+        return 0;
+    }
+    return load;
+}
+
+// The block of the instruction that defines local `id`, or -1.
+fn block_of_value[&s](s: &s [int], w: rg.Room, id: int) -> [] int {
+    return rg.block_at(s, w, m2.instruction_of(s, id));
+}
+
+// Is nothing with an effect between the instruction that defines local `id` and the end of block `u`? The two are in one block, or in blocks the code goes
+// through in one way (each the only way into the next, by a check that holds or a jump), as a stretch is walked backwards.
+fn quiet_since[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: rg.Room, func: int, u: int, id: int) -> [] bool {
+    let at = m2.instruction_of(s, id);
+    let home = rg.block_at(s, w, at);
+    var b = u;
+    var steps = 0;
+    while b >= 0 && steps < longest_walk() {
+        var i = m2.block_first(s, b);
+        if b == home {
+            i = at + 1;
+        }
+        let after = m2.block_after(s, b);
+        while i + 1 < after && i >= 0 {
+            if m2.action(s, i) == m2.a_keep() && !quiet(text, m, s, m2.record_of(s, i)) {
+                return false;
+            }
+            i = i + 1;
+            steps = steps + 1;
+        }
+        if b == home {
+            return true;
+        }
+        let p = rg.the_way_in(s, b);
+        if p < 0 || p == b {
+            return false;
+        }
+        let last = m2.block_after(s, p) - 1;
+        let to = onwards(text, m, s, func, m2.record_of(s, last), last);
+        if to < 0 || m2.block_of(s, to) != b {
+            return false;
+        }
+        b = p;
+        steps = steps + 1;
+    }
+    return false;
+}
+
+// What is known of the anchor: its check's block, its index as `x + c`, its length, and the first block of its stretch.
+pub struct Anchor {
+    u: int,
+    part: Part,
+    length: rg.Val,
+    load: int,
+    first: int,
+}
+
+// Is length `b` of a check in the stretch the anchor's? The same value; or each a load of the same global, the anchor's in its own block with nothing with an
+// effect from it to the anchor's check, the other's in the stretch before its check (so that nothing was stored between the two).
+fn same_length[&m, &s](m: &m [int], s: &s [int], w: rg.Room, a: Anchor, b: rg.Val, u: int) -> [] bool {
+    if rg.same_value(a.length, b) {
+        return true;
+    }
+    let other = loaded_length(m, s, b);
+    if a.load == 0 || other == 0 || lm.cell(m, opnd(other, 0) + 2) != lm.cell(m, opnd(a.load, 0) + 2) || lm.cell(m, other + 6) != lm.cell(m, a.load + 6) {
+        return false;
+    }
+    let lb_ = block_of_value(s, w, lm.cell(m, other + 4));
+    return lb_ >= 0 && rg.dominates_block(s, w, a.first, lb_) && rg.dominates_block(s, w, lb_, u);
+}
+
+// What a check met in the stretch is to the anchor: its index's part, if it is an index check `x + c <u L` of the same `x` and length; else `c` is the
+// least number (not one of the group).
+fn member[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], w: rg.Room, a: Anchor, br: int, u: int) -> [] int {
+    let none = 0 - largest_offset() - largest_offset();
+    let cmp = rg.definition_of(s, rg.value_of_operand(m, s, opnd(br, 0)));
+    if cmp == 0 || op_of(m, cmp) != lr.op_icmp() || lm.cell(m, cmp + 7) != rg.p_uge() || lm.cell(m, opnd(cmp, 0)) != lm.ty_i64() {
+        return none;
+    }
+    let p = parts_of(text, m, s, rg.value_of_operand(m, s, opnd(cmp, 0)));
+    if !rg.same_value(p.x, a.part.x) || !same_length(m, s, w, a, rg.value_of_operand(m, s, opnd(cmp, 1)), u) {
+        return none;
+    }
+    return p.c;
+}
+
+// The label a check's `br` at `rec` goes to when it holds, or where an unconditional one goes; -1 for a `br` the stretch does not go on through.
+fn onwards[&t, &m, &s](text: &t [byte], m: &m [int], s: &s [int], func: int, rec: int, i: int) -> [] int {
+    if op_of(m, rec) != lr.op_br() {
+        return 0 - 1;
+    }
+    let act = m2.action(s, i);
+    if lm.cell(m, rec + 9) == 1 {
+        return lm.cell(m, opnd(rec, 0) + 2);
+    }
+    if lm.cell(m, rec + 9) != 3 {
+        return 0 - 1;
+    }
+    if act == m2.a_jump() {
+        return lm.cell(m, opnd(rec, 2) + 2);
+    }
+    if act == m2.a_take() {
+        return lm.cell(m, opnd(rec, 1) + 2);
+    }
+    if act == m2.a_keep() && rg.kind_of(text, m, func, rec) != rg.k_none() {
+        return lm.cell(m, opnd(rec, 2) + 2);
+    }
+    return 0 - 1;
+}
+
+// The group of the anchor walked: with `apply`, each check of it removed; the least and the greatest `c` of it (the anchor's included, and what a check
+// already merged covers), and how many there are besides the anchor.
+pub struct Group {
+    least: int,
+    most: int,
+    count: int,
+}
+
+fn walk[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], w: rg.Room, func: int, a: Anchor, label: int, apply: bool) -> [] Group {
+    var g = Group { least: a.part.c, most: a.part.c, count: 0 };
+    var from = a.u;
+    var to = label;
+    var steps = 0;
+    while to >= 0 && steps < longest_walk() {
+        let b = m2.block_of(s, to);
+        if b < 0 || !m2.is_reached(s, b) || rg.the_way_in(s, b) != from {
+            return g;
+        }
+        to = 0 - 1;
+        var i = m2.block_first(s, b);
+        let after = m2.block_after(s, b);
+        while i < after && i >= 0 {
+            let rec = m2.record_of(s, i);
+            let act = m2.action(s, i);
+            if i + 1 == after {
+                if act == m2.a_keep() && op_of(m, rec) == lr.op_br() && rg.kind_of(text, m, func, rec) == rg.k_index() {
+                    let c = member(text, m, s, w, a, rec, b);
+                    if small(c) {
+                        g = taken(text, m, s, o, g, rec, i, c, apply);
+                    }
+                }
+                to = onwards(text, m, s, func, rec, i);
+            } else if act == m2.a_keep() && !quiet(text, m, s, rec) {
+                return g;
+            }
+            i = i + 1;
+            steps = steps + 1;
+        }
+        from = b;
+    }
+    return g;
+}
+
+// The check `br` at `rec` (instruction `i`), of index `x + c`, counted in the group; with `apply` removed as a proven one is (21.4).
+fn taken[&t, &m, &s, &o](text: &t [byte], m: &m [int], s: &!s [int], o: &!o [int], g: Group, rec: int, i: int, c: int, apply: bool) -> [] Group {
+    let cmp = rg.definition_of(s, rg.value_of_operand(m, s, opnd(rec, 0)));
+    // A check merged already (into one before it in the table's order) covers what its compare adds too.
+    let top = c + lv.widened(m, cmp);
+    let more = Group { least: math.min(g.least, c), most: math.max(g.most, top), count: g.count + 1 };
+    if !apply {
+        return more;
+    }
+    m2.set_action(s, i, m2.a_jump());
+    let id = lm.cell(m, cmp + 4);
+    if rg.uses(m, s, id) == 0 {
+        m2.set_action(s, m2.instruction_of(s, id), m2.a_removed());
+    }
+    let trap = m2.block_of(s, lm.cell(m, opnd(rec, 1) + 2));
+    if m2.predecessors(s, trap) == 1 {
+        m2.set_action(s, m2.block_first(s, trap), m2.a_removed());
+    }
+    if len(o) >= out.header() {
+        o[out.h_index_gone()] = o[out.h_index_gone()] + 1;
+    }
+    return more;
+}
+
+// The index check whose `br` is at `rec` (instruction `i`) as the anchor of a group, merged when the conditions of 30.3 hold: how many checks it took.
+fn anchored[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], w: rg.Room, func: int, rec: int, i: int) -> [] int {
+    let cmp = rg.definition_of(s, rg.value_of_operand(m, s, opnd(rec, 0)));
+    if cmp == 0 || op_of(m, cmp) != lr.op_icmp() || lm.cell(m, cmp + 7) != rg.p_uge() || lm.cell(m, opnd(cmp, 0)) != lm.ty_i64() || cmp + 3 >= len(m) {
+        return 0;
+    }
+    let id = lm.cell(m, cmp + 4);
+    let u = block_of_value(s, w, id);
+    let ok = m2.block_of(s, lm.cell(m, opnd(rec, 2) + 2));
+    if id < 0 || u < 0 || ok < 0 || rg.uses(m, s, id) != 1 || lv.widened(m, cmp) != 0 {
+        return 0;
+    }
+    let length = rg.value_of_operand(m, s, opnd(cmp, 1));
+    var load = loaded_length(m, s, length);
+    if load != 0 && !quiet_since(text, m, s, w, func, u, lm.cell(m, load + 4)) {
+        load = 0;
+    }
+    let a = Anchor { u: u, part: parts_of(text, m, s, rg.value_of_operand(m, s, opnd(cmp, 0))), length: length, load: load, first: ok };
+    if a.part.x.kind != 1 {
+        return 0;
+    }
+    let g = walk(text, m, s, o, w, func, a, lm.cell(m, opnd(rec, 2) + 2), false);
+    if g.count == 0 {
+        return 0;
+    }
+    // Every index of the group at least 0, by `x`'s interval at the anchor. Then each is `x + c` exactly as a number without its sign (`x` is at most the
+    // largest number with it, and `c` at most 2^40, so no sum of them reaches 2^64), and the largest of them, which the anchor compares, is at least each.
+    let x = rg.interval_at(m, s, w, a.part.x, u);
+    if !x.some || !rg.sum_fits(x.lo, g.least) || x.lo + g.least < 0 {
+        return 0;
+    }
+    let extra = g.most - a.part.c;
+    if extra < 0 || extra > most_added() {
+        return 0;
+    }
+    walk(text, m, s, o, w, func, a, lm.cell(m, opnd(rec, 2) + 2), true);
+    m[cmp + 3] = m[cmp + 3] & 0xffffffff | extra << 32;
+    return g.count;
+}
+
+// The function at `func` given to the pass, after `ranges.decide` (`decided`, what it answered: below 0, it did not analyse the function and nothing is
+// merged). Every compare's addition cleared first. How many checks were merged into another.
+pub fn run[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int], func: int, decided: int) -> [] int {
+    clear(m, func);
+    if decided < 0 || m2.status(s) != 0 {
+        return 0;
+    }
+    let w = rg.room_of(s);
+    var merged = 0;
+    var i = 0;
+    while i < m2.instructions(s) {
+        let rec = m2.record_of(s, i);
+        if m2.action(s, i) == m2.a_keep() && op_of(m, rec) == lr.op_br() && rg.kind_of(text, m, func, rec) == rg.k_index() {
+            merged = merged + anchored(text, m, s, o, w, func, rec, i);
+        }
+        i = i + 1;
+    }
+    return merged;
+}

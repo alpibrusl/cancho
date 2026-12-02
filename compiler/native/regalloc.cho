@@ -646,7 +646,15 @@ fn call_at[&m, &s](m: &m [int], s: &!s [int], rec: int, here: int) -> [] int {
         let v = used_value(m, s, at);
         if v >= 0 && get(s, c_callpos(), v) != here {
             put(s, c_callpos(), v, here);
-            put(s, c_callbit(), v, bit);
+            if k == 0 {
+                // The callee's address, loaded after the arguments' registers are written (`docs/native-backend.md` section 29.3).
+                put(s, c_callbit(), v, 0 - 1);
+            } else {
+                put(s, c_callbit(), v, bit);
+                if bit > 0 && get(s, c_prefer(), v) == 0 {
+                    put(s, c_prefer(), v, bit);
+                }
+            }
         }
         k = k + 1;
     }
@@ -1038,9 +1046,9 @@ fn scan[&s](s: &!s [int], u: int, positions: int) -> [] int {
     return 0;
 }
 
-// The registers the interval of value `w` may have (section 20.2), as bits: those a callee keeps always; of those a caller keeps, all when it meets no call,
-// only the one it is passed in when the one call it meets is at its end and it is read there, none when it meets another; and of a parameter only the one it
-// arrives in and those no call, entry or `ret` writes.
+// The registers the interval of value `w` may have (section 20.2, rule 2 as section 29.3 has it), as bits: those a callee keeps always; of those a caller
+// keeps, all when it meets no call or when the one call it meets is at its end and it is read there as an argument, none when it meets another or is that
+// call's callee; and of a parameter only the one it arrives in and those no call, entry or `ret` writes.
 fn allowed[&s](s: &s [int], w: int, positions: int) -> [] int {
     let k = kind(s, w);
     let a = get(s, c_start(), w);
@@ -1052,7 +1060,11 @@ fn allowed[&s](s: &s [int], w: int, positions: int) -> [] int {
     let met = get(s, c_calls(), e) - before;
     var caller = kept_by_caller(s, k);
     if met == 1 && get(s, c_callpos(), w) == e && e < positions && get(s, c_calls(), e) - get(s, c_calls(), e - 1) == 1 {
-        caller = caller & get(s, c_callbit(), w);
+        // Read at the one call it meets, at its end: an argument may have any of them, since the call's arguments are one parallel copy (section 29.3);
+        // the callee's address none.
+        if get(s, c_callbit(), w) < 0 {
+            caller = 0;
+        }
     } else if met != 0 {
         caller = 0;
     }

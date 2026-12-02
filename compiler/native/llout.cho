@@ -779,7 +779,33 @@ pub fn end_function[&o](o: &!o [int]) -> [] int {
 
 // ---- the room ----
 
-// How many cells the output of the module in `m` needs.
+// The table to try first (`llback.bare_image`): the fixes 1 an instruction, the relocations 2, the code 4, where `room` gives 2, 16 and 96. A table from
+// this size up to `room(m)` is laid out with these, the code taking the rest; one past a region's end is `why_room`, after which a caller writes the module
+// again into `room(m)`. Measured on cancho-os's kernel (518,673 instructions, cancho-os's docs/build.md): its code is 1.5 words an instruction, its
+// relocations 0.5, and its fixes none.
+pub fn room_first[&m](m: &m [int]) -> [] int {
+    if len(m) < lm.header() {
+        return header();
+    }
+    let instructions = lm.cell(m, lm.h_ninstr());
+    let functions_n = lm.cell(m, lm.h_nfuncs());
+    let first = header() + (5 + share_cells()) * (2 * lm.cell(m, lm.h_li_cap()) + 8) + moves_room() + 3 * functions_n + 3 + fixes_first(instructions) + relocations_first(instructions) + 4 * instructions + 64 * functions_n + 4096;
+    // (a small module's `room` is the smaller: its fixed 1024s are more than its instructions' share)
+    if first > room(m) {
+        return room(m);
+    }
+    return first;
+}
+
+fn fixes_first(instructions: int) -> [] int {
+    return instructions + 1024;
+}
+
+fn relocations_first(instructions: int) -> [] int {
+    return 2 * instructions + 1024;
+}
+
+// How many cells the output of the module in `m` needs: the most it can take, so that no module is refused for room.
 pub fn room[&m](m: &m [int]) -> [] int {
     if len(m) < lm.header() {
         return header();
@@ -790,7 +816,8 @@ pub fn room[&m](m: &m [int]) -> [] int {
     return header() + 96 * instructions + 2 * records + 64 * functions_n + 4096 + (5 + share_cells()) * (2 * lm.cell(m, lm.h_li_cap()) + 8) + 3 * functions_n + 3 + moves_room();
 }
 
-// The table `o` laid out for the module in `m`, empty. A table smaller than `room(m)` is a refusal, as is every write after it.
+// The table `o` laid out for the module in `m`, empty. A table smaller than `room_first(m)` is a refusal, as is every write after it; from there to `room(m)`
+// the fixes and relocations have `room_first`'s room, and from `room(m)` up `room`'s. The code takes the rest.
 pub fn layout[&m, &o](m: &m [int], o: &!o [int]) -> [] int {
     var i = 0;
     while i < len(o) && i < header() {
@@ -800,9 +827,11 @@ pub fn layout[&m, &o](m: &m [int], o: &!o [int]) -> [] int {
     if len(o) < header() {
         return 0;
     }
-    if len(o) < room(m) || len(m) < lm.header() {
+    if len(o) < room_first(m) || len(m) < lm.header() {
         return fail(o, why_room());
     }
+    // (below `room(m)`, the fixes and the relocations of `room_first`)
+    let whole = len(o) >= room(m);
     let records = lm.cell(m, lm.h_top()) - lm.cell(m, lm.h_rec());
     let instructions = lm.cell(m, lm.h_ninstr());
     let functions_n = lm.cell(m, lm.h_nfuncs());
@@ -821,11 +850,19 @@ pub fn layout[&m, &o](m: &m [int], o: &!o [int]) -> [] int {
     o[h_fn_end()] = next;
     o[h_fix()] = next;
     o[h_fix_top()] = next;
-    next = next + 2 * instructions + records / 2;
+    if whole {
+        next = next + 2 * instructions + records / 2;
+    } else {
+        next = next + fixes_first(instructions);
+    }
     o[h_fix_end()] = next;
     o[h_rel()] = next;
     o[h_rel_top()] = next;
-    next = next + 16 * instructions + records / 2 + 1024;
+    if whole {
+        next = next + 16 * instructions + records / 2 + 1024;
+    } else {
+        next = next + relocations_first(instructions);
+    }
     o[h_rel_end()] = next;
     o[h_code()] = next;
     o[h_top()] = next;

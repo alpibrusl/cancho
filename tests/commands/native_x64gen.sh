@@ -4,12 +4,13 @@
 # by the system's linker and run on Linux on x86-64, where it printed what clang's build of the module prints (tests/native/gen/tricky.run; vars.run
 # for vars.ll, and narrow.run for narrow.ll, the integers of fewer than 64 bits that have a sign). Here the generator must write those bytes again;
 # and on Linux on x86-64 the three modules are linked and run again. The same with registers and the clean-ups (docs/native-x64.md section 14):
-# tests/native/gen/tricky-x64-registers.o.hex, and the three run.
+# tests/native/gen/tricky-x64-registers.o.hex, and the three run. tests/native/gen/pcopy.ll, a call's arguments as one parallel copy
+# (docs/native-backend.md section 29), is run both ways too and prints tests/native/gen/pcopy.run, what clang's build of it prints.
 cancho=$1
 work=$2
 . tests/commands/script_lib.sh
 hex() { od -An -v -tx1 "$1" | tr -s ' \n' '\n\n' | grep . | awk '{ printf "%s%s", $0, (NR % 16 == 0 ? "\n" : " ") } END { if (NR % 16) print "" }'; }
-native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/llvector.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/wide.cho compiler/native/elf.cho"
+native="compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/llvector.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho compiler/native/x64.cho compiler/native/x64simd.cho compiler/native/x64emit.cho compiler/native/x64frame.cho compiler/native/x64call.cho compiler/native/x64vec.cho compiler/native/x64gen.cho compiler/native/x64fn.cho compiler/native/wide.cho compiler/native/elf.cho"
 
 begin the_generator_writes_the_object_that_was_run
 # shellcheck disable=SC2086
@@ -32,7 +33,7 @@ end
 begin with_registers_the_generator_writes_the_object_that_was_run
 "$work/object" tests/native/gen/tricky.ll registers > "$work/tricky-r.o" 2> "$work/tricky-r.txt"
 same "$?" 0 "the status"
-same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5473 functions 15 relocations 62" "what it says"
+same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5444 functions 15 relocations 62" "what it says"
 hex "$work/tricky-r.o" > "$work/tricky-r.o.hex"
 same "$(cmp -s "$work/tricky-r.o.hex" tests/native/gen/tricky-x64-registers.o.hex; echo $?)" 0 "the bytes against tests/native/gen/tricky-x64-registers.o.hex"
 for m in vars narrow; do
@@ -48,6 +49,14 @@ begin an_overflow_flag_folded_away_is_written
 same "$?" 0 "the status: $(head -c 200 "$work/flag-r.txt")"
 end
 
+# Checks merged into the first of their stretch, and the jump a removed check left (docs/native-backend.md sections 30.3 and 30.4): tests/native/gen/
+# merge.ll with registers, the checks and the clean-ups (what the compiler does by default); it is run below, and prints tests/native/gen/merge.run.
+begin checks_of_a_stretch_merged_and_no_jump_to_the_next_instruction
+"$work/object" tests/native/gen/merge.ll registers > "$work/merge-r.o" 2> "$work/merge-r.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/merge-r.txt")" "ok: bytes 1025 functions 6 relocations 28 promoted 0 allocated 50 spilled 3 folded 0 reduced 0 removed 1" "what it says"
+end
+
 # One instruction changed is other bytes: the comparison above can fail.
 begin a_changed_module_is_another_object
 sed 's/^  %d = sub i64 %b, %m$/  %d = add i64 %b, %m/' tests/native/gen/tricky.ll > "$work/code.ll"
@@ -59,7 +68,9 @@ end
 # Where there is the machine, the two objects are linked and run, and print what clang's build of the modules printed. Elsewhere the bytes above are the test.
 begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
-    for m in tricky vars narrow tricky-r vars-r narrow-r flag-r; do
+    "$work/object" tests/native/gen/pcopy.ll > "$work/pcopy.o" 2> /dev/null
+    "$work/object" tests/native/gen/pcopy.ll registers > "$work/pcopy-r.o" 2> /dev/null
+    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"

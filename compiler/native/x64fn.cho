@@ -28,6 +28,7 @@ import selfhost.mem2reg as m2;
 import selfhost.regs;
 import selfhost.regalloc as ra;
 import selfhost.ranges as rg;
+import selfhost.widen as wd;
 import selfhost.passes;
 import selfhost.ct;
 import selfhost.share as sh;
@@ -522,6 +523,15 @@ fn begin_block[&m, &s, &o](m: &m [int], s: &s [int], o: &!o [int], block: int, p
     while after < lm.cell(m, lm.h_top()) && lm.cell(m, after) != lr.r_end() && lm.cell(m, after) != lr.r_block() {
         after = lm.next_record(m, after);
     }
+    // Past the blocks that write nothing but their label (`docs/native-backend.md` section 30.4): what follows them is the next instruction.
+    var nb = b + 1;
+    while promoted && after < lm.cell(m, lm.h_top()) && lm.cell(m, after) == lr.r_block() && m2.writes_nothing(s, nb) {
+        after = lm.next_record(m, after);
+        while after < lm.cell(m, lm.h_top()) && lm.cell(m, after) != lr.r_end() && lm.cell(m, after) != lr.r_block() {
+            after = lm.next_record(m, after);
+        }
+        nb = nb + 1;
+    }
     if after < lm.cell(m, lm.h_top()) && lm.cell(m, after) == lr.r_block() {
         o[out.h_next_label()] = lm.cell(m, after + 2);
     }
@@ -739,7 +749,7 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
         if status == 1 {
             return out.fail(o, out.why_room());
         }
-        if status == 0 && (m2.promoted(s) > 0 || o[out.h_passes()] != 0) && n + m2.phis(s) <= o[out.h_loc_cap()] {
+        if status == 0 && (m2.promoted(s) > 0 || o[out.h_passes()] & opt.p_all() != 0) && n + m2.phis(s) <= o[out.h_loc_cap()] {
             promoted = true;
             o[out.h_promoted()] = o[out.h_promoted()] + m2.promoted(s);
         } else if status != 0 || m2.promoted(s) > 0 {
@@ -760,7 +770,13 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
         wide.run(m, s, func);
     }
     if promoted && o[out.h_ranges()] == 1 {
-        rg.decide(text, m, s, o, func);
+        let decided = rg.decide(text, m, s, o, func);
+        // The index checks of a stretch merged into its first (section 30.3), unless `--without widen`; the compares' additions cleared either way.
+        if o[out.h_passes()] & opt.p_no_widen() != 0 {
+            wd.run(text, m, s, o, func, 0 - 1);
+        } else {
+            wd.run(text, m, s, o, func, decided);
+        }
     }
     if cleaned {
         passes.after(text, m, s, o);

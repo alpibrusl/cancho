@@ -1112,6 +1112,7 @@ struct Counts {
     longest: int,
     names: int,
     brackets: int,
+    widest_in: int,
 }
 
 fn count[&t](text: &t [byte]) -> [] Counts {
@@ -1122,6 +1123,9 @@ fn count[&t](text: &t [byte]) -> [] Counts {
     var names = 0;
     var brackets = 0;
     var in_function = 0;
+    // the widest line of a function, its `define` line with it: what its parameters can be (a global's constant is wider by far)
+    var widest_in = 0;
+    var inside = false;
     var from = 0;
     var i = 0;
     while i <= len(text) {
@@ -1142,9 +1146,14 @@ fn count[&t](text: &t [byte]) -> [] Counts {
             }
             if first == 'd' && at(text, from + 2) == 'f' {
                 in_function = 0;
+                inside = true;
+            }
+            if inside && n > widest_in {
+                widest_in = n;
             }
             if first == '}' {
                 in_function = 0;
+                inside = false;
             } else {
                 in_function = in_function + 1;
                 if in_function > longest {
@@ -1155,7 +1164,7 @@ fn count[&t](text: &t [byte]) -> [] Counts {
         }
         i = i + 1;
     }
-    return Counts { lines: lines, tokens: tokens, widest: widest, longest: longest, names: names, brackets: brackets };
+    return Counts { lines: lines, tokens: tokens, widest: widest, longest: longest, names: names, brackets: brackets, widest_in: widest_in };
 }
 
 fn sizes[&t](text: &t [byte]) -> [] (int, int, int, int, int, int, int, int) {
@@ -1166,19 +1175,42 @@ fn sizes[&t](text: &t [byte]) -> [] (int, int, int, int, int, int, int, int) {
     let tyh = pow2_at_least(2 * tyidx + 2);
     let ty = 4 * n.brackets + 2 * n.widest + 4096;
     let gh = 4 * pow2_at_least(2 * n.names + 2048);
-    let li = n.longest + n.widest + 64;
+    // The local names of one function: one a line at most (a value or a label), and its parameters, which are on its widest line at most.
+    let li = n.longest + n.widest_in + 64;
     let records = 16 * n.lines + 2 * n.tokens + 4 * li + 1024;
     return (tok, ops, tyidx, tyh, ty, gh, li, records);
 }
 
-// How many cells the table for `text` needs.
+// How many cells the table for `text` needs: the most its records can take (16 a line and 2 a token), so that no module is refused for room.
 pub fn room[&t](text: &t [byte]) -> [] int {
     let (tok, ops, tyidx, tyh, ty, gh, li, records) = sizes(text);
     return header() + tok + ops + tyidx + tyh + ty + gh + 3 * pow2_at_least(2 * li) + 4 * li + records;
 }
 
-// The table `m` laid out for `text`, empty, with the fixed types made; `strict` 1 to refuse vectors. A table that is smaller than `room(text)` is a refusal, as
-// is every read after it.
+// The table to try first (`llback.bare_image`): the records' room halved. A table is laid out at any size from `room_least(text)`, its records taking the
+// rest, and a record past the rest is the refusal `why_room`, after which a caller reads again into `room(text)`. Measured on cancho-os's kernel (a module of
+// 31 MB, cancho-os's docs/build.md): its records take 100 MB of the 249 MB `room` gives them. A system that has every cell it is given (no paging) has the
+// difference.
+pub fn room_first[&t](text: &t [byte]) -> [] int {
+    let (tok, ops, tyidx, tyh, ty, gh, li, records) = sizes(text);
+    var half = records / 2;
+    if half < 1024 {
+        half = 1024;
+    }
+    if half > records {
+        half = records;
+    }
+    return header() + tok + ops + tyidx + tyh + ty + gh + 3 * pow2_at_least(2 * li) + 4 * li + half;
+}
+
+// The least table `layout` takes for `text`: every region but the records, and 1024 cells of them.
+pub fn room_least[&t](text: &t [byte]) -> [] int {
+    let (tok, ops, tyidx, tyh, ty, gh, li, records) = sizes(text);
+    return header() + tok + ops + tyidx + tyh + ty + gh + 3 * pow2_at_least(2 * li) + 4 * li + 1024;
+}
+
+// The table `m` laid out for `text`, empty, with the fixed types made; `strict` 1 to refuse vectors. A table that is smaller than `room_least(text)` is a
+// refusal, as is every read after it; from there the records take the rest, and one past it is `why_room`.
 pub fn layout[&t, &m](text: &t [byte], m: &!m [int], strict: int) -> [] int {
     var i = 0;
     while i < len(m) && i < header() {
@@ -1190,7 +1222,7 @@ pub fn layout[&t, &m](text: &t [byte], m: &!m [int], strict: int) -> [] int {
     }
     let (tok, ops, tyidx, tyh, ty, gh, li, records) = sizes(text);
     let lh = pow2_at_least(2 * li);
-    if len(m) < header() + tok + ops + tyidx + tyh + ty + gh + 3 * lh + 4 * li + records {
+    if len(m) < header() + tok + ops + tyidx + tyh + ty + gh + 3 * lh + 4 * li + 1024 {
         m[h_rec()] = len(m);
         m[h_top()] = len(m);
         m[h_end()] = len(m);

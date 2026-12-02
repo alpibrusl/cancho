@@ -4,20 +4,17 @@
 show:
 	.inst 0xa9bf7bfd
 	.inst 0x910003fd
-	.inst 0xd100c3ff
-	.inst 0xf90003f3
-	.inst 0xaa0003f3
-	.inst 0x910043ee
+	.inst 0xd10083ff
+	.inst 0xaa0003e1
+	.inst 0x910003ee
 	adrp x9, fmt
 	add x9, x9, :lo12:fmt
 	.inst 0xf90001c9
-	.inst 0x910043ee
+	.inst 0x910003ee
 	.inst 0xf94001c0
-	.inst 0xaa1303e1
 	bl printf
-	.inst 0x9100a3ee
+	.inst 0x910063ee
 	.inst 0xb90001c0
-	.inst 0xf94003f3
 	.inst 0x910003bf
 	.inst 0xa8c17bfd
 	.inst 0xd65f03c0

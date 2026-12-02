@@ -465,6 +465,107 @@ pub fn run_capture_in[&h, &i, &x, &c, &p, &n, &v, &e](heap: &!h Heap, io: &!i Io
     return Captured { out: out, err: err, kind: kind, value: code };
 }
 
+// The directory the command was run in, as the system says it: `/bin/pwd` with no environment to tell it a logical one, as the Rust command asks the system for it.
+pub fn current_directory[&h, &i, &x, &c](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock) -> [heap, err_write, exec(""), clock, poll] buffer.Buffer {
+    let got = run_capture(heap, io, exec, clock, "/bin/pwd", "", "");
+    let Captured { out, err, kind, value } = got;
+    var text = buffer.empty(heap, 64);
+    if kind == 0 && value == 0 {
+        borrow out as &o in {
+            let said = buffer.bytes(o);
+            var end = len(said);
+            while end > 0 && lc.at(said, end - 1) == 10 {
+                end = end - 1;
+            }
+            text = buffer.append(heap, text, said[0..end]);
+        }
+    }
+    buffer.drop(heap, out);
+    buffer.drop(heap, err);
+    return text;
+}
+
+// `path` with its last `up` components taken off (`/a/b/c` and 1 is `/a/b`; it never goes above `/`).
+pub fn ancestor[&h, &p](heap: &!h Heap, path: &p [byte], up: int) -> [heap] buffer.Buffer {
+    var end = len(path);
+    var left = up;
+    while left > 0 && end > 1 {
+        end = end - 1;
+        while end > 1 && lc.at(path, end - 1) != '/' {
+            end = end - 1;
+        }
+        if end > 1 {
+            end = end - 1;
+        }
+        left = left - 1;
+    }
+    return buffer.append(heap, buffer.empty(heap, end + 1), path[0..end]);
+}
+
+// The path a build writes to (`-o`), when it has `..` in it, which an `Fs` traps on (`walk.dotdot`): the path, made absolute, and 0; or nothing and why
+// not (`docs/cli-in-cancho.md` section 43). A `..` is honoured only as a leading component (`../out`, `../../x/out`, `./../out`): it is taken off the
+// directory the command was run in as the system says it (`/bin/pwd`, with links already looked through), which is the directory the system's own `..`
+// names. 1: a `..` after a name (`a/../b`, which a link at `a` makes another place than the one taken lexically) or a name with two dots in a row
+// (`a..b`), which are refused; 2: the path is 4,096 bytes or more, the current directory could not be found, or the path made with it still has two dots in
+// a row or is too long.
+pub fn resolve_out[&h, &i, &x, &c, &p](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, path: &p [byte]) -> [heap, err_write, exec(""), clock, poll] (buffer.Buffer, int) {
+    if len(path) >= 4096 {
+        // Too long for an `Fs`, whatever its dots: not a `..` to refuse.
+        return (buffer.empty(heap, 0), 2);
+    }
+    var at = 0;
+    var up = 0;
+    var going = true;
+    while going {
+        if at + 1 < len(path) && lc.at(path, at) == '.' && lc.at(path, at + 1) == '.' && (at + 2 == len(path) || lc.at(path, at + 2) == '/') {
+            up = up + 1;
+            at = at + 2;
+        } else if at < len(path) && lc.at(path, at) == '.' && (at + 1 == len(path) || lc.at(path, at + 1) == '/') {
+            at = at + 1;
+        } else {
+            going = false;
+        }
+        while going && at < len(path) && lc.at(path, at) == '/' {
+            at = at + 1;
+        }
+    }
+    let rest = path[at..len(path)];
+    if up == 0 || walk.dotdot(rest) {
+        return (buffer.empty(heap, 0), 1);
+    }
+    let cwd = current_directory(heap, io, exec, clock);
+    var made = buffer.empty(heap, 0);
+    var why = 0;
+    borrow cwd as &cb in {
+        if len(buffer.bytes(cb)) == 0 || lc.at(buffer.bytes(cb), 0) != '/' {
+            why = 2;
+        } else {
+            buffer.drop(heap, made);
+            made = ancestor(heap, buffer.bytes(cb), up);
+        }
+    }
+    buffer.drop(heap, cwd);
+    if why != 0 {
+        return (made, why);
+    }
+    if len(rest) > 0 {
+        var slash = false;
+        borrow made as &mb in {
+            slash = lc.at(buffer.bytes(mb), len(buffer.bytes(mb)) - 1) != '/';
+        }
+        if slash {
+            made = buffer.push(heap, made, byte_of('/'));
+        }
+        made = buffer.append(heap, made, rest);
+    }
+    borrow made as &mb in {
+        if walk.dotdot(buffer.bytes(mb)) {
+            why = 2;
+        }
+    }
+    return (made, why);
+}
+
 // The program at `exe` run with `input` on its standard input, and its standard output and standard error written, when it is over, to ours. Its own
 // status, or 3.
 pub fn run_built[&h, &i, &x, &c, &p, &n](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, exe: &p [byte], input: &n [byte]) -> [heap, io_write, err_write, exec(""), clock, poll] int {
@@ -851,7 +952,7 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
             // A clean-up of the native backend left out (`docs/native-backend.md` section 22.7), for bisection; not in `--help`.
             n = n + 1;
             if n >= arg_count(args) || clibase.pass_named(arg(args, n)) == 0 {
-                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength or dead");
+                return clibase.usage_error(heap, io, "`--without` needs a clean-up of the native backend: fold, strength, dead or widen");
             }
             tuned = true;
         } else if !ids && !layout && authority == 0 && bytes.equal(word, "--inline") {
@@ -994,7 +1095,33 @@ pub fn program_command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args:
                 target = buffer.append(heap, target, ".cancho-run");
             }
         }
-        if !host_given {
+        // A `-o` with `..` in it is resolved here, once, so that nothing after (the host's note, the module, the object, the linker's log, the program and
+        // `run`'s start and removal of it) opens a path an `Fs` traps on; or it is refused before anything is written (section 43).
+        var up = false;
+        borrow target as &tp in {
+            up = walk.dotdot(buffer.bytes(tp));
+        }
+        if up {
+            var made = buffer.empty(heap, 0);
+            var why = 0;
+            borrow target as &tp in {
+                let (resolved, refused) = resolve_out(heap, io, exec, clock, buffer.bytes(tp));
+                buffer.drop(heap, made);
+                made = resolved;
+                why = refused;
+                if why == 1 {
+                    clibase.complain(heap, io, buffer.bytes(tp), "the output path takes `..` only at its start (`../out`), where it is the directory above the one the command was run in: a `..` after a name, or a name with two dots in a row, is refused (docs/cli-in-cancho.md section 43)");
+                    status = 2;
+                }
+                if why == 2 {
+                    clibase.complain(heap, io, buffer.bytes(tp), "the output path cannot be opened: it is 4,096 bytes or more, or its `..` could not be resolved (the directory the command was run in could not be found, or the path made with it still has two dots in a row or is too long) (docs/cli-in-cancho.md section 43)");
+                    status = 3;
+                }
+            }
+            buffer.drop(heap, target);
+            target = made;
+        }
+        if !host_given && status == 0 {
             borrow target as &tp in {
                 var note = buffer.append(heap, buffer.empty(heap, len(buffer.bytes(tp)) + 8), buffer.bytes(tp));
                 note = buffer.append(heap, note, ".host");

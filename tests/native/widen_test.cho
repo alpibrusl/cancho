@@ -1,0 +1,253 @@
+// widen_test.cho -- the index checks of a stretch merged into the first (`docs/native-backend.md` section 30.3), and those that must not be: a group of two
+// checks of `x` and `x + c` against one length is merged, the first given `c` to add, when every index is at least 0 (with `x` as large as the largest
+// number too); it is not across a store, a call, a division by a value, a block with another way in, a branch on a condition, nor when the least index may
+// be below 0, the lengths differ, a length is loaded again after a store, or the first compare is used again. And no damaged byte or truncation of a module
+// reaches a trap in the pass.
+//
+//     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho compiler/native/ranges.cho compiler/native/widen.cho compiler/native/opt.cho compiler/native/folding.cho compiler/native/dead.cho compiler/native/passes.cho compiler/native/reduce.cho compiler/native/ct.cho tests/native/widen_test.cho
+
+import std.test;
+import std.buffer;
+import selfhost.llmod as lm;
+import selfhost.llread as lr;
+import selfhost.lltop as lt;
+import selfhost.llout as out;
+import selfhost.llvalue as lv;
+import selfhost.a64fn;
+import selfhost.mem2reg as m2;
+import selfhost.ranges as rg;
+import selfhost.widen as wd;
+
+fn declarations() -> [] &static [byte] {
+    return "declare void @cancho_trap()\ndeclare void @g()\ndeclare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)\n@G = global {ptr, i64} zeroinitializer\n";
+}
+
+// A group as the front end writes one (with a variable, so that the code generator makes values of the function's): `x` (made by `x`, after the lines `before`, which end in the block it is in) checked against `first` and its element read, the lines `between`, then
+// `x + c` made with its overflow check, checked against `second` and its element read.
+fn group[&h](heap: &!h Heap, x: &static [byte], before: &static [byte], first: &static [byte], between: &static [byte], c: &static [byte], second: &static [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 2048), "define i64 @f(ptr %p, i64 %n, i64 %m, i64 %y, ptr %q) {\nentry:\n  %s = alloca i64\n  store i64 0, ptr %s\n");
+    b = buffer.append(heap, b, before);
+    b = buffer.append(heap, b, "  %x = ");
+    b = buffer.append(heap, b, x);
+    b = buffer.append(heap, b, "\n  %c0 = icmp uge i64 %x, ");
+    b = buffer.append(heap, b, first);
+    b = buffer.append(heap, b, "\n  br i1 %c0, label %t0, label %k0\nt0:\n  call void @cancho_trap()\n  unreachable\nk0:\n  %a0 = getelementptr i64, ptr %p, i64 %x\n  %v0 = load i64, ptr %a0\n");
+    b = buffer.append(heap, b, between);
+    b = buffer.append(heap, b, "  %s1 = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %x, i64 ");
+    b = buffer.append(heap, b, c);
+    b = buffer.append(heap, b, ")\n  %i1 = extractvalue {i64, i1} %s1, 0\n  %o1 = extractvalue {i64, i1} %s1, 1\n  br i1 %o1, label %t1, label %k1\nt1:\n  call void @cancho_trap()\n  unreachable\nk1:\n  %c1 = icmp uge i64 %i1, ");
+    b = buffer.append(heap, b, second);
+    b = buffer.append(heap, b, "\n  br i1 %c1, label %t2, label %k2\nt2:\n  call void @cancho_trap()\n  unreachable\nk2:\n  %a1 = getelementptr i64, ptr %p, i64 %i1\n  %v1 = load i64, ptr %a1\n  %r = add i64 %v0, %v1\n  ret i64 %r\n}\n");
+    return buffer.append(heap, b, declarations());
+}
+
+// The module read, its first function's variables made values, its checks decided and merged: how many checks were merged, and the most any compare of
+// it was given to add.
+fn merged[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] (int, int) {
+    let table = box_slice(heap, lm.room(text), 0);
+    var count = 0 - 1;
+    var most = 0;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        test.assert_eq(lt.read(text, m, 1), 0);
+        var func = lm.cell(m, lm.h_rec());
+        while func < lm.cell(m, lm.h_top()) && func > 0 && lm.cell(m, func) != lr.r_func() {
+            func = lm.next_record(m, func);
+        }
+        let side = box_slice(heap, m2.room(m), 0);
+        let code = box_slice(heap, out.room(m), 0);
+        borrow mut side as &!sw in {
+            borrow mut code as &!cw in {
+                let s = contents(sw);
+                let o = contents(cw);
+                out.layout(m, o);
+                test.assert_eq(m2.layout(m, s), 0);
+                test.assert_eq(m2.promote(m, s, func), 0);
+                let decided = rg.decide(text, m, s, o, func);
+                let before = o[out.h_index_gone()];
+                count = wd.run(text, m, s, o, func, decided);
+                test.assert_eq(o[out.h_index_gone()] - before, count);
+                var at = func;
+                while at < lm.cell(m, lm.h_top()) && at > 0 && lm.cell(m, at) != lr.r_end() {
+                    if lm.cell(m, at) == lr.r_instr() && lv.widened(m, at) > most {
+                        most = lv.widened(m, at);
+                    }
+                    at = lm.next_record(m, at);
+                }
+            }
+        }
+        unbox_slice(heap, side);
+        unbox_slice(heap, code);
+    }
+    unbox_slice(heap, table);
+    return (count, most);
+}
+
+fn merged_of[&h](heap: &!h Heap, b: buffer.Buffer) -> [heap] (int, int) {
+    var r = (0 - 1, 0 - 1);
+    borrow b as &bb in {
+        r = merged(heap, buffer.bytes(bb));
+    }
+    buffer.drop(heap, b);
+    return r;
+}
+
+fn test_a_group_of_two_is_merged_into_the_first_which_adds_the_difference[&h](heap: &!h Heap) -> [heap] int {
+    let (n, extra) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "", "2", "%n"));
+    test.assert_eq(n, 1);
+    test.assert_eq(extra, 2);
+    // The first the largest: it adds nothing, and the second, one below it, is at least 0 since `x` is at least 1.
+    let (n3, extra3) = merged_of(heap, group(heap, "add i64 %z, 1", "  %z = and i64 %y, 255\n", "%n", "", "-1", "%n"));
+    test.assert_eq(n3, 1);
+    test.assert_eq(extra3, 0);
+    // Across a division by a constant, which cannot fault.
+    let (n4, extra4) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  %d = sdiv i64 %v0, 3\n", "7", "%n"));
+    test.assert_eq(n4, 1);
+    test.assert_eq(extra4, 7);
+    return 0;
+}
+
+fn test_an_index_as_large_as_the_largest_number_is_merged[&h](heap: &!h Heap) -> [heap] int {
+    // `x` up to 2^63 - 1: `x + 2` read without its sign does not wrap, and its overflow check, which stays, traps first when it overflows with its sign.
+    let (n, extra) = merged_of(heap, group(heap, "lshr i64 %y, 1", "", "%n", "", "2", "%n"));
+    test.assert_eq(n, 1);
+    test.assert_eq(extra, 2);
+    return 0;
+}
+
+fn test_a_least_index_that_may_be_below_zero_is_not_merged[&h](heap: &!h Heap) -> [heap] int {
+    let (n, extra) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "", "-1", "%n"));
+    test.assert_eq(n, 0);
+    test.assert_eq(extra, 0);
+    let (n2, extra2) = merged_of(heap, group(heap, "add i64 %y, 0", "", "%n", "", "2", "%n"));
+    test.assert_eq(n2, 0);
+    test.assert_eq(extra2, 0);
+    return 0;
+}
+
+fn test_nothing_is_merged_across_an_effect[&h](heap: &!h Heap) -> [heap] int {
+    let (n, extra) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  store i64 0, ptr %q\n", "2", "%n"));
+    test.assert_eq(n, 0);
+    test.assert_eq(extra, 0);
+    let (n2, extra2) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  call void @g()\n", "2", "%n"));
+    test.assert_eq(n2, 0);
+    test.assert_eq(extra2, 0);
+    let (n3, extra3) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  %d = sdiv i64 %v0, %m\n", "2", "%n"));
+    test.assert_eq(n3, 0);
+    test.assert_eq(extra3, 0);
+    return 0;
+}
+
+// `x` made first; then a block that goes round the first check to the second's block, which so has two ways in.
+fn two_ways_in() -> [] &static [byte] {
+    return "define i64 @f(ptr %p, i64 %n, i64 %y) {\nentry:\n  %x = and i64 %y, 255\n  %z = icmp eq i64 %y, 7\n  br i1 %z, label %side, label %go\nside:\n  br label %j\ngo:\n  %c0 = icmp uge i64 %x, %n\n  br i1 %c0, label %t0, label %k0\nt0:\n  call void @cancho_trap()\n  unreachable\nk0:\n  br label %j\nj:\n  %s1 = call {i64, i1} @llvm.sadd.with.overflow.i64(i64 %x, i64 2)\n  %i1 = extractvalue {i64, i1} %s1, 0\n  %o1 = extractvalue {i64, i1} %s1, 1\n  br i1 %o1, label %t1, label %k1\nt1:\n  call void @cancho_trap()\n  unreachable\nk1:\n  %c1 = icmp uge i64 %i1, %n\n  br i1 %c1, label %t2, label %k2\nt2:\n  call void @cancho_trap()\n  unreachable\nk2:\n  %a1 = getelementptr i64, ptr %p, i64 %i1\n  %v1 = load i64, ptr %a1\n  ret i64 %v1\n}\n";
+}
+
+fn test_a_stretch_ends_at_another_way_in_and_at_a_branch_on_a_condition[&h](heap: &!h Heap) -> [heap] int {
+    // The second check's block is also reached from `side`, which did not pass the first.
+    var two = buffer.append(heap, buffer.empty(heap, 2048), two_ways_in());
+    two = buffer.append(heap, two, declarations());
+    let (n, extra) = merged_of(heap, two);
+    test.assert_eq(n, 0);
+    test.assert_eq(extra, 0);
+    // A branch on a condition that is not a check, both ways to blocks that join.
+    let (n2, extra2) = merged_of(heap, group(heap, "and i64 %y, 255", "  %z = icmp eq i64 %y, 7\n", "%n", "  br i1 %z, label %left, label %right\nleft:\n  br label %j\nright:\n  br label %j\nj:\n", "2", "%n"));
+    test.assert_eq(n2, 0);
+    test.assert_eq(extra2, 0);
+    // A branch on a condition that may leave before the second check: the first must not trap for it.
+    let (n4, extra4) = merged_of(heap, group(heap, "and i64 %y, 255", "  %z = icmp eq i64 %y, 7\n", "%n", "  br i1 %z, label %out, label %j\nout:\n  ret i64 0\nj:\n", "2", "%n"));
+    test.assert_eq(n4, 0);
+    test.assert_eq(extra4, 0);
+    // A plain jump to a block with no other way in: the stretch goes on.
+    let (n3, extra3) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  br label %j\nj:\n", "2", "%n"));
+    test.assert_eq(n3, 1);
+    test.assert_eq(extra3, 2);
+    return 0;
+}
+
+fn test_the_lengths_must_be_one[&h](heap: &!h Heap) -> [heap] int {
+    let (n, extra) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "", "2", "%m"));
+    test.assert_eq(n, 0);
+    test.assert_eq(extra, 0);
+    // Two loads of one global's length, nothing stored between: one length.
+    let (n2, extra2) = merged_of(heap, group(heap, "and i64 %y, 255", "  %g0 = load {ptr, i64}, ptr @G\n  %n0 = extractvalue {ptr, i64} %g0, 1\n", "%n0", "  %g1 = load {ptr, i64}, ptr @G\n  %n1 = extractvalue {ptr, i64} %g1, 1\n", "2", "%n1"));
+    test.assert_eq(n2, 1);
+    test.assert_eq(extra2, 2);
+    // A store between the first load and the first check: the global may have changed before the second load.
+    let (n3, extra3) = merged_of(heap, group(heap, "and i64 %y, 255", "  %g0 = load {ptr, i64}, ptr @G\n  %n0 = extractvalue {ptr, i64} %g0, 1\n  store i64 0, ptr %q\n", "%n0", "  %g1 = load {ptr, i64}, ptr @G\n  %n1 = extractvalue {ptr, i64} %g1, 1\n", "2", "%n1"));
+    test.assert_eq(n3, 0);
+    test.assert_eq(extra3, 0);
+    return 0;
+}
+
+fn test_a_first_compare_used_again_is_not_changed[&h](heap: &!h Heap) -> [heap] int {
+    let (n, extra) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  %u = zext i1 %c0 to i64\n  store i64 %u, ptr %q\n", "2", "%n"));
+    test.assert_eq(n, 0);
+    let (n2, extra2) = merged_of(heap, group(heap, "and i64 %y, 255", "", "%n", "  %u = zext i1 %c0 to i64\n", "2", "%n"));
+    test.assert_eq(n2, 0);
+    test.assert_eq(extra2, 0);
+    return 0;
+}
+
+// The module read and each function through the pass, the analysis, the merging and the code generator: the test is that it returns.
+fn through[&h, &t](heap: &!h Heap, text: &t [byte]) -> [heap] int {
+    let table = box_slice(heap, lm.room(text), 0);
+    var gone = 0;
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 1) == 0 {
+            let side = box_slice(heap, m2.room(m), 0);
+            let code = box_slice(heap, out.room(m), 0);
+            borrow mut side as &!sw in {
+                borrow mut code as &!cw in {
+                    let o = contents(cw);
+                    a64fn.generate_checked(text, m, contents(sw), o, true);
+                    if len(o) >= out.header() {
+                        gone = o[out.h_index_gone()];
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+            unbox_slice(heap, code);
+        }
+    }
+    unbox_slice(heap, table);
+    return gone;
+}
+
+fn test_no_damage_to_a_module_reaches_a_trap_in_the_pass[&h](heap: &!h Heap) -> [heap] int {
+    let b = group(heap, "and i64 %y, 255", "  %g0 = load {ptr, i64}, ptr @G\n  %n0 = extractvalue {ptr, i64} %g0, 1\n", "%n0", "  %g1 = load {ptr, i64}, ptr @G\n  %n1 = extractvalue {ptr, i64} %g1, 1\n", "2", "%n1");
+    var had = 0;
+    borrow b as &bb in {
+        let text = buffer.bytes(bb);
+        test.assert(through(heap, text) > 0);
+        let copy = box_slice(heap, len(text), byte_of(0));
+        borrow mut copy as &!cw in {
+            let c = contents(cw);
+            var k = 0;
+            while k < len(text) {
+                c[k] = text[k];
+                k = k + 1;
+            }
+            let with = " %0,x\n9-";
+            k = 0;
+            while k < len(text) {
+                var j = 0;
+                while j < len(with) {
+                    c[k] = with[j];
+                    if through(heap, c) > 0 {
+                        had = had + 1;
+                    }
+                    j = j + 1;
+                }
+                c[k] = text[k];
+                through(heap, text[0..k]);
+                k = k + 1;
+            }
+        }
+        unbox_slice(heap, copy);
+    }
+    buffer.drop(heap, b);
+    test.assert(had > 100);
+    return 0;
+}

@@ -419,6 +419,15 @@ fn compared[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         first = fr.ra();
         fr.operand(m, o, a, fr.ra(), signed);
     }
+    let extra = lv.widened(m, rec);
+    if extra > 0 {
+        // What the compare adds to its first operand (`docs/native-backend.md` section 30.3), in `rax`.
+        if first != fr.ra() {
+            e.mov_rr(o, 8, fr.ra(), first);
+            first = fr.ra();
+        }
+        e.alu_ri(o, 0, 8, fr.ra(), extra);
+    }
     let c = lv.number(m, o, b, signed);
     if c.good && c.offset >= 0 - 2147483648 && c.offset <= 2147483647 {
         return e.alu_ri(o, 7, 8, first, c.offset);
@@ -1241,13 +1250,93 @@ fn small_constant[&m](m: &m [int], at: int) -> [] bool {
     return c.good && (c.slot < 0 || c.offset > 0 - (1 << 30) && c.offset < 1 << 30);
 }
 
-// The call at `rec`, its arguments put straight in their registers (`direct_arguments`), and a scalar result straight into the register its local has.
+// The register a cycle of a call's copy keeps an `xmm` register in, as a move's number: `rax`, through `movq` (`docs/native-backend.md` section 29.2).
+fn through_rax() -> [] int {
+    return 64;
+}
+
+// Move `k` of a call's copy made: a register into a register, or the operand loaded into its register.
+fn call_move[&m, &o](m: &m [int], o: &!o [int], k: int) -> [] int {
+    let d = lv.move_cell(o, k, 0);
+    let from = lv.move_cell(o, k, 1);
+    let at = lv.move_cell(o, k, 4);
+    if from == through_rax() {
+        return e.movq_xr(o, 1, 8, d - 32, fr.ra());
+    }
+    if from >= 32 {
+        return fr.move_fp(o, d - 32, from - 32);
+    }
+    if from >= 0 {
+        return fr.mov(o, d, from);
+    }
+    if d >= 32 {
+        return fr.operand_fp(m, o, at, d - 32);
+    }
+    return fr.operand(m, o, at, d, false);
+}
+
+// The moves of a call's arguments made as one parallel copy (section 29.2): each whose register no move left reads; when there is none, the moves left
+// are cycles of registers, and the register of the first is kept in `r10`, or for an `xmm` one in `rax` (not `xmm1`, the phi copy's: `xmm0` and `xmm1`
+// are arguments' registers the copy may have written), while its cycle is undone. Neither is an argument's register.
+fn call_copy[&m, &o](m: &m [int], o: &!o [int], moves: int) -> [] int {
+    var left = moves;
+    var rounds = 0;
+    while left > 0 && !out.failed(o) && rounds <= 4 * moves + 4 {
+        rounds = rounds + 1;
+        let k = lv.ready(o, moves, false);
+        if k >= 0 {
+            call_move(m, o, k);
+            lv.set_move(o, k, 0, 0 - 1);
+            left = left - 1;
+        } else {
+            let d = lv.move_cell(o, lv.ready(o, moves, true), 0);
+            if d >= 32 {
+                e.movq_xr(o, 0, 8, d - 32, fr.ra());
+                lv.redirect(o, moves, d, through_rax());
+            } else {
+                fr.mov(o, fr.src(), d);
+                lv.redirect(o, moves, d, fr.src());
+            }
+        }
+    }
+    if left > 0 {
+        return out.fail(o, out.why_room());
+    }
+    return 0;
+}
+
+// The call at `rec`, its arguments put straight in their registers (`direct_arguments`), and a scalar result straight into the register its local has. The
+// arguments in three steps (section 29.2): a scalar that goes to the stack stored through `rax` while every source is where it was; the scalars that go in
+// registers as one parallel copy; then, counted again, an aggregate's parts from its slot through `r11`, which write only their own registers.
 fn direct_call[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     let callee = opnd(m, rec, 0);
     let kind = lm.cell(m, callee + 1);
     let ty = type_of(m, rec);
     cc.reset(o);
+    var moves = 0;
     var k = 1;
+    while k < count_of(m, rec) && !out.failed(o) {
+        let a = opnd(m, rec, k);
+        let ty = lm.cell(m, a);
+        if lm.cell(m, a + 1) != lr.o_align() && lv.is_aggregate(m, ty) {
+            cc.walk(m, o, ty, 0, cc.w_count(), 0);
+        } else if lm.cell(m, a + 1) != lr.o_align() {
+            let r = cc.arrival(m, o, ty);
+            let place = o[cc.h_stack()];
+            cc.walk(m, o, ty, 0, cc.w_count(), 0);
+            if r >= 0 {
+                moves = lv.add_argument(o, moves, r, lv.numbered(m, ty, fr.register_of(m, o, a)), ty, a);
+            } else {
+                // Eight bytes of the stack, the value with zeros above it.
+                fr.operand(m, o, a, fr.ra(), false);
+                fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
+            }
+        }
+        k = k + 1;
+    }
+    call_copy(m, o, moves);
+    cc.reset(o);
+    k = 1;
     while k < count_of(m, rec) && !out.failed(o) {
         let a = opnd(m, rec, k);
         let ty = lm.cell(m, a);
@@ -1255,18 +1344,7 @@ fn direct_call[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
             fr.add_offset(o, fr.dst(), fr.sp(), out.slot(o, lm.cell(m, a + 2)));
             cc.walk(m, o, ty, 0, cc.w_argument(), 0);
         } else if lm.cell(m, a + 1) != lr.o_align() {
-            let r = cc.arrival(m, o, ty);
-            let place = o[cc.h_stack()];
             cc.walk(m, o, ty, 0, cc.w_count(), 0);
-            if r >= 32 {
-                fr.operand_fp(m, o, a, r - 32);
-            } else if r >= 0 {
-                fr.operand(m, o, a, r, false);
-            } else {
-                // Eight bytes of the stack, the value with zeros above it.
-                fr.operand(m, o, a, fr.ra(), false);
-                fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
-            }
         }
         k = k + 1;
     }
