@@ -157,7 +157,7 @@ fn take[&h, &b, &v, &t, &u, &k, &w](heap: &!h Heap, base_view: &b [byte], varian
     }
     var va = 0;
     var ta = 0;
-    while va <= len(variant_views) {
+    while va < len(variant_views) {
         let ve = piece_end(variant_views, va);
         let te = piece_end(variant_texts, ta);
         if has_value(heap, variant_views[va..ve], key, value) {

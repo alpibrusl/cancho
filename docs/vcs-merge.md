@@ -96,13 +96,18 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
 3. Writing the merged program text. **Built for root-module functions:** `compiler/vcsassemble.cho`, `assemble`, takes the
    base and variant views and texts, decides with `vcsmerge.decide`, and writes, for each taken key `fn NAME`, the text of
-   that function from `fn` to its closing brace (`nstart`..`nend`; the span measurement is in the probe of the section 6
-   entry for slice 3 above). A conflict writes nothing and returns the conflicts. The header is the base's text before the
-   first declaration (its `module` line); a variant whose header differs is refused. Measured by
-   `tests/commands/vcs_assemble.sh` on `tests/vcs_fixtures/assemble/driver.cho`: A (a change and an addition taken, text
-   written), B (a conflict, no text), C (an import in the variant that changes g: refused), D (a variant with another
-   module line: refused). **Limits, all recorded in the module's header:** only root-module `fn` declarations (a `type`, a
-   `static`, or an import in a text a taken declaration comes from is refused); comments and blank lines between
-   declarations are not kept; the key order is `decide`'s, not the base order section 3 names; the fixture's views are
-   written by hand, not from `vcsdecl.view`, so the link between a view's bodies and a text is not yet measured on real
-   files. Still to do: that link on real programs; the gate on the merged result; the command; the op records.
+   that function from `fn` to its closing brace (`nstart`..`nend`, the span measured by the probe). A conflict writes
+   nothing and returns the conflicts. The header is the base's text before the first declaration (its `module` line); a
+   variant whose header differs is refused. Measured by `tests/commands/vcs_assemble.sh` on hand-written views (A: a change
+   and an addition taken, B: a conflict, C: an import in the changed variant refused, D: another module line refused), and
+   by `tests/commands/vcs_assemble_real.sh` on real views: `vcsdecl.view` of `tests/vcs_fixtures/assemble/real/base.cho`
+   and `variant.cho` (`tests/accept/wrapping_arithmetic.cho` with one constant changed). The merge takes the variant's
+   `highest` and keeps every other function byte-identical to the base, and the result passes `cancho check`. This is the
+   link between view bodies and texts, measured on a real program. **Found on the way:** `decide` counted a trailing
+   empty variant when the variants end with byte 1 (their documented form), so a single variant conflicted with an
+   empty one; its loops now stop at the end of the list (`q < len`), and the merge fixture is unchanged. **Limits:** only
+   root-module `fn` declarations are written: a real program with a type (`res struct`, `struct`, `enum`) is refused:
+   the first attempt, `tests/accept/borrow_and_return.cho`, was refused, which the non-function rule accounts for (the struct
+   `Ticket`), though that cause is inferred from the rule, not measured separately; comments and blank lines between declarations are not
+   kept; the key order is `decide`'s, not the base order section 3 names. Still to do: types and statics in the
+   assembly; the gate on the merged result; the command; the op records.
