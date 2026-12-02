@@ -1247,11 +1247,11 @@ pub fn naked_function[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], fu
 }
 
 // Is the argument at `a`, of type `of`, one the copy moves (section 29.2, step 2): a value in a register, or a number made where it is passed?
-fn copied[&m, &o](m: &m [int], o: &o [int], a: int, of: int) -> [] bool {
+fn copied[&m, &o](m: &m [int], o: &o [int], a: int, of: int, rec: int) -> [] bool {
     if !cc.one_register(m, of) {
         return false;
     }
-    if fr.register_of(m, o, a) >= 0 {
+    if lv.argument_register(m, o, a, rec) >= 0 {
         return true;
     }
     let constant = lm.cell(m, a + 1) == lr.o_int() || lm.cell(m, a + 1) == lr.o_word();
@@ -1274,17 +1274,18 @@ fn arguments_copied[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec:
             cc.argument_begins(m, o, lm.cell(m, callee), j);
             j = j + 1;
             let of = lm.cell(m, a);
-            let r = fr.register_of(m, o, a);
-            if copied(m, o, a, of) && r >= 0 {
+            // A local's copy, when this call is the one it is read at (`docs/native-backend.md` section 31.2).
+            let r = lv.argument_register(m, o, a, rec);
+            if copied(m, o, a, of, rec) && r >= 0 {
                 let d = cc.argument_register(m, o, of, r);
                 if d >= 0 {
                     moves = lv.add_argument(o, moves, d, lv.numbered(m, of, r), of, a);
                 }
-            } else if copied(m, o, a, of) && o[cc.h_gp()] < 8 {
+            } else if copied(m, o, a, of, rec) && o[cc.h_gp()] < 8 {
                 // A number (more of them once they are folded, section 22.3): made where it is passed.
                 moves = lv.add_argument(o, moves, o[cc.h_gp()], 0 - 1, of, a);
                 o[cc.h_gp()] = o[cc.h_gp()] + 1;
-            } else if copied(m, o, a, of) {
+            } else if copied(m, o, a, of, rec) {
                 fr.operand(m, o, a, 16, false);
                 cc.from_register(m, o, of, 16, cc.w_argument());
             } else {
@@ -1304,7 +1305,7 @@ fn arguments_copied[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec:
             cc.argument_begins(m, o, lm.cell(m, callee), j);
             j = j + 1;
             let of = lm.cell(m, a);
-            if copied(m, o, a, of) {
+            if copied(m, o, a, of, rec) {
                 cc.walk(m, o, of, 0, cc.w_count(), 0);
             } else {
                 let place = fr.in_frame(text, m, o, a, of, scratch);

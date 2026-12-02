@@ -348,12 +348,12 @@ fn region_len(r: int, n: int, i: int, b: int, e: int) -> [] int {
 }
 
 // The cells the register allocator asks for a function of at most `n` names, `i` instructions and `b` blocks: for each value (the names and as many new
-// phis again, which is what the code generator makes room for) eleven cells, two for each block, four bit sets of the values for each block, two for each
-// position of the order (`regalloc.need`, which must not ask for more).
+// phis again, which is what the code generator makes room for) twenty-two cells (eleven, and as many for its copy, `docs/native-backend.md` section 31.3),
+// four for each block, four bit sets of the values for each block, two for each position of the order (`regalloc.need`, which must not ask for more).
 pub fn alloc_room(n: int, i: int, b: int) -> [] int {
     let u = 2 * n + 8;
     let words = (u + 63) / 64;
-    return 32 + 11 * u + 2 * b + 4 * b * words + 2 * (2 * (i + b) + 8) + 64;
+    return 32 + 22 * u + 4 * b + 4 * b * words + 2 * (2 * (i + b) + 8) + 64;
 }
 
 // The cells `ranges.cho` asks for a function of at most `n` names, `i` instructions and `b` blocks: six for each value (the names and as many new phis

@@ -1325,7 +1325,8 @@ fn direct_call[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
             let place = o[cc.h_stack()];
             cc.walk(m, o, ty, 0, cc.w_count(), 0);
             if r >= 0 {
-                moves = lv.add_argument(o, moves, r, lv.numbered(m, ty, fr.register_of(m, o, a)), ty, a);
+                // A local's copy, when this call is the one it is read at (`docs/native-backend.md` section 31.2).
+                moves = lv.add_argument(o, moves, r, lv.numbered(m, ty, lv.argument_register(m, o, a, rec)), ty, a);
             } else {
                 // Eight bytes of the stack, the value with zeros above it.
                 fr.operand(m, o, a, fr.ra(), false);

@@ -792,6 +792,7 @@ fn function[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o 
             var id = 0;
             while id < locals {
                 out.set_reg(o, id, ra.register(s, id));
+                out.set_copy(o, id, ra.copy_register(s, id), ra.copy_call(s, id));
                 id = id + 1;
             }
             o[out.h_saved()] = ra.kept(s);
