@@ -1,0 +1,98 @@
+module real_driver;
+
+// The real-file check of the merged text (#520, `docs/vcs-merge.md` section 6, slice 3): the views of two real programs, `base.cho` and `variant.cho` (the base with
+// one function changed), are made by `vcsdecl.view`, and `vcsassemble.assemble` writes the merge of them. The views and the texts are the real ones: no view is written by hand.
+// Run by `tests/commands/vcs_assemble_real.sh` from the root of the repository. It prints the merged text, the conflicts, and `ok`.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.clibase;
+import selfhost.vcsdecl;
+import selfhost.vcsassemble;
+
+// The one variant `x` as `vcsmerge.decide` takes the variants: its bytes, then byte 1.
+fn one_variant[&h, &x](heap: &!h Heap, x: &x [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(x) + 1), x);
+    return buffer.push(heap, out, byte_of(1));
+}
+
+fn run[&h, &i, &f](heap: &!h Heap, io: &!i Io, fs: &f Fs("")) -> [heap, io_write, fs_read(""), file_read] int {
+    let base_read = clibase.read_file(heap, fs, "tests/vcs_fixtures/assemble/real/base.cho");
+    let clibase.Contents { bytes, failed } = base_read;
+    let base_bytes = bytes;
+    let base_failed = failed;
+    let var_read = clibase.read_file(heap, fs, "tests/vcs_fixtures/assemble/real/variant.cho");
+    let clibase.Contents { bytes, failed } = var_read;
+    let var_bytes = bytes;
+    let var_failed = failed;
+    if base_failed != 0 || var_failed != 0 {
+        buffer.drop(heap, base_bytes);
+        buffer.drop(heap, var_bytes);
+        console.write_all(io, "cannot read the fixtures\n");
+        return 1;
+    }
+    var status = 0;
+    borrow base_bytes as &bb in {
+        borrow var_bytes as &vb in {
+            let (bv, bok) = vcsdecl.view(heap, io, buffer.bytes(bb));
+            let (vv, vok) = vcsdecl.view(heap, io, buffer.bytes(vb));
+            if !bok || !vok {
+                console.write_all(io, "a fixture does not parse\n");
+                status = 1;
+            } else {
+                borrow bv as &bvb in {
+                    borrow vv as &vvb in {
+                        let variants = one_variant(heap, buffer.bytes(vvb));
+                        let vtexts = one_variant(heap, buffer.bytes(vb));
+                        borrow variants as &vsb in {
+                            borrow vtexts as &vtb in {
+                                let (text, conflicts, assembled) = vcsassemble.assemble(heap, buffer.bytes(bvb), buffer.bytes(vsb), buffer.bytes(bb), buffer.bytes(vtb));
+                                borrow text as &tb in {
+                                    console.write_all(io, buffer.bytes(tb));
+                                }
+                                console.write_all(io, "--- conflicts\n");
+                                borrow conflicts as &cb in {
+                                    console.write_all(io, buffer.bytes(cb));
+                                }
+                                console.write_all(io, "--- ok ");
+                                if assembled {
+                                    console.write_all(io, "1\n");
+                                } else {
+                                    console.write_all(io, "0\n");
+                                }
+                                buffer.drop(heap, text);
+                                buffer.drop(heap, conflicts);
+                            }
+                        }
+                        buffer.drop(heap, variants);
+                        buffer.drop(heap, vtexts);
+                    }
+                }
+            }
+            buffer.drop(heap, bv);
+            buffer.drop(heap, vv);
+        }
+    }
+    buffer.drop(heap, base_bytes);
+    buffer.drop(heap, var_bytes);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(ffi);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!j in {
+            borrow mut fs as &!f in {
+                status = run(h, j, f);
+            }
+        }
+    }
+    release(fs);
+    release(io);
+    release(heap);
+    return status;
+}
