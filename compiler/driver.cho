@@ -499,6 +499,11 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
         // (`docs/native-ciphers.md`, AArch64 and x86-64).
         emit.str(st, runtime.crypto_text(st[61]));
     }
+    if st[61] == 3 && st[55] & 4 != 0 {
+        // Where there is no system the two questions answer no and the instructions trap, for either backend (`docs/freestanding.md` 9): the
+        // library asks first, so it takes its own paths, and no system register is read behind a row that does not name it.
+        emit.str(st, nativert.ciphers());
+    }
     if st[55] & nativert.bit() != 0 {
         emit.str(st, nativert.helpers());
     }

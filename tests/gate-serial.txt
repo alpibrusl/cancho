@@ -5,6 +5,7 @@
 # in its old order, this file or not.
 script_tests/api                  listens and connects (an HTTP server and its client)
 script_tests/backends             listens; sleeps 0.3 s for a server to start
+script_tests/bare_crypto          boots QEMU and waits on its serial line
 script_tests/capture              deadlines of 0.6 s and 2 s on a child
 script_tests/conn_peer_sock       connects to a server it starts
 script_tests/freestanding         clock_ms, tcp_connect

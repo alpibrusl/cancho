@@ -54,7 +54,7 @@ measures. The two section flags let `--gc-sections` drop a function the program 
 
 For target 3 the driver writes **none** of the hosted support (`runtime.ll`, `os_*.ll`: files, processes, `errno`), not the
 `cancho_write_bytes` that calls `fwrite`, not `region_*.ll`, and none of the modules a hosted program gets for what it uses
-(directories, sockets, signals, processes, serial ports, the camera, the hardware AES). *(Corrected, the day it was written: the
+(directories, sockets, signals, processes, serial ports, the camera, the hardware AES: section 9 says what is written in its place). *(Corrected, the day it was written: the
 last group was first left in. A program built with `--std` got the directory and socket support because the library mentions
 them, 45 undefined functions of a libc, though the program called none. cancho-os found it on its first `import std.math`; the
 probe of the test is built with `--std` since.)* It writes the two globals the C `main` stores its arguments in, and
@@ -87,10 +87,12 @@ What is checked is the language: ownership, regions, effects, bounds, overflow. 
 calls a system.
 
 What needs a system does not, and **is refused by a rule** (`unsupported-on-target`), where the call is written: a builtin whose
-code calls the hosted runtime (`putchar`, `write_bytes`, the files, the sockets, the processes, the clock, `spawn`, and the
-ciphers and hashes, whose support is not written for this target). `bare.needs_system` says which, by the builtin's number: of the
-198, 53 do not need one (the capabilities, the slices, the bits, the arithmetic, the floats, `Mmio`, `Cpu`, and since section 8
-the five of the heap: `box`, `unbox`, `contents`, `box_slice`, `unbox_slice`).
+code calls the hosted runtime (`putchar`, `write_bytes`, the files, the sockets, the processes, the clock, `spawn`). `bare.needs_system`
+says which, by the builtin's number: of the 198, 63 do not need one (the capabilities, the slices, the bits, the arithmetic, the
+floats, `Mmio`, `Cpu`, since section 8 the five of the heap: `box`, `unbox`, `contents`, `box_slice`, `unbox_slice`, and since
+section 9 the ten hardware cipher and hash builtins). *(Corrected by section 9: this said the ciphers and hashes were refused too,
+"whose support is not written for this target", and 53. That refused every program that hashes with `std.crypto` or seals with
+`std.gcm`, `packages/tls` among them, although the library asks the question first and only the answer was missing.)*
 
 - **Only a call the program reaches is refused.** The checker writes every function of every module the program imports, so a
   library with one function that prints would refuse every program that imports it. Instead the call leaves a line in the function
@@ -186,3 +188,109 @@ gate runs on answers 9, the length of the object it made.
 
 What it does not do: join free blocks; give memory back to the regions; say how much is left; more than one thread. And the gate
 still runs no program for this target: that the allocator works is measured by cancho-os, not here.
+
+## 9. The hardware ciphers and hashes
+
+`std.crypto` and `std.gcm` ask the processor before they use its instructions: `hw_sha256()` before `sha256_blocks` and
+`sha256_block_words` (`compress_bytes` and `compress_block`, [`sha256-builtin.md`](sha256-builtin.md) section 5), `hw_aes_gcm()` before
+`aes_encrypt_block`, `aes_ctr32`, `ghash_update`, `ghash_powers`, `gcm_tag` and `gcm_tag_diff` ([`crypto-builtins.md`](crypto-builtins.md)
+sections 4 and 5). Until this section all ten were refused here (section 5, corrected), so a program that hashes or seals with the
+library did not build for this target, whichever path it would have taken.
+
+**The asker.** cancho-os wants the pure-cancho TLS client (`packages/tls` and `packages/x509`) in its kernel, for a connection out. The
+probe that measures it calls `tls.open`, `trust`, `seed`, `start`, `take`, `feed`, `send`, `recv` and `close`. Built by the compiler
+before this section with `--std --target aarch64-none-elf`: refused by `unsupported-on-target` at `packages/tls/server.cho:605`
+(`gcm.prepare` behind it asks `hw_aes_gcm()`), and behind that `std/crypto.cho` at its two calls of `hw_sha256()`.
+
+### 9.1 What is decided: the answer is no, and the instructions trap
+
+On this target `hw_sha256()` and `hw_aes_gcm()` answer **false**, always, and the eight builtins behind them **trap** if called, which no
+caller in the library does, since each branches on the question first. It is what a hosted processor without the instructions does
+with the native backend today, and what Cranelift and WebAssembly did (`crypto-builtins.md` section 5): the library takes its own
+software paths, the same code with either backend. Concretely:
+
+- the ten builtins leave `bare.needs_system`, so no `; needs-system` line is written for them and nothing is refused;
+- the module carries `nativert.ciphers()`, the text the native backend is given on a hosted target when nothing reaches the hardware
+  ([`native-ciphers.md`](native-ciphers.md) sections 4 and 13): `@cancho_hw_aes_gcm` and `@cancho_hw_sha256` return 0, the other eight
+  call `@cancho_trap`. It is written when the program calls one of the ten (feature bit 4), for either backend, in place of the
+  hardware file a hosted target gets. The call sites (`cryptocode.cho`: the length checks, then the call) are unchanged.
+
+So nothing of a hosted target changes: the hardware files of targets 0, 1 and 2, their run-time question (`getauxval`, `sysctlbyname`,
+`cpuid`) and the native backend's `settle` are as they were.
+
+### 9.2 Why not ask the processor
+
+An AArch64 processor says whether it has the instructions in `ID_AA64ISAR0_EL1` (bits 7:4 AES and PMULL, 15:12 SHA-2), and a kernel at EL1
+may read it: `cpu_read(cpu, "id_aa64isar0_el1")` is already a register of the `Cpu` ([`cpu.md`](cpu.md)). The Pi 5's Cortex-A76 has the
+Cryptographic Extension, so asking would let a kernel there take the hardware path. It is not done now, for four reasons:
+
+1. **The boards asked for have no instructions.** The Pi 3's BCM2837 and the Pi 4's BCM2711 leave the extension out (documented,
+   `native-ciphers.md` section 2: their Linux lists no `aes`, `pmull` or `sha2`). Asking would answer no on every board cancho-os runs on,
+   at the cost of a register read and a cache.
+2. **QEMU answers otherwise than the board, so the test would run the path the board does not.** Measured with a probe that reads the
+   register through a `Cpu` and prints its low three bytes, booted with `qemu-system-aarch64` 8.2.2 as `virt`: `-cpu cortex-a72` and
+   `-cpu cortex-a53` answer `0x011120` (AES and PMULL 2, SHA-1 1, SHA-2 1), `-cpu cortex-a76` `0x211120`. QEMU's `raspi3b` and `raspi4b`
+   use those two models. cancho-os's CI boots in QEMU; with the question asked, CI would hash on the instructions and the real Pi 4 in
+   software, and the code the board runs would be the code no test ran. With the constant, the two run the same code.
+3. **It would be authority the report does not show.** `hw_sha256()` performs nothing: its row is empty. A read of a system register is
+   a `cpu("...")` label everywhere else in a program for this target, which is how `cancho authority` lists what a kernel touches
+   ([`cpu.md`](cpu.md) section 2). A library function that read one behind an empty row would be the one hole in that list.
+4. **Not every program for this target runs at EL1.** A program built with `--program` ([`program-target.md`](program-target.md)) runs
+   at EL0, where reading an ID register is undefined unless the kernel traps and emulates it (Linux does; cancho-os does not). The
+   constant is right at either level.
+
+The later option, for when a board with the instructions asks (a Pi 5 with its console seen, cancho-os's `docs/pi5.md`): the
+hardware file written for this target, with the instructions and the answer given by the program, not read by the library. The
+kernel reads `id_aa64isar0_el1` through its `Cpu`, where the row says so, and tells the runtime once, before the first hash; until
+told, the answer is no. That keeps points 2 to 4 (QEMU's answer reaches only a kernel that chose to ask, and the read is in a row);
+it also needs the FP and SIMD unit on (`CPACR_EL1.FPEN`), which the boot code of the probes below sets and which a kernel that never
+used a float might not. Not built: no board asked for it.
+
+### 9.3 How it is checked
+
+`tests/commands/bare_crypto.sh` (three checks):
+
+- the TLS probe of the asker (`tests/probes/bare_tls.cho`) checks with nothing refused and builds with `--std --target aarch64-none-elf`,
+  as a module and as an object, by both backends; the module calls nothing it does not define, and its two questions are `ret i8 0`;
+- `tests/probes/bare_crypto.cho`, the library's SHA-256 (FIPS 180-4's one- and two-block examples, and 1,000 bytes that `compress_bytes`
+  takes fifteen blocks at a time, whole and in pieces) and AES-GCM (a 16- and a 32-byte key, 20 bytes of aad, 200 of text: sealed, opened,
+  and opened with a bit changed), the vectors Python's `hashlib` and `cryptography`'s: for this target its module answers no to both
+  questions, keeps no answer and calls nothing but the boot page's function; for this machine its module has the hardware file's two
+  kept answers and no constant question, with either backend;
+- the same probe, built for this target by each backend, linked with `tests/native/asm/virt.S` and booted with `qemu-system-aarch64 -M
+  virt -cpu cortex-a72`, a model that has the instructions: it prints no, no, and no byte wrong in any vector. The same module with
+  `@cancho_hw_sha256` answering 1, compiled by clang, prints the two answers and stops (`sha256_blocks` traps): the check can fail.
+
+`sha256_builtins.sh` and `crypto_builtins.sh` still hold `hw_sha256()` and `hw_aes_gcm()` to what the CPU of this machine says.
+
+### 9.4 Measured
+
+On linux-x86_64 (a processor with SHA-NI, AES-NI and `pclmulqdq`), by the compiler of the commit that builds this section:
+
+| | before | after |
+|---|---|---|
+| `check` of the TLS probe for this target | refused, `unsupported-on-target` at `packages/tls/server.cho:605` | nothing refused |
+| its object, LLVM (`size`: text) | none | 473,312 bytes |
+| its object, the backend of cancho's own | none | 680,648 bytes |
+| what either object leaves to the link (`nm -u`) | | `__cancho_heap_start`, `__cancho_heap_end` |
+| `bare_crypto.cho` booted in QEMU, either backend | refused | `00 00`, then no byte wrong in 4 hashes and 2 x 2 AES-GCM vectors, the changed bit refused |
+
+The ten functions cost little: the same probe with the questions written `false` and the calls `0` in a copy of the library made 80 bytes
+less text with LLVM, 1,228 less with the native backend.
+
+Nothing else in the way. The sources of `packages/tls`, `packages/x509` and the 21 modules of `std` they import (`aes`, `bigmod`,
+`bignum`, `bytes`, `chacha20`, `crypto`, `ecdh`, `ecdsa`, `ecdsa_sign`, `ed25519`, `field25519_51`, `gcm`, `hkdf`, `hmac`, `p256`,
+`p256_comb`, `p256_kernels`, `p256_pt`, `p256_vf`, `rsa`, `x25519`), comments left out, call no builtin that `bare.needs_system` still says
+needs a system. The clock and the random bytes are the caller's arguments (`tls.start` takes the time, `tls.seed` the seed), which is what
+a kernel has to give.
+
+Planted, each caught (the compiler rebuilt with the mistake, the script run against it):
+
+| mistake | caught by |
+|---|---|
+| the change missing (the compiler before it) | all three checks: `unsupported-on-target` at `server.cho:605` and at the probe |
+| `bare.needs_system` changed, the driver not writing `ciphers()` | LLVM: the module calls the hardware file's functions (eight for the TLS probe) and defines none, clang refuses it; the native backend refuses the module (`unsupported-by-backend`) |
+| `ciphers()` written for every target and the hardware file for none | the module for this machine has constant questions and no kept answer, with either backend; and `sha256_builtins.sh` (`hw_sha256()` 0 where the CPU says 1), `crypto_builtins.sh` (status 132) |
+| the question answering yes on this target | the booted probe stops after `01 00` (the check in the script itself) |
+| SHA-256's first round constant changed, in a copy of `std` (`--std-dir`) | the booted probe: 32, 32, 31 and 31 bytes wrong |
+| AES-GCM's software seal starting its counter at 3, in a copy of `std` (native backend) | the booted probe: 216 bytes wrong in each seal, and the opened text wrong |

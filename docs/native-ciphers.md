@@ -66,7 +66,9 @@ Three files, kept by hand since the Rust generator was deleted (`compiler/runtim
 **How it is chosen today, by LLVM, and what this task keeps.** At build time the driver (`compiler/driver.cho`) writes the file for the target when the
 program calls one of the ten `hw_*`, `aes_*`, `ghash_*`, `gcm_*`, `sha256_*` builtins (feature bit 4): Darwin's for target 1, Linux on AArch64's for 2, x86-64's
 for 0. For target 3 (no system, cancho-os) none is written: those builtins are refused there by `unsupported-on-target` ([`freestanding.md`](freestanding.md)
-section 5), so a kernel hashes and encrypts in software with either backend. At run time the program asks once and keeps the answer
+section 5), so a kernel hashes and encrypts in software with either backend. *(Corrected by [`freestanding.md`](freestanding.md) section 9: they are not
+refused there any more, and the module carries `ciphers()` below, the two questions answering no, for either backend. That a kernel hashes and encrypts
+in software is unchanged; before, a kernel that imported the library's hash or AES-GCM did not build at all.)* At run time the program asks once and keeps the answer
 (`@cancho_hw_cache`, `@cancho_hw_sha_cache`): on Linux `getauxval(AT_HWCAP)` with `HWCAP_AES | HWCAP_PMULL` (bits 3 and 4) for AES-GCM and `HWCAP_SHA2`
 (bit 6) for SHA-256; on macOS `sysctlbyname` of `hw.optional.arm.FEAT_AES`, `FEAT_PMULL`, `FEAT_SHA256`; on x86-64 `cpuid`. A processor without the
 instructions takes the software paths, which are the library's own and the same code with either backend. **The native backend is given the same file and
@@ -77,7 +79,7 @@ one). Every Apple processor, and AArch64 servers and CI runners (Neoverse, Gravi
 except the 5: the Cortex-A53 and A72 make the extension optional, and Broadcom's BCM2837 (Pi 3) and BCM2711 (Pi 4) leave it out (their
 `/proc/cpuinfo` lists `fp asimd evtstrm crc32 cpuid`, with no `aes`, `pmull` or `sha2`), while the Pi 5's BCM2712 (Cortex-A76) has it. So Linux on a Pi 3 or 4
 takes the software path with either backend, and the hardware path is for the Pi 5, a Mac, and AArch64 servers. cancho-os is not concerned either way: it
-is built for target 3, where the module is never written. *(The task's statement that the Pi 4's A72 has the extension was checked against this and is
+is built for target 3, where the module is never written (*corrected:* where `ciphers()` is written instead, [`freestanding.md`](freestanding.md) section 9). *(The task's statement that the Pi 4's A72 has the extension was checked against this and is
 corrected here.)*
 
 ## 3. Two ways, and the one taken
@@ -183,7 +185,8 @@ branches in the code, with registers and without, and 17 conditional `br`s in th
 
 - **macOS on AArch64** (N15): the same lowering, and Darwin's file differs only in its question (`sysctlbyname`). Its objects are written and checked
   here as N15's are; nothing runs on a Mac from here, so it is built, not run.
-- **No system** (cancho-os): unchanged, the module is never written there (section 2). Its `kernel8.img` is the same bytes.
+- **No system** (cancho-os): unchanged, the module is never written there (section 2). Its `kernel8.img` is the same bytes. *(Since
+  [`freestanding.md`](freestanding.md) section 9 a program for that target that calls the builtins gets `ciphers()`, with either backend.)*
 - **x86-64**: there is a hardware file for it (`crypto_x86_64.ll`: AES-NI, `pclmulqdq`, the SHA extensions, `pshufb`, and `cpuid` as inline assembly), and this
   machine has all of them, so it is the one target where the gain could be measured without an emulator. It is **the next step, not this one**: it needs
   x86-64's own encodings (VEX-free SSE forms with their prefixes), an inline assembly the generator does not have (`cpuid` with four results), and

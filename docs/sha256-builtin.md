@@ -135,6 +135,8 @@ both backends, and how a vector meets checked arithmetic.
 - **Cranelift**: `hw_sha256()` is the constant false and the two builtins trap, as the AES ones do (`crypto-builtins.md` §5).
 - **WebAssembly, and LLVM on any target but x86-64 and aarch64 Linux or Darwin**: the same, from the LLVM backend. The builtins
   are on WASI's side of the line (`docs/wasm.md`): they need no host, and a WASI program that calls `hw_sha256()` gets false.
+- **No system (`--target aarch64-none-elf`)**: the same, with either backend, since [`freestanding.md`](freestanding.md) section 9: the
+  constant false, the two builtins a trap. Before it they were refused there (`unsupported-on-target`), and with them `std.crypto`.
 - **`std.crypto`** branches on `hw_sha256()` where it compresses: `compress_bytes` (whole blocks straight from the caller's
   `data`, one `sha256_blocks` call for all of them) and `compress_block` (the partial block, `sha256_block_words`). Otherwise
   the software compression, unchanged. Which path runs is a question about the CPU, not the data.

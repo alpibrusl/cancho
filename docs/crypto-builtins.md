@@ -150,6 +150,9 @@ No instruction exists (§2), so:
   on every program that asks first, and the differential of §7 compares the hardware path with the software one inside one
   LLVM program, where both run.*
 
+**No system (`--target aarch64-none-elf`)** is answered the same way, with either backend ([`freestanding.md`](freestanding.md) section 9):
+`hw_aes_gcm()` is false, the six builtins behind it trap. Until then they were refused there, and with them `std.gcm` and `packages/tls`.
+
 **A TLS build should use LLVM.** That is already the default backend. Cranelift's AES-GCM is also the one place its timing test failed
 with Arm's data-independent-timing bit set (`docs/tls-assurance.md` §6.1).
 
