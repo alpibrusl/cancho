@@ -251,11 +251,11 @@ checked the same way (the 150 objects, the compiler's two objects, `kernel8.img`
    | | AArch64 | x86-64 (System V) |
    |---|---|---|
    | a callee keeps | `x19`..`x28`, `d8`..`d15` | `rbx`, `r12`..`r15`; no `xmm` |
-   | a caller keeps, written by the generator only at a call, the entry and a `ret` | `x0`..`x8`, `d0`..`d7`, `d18`..`d31` | `rdi`, `xmm2`..`xmm15` |
+   | a caller keeps, written by the generator only at a call, the entry and a `ret` | `x0`..`x8`, `d0`..`d7`, `d18`..`d31` | `rdi`, `xmm2`..`xmm15`; *since `native-backend.md` section 32* `rsi`, `rdi`, `r8`, `r9`, `xmm2`..`xmm15` |
    | of those, written by nothing but a call (a parameter may have them) | `d18`..`d31` | `xmm8`..`xmm15` |
    | arguments in registers, by kind | 8 and 8, `x0`.., `d0`.. | 6 and 8, `rdi rsi rdx rcx r8 r9`, `xmm0`.. |
    | a result | `x0`, `d0` | `rax`, `xmm0` |
-   | the generator works in (never given) | `x9`..`x17`, `d16`, `d17` | `rax rcx rdx rsi r8`..`r11`, `xmm0`, `xmm1` |
+   | the generator works in (never given) | `x9`..`x17`, `d16`, `d17` | `rax rcx rdx rsi r8`..`r11`, `xmm0`, `xmm1`; *since `native-backend.md` section 32* `rax rcx rdx r10 r11`, `xmm0`, `xmm1` |
 
    The last row is what the issue asked of the fixed registers: every register an instruction of x86-64 is fixed to (`rax` and `rdx` of a division and
    of `mul` of 128 bits, `cl` of a variable shift, `rax` of `cmpxchg`) is one the generator works in, and the allocator takes the row out of every set it
@@ -281,7 +281,7 @@ table as section 12.3 of `native-backend.md`, line for line, with x86-64's instr
 | what | on x86-64 |
 |---|---|
 | the frame | `push rbp; mov rbp, rsp; sub rsp, N`, slots at offsets from `rsp`; the end is `leave; ret`. The frame is a multiple of sixteen, so `rsp` is at every call, as System V asks |
-| the registers | `rax`, `rcx` the operands, since a shift's count must be in `cl` and a division's dividend in `rax`; `rdx` the high half of a product or a division; `r11` and `r10` addresses, `r9` a piece of a copy, `r8` the count of a long one, `rsi` keeps `r11`; `xmm0`, `xmm1`. All are a callee's to overwrite: nothing is saved but `rbp` |
+| the registers | `rax`, `rcx` the operands, since a shift's count must be in `cl` and a division's dividend in `rax`; `rdx` the high half of a product or a division; `r11` and `r10` addresses, `r9` a piece of a copy, `r8` the count of a long one, `rsi` keeps `r11`; `xmm0`, `xmm1`. All are a callee's to overwrite: nothing is saved but `rbp`. *Since `native-backend.md` section 32 a copy's piece is in `rax` and its count in `rcx`, `r11` is put back by a `lea` rather than kept, and `rsi`, `r8`, `r9` are given to values* |
 | fixed registers | division (`cqo; idiv rcx`, the remainder `rdx`), a variable shift (`shl rax, cl`), `cmpxchg` (expected value in `rax`), `mul` of 128 bits (`rdx:rax`): with every value in memory they are where every operand already is, so they constrain nothing. With registers (not done) they are a clobber of `rax`, `rdx` or `rcx` per instruction, the shape AArch64's call already has (section 17.3 of `native-backend.md`): no case of the allocator's own |
 | `icmp` | `cmp rax, rcx`, `setcc al`, `movzx`; the ten predicates are `e ne a ae b be g ge l le` |
 | `fcmp` | `ucomisd`/`ucomiss`, of `a` and `b` for the predicates true when `a` is the greater and of `b` and `a` for those true when it is the less, so that each is one condition of the flags but `oeq` (ZF and not PF) and `une` (not ZF, or PF) |
@@ -373,7 +373,8 @@ Section 9's entries 4 to 9 made the passes any generator's; this section is what
 processor, with the same side table and the same passes in the same order, run by `x64fn.function` as `a64fn.attempt` runs them: `mem2reg.promote`, the
 clean-ups before the checks (`passes.before`: folding and the rewriting of uses), the checks that cannot fail (`ranges.decide`), dead code
 (`passes.after`), then the allocation (`regalloc.allocate_for` with `regs.x86_64()`), and the small functions copied into their callers before any of it
-(`inline.cho`, now for target 0 too in `llback.through`). `--no-registers` (an empty side table) runs none of it, and is slice 2's code byte for byte.
+(`inline.cho`, now for target 0 too in `llback.through`). `--no-registers` (an empty side table) runs none of it, and is slice 2's code byte for byte. *Corrected by
+`native-backend.md` section 32: it is slice 2's code but for the registers a copy works in (`rax` and `rcx` for `r9` and `r8`), so its objects changed then.*
 
 ### 14.1 What a register holds, and where it is read
 
@@ -398,7 +399,7 @@ registers).
 | `br` | an edge that gives no `phi` a value is a `jcc` to its block, the edge to the block written next falls through |
 | a `phi` with a register | given its value by a move on the edge; the moves of an edge are one parallel copy (`x64fn.parallel_copy`, a cycle broken through `r10` or `xmm1`), after the `phi`s in memory have been given theirs; the moves' five cells are `llvalue.cho`'s, shared with AArch64 |
 | a parameter that arrives in a register | moved straight to its own (cut to its width, an `i1` masked), with no store: rule 4 of `native-backend.md` section 20.2 is why no move writes a register another parameter is still in |
-| a call whose arguments are scalars (locals or small constants; an integer of the stack too) or values in parts in their slots | each put straight in its register, a value in parts by the walk from its slot (`x64gen.direct_arguments`): the only registers a value may be in that are argument registers are `rdi` and `xmm2` to `xmm7`, and only when it is the very argument that goes there (rule 2); a scalar result straight into its register. Any other call stages its arguments in memory as before. A call with a result in memory is never direct: `rdi` is the hidden pointer then, which rule 2 does not count |
+| a call whose arguments are scalars (locals or small constants; an integer of the stack too) or values in parts in their slots | each put straight in its register, a value in parts by the walk from its slot (`x64gen.direct_arguments`): the only registers a value may be in that are argument registers are `rdi` and `xmm2` to `xmm7`, and only when it is the very argument that goes there (rule 2; since `native-backend.md` section 29 the scalars are one parallel copy, and since its section 32 `rsi`, `r8` and `r9` are given too); a scalar result straight into its register. Any other call stages its arguments in memory as before. A call with a result in memory is never direct: `rdi` is the hidden pointer then, which rule 2 does not count |
 | `ret` of a scalar | straight into `rax` or `xmm0`; the registers a callee keeps restored, `leave`, `ret`; each later `ret` is a `jmp` to the first one's end (`native-backend.md` 20.3) |
 | the entry | `push rbp; mov rbp, rsp; sub rsp, N`, then each register a callee keeps that the allocation used stored at the bottom of the frame (just above the stack arguments); restored before `leave` |
 | strength reduction | `mul` by 2^k a `shl`, `udiv` by it a `shr`, `sdiv` and `srem` by a constant the shifts of a power of two or the multiplication by `reduce.magic`'s number (`imul` of one operand, `rdx:rax`), `x64gen.signed_division` |
@@ -413,7 +414,8 @@ Section 9 entry 8 has them: `rbx`, `r12` to `r15` a callee keeps; `rdi`, `xmm2` 
 call. `rbp` stays the frame pointer (a sixth register a callee keeps would save one more slot in a function with five values live across calls, and cost
 the frame's addressing from `rbp` that `returnaddress` and the stack parameters use). The generator was read for every place it names a register, as
 section 20.1 of `native-backend.md` did for AArch64: `rdi` is written only by a call (an argument, the hidden pointer of a result in memory) and read at the
-entry; `xmm2` to `xmm7` only by a call's arguments; `xmm8` up by nothing; `r10` is a copy's source and the cycle's register, and never a value's.
+entry; `xmm2` to `xmm7` only by a call's arguments; `xmm8` up by nothing; `r10` is a copy's source and the cycle's register, and never a value's. Since
+`native-backend.md` section 32 the same is true of `rsi`, `r8` and `r9`, which are given as `rdi` is.
 
 ### 14.3 What says it is right
 
@@ -468,7 +470,9 @@ first thing the sets of section 14.2 cost: x86-64 has one register a caller keep
 - **More registers a caller keeps.** `rsi`, `r8`, `r9`, `r10` and `r11` are the generator's (a copy's pointers, its piece and its count, a name's large
   addend); only the instructions that copy or zero bytes use them, so with those instructions described as clobbering them (the shape a call already has
   for the allocator) they could be given to values that do not live across one, and a parameter could stay where it arrives. Not done: it is the next
-  step, and the one section 14.4 points at.
+  step, and the one section 14.4 points at. *Done for `rsi`, `r8` and `r9` in [`native-backend.md`](native-backend.md) section 32, and not by describing
+  clobbers: the generator's uses of them were moved to `rax`, `rcx` and `r10`, so that nothing but a call, the entry and a `ret` writes them, and they
+  are given as `rdi` is. `r10` and `r11` stay the generator's.*
 - **Aggregates that share a place** (`share.cho`'s rules) and constants as immediates of more instructions are AArch64's only.
 - **A call whose arguments are not all scalars, locals in parts, or small constants** (a constant aggregate, a value of 128 bits, a `double` of the
   stack, a result in memory) stages every argument in memory first, as in section 10.

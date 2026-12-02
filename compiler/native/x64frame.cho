@@ -7,12 +7,13 @@ module selfhost.x64frame;
 // instructions of the module); these are how it gets out of one and into another. What a type is, and what a constant comes to, are `llvalue.cho`'s, shared
 // with AArch64.
 //
-// The registers. An instruction of the module is worked out in `rax` and `rcx` (a shift's count must be in `cl`, a division's dividend in `rax` and `rdx`,
-// so the two operands are there for every instruction); `rdx` is the high half of a product or a division. An address is in `r11` (where a value is
-// written) and `r10` (where bytes are copied from); `r9` carries a copied piece and `r8` counts a long copy; `rsi` keeps `r11` across a copy that moves
-// it. `xmm0` and `xmm1` are the floating-point operands. All are registers a callee may overwrite, so a function saves nothing but `rbp`. None of
-// `r8`..`r11`, `rsi` is used while the arguments of a call are being put in their registers (`x64call.cho`), whose registers they partly are: the
-// arguments are all in memory first.
+// The registers (`docs/native-backend.md` section 32). An instruction of the module is worked out in `rax` and `rcx` (a shift's count must be in `cl`, a
+// division's dividend in `rax` and `rdx`, so the two operands are there for every instruction); `rdx` is the high half of a product or a division. An
+// address is in `r11` (where a value is written) and `r10` (where bytes are copied from); a copy carries its pieces in `rax` and counts a long one in
+// `rcx`, and an instruction that needs a fourth register besides `rax`, `rcx` and `rdx` takes `r10`. `xmm0` and `xmm1` are the floating-point operands.
+// Those five and two are the generator's and no value's. `rsi`, `r8` and `r9`, like `rdi`, are written only by a call, the entry and a `ret`, so the
+// allocator may give them to values (as registers a caller keeps); nothing here names them. All are registers a callee may overwrite, so a function
+// saves nothing but `rbp` and the registers a callee keeps that its values have.
 
 import selfhost.llmod as lm;
 import selfhost.llread as lr;
@@ -43,16 +44,13 @@ pub fn src() -> [] int {
     return 10;
 }
 
+// A copy's piece and its count (section 32: no longer `r9` and `r8`, which values may have now).
 pub fn piece() -> [] int {
-    return 9;
+    return x64.rax();
 }
 
 pub fn counter() -> [] int {
-    return 8;
-}
-
-pub fn keeper() -> [] int {
-    return 6;
+    return x64.rcx();
 }
 
 pub fn sp() -> [] int {
@@ -156,8 +154,18 @@ fn step(unit: int, left: int) -> [] int {
     return s;
 }
 
-// `size` bytes from `[r10]` to `[r11 + to]`, in pieces of at most `unit` bytes (the alignment both are known to have), through `r9`: unrolled when small,
-// a loop counted in `r8` when not, which leaves `r10` and `r11` past what it copied.
+// How far a copy or a zeroing of `size` bytes at `[r11 + to]`, in pieces of at most `unit` bytes, leaves `r11` from where it was: a long one (more than
+// 128 bytes) moves it past its loop, a short one not at all.
+fn moved(size: int, unit: int, to: int) -> [] int {
+    if size <= 128 {
+        return 0;
+    }
+    let s = step(unit, 8);
+    return to + size / s * s;
+}
+
+// `size` bytes from `[r10]` to `[r11 + to]`, in pieces of at most `unit` bytes (the alignment both are known to have), through `rax`: unrolled when
+// small, a loop counted in `rcx` when not, which leaves `r10` and `r11` past what it copied (`moved` says how far `r11` went).
 pub fn copy[&o](o: &!o [int], size: int, unit: int, to: int) -> [] int {
     if size <= 0 {
         return 0;
@@ -238,7 +246,7 @@ pub fn copy_wide[&o](o: &!o [int], size: int, to: int) -> [] int {
 }
 
 // `size` bytes at `[r11 + to]` made zero, in pieces of at most `unit` bytes: an immediate store each, no register (`r11` is moved by a long one, counted in
-// `r8`).
+// `rcx`).
 pub fn zero[&o](o: &!o [int], size: int, unit: int, to: int) -> [] int {
     if size > 128 {
         let s = step(unit, 8);
@@ -281,8 +289,16 @@ pub fn address_of[&m, &o](m: &m [int], o: &!o [int], r: int, slot: int, addend: 
         if addend >= 0 - 2147483648 && addend <= 2147483647 {
             add_offset(o, r, r, addend);
         } else {
-            mov_imm(o, piece(), addend);
-            e.alu_rr(o, 0, 8, r, piece());
+            // A register of the generator's that is not `r`, kept on the stack around it: whatever the caller has in it (a move of a parallel copy is
+            // made with every other register of the copy holding what it holds) is there again after.
+            var t = x64.rax();
+            if r == t {
+                t = x64.rcx();
+            }
+            e.stack(o, 0, t);
+            mov_imm(o, t, addend);
+            e.alu_rr(o, 0, 8, r, t);
+            e.stack(o, 1, t);
         }
     }
     return 0;
@@ -481,6 +497,14 @@ pub fn register_of[&m, &o](m: &m [int], o: &o [int], at: int) -> [] int {
 
 // ---- values into memory ----
 
+// `r11` put back by `distance` bytes (`moved`): `lea`, which changes no flag.
+fn back[&o](o: &!o [int], distance: int) -> [] int {
+    if distance != 0 {
+        add_offset(o, dst(), dst(), 0 - distance);
+    }
+    return 0;
+}
+
 // The operand at `at`, of type `ty`, written at `[r11 + offset]`: whatever it is, a number, an address, a local, or a constant with parts (a vector is its
 // bytes, as an array is). `r11` is kept.
 pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: int, ty: int, offset: int, depth: int) -> [] int {
@@ -500,7 +524,7 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
         return access_fp(o, lv.float_kind(m, ty), 0, 0, dst(), offset);
     }
     if kind == lr.o_local() {
-        // Its bytes, from its slot. A long copy moves `r11`, which is kept in `rsi` for it.
+        // Its bytes, from its slot. A long copy moves `r11`, which is put back by as much (no register keeps it: section 32).
         let slot = out.slot(o, a);
         if slot < 0 {
             return out.fail(o, out.why_operand());
@@ -509,12 +533,8 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
         if wide_copy(m, ty) {
             return copy_wide(o, size, offset);
         }
-        if size > 128 {
-            mov(o, keeper(), dst());
-            copy(o, size, 8, offset);
-            return mov(o, dst(), keeper());
-        }
-        return copy(o, size, 8, offset);
+        copy(o, size, 8, offset);
+        return back(o, moved(size, 8, offset));
     }
     if lv.is_wide(m, ty) {
         // An integer of 128 bits that is a number: its low half, and its sign in the high half.
@@ -532,12 +552,8 @@ pub fn store_value[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], at: i
     }
     if kind == lr.o_word() {
         // `zeroinitializer`, and `undef` and `poison`, which may be anything and are zero here.
-        if size > 128 {
-            mov(o, keeper(), dst());
-            zero(o, size, ly.align_of(m, ty), offset);
-            return mov(o, dst(), keeper());
-        }
-        return zero(o, size, ly.align_of(m, ty), offset);
+        zero(o, size, ly.align_of(m, ty), offset);
+        return back(o, moved(size, ly.align_of(m, ty), offset));
     }
     if kind != lr.o_const() {
         return out.fail(o, out.why_constant());

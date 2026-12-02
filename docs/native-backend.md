@@ -3291,7 +3291,7 @@ definition would take the same moves and need the generator to read `v` from two
   runs less often than the function; without a measure of which calls those are it is a guess, and was not built.
 - 22.5 (common subexpressions): what made it lose (22.9) is a value found again living across the calls between its two places, which this slice does
   not make cheaper (31.1: a value live across a call costs a move per call either way). It is not tried again here.
-- On x86-64, more registers a caller keeps to give (the generator works in seven of the nine): the 8.3 % of 31.1 is there, not in the allocation.
+- On x86-64, more registers a caller keeps to give (the generator works in seven of the nine): the 8.3 % of 31.1 is there, not in the allocation (section 32 gives three of them).
 
 ### 31.5 What will say it is right
 
@@ -3388,7 +3388,7 @@ too fail (`cli_origin`, `cli_vcs_lock`: no origin for git; `conn_peer_sock`: no 
 
 - A copy across a join, and a spill around a call that runs less often than its function (31.4): the second needs to know which calls those are.
 - On x86-64 the saves and restores of the registers a callee keeps run for 8.3 % of the compiler's instructions; their cause is that the generator works
-  in seven of the nine registers a caller keeps, which no allocation can change.
+  in seven of the nine registers a caller keeps, which no allocation can change (section 32 moves it to five).
 - 22.5 and 22.6 stay out: this slice does not make a value live across a call any cheaper, which is what made them lose.
 
 ## 32. The registers x86-64's generator works in, and the ones it can give (after the epic): the design

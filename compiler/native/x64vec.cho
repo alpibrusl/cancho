@@ -6,7 +6,7 @@ module selfhost.x64vec;
 // instructions of the module: each operation loads its operands into `xmm0`, `xmm1` and `xmm2` with `movdqu` (the first two are the generator's already;
 // `xmm2` and `xmm3` are taken out of what the allocator may give in a function that has a vector, `regs.x86_64_vectors`), works on them, and stores the
 // result. So `sha256rnds2`'s operand fixed in `xmm0` is a register no value is ever in, and no vector is in a register across anything. The integers of 128
-// bits are worked in general registers the generator owns (`rax`, `rcx`, `rdx`, `r8`), and the bytes reversed in a lane by `bswap` there.
+// bits are worked in general registers the generator owns (`rax`, `rcx`, `rdx`, `r10`), and the bytes reversed in a lane by `bswap` there.
 //
 // Every sixteen bytes a vector operation writes are one store of sixteen (section 13.4): a value put together of lanes or of two words is made in general
 // registers, a word at a time, and joined in `xmm0` with `xmm3` (`build`), since a load of sixteen bytes right after smaller stores to them waits for those
@@ -164,7 +164,7 @@ fn build[&o](o: &!o [int], d: int) -> [] int {
     return slot_access(o, 0, 0, d);
 }
 
-// The lanes of `w` bytes whose sources are `from[first..first + 8 / w]` (`rsp` + an offset, `zero()`, or `inserted()`: the value in `r8`) as one word in
+// The lanes of `w` bytes whose sources are `from[first..first + 8 / w]` (`rsp` + an offset, `zero()`, or `inserted()`: the value in `r10`) as one word in
 // `r`, the first lowest, through `rcx`.
 fn word_of[&o, &f](o: &!o [int], from: &f [int], first: int, w: int, r: int) -> [] int {
     let n = 8 / w;
@@ -174,7 +174,7 @@ fn word_of[&o, &f](o: &!o [int], from: &f [int], first: int, w: int, r: int) -> 
         let s = from[first + j];
         if s != zero() {
             if s == inserted() {
-                fr.mov(o, fr.rc(), fr.counter());
+                fr.mov(o, fr.rc(), fr.src());
             } else {
                 fr.access(o, w, 1, fr.rc(), fr.sp(), s);
             }
@@ -217,9 +217,9 @@ pub fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) ->
     if op == 2 {
         // `sub` and `sbb`: the borrow of the low words taken from the high ones.
         halves(text, m, o, opnd(m, rec, 0), fr.ra(), fr.rd());
-        halves(text, m, o, opnd(m, rec, 1), fr.rc(), fr.counter());
+        halves(text, m, o, opnd(m, rec, 1), fr.rc(), fr.src());
         e.alu_rr(o, 5, 8, fr.ra(), fr.rc());
-        e.alu_rr(o, 3, 8, fr.rd(), fr.counter());
+        e.alu_rr(o, 3, 8, fr.rd(), fr.src());
         return keep_halves(m, o, rec);
     }
     let b = opnd(m, rec, 1);
@@ -400,7 +400,7 @@ pub fn element[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int)
         let sv = vf.slot_of(m, o, v);
         if vf.is_q(m, vty) && (sv >= 0 || vf.zero_word(m, v)) {
             // The lanes of the vector and the one put in, as two words in general registers, and one store.
-            fr.operand(m, o, opnd(m, rec, 1), fr.counter(), false);
+            fr.operand(m, o, opnd(m, rec, 1), fr.src(), false);
             region r {
                 let from = alloc_slice[r](16, zero());
                 var k = 0;

@@ -305,15 +305,15 @@ fn wide[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int) -> [] 
         if sa < 0 || sb < 0 {
             return out.fail(o, out.why_operand());
         }
-        // `rdx:rax` = a.low * b.low; the high word gains the two cross products, in `r9`.
-        fr.access(o, 8, 1, fr.piece(), fr.sp(), sa);
-        e.imul_rm(o, 8, fr.piece(), fr.place_at(o, fr.sp(), sb + 8));
+        // `rdx:rax` = a.low * b.low; the high word gains the two cross products, in `r10` (the fourth register: `docs/native-backend.md` section 32).
+        fr.access(o, 8, 1, fr.src(), fr.sp(), sa);
+        e.imul_rm(o, 8, fr.src(), fr.place_at(o, fr.sp(), sb + 8));
         fr.access(o, 8, 1, fr.rc(), fr.sp(), sa + 8);
         e.imul_rm(o, 8, fr.rc(), fr.place_at(o, fr.sp(), sb));
-        e.alu_rr(o, 0, 8, fr.piece(), fr.rc());
+        e.alu_rr(o, 0, 8, fr.src(), fr.rc());
         fr.access(o, 8, 1, fr.ra(), fr.sp(), sa);
         e.unary_m(o, 4, 8, fr.place_at(o, fr.sp(), sb));
-        e.alu_rr(o, 0, 8, fr.rd(), fr.piece());
+        e.alu_rr(o, 0, 8, fr.rd(), fr.src());
         fr.access(o, 8, 0, fr.ra(), fr.sp(), place);
         return fr.access(o, 8, 0, fr.rd(), fr.sp(), place + 8);
     }
@@ -1217,9 +1217,9 @@ pub fn staging[&m](m: &m [int], rec: int, registers: bool) -> [] int {
 
 // With registers (`docs/native-x64.md` section 14): may the arguments of the call at `rec` be put in their registers one after another, with no copy in
 // memory first? When each is a scalar (a local or a small constant; one of the stack an integer) or a value in parts in its slot, whose parts the walk
-// reads from there: then putting one in its register writes no register another is
-// in, since the only one of them a value may be in is `rdi` or an `xmm` register, and only when it is the very argument that goes there (`regalloc.cho`,
-// rule 2), and loading a local or a constant touches no other register.
+// reads from there: then the scalars are one parallel copy (`call_copy`), which reads every register a value is in (`rdi`, `rsi`, `r8`, `r9`, `xmm2` up:
+// `docs/native-backend.md` sections 29.2 and 32) before it writes it, and loading a local or a constant touches no other register; the parts of a value in
+// its slot are read after it, through `r11`, into registers no scalar argument has.
 fn direct_arguments[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
     cc.reset(o);
     var k = 1;
@@ -1244,7 +1244,7 @@ fn direct_arguments[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] bool {
 }
 
 // A constant operand whose loading needs no register but its own: a number, or the address of a name with an addend of less than 2^30 (`x64frame.address_of`
-// adds a larger one through `r9`, which is an argument's).
+// adds a larger one through `rax` or `rcx`, kept on the stack, which a call's copy keeps a cycle's `xmm` register in).
 fn small_constant[&m](m: &m [int], at: int) -> [] bool {
     let c = lv.constant(m, at, 0);
     return c.good && (c.slot < 0 || c.offset > 0 - (1 << 30) && c.offset < 1 << 30);

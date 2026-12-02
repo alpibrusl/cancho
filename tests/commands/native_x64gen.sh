@@ -33,7 +33,7 @@ end
 begin with_registers_the_generator_writes_the_object_that_was_run
 "$work/object" tests/native/gen/tricky.ll registers > "$work/tricky-r.o" 2> "$work/tricky-r.txt"
 same "$?" 0 "the status"
-same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5444 functions 15 relocations 62" "what it says"
+same "$(sed 's/ promoted.*//' "$work/tricky-r.txt")" "ok: bytes 5217 functions 15 relocations 62" "what it says"
 hex "$work/tricky-r.o" > "$work/tricky-r.o.hex"
 same "$(cmp -s "$work/tricky-r.o.hex" tests/native/gen/tricky-x64-registers.o.hex; echo $?)" 0 "the bytes against tests/native/gen/tricky-x64-registers.o.hex"
 for m in vars narrow; do
@@ -54,7 +54,7 @@ end
 begin checks_of_a_stretch_merged_and_no_jump_to_the_next_instruction
 "$work/object" tests/native/gen/merge.ll registers > "$work/merge-r.o" 2> "$work/merge-r.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/merge-r.txt")" "ok: bytes 1025 functions 6 relocations 28 promoted 0 allocated 50 spilled 3 folded 0 reduced 0 removed 1" "what it says"
+same "$(cat "$work/merge-r.txt")" "ok: bytes 910 functions 6 relocations 28 promoted 0 allocated 53 spilled 0 folded 0 reduced 0 removed 1" "what it says"
 end
 
 # A value's copy before its first call (docs/native-backend.md section 31): tests/native/gen/copies.ll with registers. On x86-64 only a parameter in
@@ -62,7 +62,16 @@ end
 begin a_value_is_passed_from_its_copy_at_its_first_call
 "$work/object" tests/native/gen/copies.ll registers > "$work/copies-r.o" 2> "$work/copies-r.txt"
 same "$?" 0 "the status"
-same "$(cat "$work/copies-r.txt")" "ok: bytes 2144 functions 18 relocations 44 promoted 0 allocated 96 spilled 7 folded 0 reduced 0 removed 0" "what it says"
+same "$(cat "$work/copies-r.txt")" "ok: bytes 2051 functions 18 relocations 44 promoted 0 allocated 99 spilled 4 folded 0 reduced 0 removed 0" "what it says"
+end
+
+# The registers the generator works in (docs/native-backend.md section 32): tests/native/gen/scratch.ll takes each path that once worked in `rsi`, `r8` or
+# `r9` (a long copy, a long zeroing with a part after it, a `mul` of 128 bits, a large addend, a cycle of `phi`s, a result in memory) while values the
+# allocation put in those registers are live across it; it is run below, and prints tests/native/gen/scratch.run.
+begin rsi_r8_r9_hold_values_across_what_the_generator_works_in
+"$work/object" tests/native/gen/scratch.ll registers > "$work/scratch-r.o" 2> "$work/scratch-r.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/scratch-r.txt")" "ok: bytes 1991 functions 6 relocations 26 promoted 0 allocated 99 spilled 1 folded 0 reduced 0 removed 0" "what it says"
 end
 
 # One instruction changed is other bytes: the comparison above can fail.
@@ -78,7 +87,7 @@ begin the_objects_run_as_clangs_build_does
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
     "$work/object" tests/native/gen/pcopy.ll > "$work/pcopy.o" 2> /dev/null
     "$work/object" tests/native/gen/pcopy.ll registers > "$work/pcopy-r.o" 2> /dev/null
-    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r copies-r; do
+    for m in tricky vars narrow pcopy tricky-r vars-r narrow-r flag-r pcopy-r merge-r copies-r scratch-r; do
         if clang "$work/$m.o" -o "$work/$m" -lm > "$work/$m.link" 2>&1; then
             timeout 60 "$work/$m" > "$work/$m.out" 2>&1
             echo "status $?" >> "$work/$m.out"
