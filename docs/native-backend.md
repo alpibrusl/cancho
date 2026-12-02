@@ -1567,6 +1567,11 @@ The tests broken on purpose, each a change to one line of the compiler, built an
   kernel's own recursion goes deeper than the count; the trap would be the kernel's, and the board would reset, as with LLVM.
 - The check could be made before the native prologue takes the frame (a compare of `sp` less the frame with the end), which would
   make the 16 KiB unnecessary; it is in `a64fn.entry`, the register allocator's neighbour, and is left for a slice of its own.
+- *Added with edition 15:* two more texts are known, the bodies of `@cancho_el0_run` and `@cancho_el0_left` ([`cpu.md`](cpu.md)
+  section 7), 56 and 60 instructions (`a64gen.el0_run_text`, `el0_left_text`, and their words from the encoder, `el0_run_words`,
+  `el0_left_words`). Unlike the switch they are naked functions for LLVM too, so one module text serves both backends. A pair of
+  `q` registers has no form in `a64.load_store_pair`; it is the pair of `d` registers with the size field 10 for 01
+  (`a64gen.el0_pair_q`). `freestanding.sh` holds both objects to the 116 words clang's assembler made of the two lists.
 - `module asm` stays outside what the native reader takes; a second piece of assembly in a module would want the assembler of
   section 16.3 and a way to place what it makes, as 19.2 says.
 - Stage `native` of the gate runs on Linux on AArch64 only, and was not run; nothing it builds is changed (the 300 objects above).

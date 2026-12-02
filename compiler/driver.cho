@@ -527,6 +527,10 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
             // A program for a system that keeps it apart: its calls of the system, by `svc`, and its entry (`docs/program-target.md`).
             syscode.program_functions(st);
         }
+        if syscode.el0_seen(st) {
+            // A kernel that goes down to a program: the way down and the way back (`docs/cpu.md` 7).
+            syscode.el0_functions(st);
+        }
     } else if st[55] & 32 != 0 {
         // A program that opens a region has the stack of chunks its thread keeps for them.
         emit.str(st, runtime.region_text(st[61] == 1));

@@ -1,4 +1,4 @@
-edition 14;
+edition 15;
 
 // cpu.cho -- the processor's own registers, reached through a `Cpu` (`docs/cpu.md`): each function's row names the registers and instructions it uses, one label each,
 // and nothing here is foreign. tests/commands/cpu.sh builds it for `aarch64-none-elf` and reads the module and the authority report.
@@ -13,6 +13,11 @@ fn nap[&c](cpu: &!c Cpu, ticks: int) -> [cpu("cntv_tval_el0"), cpu("cntv_ctl_el0
     cpu_write(cpu, "cntv_tval_el0", ticks);
     cpu_write(cpu, "cntv_ctl_el0", 1);
     return cpu_do(cpu, "wfi");
+}
+
+// Go down to a program at EL0 (`docs/cpu.md` 7): the registers are 102 words, and the row says `cpu("el0")`.
+fn enter[&c, &r](cpu: &!c Cpu, regs: &!r [int]) -> [cpu("el0")] int {
+    return cpu_run_el0(cpu, "el0", regs);
 }
 
 fn main(world: World) -> [] int {
@@ -39,6 +44,10 @@ fn main(world: World) -> [] int {
     borrow mut cpu as &!c in {
         nap(c, 1000);
         cpu_do(c, "tlbi_vmalle1");
+        region r {
+            let regs = alloc_slice[r](102, 0);
+            up = up + enter(c, regs);
+        }
     }
     release(cpu);
     return up % 2;

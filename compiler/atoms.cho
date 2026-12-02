@@ -344,6 +344,7 @@ pub fn mmio_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: in
 // `cpu_read(cpu, "reg")` (156), `cpu_write(cpu, "reg", v)` (157) and `cpu_do(cpu, "what")` (158) (`docs/cpu.md`), the arguments pushed: the capability, the name (a
 // pointer and a length the code does not use) and, for a write, the value. The name is a string literal, since it is part of the instruction: a register is one
 // `bare.register` lists, for reading or for writing; an instruction is one of `wfi`, `isb` and `tlbi_vmalle1`. It performs `cpu` with that name.
+// `cpu_run_el0(cpu, "el0", regs)` (159, `docs/cpu.md` 7) comes here too: its literal is the one word `el0`, and after it the slice of the registers is pushed.
 pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int) -> [] ex.Ex {
     let name = ast.next(st, ast.get(st, id, 6));
     var good = ast.is_kind(st, name, kinds.NK::EStr);
@@ -352,7 +353,9 @@ pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int
     if good {
         from = ast.tstart(st, ast.get(st, name, 4)) + 1;
         to = ast.tend(st, ast.get(st, name, 4)) - 1;
-        if written == 158 {
+        if written == 159 {
+            good = lc.spells(text, from, to, "el0");
+        } else if written == 158 {
             good = lc.spells(text, from, to, "wfi") || lc.spells(text, from, to, "isb") || lc.spells(text, from, to, "tlbi_vmalle1");
         } else {
             good = bare.register(text, from, to, written == 157);
@@ -363,6 +366,9 @@ pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int
         return ex.nothing();
     }
     effects.note_cpu(st, ast.get(st, name, 4));
+    if written == 159 {
+        return ex.in_reg(1, wordcode.cpu_run(st, st[61] == 3));
+    }
     let r = wordcode.cpu(st, text, from, to, written - 156, st[61] == 3);
     if written == 156 {
         return ex.in_reg(1, r);
