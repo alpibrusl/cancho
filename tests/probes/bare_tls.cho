@@ -1,0 +1,45 @@
+edition 7;
+
+// bare_tls.cho -- the pure-cancho TLS client on a machine with no system (`docs/freestanding.md` 9): every call a kernel makes for a
+// connection out, so that what they reach of `packages/tls`, `packages/x509` and the library is in the module. It is not run: the
+// bytes it feeds are zeros. tests/commands/bare_crypto.sh checks and builds it for `aarch64-none-elf` with either backend.
+import tls;
+
+fn go[&h](heap: &!h Heap) -> [heap] int {
+    var e = tls.open(heap, 1);
+    var n = 0;
+    region r {
+        let seed = alloc_slice[r](32, byte_of(7));
+        let inb = alloc_slice[r](4096, byte_of(0));
+        let outb = alloc_slice[r](4096, byte_of(0));
+        borrow mut e as &!en in {
+            tls.trust(en, "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n");
+            tls.seed(en, seed);
+            tls.start(en, 0, "example.com", 1764700000000);
+            n = tls.take(en, 0, outb);
+            tls.feed(en, 0, inb[0..n]);
+            tls.send(en, 0, "GET / HTTP/1.0\r\n\r\n");
+            n = n + tls.recv(en, 0, outb);
+        }
+    }
+    tls.close(heap, e);
+    return n;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(args);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    var n = 0;
+    borrow mut heap as &!h in {
+        n = go(h);
+    }
+    release(heap);
+    return n;
+}

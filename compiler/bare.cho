@@ -18,14 +18,15 @@ import selfhost.emit;
 
 // Does builtin number `b` (its place in `tables.builtin_name`) need a system? What does not: the capabilities themselves
 // (`split`, `release`, `narrow`, the forks), the slices and the bits, the arithmetic, the floats, `null_ptr`, `trap`, `Mmio` and
-// `Cpu`. Everything else does: the streams (0 to 5), the block ciphers and hashes, whose support is not written for this target
-// (23 to 27, 31 to 35), and from 52 on the files, the arguments, the network, the clock, the devices, the directories,
-// the processes and the threads. The heap is not among them: the runtime of this target has one (`docs/freestanding.md` 8).
+// `Cpu`, and the hardware cipher and hash builtins (23 to 35 with the three wide words: here the questions answer no and the
+// instructions trap, `docs/freestanding.md` 9). Everything else does: the streams (0 to 5), and from 52 on the files, the
+// arguments, the network, the clock, the devices, the directories, the processes and the threads. The heap is not among them:
+// the runtime of this target has one (`docs/freestanding.md` 8).
 pub fn needs_system(b: int) -> [] bool {
     if b <= 5 {
         return true;
     }
-    if b <= 22 || b >= 28 && b <= 30 || b >= 36 && b <= 51 {
+    if b <= 51 {
         return false;
     }
     if b == 177 || b == 180 || b >= 188 {

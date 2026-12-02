@@ -1,0 +1,136 @@
+edition 9;
+
+// bare_crypto.cho -- the library's hashes and AES-GCM on a machine with no system (`docs/freestanding.md` 9). There `hw_sha256()` and
+// `hw_aes_gcm()` answer no, so `std.crypto` and `std.gcm` take their own paths, and this says whether those give the right bytes. Each
+// line is `probe XX`, by the foreign function of the boot page (tests/native/asm/virt.S): the two answers (1 for yes), then for each
+// vector how many of its bytes differ (00 for none), then `ee`. The vectors are Python's (`hashlib`, and `cryptography`'s AESGCM):
+// SHA-256 of FIPS 180-4's one- and two-block examples and of 1,000 bytes `(i * 7) % 251`, which `compress_bytes` takes fifteen blocks at
+// a time, the same bytes fed in pieces of 1, 63 and 100 (`compress_block`), and AES-GCM with a 16- and a 32-byte key `0, 1, ...`, nonce
+// `a0, a1, ...`, 20 bytes of aad `100, 101, ...` and 200 bytes `(i * 13 + 5) % 256`, sealed, opened, and opened with one bit changed.
+// tests/commands/freestanding.sh boots it in QEMU as `virt`, built by either backend.
+import std.crypto;
+import std.gcm;
+
+extern fn probe_out[&f](ffi: &f Ffi("probe"), v: int) -> [ffi("probe")] int;
+
+fn one(yes: bool) -> [] int {
+    if yes {
+        return 1;
+    }
+    return 0;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 'a' {
+        return c - 'a' + 10;
+    }
+    return c - '0';
+}
+
+// How many of the bytes of `got` differ from the hexadecimal `want`, and every one of them if the lengths differ.
+fn differ[&g](got: &g [byte], want: &static [byte]) -> [] int {
+    if len(want) != 2 * len(got) {
+        return len(got) + 1;
+    }
+    var n = 0;
+    var i = 0;
+    while i < len(got) {
+        let b = nibble(int_of(want[2 * i])) * 16 + nibble(int_of(want[2 * i + 1]));
+        if int_of(got[i]) != b {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn hashes[&f](p: &f Ffi("probe")) -> [ffi("probe")] int {
+    region r {
+        let digest = alloc_slice[r](32, byte_of(0));
+        crypto.sha256("abc", digest);
+        probe_out(p, differ(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        crypto.sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", digest);
+        probe_out(p, differ(digest, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+        let long = alloc_slice[r](1000, byte_of(0));
+        var i = 0;
+        while i < len(long) {
+            long[i] = byte_of(i * 7 % 251);
+            i = i + 1;
+        }
+        crypto.sha256(long, digest);
+        probe_out(p, differ(digest, "59425e4412e296fc74736673ce067027f384203f59c0d2c3e6be7b13347b3ffc"));
+        let state = alloc_slice[r](crypto.sha256_state_len(), 0);
+        crypto.sha256_init(state);
+        crypto.sha256_update(state, long[0..1]);
+        crypto.sha256_update(state, long[1..64]);
+        crypto.sha256_update(state, long[64..164]);
+        crypto.sha256_update(state, long[164..1000]);
+        crypto.sha256_final(state, digest);
+        probe_out(p, differ(digest, "59425e4412e296fc74736673ce067027f384203f59c0d2c3e6be7b13347b3ffc"));
+    }
+    return 0;
+}
+
+fn sealed[&f](p: &f Ffi("probe"), keylen: int, want: &static [byte]) -> [ffi("probe")] int {
+    region r {
+        let key = alloc_slice[r](keylen, byte_of(0));
+        let nonce = alloc_slice[r](12, byte_of(0));
+        let aad = alloc_slice[r](20, byte_of(0));
+        let text = alloc_slice[r](200, byte_of(0));
+        var i = 0;
+        while i < 200 {
+            if i < keylen {
+                key[i] = byte_of(i);
+            }
+            if i < 12 {
+                nonce[i] = byte_of(160 + i);
+            }
+            if i < 20 {
+                aad[i] = byte_of(100 + i);
+            }
+            text[i] = byte_of((i * 13 + 5) % 256);
+            i = i + 1;
+        }
+        let out = alloc_slice[r](216, byte_of(0));
+        let back = alloc_slice[r](200, byte_of(0));
+        probe_out(p, 0 - gcm.seal(key, nonce, aad, text, out));
+        probe_out(p, differ(out, want));
+        probe_out(p, 0 - gcm.open(key, nonce, aad, out, back));
+        var wrong = 0;
+        i = 0;
+        while i < 200 {
+            if int_of(back[i]) != int_of(text[i]) {
+                wrong = wrong + 1;
+            }
+            i = i + 1;
+        }
+        probe_out(p, wrong);
+        out[57] = byte_of(int_of(out[57]) ^ 4);
+        probe_out(p, 0 - gcm.open(key, nonce, aad, out, back));
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(io);
+    release(fs);
+    release(heap);
+    release(args);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    let probe = narrow(ffi, "probe");
+    borrow probe as &p in {
+        probe_out(p, one(hw_sha256()));
+        probe_out(p, one(hw_aes_gcm()));
+        hashes(p);
+        sealed(p, 16, "af94279747cf606ae7023294e7bc0ba8860cccf48a011e9f185a26ff33f304303f11fafdd60c1f6d72c4c5f0ee9552b8c9d6c3d59a37553d5fdc79cef47b2f45b463ecbe12f002627da94866b8c7be88599b751236b7e8d16c91be9c1bc6c798e31981102845edfc4f3bd701d46f0007845a9b56c1876ec5ceac39ed9d42a60807733c54cda107c2414eb483b903900dcb0dffccf639f8095cc1b03c8a5628bcf0dcef9aef056bf40c9518fd92c78ee8154661a246b41d1cdf5b920841e4630ebfacde66b7171328756118437ede9a5b050afe3d78d24134");
+        sealed(p, 32, "e30a63017c8d51df0f1f0047a6d47b16a54eb6ec9ba1615ca14471e20ed5fe9977c4f83376c4a03d528623fc4834d8913299c9d4cb66d9ae9cb4fc5ab56eae88f1eeda0349237740595838cc6e2037b2d82984988c97fa0a93ffa93e0024864c6a76d4a71a88bcdbd3816124040676809192ae7237c3982c32e5e9e0e50b993540832fd36a8453f7daa3f99f3364aa9eddbbc2173746593c40076a115e393f33e32a20fdef0c33960f908c96ae1c6d098224f2842b50ed6edfe801bdcd1cb4eff1e4932599d7a8cdced8c8b21d15d9d9e429ab79a2ebd599");
+        probe_out(p, 238);
+    }
+    release(probe);
+    return 0;
+}
