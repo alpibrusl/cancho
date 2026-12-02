@@ -15,6 +15,7 @@ import selfhost.llmod as lm;
 import selfhost.llread as lr;
 import selfhost.mem2reg as m2;
 import selfhost.opt;
+import selfhost.dead;
 
 // `x` rotated right by the number `k`, 0 < `k` < 64: `ror` (AArch64's `extr` of one register), x86-64's `ror`.
 pub fn op_rotr() -> [] int {
@@ -24,14 +25,6 @@ pub fn op_rotr() -> [] int {
 // `x`'s low 32 bits rotated right by the number `k`, 0 < `k` < 32, and the bits above them zero: `ror` of a `w` register, of a 32-bit register.
 pub fn op_rotr32() -> [] int {
     return 50;
-}
-
-// The block of label operand `at`, or -1.
-fn target[&m, &s](m: &m [int], s: &s [int], at: int) -> [] int {
-    if lm.cell(m, at + 1) != lr.o_label() {
-        return 0 - 1;
-    }
-    return m2.block_of(s, lm.cell(m, at + 2));
 }
 
 // May block `to` be come to from block `from`: `from` reached (dead code's mark) and its branch, if folding or the intervals decided it, going to `to`.
@@ -48,10 +41,10 @@ fn edge[&m, &s](m: &m [int], s: &s [int], w: opt.Room, from: int, to: int) -> []
         return true;
     }
     if m2.action(s, last) == m2.a_take() {
-        return target(m, s, opt.opnd(rec, 1)) == to;
+        return dead.target(m, s, opt.opnd(rec, 1)) == to;
     }
     if m2.action(s, last) == m2.a_jump() {
-        return target(m, s, opt.opnd(rec, 2)) == to;
+        return dead.target(m, s, opt.opnd(rec, 2)) == to;
     }
     return true;
 }

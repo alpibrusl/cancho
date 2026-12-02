@@ -107,9 +107,9 @@ native/ranges.cho
 native/reduce.cho
 native/regalloc.cho
 native/regs.cho
+native/rotate.cho
 native/share.cho
 native/wide.cho
-native/rotate.cho
 native/widen.cho
 native/x64.cho
 native/x64call.cho
