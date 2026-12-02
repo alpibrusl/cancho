@@ -119,5 +119,31 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    merged, checks), S2 (f and g changed to bool, h calls f as an int: each variant checks alone, the merge is `gate-failed`,
    rule 3, a type mismatch). **Limit, not measured:** `vcsrecord` checks with the standard library added when it is asked
    (`with_std`); the merge gate checks the merged text alone, so a merged program that calls the standard library would be
-   refused. The command must add the library as `vcsrecord` does. Still to do: that; the command (step 3); the op records
-   (step 4); types and statics in the assembly.
+   refused. **Correction (step 3):** the assembly refuses every `import`, so a program that uses the library names it in an
+   import and is refused at status 2 before the gate runs; the gate never checks a program that needs the library. The gap
+   is closed by that refusal, not by adding the library to the gate. Still to do: the op records (step 4); types and
+   statics in the assembly.
+   **Step 3, the command (design, recorded before its code):** `cancho vcs merge --base DIR VARIANT... -o OUT`, in
+   `compiler/clivcsmerge.cho`, routed from `compiler/cli.cho`. First increment:
+   - Each directory argument must be a directory holding exactly one file, and every directory's file must have the same
+     name. Otherwise refused `merge-unsupported` with `path` (the directory). Several files per directory are later.
+   - `OUT` must be an existing directory that holds no file of that name; otherwise refused `bad-argument` with `name`
+     (`OUT`). The command does not create directories (no `mkdir` plumbing in this slice).
+   - Each file is read (`clibase.read_file`) and viewed (`vcsdecl.view`); a view that is not ok is refused
+     `merge-unsupported` with `path`. The views and texts are then merged by `vcsmergegate.merge`.
+   - Status 0: the merged text is written to `OUT/NAME` (`filewrite.store`) and the command prints
+     `{"command": "vcs merge", "ok": true, "file": "OUT/NAME"}`, exit 0.
+   - Status 1: nothing written; a refusal document with tag `conflicts-open` and a `conflicts` array of keys (`fn NAME`),
+     exit 1.
+   - Status 2: nothing written; refused `merge-unsupported` with `path` (the name), exit 1. This is the assembly's refusal:
+     an import, a type or static, or a module line that differs.
+   - Status 3: nothing written; refused `gate-failed` with `path` (the name) and `rule`, exit 1.
+   - A write failure exits 3 (`io-error`). A missing `--base` or `-o`, or no variant, is refused `bad-argument`; so is an
+     OUT that already holds a file of that name, which is never overwritten.
+   Measured by `tests/commands/vcs_merge_cmd.sh` on the binary built from these sources (`scripts/build-standalone.sh --seed`),
+   with the scratch directory named SCRATCH in its transcript: M1 merged (the file is written, and it is the merged text),
+   M2 conflicts (the array names `fn f`), M3 gate-failed (rule 3), M4 an import refused `merge-unsupported`, M5 a directory
+   of two files refused, M6 an OUT that is not a directory refused, M7 an OUT that already holds the file refused, M8 no
+   variant refused. **Not measured:** the exit 3 write failure. The conflict and gate documents are written on one line,
+   while the refusals of `clivcsout` are indented: the two shapes differ, and no reader depends on either yet. Still to do:
+   the op records (step 4); types and statics in the assembly; several files per directory.

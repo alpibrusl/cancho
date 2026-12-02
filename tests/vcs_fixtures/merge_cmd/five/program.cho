@@ -1,0 +1,11 @@
+fn f() -> [] int {
+    return 5;
+}
+
+fn g() -> [] int {
+    return f() + 1;
+}
+
+fn h() -> [] int {
+    return 2;
+}

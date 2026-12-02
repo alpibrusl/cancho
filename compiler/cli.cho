@@ -38,6 +38,7 @@ import selfhost.projfile;
 import selfhost.cliproject;
 import selfhost.clivcs;
 import selfhost.clivcsrepo;
+import selfhost.clivcsmerge;
 import selfhost.clilock;
 import selfhost.clifetch;
 import selfhost.clipublish;
@@ -72,6 +73,9 @@ fn run[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f
     }
     if arg_count(args) >= 3 && bytes.equal(arg(args, 1), "vcs") && bytes.equal(arg(args, 2), "publish") {
         return clidir.publish_command(heap, io, args, fs, exec, clock);
+    }
+    if arg_count(args) >= 3 && bytes.equal(arg(args, 1), "vcs") && bytes.equal(arg(args, 2), "merge") {
+        return clivcsmerge.command(heap, io, args, fs);
     }
     if arg_count(args) >= 3 && bytes.equal(arg(args, 1), "vcs") && bytes.equal(arg(args, 2), "sync") {
         return clisync.sync_command(heap, io, args, fs, exec, clock);
