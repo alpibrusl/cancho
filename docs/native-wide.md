@@ -132,6 +132,8 @@ writes `ror`. ChaCha20's `rotl32(x, n)` is the same in 32 bits (`m32(x << n | x 
 *Corrected by [`native-backend.md`](native-backend.md) 33.1*: ChaCha20's is not "the same in 32 bits". `m32(x << n | x >> 32 - n)` is a rotation of
 `x`'s low 32 bits only when `x`'s bits from 32 up are zero, and `quarter` rotates words loaded from memory, which nothing in the text bounds: clang does
 not write a 32-bit rotation for it either (its builds of the bench have none, on either machine). Once copied, it stays two shifts, an `or` and an `and`.
+*Since [`native-backend.md`](native-backend.md) 34* `rotl32` cuts its word to 32 bits first, and then it is the same in 32 bits: one `ror` of a 32-bit
+register on both machines (and clang's `rol` on x86-64), the seal 5.2 % fewer instructions on AArch64 and 14.2 % on x86-64.
 
 ### 3.4 What is not a cause
 

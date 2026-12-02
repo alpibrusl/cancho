@@ -2163,7 +2163,7 @@ predicts well cost little, and in the copies the values that were a callee's reg
 - **`ror`.** The rotations are now copies whose code is the shift, mask, shift and `or` of the source; recognising that shape after folding and writing
   `ror` (AArch64) or `ror`/`rol` (x86-64), with encoder tests held to clang's assembler, is the next slice. It is SHA-384's largest share left. *Done*
   (section 33): SHA-384 2.5 times LLVM's instructions on AArch64 (was 3.2) and 3.6 on x86-64 (was 4.7). ChaCha20's 32-bit rotations are not reached:
-  the text does not prove their operand below 2^32 (33.1).
+  the text does not prove their operand below 2^32 (33.1). *Reached* by section 34, where the library cuts the word first.
 - **The jumps a decided branch leaves.** x86-64's generator writes a block that is a jump alone as a `jmp` to the next instruction; a copy whose branches
   folding decided leaves several (four to six a rotation). AArch64's writes none (18.3). Not the inliner's.
 - **A decision per call** ((a) of 21.9): the cost is the worst call's, so a function some calls give numbers and others do not is counted as if none did.
@@ -3626,7 +3626,9 @@ And clang does no better with the 32-bit ones: the bench built by the LLVM backe
 one `ror` and nine `rol`) and two `rol` of a 16-bit one by 8 (a swap of two bytes), and on AArch64 `ror x` 4 times and `eor ..., ror #n` 6 times; none of
 a 32-bit register on either. So **the premise for ChaCha20 is wrong**: its `rotl32` is not a rotation the
 text proves, for either compiler, and `native-wide.md` section 3.3 ("ChaCha20's `rotl32(x, n)` is the same in 32 bits") is corrected there. What this
-slice reaches is SHA-384 (and SHA-512, HKDF and HMAC over it, Ed25519's hash) and, in the compiler, two of BLAKE3's four rotations.
+slice reaches is SHA-384 (and SHA-512, HKDF and HMAC over it, Ed25519's hash) and, in the compiler, two of BLAKE3's four rotations. *Since section
+34* the library's helpers cut the word to 32 bits before they rotate it, which the text then proves: the 14, AES's 16 of `mix_columns` and the
+compiler's 5 are one `ror` each (34.7).
 
 ### 33.2 The design
 
@@ -3701,8 +3703,10 @@ of it is a body duplicated across files, which the gate's `duplication` refuses.
 ### 33.5 Not in this slice
 
 - **The 32-bit rotations of ChaCha20 and SHA-256** (33.1): not provable from the text. `rotl32(m32(x), n)` in the library would make them provable for
-  one `and` more, and is the library's change, not the backend's; clang would gain from it too.
-- **AES's `x >> 8 | m32(x << 24)`** (`std.aes.rotr8`, `rotr16`, the software AES): the same proof, the other way round; not counted further.
+  one `and` more, and is the library's change, not the backend's; clang would gain from it too. *Done* (section 34): with the `and` read past, for no
+  instruction more; clang gains on x86-64 only.
+- **AES's `x >> 8 | m32(x << 24)`** (`std.aes.rotr8`, `rotr16`, the software AES): the same proof, the other way round; not counted further. *Done*
+  (section 34), by writing them as the others are.
 - **A rotation folded into the instruction that uses it**: clang's AArch64 code for SHA-384 is `eor x, y, z, ror #n` (the logical operations take a
   rotated register), one instruction where this slice leaves two. That is a shifted operand, which the generator writes for none of the shifts either.
 - **x86-64's shifts by a number through `cl`** (21.10): every `shl`, `ashr` and `lshr` by a number is still `mov ecx, n` and a shift by `cl`; the rotation
@@ -3809,7 +3813,9 @@ So SHA-512 by `hash` went from 3.5 to 2.2 times LLVM's time on x86-64, and from 
 
 ### 33.7 What is left
 
-- The 32-bit rotations of ChaCha20 and SHA-256 (33.5): the text does not prove their operand below 2^32, for this backend or for clang.
+- The 32-bit rotations of ChaCha20 and SHA-256 (33.5): the text does not prove their operand below 2^32, for this backend or for clang. *Done*
+  (section 34): the library cuts the word first; ChaCha20-Poly1305's seal 5 % fewer instructions on AArch64 and 14 % on x86-64, SHA-256 27 % on
+  x86-64.
 - A rotation inside the operation that uses it, AArch64's `eor x, y, z, ror #n` (clang's SHA-384), and x86-64's shifts by a number through `cl`: what is
   left of SHA-384 against LLVM (2.5 times its instructions on AArch64, 3.6 on x86-64).
 - Time on an AArch64 machine: under qemu this change is below what the timing resolves; only the instructions say it there.
@@ -3872,7 +3878,8 @@ word is below 2^32 becomes text the compiler reads. clang can read it too (34.7 
 - **The pass**: once 33.2's proof holds for the operand `x` of a 32-bit rotation, when `x` is made by a kept `and y, 0xffffffff` (either way round, 64
   bits, `y` a local), the rotation is made of `y`. Only that mask: a cut of fewer bits (`0xffff`) proves the rotation too, but clears bits the rotation
   reads, so the rotation stays of the cut. Dead code, run again after the pass when it made a rotation (33.2), removes the cut if nothing else uses it.
-- **The inliner**: a copy of `rotl32` costs one more (the cut is not a number), 7 of the limit's 16 (21.9): still copied.
+- **The inliner**: a copy of `rotl32` costs one more (the cut is not a number), 7 of the limit's 16 (21.9): still copied. *Corrected when it was
+  measured* (`inline_dump ... costs` on the bench's module): two more, 6 to 8, for `rotl32`, `rotr32`, `rotr8` and `rotr16` alike; still copied.
 - **Constant time** (23.3): the cut is an `and` with a number, the same instruction for every value, and reading past it removes an instruction; no
   branch and no address is added. 23.3's row of the rotation says so.
 
@@ -3890,7 +3897,10 @@ word is below 2^32 becomes text the compiler reads. clang can read it too (34.7 
 - `native_rot32` (new, `tests/commands/native_rot32.sh`): `tests/programs/rotations32.cho`, which reaches each helper once with a published answer
   (RFC 8439 §2.3.2, FIPS 180-4's "abc", FIPS-197 C.1, BLAKE3's hash of nothing), built natively for both machines: its rotations of a 32-bit register
   counted, and none with `--without rotate`; run on Linux on x86-64, its answers the published ones. It is the test that sees a helper that stopped
-  cutting its word: nothing else would, since the output is the same.
+  cutting its word: nothing else would, since the output is the same. *Corrected when it was tried* (34.7): FIPS-197's one block leaves the second
+  lane of AES's bitsliced pair zero, and a cut of 31 bits planted in `rotr16` answered it all the same; the AES case is four blocks of SP 800-38A F.5.1
+  (CTR-AES128) in counter mode, which use both lanes. SHA-256 there is the processor's where it has the instructions, so its software rotations are run
+  by the recorded cases under valgrind (34.7), not by this test.
 - The cryptography's recorded cases on both machines and both backends; the constant-time trace; the random differentials; the 176 programs; the
   self-build with no linker.
 - Each shown able to fail: the cut dropped from each helper; a cut of the wrong width in a helper; the pass reading past any `and`; reading past
@@ -3902,3 +3912,106 @@ word is below 2^32 becomes text the compiler reads. clang can read it too (34.7 
 - **cancho-ssh's SHA-256** (`ssh_sha256.rotr32`), which cancho-os's `sum` and SSH's hashes use: its own copy, changed there or not at all. cancho-tools'
   `hash` rotates its SHA-256 another way (33.1).
 - **A rotation inside the operation that uses it**, and x86-64's shifts through `cl` (33.5).
+
+### 34.7 What was measured
+
+On the machine of 33.6 (x86-64, 4 cores, Linux 6.18), 2026-12-02. "Before" is 461ca6a (#965's head), "after" this change, each the compiler
+`build-standalone.sh` stamps from its own sources (so each builds with its own library). x86-64 programs run natively, AArch64 programs under
+`qemu-aarch64`; nothing was run on an AArch64 machine or a board.
+
+**Code** (static, `llvm-objdump -d`, `objdump -d`):
+
+| | before | after |
+|---|---|---|
+| the TLS bench, native, AArch64: instructions, `ror` of a `w` register | 48,738, 0 | 48,630, **30** (ChaCha20 4, SHA-256 10, AES 16) |
+| the TLS bench, native, x86-64: instructions, `ror` of a 32-bit register | 72,400, 0 | 72,007, **30** |
+| the TLS bench, LLVM, AArch64: instructions, 32-bit rotations | 36,827, 0 | 36,833, 0 (`lsl` and `bfxil` for each, as many instructions as before) |
+| the TLS bench, LLVM, x86-64: instructions, `rol` of a 32-bit register | 40,414, 0 | 40,304, **31** |
+| the compiler's object (this change's sources, built by each), AArch64: instructions, `ror w` | 902,317, 7 (the cut kept) | 902,310, 7 |
+| the same, x86-64 | 1,462,575, 7 | 1,462,548, 7 |
+| cancho-tools' `hash` (cc18da9), both machines | | the same bytes: its SHA-256 is its own (34.6) |
+| cancho-os (ac74c63, `BACKEND=native ./build.sh`, cancho-ssh e2e8386): `kernel8.img`'s words that are not zero, `ror` of a `w` register | 286,158, 0 | 286,081, **20** (ChaCha20's, SSH's cipher) |
+
+clang reads the cut too, but only on x86-64: there it writes a `rol` of a 32-bit register for every one of them; its AArch64 code is `lsl` of a `w`
+register and `bfxil`, two instructions as before (`orr` with a shifted operand), so LLVM's AArch64 numbers below do not move. In the compiler the 7 are
+BLAKE3's 4 and SHA-1's 3; at 461ca6a, from its own sources, it had BLAKE3's 2. In cancho-os the twenty are ChaCha20's (SSH's cipher); its `sum`
+and SSH's hashes are cancho-ssh's own SHA-256, which this does not touch.
+
+**Instructions one call executes** (`scripts/count_prims.py`; SHA-256 and HMAC on x86-64 run under valgrind, whose processor has no SHA-256
+instructions, so they are the software path; under qemu they are the processor's and do not move, 178,090 before and after):
+
+| one call of | LLVM before → after | native before → after | native / LLVM, before → after |
+|---|---|---|---|
+| AArch64: ChaCha20-Poly1305 seal, 16 KiB | 1,699,354 → 1,637,674 | 4,745,032 → **4,498,312** (−5.2 %) | 2.79 → 2.75 |
+| x86-64: ChaCha20-Poly1305 seal, 16 KiB | 1,630,910 → 1,322,585 | 8,135,357 → **6,983,997** (−14.2 %) | 4.99 → 5.28 |
+| x86-64: SHA-256, 16 KiB (software) | 1,732,814 → 1,354,510 | 6,525,765 → **4,749,381** (−27.2 %) | 3.77 → 3.51 |
+| x86-64: HMAC-SHA-256, 16 KiB (software) | 1,754,783 → 1,372,063 | 6,611,373 → **4,814,253** | 3.77 → 3.51 |
+| SHA-384, 16 KiB, either machine (the control) | the same | the same | |
+
+and of a program that calls the rest (the bench reaches AES only through the processor's instructions, and not BLAKE3 or SHA-1): software AES-128
+in counter mode (`std.aes.ctr32`), BLAKE3 and SHA-1 of 4 KiB:
+
+| one call of | LLVM before → after | native before → after |
+|---|---|---|
+| AArch64: AES-128-CTR | 913,807 → 916,111 | 1,868,457 → **1,792,425** (−4.1 %) |
+| x86-64: AES-128-CTR | 1,179,563 → 1,104,683 | 3,229,717 → **2,982,037** (−7.7 %) |
+| AArch64: BLAKE3 | 833,201 → 833,201 | 1,738,307 → **1,715,795** (−1.3 %) |
+| x86-64: BLAKE3 | 935,878 → 909,614 | 2,633,890 → **2,528,834** (−4.0 %) |
+| AArch64: SHA-1 | 475,573 → 475,573 | 1,031,609 → **987,929** (−4.2 %) |
+| x86-64: SHA-1 | 544,342 → 500,662 | 1,751,543 → **1,578,903** (−9.9 %) |
+
+A seal of 16 KiB is 257 blocks of 320 rotations, 82,240: **3.0 instructions fewer each on AArch64** (the `lsl`, the `asr`, the `orr` and the `and`
+for one `ror`, the cut read past) and 14.0 on x86-64, where each shift by a number goes through `cl` (33.5). SHA-256's 16 KiB is 257 blocks of 576,
+148,032 rotations: 12.0 fewer each on x86-64. On x86-64 clang gains as much from the cut as the native backend does, so the ratio of the seal goes the
+other way (4.99 to 5.28) while both get faster; on AArch64 clang does not see the rotation and the ratio closes a little.
+
+**Time**, x86-64. `scripts/measure-gap.sh --only tls`, three rounds each, did not resolve this change: X25519, which it does not touch, moved by 27 %
+between the two runs. The four builds of the bench were instead run in turn, ten times, and the least time of each taken (nanoseconds a call):
+
+| x86-64 | LLVM before → after | native before → after | native / LLVM, before → after |
+|---|---|---|---|
+| ChaCha20-Poly1305 seal, 16 KiB | 77,392 → 73,730 | 364,257 → **293,945** (−19 %) | 4.71 → **3.99** |
+| ChaCha20-Poly1305 open, 16 KiB | 77,636 → 71,289 | 357,421 → **293,945** (−18 %) | 4.60 → **4.12** |
+| X25519 shared secret (the control) | 38,208 → 38,940 | 211,425 → 211,425 | |
+
+SHA-256 in software is not timed on this machine: its processor has the instructions, which the library uses. Under qemu, five turns of the seal gave
+1.36 ms before and 1.33 ms after at best, with turns of the same build from 1.36 to 2.64 ms: as in 33.6, qemu's time does not resolve it, and the
+instructions are the measure there. `hash` (sha256, its default) was not timed: its code is the same bytes before and after.
+
+**Correctness.**
+
+| what | result |
+|---|---|
+| `native_rotate` (11 tests, one new and one with a loaded word added); `native_gen` and `native_x64gen` (`rotate.ll` with two functions more, eleven rotations; `rotate-registers.s` 253 words) | pass; `rotate.ll` prints `rotate.run`, clang's (`-O0`) output, with the pass and without it under qemu, and natively on x86-64 |
+| `native_rot32` (new): `rotations32.cho`'s rotations and answers | 39 rotations of a 32-bit register on each machine, none without the pass; every published answer |
+| The recorded cases of ChaCha20-Poly1305 (`aead`: RFC 8439 and every Wycheproof case) and of SHA-2, HMAC and HKDF (`kdf`: the CAVP files, Wycheproof), each built natively with no linker for x86-64 and for AArch64 (run under qemu), and by LLVM; `kdf` again natively under valgrind, so that SHA-256 is the software path | every case |
+| Software AES-128-CTR (4,099 bytes, three calls), BLAKE3 and SHA-1 (5,000 bytes, twice): the program of the instruction counts, built by each compiler, natively and by LLVM, for each machine | the same three answers from all eight builds |
+| The random differentials, the generator's 32-bit rotations now cut to 32 bits, to 16, to `0xfffffffe` or not at all: `regalloc_random.sh` under qemu with `CLEAN=1`, 60 modules of 50 functions with `ROTATE=1`, 30 of `share_random.py`, 60 with `WIDE=1`; `x64_random.sh` natively, the same with `WIDE=x64` | **all the same** (clang, with registers, without, with the clean-ups) |
+| The 176 programs of `tests/accept` and `examples`, built with `--backend native` (no linker) and with the LLVM backend, run with no arguments, `/dev/null` in and 30 s, each machine | **158 the same** on each, 0 differ, 18 built by neither |
+| **The self-build with no linker**: x86-64 by `build-standalone.sh --cancho0 C --backend native --link own` with `PATH` a directory with no linker; AArch64 by the compiler that wrote, built for `linux-aarch64` with `--link own`, run under qemu twice | x86-64: stages 2 and 3 the same 9,121,648 bytes; AArch64: the three the same 5,846,544 bytes |
+| `tls_prims_bench`'s checksum, every run, each machine | LLVM's |
+
+**The tests, each shown able to fail** (the mistake put into a copy of the sources; `native_rotate` run with `cancho test` on it, `native_gen` and
+`native_x64gen` given the compiler of this change, which builds the generator from those sources, `native_rot32` with the copy's library
+(`--std-dir std`) and its `blake3.cho` and `sha1.cho`, and for a mistake of the pass ten `ROTATE=1` modules on each machine; script `mutrun.py`, kept
+beside the measurements):
+
+| the mistake | caught by |
+|---|---|
+| the cut dropped from `std.chacha20.rotl32` | `native_rot32` (35 rotations, not 39, each machine) |
+| the same, `std.crypto.rotr32` | `native_rot32` (29) |
+| the same, `std.aes.rotr8` | `native_rot32` (30) |
+| the same, `blake3.rotr`, `sha1.rotl` | `native_rot32` (37, 36) |
+| a cut of 16 bits in `rotl32` (a rotation all the same, of the wrong bits) | `native_rot32` (ChaCha20's block) |
+| a cut of 33 bits in `rotr32` (no proof, the same answers) | `native_rot32` (29) |
+| a cut of 31 bits in `rotr16` | `native_rot32` (AES). *Corrected when it was tried*: it survived the test as first written, whose AES case was FIPS-197's one block, which leaves the second lane of the bitsliced pair zero (so bit 31 of every word); the case is now four blocks in counter mode |
+| the pass reading past an `and` with any number | `native_rotate`, `native_gen` and `native_x64gen` (the code, and what `rotate` printed), the random modules (4 of 10 on each machine) |
+| the proof taking any `and` | `native_rotate` (the 33-bit mask) |
+| the proof taking a load as below 2^32 | `native_rotate` (the loaded word, added for it: no other test has a load under a rotation) |
+
+### 34.8 What is left
+
+- cancho-ssh's SHA-256 (cancho-os's `sum`, SSH's hashes) and AES's key schedule (34.6).
+- clang's AArch64 code does not rotate the library's 32-bit words, cut or not (two instructions each); x86-64's does.
+- A rotation inside the operation that uses it, and x86-64's shifts by a number through `cl` (33.7): on x86-64 the seal is still 5.3 times LLVM's
+  instructions, since clang gained as much as the native backend did.
