@@ -94,8 +94,11 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `tests/vcs_fixtures/merge/driver.cho`: A (both changes taken), C (a conflict on the changed declaration, the other
    taken), B (both taken with an unchanged key between them), D (a conflict on the name added twice), a removal, and no
    change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
-3. Writing the merged program text. Read from `compiler/identity.cho` (lines 1424 to 1456, not measured yet): the
-   identity code already takes each declaration's offset in the text from the AST (`ast.get(st, id, 4)`), so the start of
-   a span is there; its end is not yet read. The source span of each declaration is needed, which a view does not carry, so
-   this slice adds it (planned), then the gate on the merged result, the command, and the op records. Measured against
-   the examples of §2.
+3. Writing the merged program text. Read from the code, **not measured yet**. A declaration's text is `text[nstart..nend]`
+   of its node: `nstart`/`nend` (`compiler/ast.cho`, slots 1 and 2) are byte offsets, since a token's `tstart`/`tend` are
+   byte indices into the text (`identity.cho` `name_hash`). The span of a declaration is the node's span. Correction: an
+   earlier note here said slot 13 is the declaration's offset. It is not: `ast.place` writes `st[9]` into slot 13, the
+   module index, and `identity.print` passes it as the module of the key. The key's name is slot 4. So nothing in the
+   identity code gives an offset; the span comes from `nstart`/`nend`. Still to do: a driver that prints each
+   declaration's span text, measured against the fixtures of §2; the assembly of the merged text in base order; the gate
+   on the merged result; the command; the op records.
