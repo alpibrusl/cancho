@@ -395,3 +395,12 @@ pub fn argument_operand[&m](m: &m [int], rec: int, k: int) -> [] int {
     }
     return rec + lb.instr_head() + 4 * (n - 1);
 }
+
+// What the compare at `rec` adds to its first operand before it compares (`widen.cho`, `docs/native-backend.md` section 30.3): the bits from 32 of an
+// `icmp`'s flags, 0 for none, at most 4,095.
+pub fn widened[&m](m: &m [int], rec: int) -> [] int {
+    if lm.cell(m, rec + 2) != lr.op_icmp() {
+        return 0;
+    }
+    return lm.cell(m, rec + 3) >> 32 & 4095;
+}

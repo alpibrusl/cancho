@@ -430,6 +430,16 @@ fn int_condition(predicate: int) -> [] int {
     return 0;
 }
 
+// The register of an `icmp`'s first operand, with what the compare adds to it (`docs/native-backend.md` section 30.3) added into `x9`.
+fn widened_source[&m, &o](m: &m [int], o: &!o [int], rec: int, signed: bool) -> [] int {
+    let a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
+    let extra = lv.widened(m, rec);
+    if extra > 0 && add_immediate(o, 0, 0, 9, a, extra) {
+        return 9;
+    }
+    return a;
+}
+
 // `icmp`: both operands extended (by sign for the four signed predicates), a compare of 64 bits, and the condition as 0 or 1.
 fn compare[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     let of = lm.cell(m, opnd(m, rec, 0));
@@ -442,7 +452,7 @@ fn compare[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
     }
     let predicate = aux_of(m, rec);
     let signed = predicate >= 7;
-    let a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
+    let a = widened_source(m, o, rec, signed);
     compare_with(m, o, a, opnd(m, rec, 1), signed);
     let d = target(m, o, rec, 9);
     cset(o, d, int_condition(predicate));
@@ -466,7 +476,7 @@ pub fn condition[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         o[out.h_cond_code()] = predicate - 1;
         return 0;
     }
-    let a = fr.source(m, o, opnd(m, rec, 0), 9, signed);
+    let a = widened_source(m, o, rec, signed);
     compare_with(m, o, a, opnd(m, rec, 1), signed);
     o[out.h_cond_kind()] = 1;
     o[out.h_cond_code()] = int_condition(predicate);

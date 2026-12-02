@@ -18,7 +18,7 @@ fn on[&o](o: &o [int], pass: int) -> [] bool {
 // The passes before `ranges.cho`: whether any was run.
 pub fn before[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] bool {
     let w = opt.room(s);
-    if len(o) < out.header() || o[out.h_passes()] == 0 || !opt.fits(s, w) {
+    if len(o) < out.header() || o[out.h_passes()] & opt.p_all() == 0 || !opt.fits(s, w) {
         return false;
     }
     opt.clear(s, w);
@@ -34,7 +34,7 @@ pub fn before[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!
 // The passes after it, when `before` ran.
 pub fn after[&t, &m, &s, &o](text: &t [byte], m: &!m [int], s: &!s [int], o: &!o [int]) -> [] int {
     let w = opt.room(s);
-    if len(o) < out.header() || o[out.h_passes()] == 0 || !opt.fits(s, w) {
+    if len(o) < out.header() || o[out.h_passes()] & opt.p_all() == 0 || !opt.fits(s, w) {
         return 0;
     }
     if on(o, opt.p_dead()) {

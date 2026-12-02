@@ -918,6 +918,27 @@ pub fn block_after[&s](s: &s [int], b: int) -> [] int {
     return block_end(s, b, blocks(s), instructions(s));
 }
 
+// Does block `b` write nothing but its label: every instruction of it removed (the trap of a check proven, a block no jump reaches) and no new phi?
+// Then a jump to the block after it is a jump to the next instruction (`docs/native-backend.md` section 30.4).
+pub fn writes_nothing[&s](s: &s [int], b: int) -> [] bool {
+    if b < 0 || b >= blocks(s) || block_phis(s, b) != 0 {
+        return false;
+    }
+    let first = block_first(s, b);
+    let after = block_after(s, b);
+    if first < 0 || after <= first {
+        return false;
+    }
+    var i = first;
+    while i < after {
+        if action(s, i) != a_removed() {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
 pub fn successors[&s](s: &s [int], b: int) -> [] int {
     if b < 0 || b >= blocks(s) {
         return 0;

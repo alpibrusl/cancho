@@ -419,6 +419,15 @@ fn compared[&m, &o](m: &m [int], o: &!o [int], rec: int) -> [] int {
         first = fr.ra();
         fr.operand(m, o, a, fr.ra(), signed);
     }
+    let extra = lv.widened(m, rec);
+    if extra > 0 {
+        // What the compare adds to its first operand (`docs/native-backend.md` section 30.3), in `rax`.
+        if first != fr.ra() {
+            e.mov_rr(o, 8, fr.ra(), first);
+            first = fr.ra();
+        }
+        e.alu_ri(o, 0, 8, fr.ra(), extra);
+    }
     let c = lv.number(m, o, b, signed);
     if c.good && c.offset >= 0 - 2147483648 && c.offset <= 2147483647 {
         return e.alu_ri(o, 7, 8, first, c.offset);
