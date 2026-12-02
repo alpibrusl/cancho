@@ -111,3 +111,13 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `Ticket`), though that cause is inferred from the rule, not measured separately; comments and blank lines between declarations are not
    kept; the key order is `decide`'s, not the base order section 3 names. Still to do: types and statics in the
    assembly; the gate on the merged result; the command; the op records.
+   **Step 2, the gate (built):** `compiler/vcsmergegate.cho`, `merge`, assembles as above and then checks the merged text
+   with the record gate: the driver's mode 10 (`check_quiet`, the same check `cancho vcs record` applies), not `cancho check`.
+   The two differ: `cancho check` requires a `main`, the record gate does not, and a merge of library declarations has none.
+   A merge that does not check is refused `gate-failed` with the rule of its first refusal, and writes nothing. Measured by
+   `tests/commands/vcs_merge_gate.sh` on real views (`tests/vcs_fixtures/assemble/gate`): S1 (f changed to 5, h calls f:
+   merged, checks), S2 (f and g changed to bool, h calls f as an int: each variant checks alone, the merge is `gate-failed`,
+   rule 3, a type mismatch). **Limit, not measured:** `vcsrecord` checks with the standard library added when it is asked
+   (`with_std`); the merge gate checks the merged text alone, so a merged program that calls the standard library would be
+   refused. The command must add the library as `vcsrecord` does. Still to do: that; the command (step 3); the op records
+   (step 4); types and statics in the assembly.
