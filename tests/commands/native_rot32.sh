@@ -40,7 +40,8 @@ else
 fi
 end
 
-# RFC 8439 §2.3.2, FIPS 180-4's "abc", FIPS-197 appendix C.1, FIPS 180-4's "abc" again, and BLAKE3's hash of nothing.
+# RFC 8439 §2.3.2, FIPS 180-4's "abc", SP 800-38A F.5.1 (CTR-AES128, four blocks), FIPS 180-4's "abc" again, and BLAKE3's hash of nothing.
+# SHA-256 is the processor's where it has the instructions (`std.crypto.compress_bytes`), so its rotations run only where it does not.
 begin the_rotated_code_answers_the_published_vectors
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
     # shellcheck disable=SC2086
@@ -49,7 +50,7 @@ if [ "$(uname -sm)" = "Linux x86_64" ]; then
         same "$?" 0 "the status"
         same "$(sed -n 1p "$work/out.txt")" "chacha20 10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e" "ChaCha20's block"
         same "$(sed -n 2p "$work/out.txt")" "sha256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" "SHA-256"
-        same "$(sed -n 3p "$work/out.txt")" "aes128 69c4e0d86a7b0430d8cdb78070b4c55a" "AES-128"
+        same "$(sed -n 3p "$work/out.txt")" "aes128 874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee" "AES-128"
         same "$(sed -n 4p "$work/out.txt")" "sha1 a9993e364706816aba3e25717850c26c9cd0d89d" "SHA-1"
         same "$(sed -n 5p "$work/out.txt")" "blake3 af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262" "BLAKE3"
     else

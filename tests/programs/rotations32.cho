@@ -2,8 +2,8 @@ edition 7;
 module rotations32;
 
 // rotations32.cho -- the 32-bit rotations of the library and the compiler (`docs/native-backend.md` section 34), each reached once with a published
-// answer: ChaCha20's block (RFC 8439 §2.3.2), SHA-256 of "abc" (FIPS 180-4's example), AES-128 of FIPS-197's block (appendix C.1), on the software
-// path, SHA-1 of "abc" (`compiler/sha1.cho`) and BLAKE3 of nothing (`compiler/blake3.cho`, the reference's first vector). Built with those two files:
+// answer: ChaCha20's block (RFC 8439 §2.3.2), SHA-256 of "abc" (FIPS 180-4's example), AES-128 in counter mode (SP 800-38A F.5.1) on the
+// software path, SHA-1 of "abc" (`compiler/sha1.cho`) and BLAKE3 of nothing (`compiler/blake3.cho`, the reference's first vector). Built with those two files:
 //
 //     cancho build --std tests/programs/rotations32.cho compiler/blake3.cho compiler/sha1.cho -o EXE
 //
@@ -21,6 +21,23 @@ fn hex_digit(d: int) -> [] int {
         return '0' + d;
     }
     return 'a' + d - 10;
+}
+
+fn nibble(c: int) -> [] int {
+    if c <= '9' {
+        return c - '0';
+    }
+    return c - 'a' + 10;
+}
+
+// `text`, lowercase hex of `len(into)` bytes, into `into`.
+fn from_hex[&o](into: &!o [byte], text: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(into) {
+        into[i] = byte_of(nibble(int_of(text[2 * i])) << 4 | nibble(int_of(text[2 * i + 1])));
+        i = i + 1;
+    }
+    return 0;
 }
 
 fn line[&o, &s](con: &!o Io, name: &static [byte], bytes: &s [byte]) -> [io_write] int {
@@ -62,17 +79,18 @@ fn answers[&o](con: &!o Io) -> [io_write] int {
         crypto.sha256(abc, digest);
         line(con, "sha256", digest);
 
-        let aes_key = key[0..16];
-        let plain = alloc_slice[r](16, byte_of(0));
-        i = 0;
-        while i < 16 {
-            plain[i] = byte_of(i * 17);
-            i = i + 1;
-        }
+        // SP 800-38A F.5.1 (CTR-AES128): four blocks, so that both blocks of the bitsliced pair are used, from the counter block f0..ff, whose last
+        // four bytes are `ctr32`'s counter.
+        let aes_key = alloc_slice[r](16, byte_of(0));
+        let iv = alloc_slice[r](12, byte_of(0));
+        let plain = alloc_slice[r](64, byte_of(0));
+        from_hex(aes_key, "2b7e151628aed2a6abf7158809cf4f3c");
+        from_hex(iv, "f0f1f2f3f4f5f6f7f8f9fafb");
+        from_hex(plain, "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
         let skey = alloc_slice[r](aes.skey_len(), 0);
         let nr = aes.expand(aes_key, skey);
-        let cipher = alloc_slice[r](16, byte_of(0));
-        aes.encrypt_block(nr, skey, plain, cipher);
+        let cipher = alloc_slice[r](64, byte_of(0));
+        aes.ctr32(nr, skey, iv, 0xfcfdfeff, plain, cipher);
         line(con, "aes128", cipher);
 
         let state = alloc_slice[r](blake3.size() + 8, 0);
