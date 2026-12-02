@@ -4010,6 +4010,13 @@ beside the measurements):
 | the proof taking any `and` | `native_rotate` (the 33-bit mask) |
 | the proof taking a load as below 2^32 | `native_rotate` (the loaded word, added for it: no other test has a load under a rotation) |
 
+**The guard of `tls-performance.md` §6.** CI's `tls-perf` (ubuntu-latest, valgrind) failed on this change's first run, as the guard is meant to:
+nine rows were cheaper than 1/1.3 of the `linux-x86_64` baseline (`sha256` 0.70 to 0.72, `hmac_sha256` 0.70 to 0.73, three `hkdf` rows 0.74),
+and ChaCha20-Poly1305's six moved 0.81 to 0.82, inside. Those fifteen rows of `benches/tls_baseline.json` were re-recorded from that run's own
+log (§6: "re-recorded from the runner's own log in the same PR"), so that neither improvement can drift back; the other 21 rows (SHA-384's and
+`hkdf_expand_label_48`, which hashes with it, at 0.94 to 0.95, are not this change's) and the `linux-aarch64` entry, whose SHA-256 is the
+processor's, were not. The time quotients were not re-recorded: the guard uses them only where there is no valgrind.
+
 ### 34.8 What is left
 
 - cancho-ssh's SHA-256 (cancho-os's `sum`, SSH's hashes) and AES's key schedule (34.6).
