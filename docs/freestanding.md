@@ -248,13 +248,49 @@ used a float might not. Not built: no board asked for it.
 
 ### 9.3 How it is checked
 
-`tests/commands/freestanding.sh`:
+`tests/commands/bare_crypto.sh` (three checks):
 
-- the TLS probe (section 9, the asker) checks and builds with `--std --target aarch64-none-elf --emit obj` by both backends, and the
-  object calls nothing it does not define but the heap's two ends;
-- a probe that hashes (SHA-256 of FIPS 180-4's examples, one and two blocks, and of a message long enough for `compress_bytes` to take
-  many blocks at once) and seals and opens with AES-GCM (vectors of the GCM specification), built for this target by each backend, is
-  booted in QEMU as `virt` with `-cpu cortex-a72`, a processor that has the instructions; it prints the two answers (no) and how many
-  bytes differ from each vector (none). Booted with the module's `ciphers` answering yes instead, it must fail.
-- the module for this machine still carries the hardware file and its question, and `sha256_builtins.sh` and `crypto_builtins.sh`
-  still hold `hw_sha256()` and `hw_aes_gcm()` to what the CPU says.
+- the TLS probe of the asker (`tests/probes/bare_tls.cho`) checks with nothing refused and builds with `--std --target aarch64-none-elf`,
+  as a module and as an object, by both backends; the module calls nothing it does not define, and its two questions are `ret i8 0`;
+- `tests/probes/bare_crypto.cho`, the library's SHA-256 (FIPS 180-4's one- and two-block examples, and 1,000 bytes that `compress_bytes`
+  takes fifteen blocks at a time, whole and in pieces) and AES-GCM (a 16- and a 32-byte key, 20 bytes of aad, 200 of text: sealed, opened,
+  and opened with a bit changed), the vectors Python's `hashlib` and `cryptography`'s: for this target its module answers no to both
+  questions, keeps no answer and calls nothing but the boot page's function; for this machine its module has the hardware file's two
+  kept answers and no constant question, with either backend;
+- the same probe, built for this target by each backend, linked with `tests/native/asm/virt.S` and booted with `qemu-system-aarch64 -M
+  virt -cpu cortex-a72`, a model that has the instructions: it prints no, no, and no byte wrong in any vector. The same module with
+  `@cancho_hw_sha256` answering 1, compiled by clang, prints the two answers and stops (`sha256_blocks` traps): the check can fail.
+
+`sha256_builtins.sh` and `crypto_builtins.sh` still hold `hw_sha256()` and `hw_aes_gcm()` to what the CPU of this machine says.
+
+### 9.4 Measured
+
+On linux-x86_64 (a processor with SHA-NI, AES-NI and `pclmulqdq`), by the compiler of the commit that builds this section:
+
+| | before | after |
+|---|---|---|
+| `check` of the TLS probe for this target | refused, `unsupported-on-target` at `packages/tls/server.cho:605` | nothing refused |
+| its object, LLVM (`size`: text) | none | 473,312 bytes |
+| its object, the backend of cancho's own | none | 680,648 bytes |
+| what either object leaves to the link (`nm -u`) | | `__cancho_heap_start`, `__cancho_heap_end` |
+| `bare_crypto.cho` booted in QEMU, either backend | refused | `00 00`, then no byte wrong in 4 hashes and 2 x 2 AES-GCM vectors, the changed bit refused |
+
+The ten functions cost little: the same probe with the questions written `false` and the calls `0` in a copy of the library made 80 bytes
+less text with LLVM, 1,228 less with the native backend.
+
+Nothing else in the way. The sources of `packages/tls`, `packages/x509` and the 21 modules of `std` they import (`aes`, `bigmod`,
+`bignum`, `bytes`, `chacha20`, `crypto`, `ecdh`, `ecdsa`, `ecdsa_sign`, `ed25519`, `field25519_51`, `gcm`, `hkdf`, `hmac`, `p256`,
+`p256_comb`, `p256_kernels`, `p256_pt`, `p256_vf`, `rsa`, `x25519`), comments left out, call no builtin that `bare.needs_system` still says
+needs a system. The clock and the random bytes are the caller's arguments (`tls.start` takes the time, `tls.seed` the seed), which is what
+a kernel has to give.
+
+Planted, each caught (the compiler rebuilt with the mistake, the script run against it):
+
+| mistake | caught by |
+|---|---|
+| the change missing (the compiler before it) | all three checks: `unsupported-on-target` at `server.cho:605` and at the probe |
+| `bare.needs_system` changed, the driver not writing `ciphers()` | LLVM: the module calls the hardware file's functions (eight for the TLS probe) and defines none, clang refuses it; the native backend refuses the module (`unsupported-by-backend`) |
+| `ciphers()` written for every target and the hardware file for none | the module for this machine has constant questions and no kept answer, with either backend; and `sha256_builtins.sh` (`hw_sha256()` 0 where the CPU says 1), `crypto_builtins.sh` (status 132) |
+| the question answering yes on this target | the booted probe stops after `01 00` (the check in the script itself) |
+| SHA-256's first round constant changed, in a copy of `std` (`--std-dir`) | the booted probe: 32, 32, 31 and 31 bytes wrong |
+| AES-GCM's software seal starting its counter at 3, in a copy of `std` (native backend) | the booted probe: 216 bytes wrong in each seal, and the opened text wrong |
