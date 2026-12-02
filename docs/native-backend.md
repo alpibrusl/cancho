@@ -3990,6 +3990,7 @@ instructions are the measure there. `hash` (sha256, its default) was not timed: 
 | The 176 programs of `tests/accept` and `examples`, built with `--backend native` (no linker) and with the LLVM backend, run with no arguments, `/dev/null` in and 30 s, each machine | **158 the same** on each, 0 differ, 18 built by neither |
 | **The self-build with no linker**: x86-64 by `build-standalone.sh --cancho0 C --backend native --link own` with `PATH` a directory with no linker; AArch64 by the compiler that wrote, built for `linux-aarch64` with `--link own`, run under qemu twice | x86-64: stages 2 and 3 the same 9,121,648 bytes; AArch64: the three the same 5,846,544 bytes |
 | `tls_prims_bench`'s checksum, every run, each machine | LLVM's |
+| The answers that hash `std` (`docs/gate.md` section 7) | on 461ca6a, with its compiler, `cli_check`, `cli_vcs_sync` and `cli_project` reproduce every recorded answer; with this change's, only these move and are re-recorded: the 31 `--std` ids of `tests/vectors/cli/ids.txt`, the 10 `ids --std` of `cli_project.expected`, and in `cli_vcs_sync.expected` the 8 operation files of the 4 declarations changed (`rotl32`, `rotr32`, `rotr8`, `rotr16`; the count of declarations is the same). `authority_reports` does not move |
 
 **The tests, each shown able to fail** (the mistake put into a copy of the sources; `native_rotate` run with `cancho test` on it, `native_gen` and
 `native_x64gen` given the compiler of this change, which builds the generator from those sources, `native_rot32` with the copy's library
