@@ -651,8 +651,9 @@ and runs a program that imports the library with a clean environment, and runs t
 An `Fs` traps on a path with two dots in a row (`docs/filesystem.md` §4.1), so the command line in cancho refused `dir/sub/../p.cho` where the Rust command opens it. Found by `cancho-web`, whose
 end-to-end test builds `tests/../examples/users/users.cho`; the first sibling CI run on the standalone release failed there with "cannot read the file". `walk.collapse` takes every `a/..` pair out of a
 path before `clibase.read_file` opens it (lexically: a link in `a` is not looked through, which a shell does not do either), and a path with nothing in front of its `..` is refused as before, since there is
-no current directory to look it up in. **Not done:** the same for directories (`fmt dir/../x`, `is_directory`, `below`), for paths that are written (`-o`, `store`), and for a leading `..`, which the Rust command
-accepts. `selfhost::cli::the_command_line_in_cancho_reads_a_path_with_dot_dot_like_cancho` compares `check`, `fmt --check` and `build` on four spellings against the Rust command and pins the refusal of `../p.cho`.
+no current directory to look it up in. **Not done:** the same for directories (`fmt dir/../x`, `is_directory`, `below`), for paths that are written (`store`), and for a leading `..` of a file read, which the Rust command
+accepts. **Corrected (2026-12-01):** this said paths that are written were *refused*; `build -o ../out` was not refused but reached the `Fs` trap (`Illegal instruction`,
+status 132, on both backends, with `--emit obj`, `--link own`, `--link system` and `run`). The output path of `build` and `run` is decided in section 43. `selfhost::cli::the_command_line_in_cancho_reads_a_path_with_dot_dot_like_cancho` compares `check`, `fmt --check` and `build` on four spellings against the Rust command and pins the refusal of `../p.cho`.
 
 ## 41. `check` and `authority` with no `Exec` (`compiler/clifront.cho`)
 
@@ -705,3 +706,33 @@ line. Those two are where a line would go next, if a board needs them.
 executable, with its progress, a layout not there, a file not there, no file, an unknown option) to the same bytes
 written, on both streams, and the same status as `cancho`; then that `--progress` writes the same image, that an
 image is written over an old one with nothing left beside it, and that a stale temporary is taken away.
+
+## 43. The output path of `build` and `run` with `..` in it
+
+`cancho build hello.cho -o ../out`, run from the root of the repository, ended with `Illegal instruction` (status 132): the path given by `-o` went unchecked to
+`open_write`, `open_dir` or `fs_remove`, and an `Fs` traps on a path with two dots in a row (`docs/filesystem.md` §4.1). The paths made from it are many: the host's
+note (`OUT.host`, whose `spawn_to` already asked `walk.dotdot` first), the module (`OUT.ll`), the object (`OUT.native.o`, or `OUT` itself with `--emit obj`), the linker's
+log, the program written by `--link own` (`cliown.store_program`, through the directory's handle) and `run`'s start and removal of what it built. Rather than guard
+each, the path is resolved once, before any of them is made.
+
+**Decided.** The command line is the user's own, and `../out` is an ordinary thing to type, so a **leading** `..` is **honoured**: `cliprog.resolve_out` takes the
+leading `..` (and `.`) components off the path and the same number of directories off the one the command was run in, as `/bin/pwd` says it
+(`cliprog.current_directory`, the system's answer with links already looked through), and the build writes to that absolute path. That is the directory the
+system's own `..` names, since `..` of a directory reached by the system is its real parent. A `..` **anywhere else** (`sub/../out`, `../sub/../out`) and a name
+with two dots in a row (`../a..b`) are **refused** with status 2 and the line `PATH: the output path takes `..` only at its start ...` before anything is
+written: taking `sub/..` out lexically is another place than the system's when `sub` is a link, and §4.1 of `filesystem.md` leaves normalising that to a design of
+its own. If the current directory cannot be found, or the path made with it is still one an `Fs` traps on, or the path is 4,096 bytes or more (which an `Fs` also
+traps on, with or without a `..`), the build says so and ends with status 3. The
+resolution is done once, where the target is chosen (`cliprog.program_command`), so nothing after it sees a `..`; the path without `-o` (the stem of the first file)
+has no directory in it and is never resolved. It is a command-line refusal, like the other status 2 refusals of the command line, and not a rule of the language: no
+program text is refused, so it has no rule tag and no place in a file (`CONTRIBUTING.md`'s rule tags are for the refusals of a program).
+
+**Measured (Linux x86-64, 2026-12-01).** `tests/commands/cli_out_dotdot.sh` builds `examples/hello.cho` from a directory below its scratch one with `-o ../NAME` by
+the LLVM backend, the native backend (its default link, `--link system` and `--link own`), two levels up with `./` in front, `--emit obj -o ../x.o`, and
+`run -o ../ran`; each ends with status 0, each program says `Hello, world!`, `run` takes its program away, and nothing else is left. The refusals (`sub/../after_name`,
+`../a..b`, `../sub/../x`, `run -o sub/../q`, `--emit obj -o sub/../y.o`) end with status 2 and write nothing; a name of 4,100 bytes ends with status 3 and is said to be too long. The compiler before this change trapped with status 132 on
+all seven builds of the first group; the script says `FAILS` for a status of 128 or more.
+
+**Not done.** `cancho build ../hello.cho` (a leading `..` in a file read) is still refused as section 40 says, and `build --layout` without an `Exec`
+(`compiler/clibuild.cho`, section 42) cannot ask the current directory, so its `-o` with `..` is not resolved; it writes through `filewrite.replace`, which asks
+before it opens and answers 22 rather than trap (read in the code, not run here).

@@ -145,7 +145,7 @@ Moving the sibling repositories to the release means their gates run on a `canch
 fixed, and pinned by a test; a fix reaches the repositories with the next release, since they pin a commit.
 
 * **`..` in a path** (`cancho-web`): `tests/../examples/users/users.cho` was refused ("cannot read the file"), because an `Fs` traps on two dots in a row. The command line collapses `a/..` pairs before it reads
-  (`docs/cli-in-cancho.md` §40, #650). A leading `..`, directories and written paths are still refused.
+  (`docs/cli-in-cancho.md` §40, #650). A leading `..` of a file read and directories are still refused. **Corrected:** this said written paths were refused; `-o ../out` reached the trap (status 132), and is now resolved when its `..` lead and refused otherwise (`docs/cli-in-cancho.md` §43).
 * **A prelude enum matched through a reference** (`cancho-gateway`, `gateway.cho:50`): `match l { Listening::Ok(x) => … }` with `l: &!l Listening` was a construct the compiler in cancho had no code for (status 3), and the
   default build used to hand that to the Rust compiler. `prelude_match` now reads the tag through the reference and binds the payloads as references, as `variant_arm` does for the program's own enums.
   `selfhost::compile` builds two programs with it, both ways, and they end the same.
