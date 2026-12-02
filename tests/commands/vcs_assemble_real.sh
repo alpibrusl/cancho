@@ -127,6 +127,7 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/native/ct.cho \
   compiler/native/opt.cho \
   compiler/native/wide.cho \
+  compiler/native/rotate.cho \
   compiler/native/x64.cho \
   compiler/native/x64emit.cho \
   compiler/native/x64frame.cho \
