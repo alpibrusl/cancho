@@ -318,6 +318,14 @@ fn test_a_32_bit_shape_whose_value_may_have_high_bits_stays[&h](heap: &!h Heap) 
     test.assert_eq(of32(heap, "  %v = and i64 %x, 8589934591\n", rotl7()).narrow, 0);
     test.assert_eq(of32(heap, "  %p = and i64 %x, 4294967295\n  %v = or i64 %p, %y\n", rotl7()).narrow, 0);
     test.assert_eq(of32(heap, "  %v = lshr i64 %x, 31\n", rotl7()).narrow, 0);
+    // A word loaded from memory: nothing the function says bounds it, whatever was stored there before (section 34.2 (b)).
+    let mem = buffer.append(heap, buffer.empty(heap, 512), "define i64 @f(ptr %p, i64 %y) {\nentry:\n  %v = load i64, ptr %p\n");
+    let mem2 = buffer.append(heap, mem, rotl7());
+    let mem3 = buffer.append(heap, mem2, "  ret i64 %r\n}\n");
+    borrow mem3 as &mb in {
+        test.assert_eq(generated(heap, buffer.bytes(mb), opt.p_all()).narrow, 0);
+    }
+    buffer.drop(heap, mem3);
     // Not cut to 32 bits: the `or` alone, or cut with another mask.
     test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %r = or i64 %l, %a\n").narrow, 0);
     test.assert_eq(of32(heap, "  %v = and i64 %x, 4294967295\n", "  %l = shl i64 %v, 7\n  %a = ashr i64 %v, 25\n  %o = or i64 %l, %a\n  %r = and i64 %o, 2147483647\n").narrow, 0);
