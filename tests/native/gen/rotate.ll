@@ -130,6 +130,25 @@ entry:
   %r = or i64 %l, %a
   ret i64 %r
 }
+define i64 @cut(i64 %x, i64 %y) {
+entry:
+  %w = xor i64 %x, %y
+  %v = and i64 %w, 4294967295
+  %l = shl i64 %v, 7
+  %a = ashr i64 %v, 25
+  %o = or i64 %l, %a
+  %r = and i64 %o, 4294967295
+  ret i64 %r
+}
+define i64 @fewer(i64 %x) {
+entry:
+  %v = and i64 %x, 65535
+  %l = shl i64 %v, 20
+  %a = lshr i64 %v, 12
+  %o = or i64 %l, %a
+  %r = and i64 %o, 4294967295
+  ret i64 %r
+}
 define i32 @main() {
 entry:
   %a = call i64 @rotr19(i64 81985529216486895)
@@ -160,5 +179,9 @@ entry:
   call void @show(i64 %m)
   %n = call i64 @uncut(i64 -1311768467294899695)
   call void @show(i64 %n)
+  %o = call i64 @cut(i64 -1311768467294899695, i64 81985529216486895)
+  call void @show(i64 %o)
+  %p = call i64 @fewer(i64 -1311768467294899695)
+  call void @show(i64 %p)
   ret i32 0
 }

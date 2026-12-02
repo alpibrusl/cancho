@@ -1,0 +1,132 @@
+edition 7;
+module rotations32;
+
+// rotations32.cho -- the 32-bit rotations of the library and the compiler (`docs/native-backend.md` section 34), each reached once with a published
+// answer: ChaCha20's block (RFC 8439 §2.3.2), SHA-256 of "abc" (FIPS 180-4's example), AES-128 in counter mode (SP 800-38A F.5.1) on the
+// software path, SHA-1 of "abc" (`compiler/sha1.cho`) and BLAKE3 of nothing (`compiler/blake3.cho`, the reference's first vector). Built with those two files:
+//
+//     cancho build --std tests/programs/rotations32.cho compiler/blake3.cho compiler/sha1.cho -o EXE
+//
+// It prints each answer in hex, a line each. `tests/commands/native_rot32.sh` counts the `ror`s of its native code and runs it.
+
+import std.aes;
+import std.chacha20;
+import std.crypto;
+import std.io;
+import selfhost.blake3;
+import selfhost.sha1;
+
+fn hex_digit(d: int) -> [] int {
+    if d < 10 {
+        return '0' + d;
+    }
+    return 'a' + d - 10;
+}
+
+fn nibble(c: int) -> [] int {
+    if c <= '9' {
+        return c - '0';
+    }
+    return c - 'a' + 10;
+}
+
+// `text`, lowercase hex of `len(into)` bytes, into `into`.
+fn from_hex[&o](into: &!o [byte], text: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(into) {
+        into[i] = byte_of(nibble(int_of(text[2 * i])) << 4 | nibble(int_of(text[2 * i + 1])));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn line[&o, &s](con: &!o Io, name: &static [byte], bytes: &s [byte]) -> [io_write] int {
+    io.write_all(con, name);
+    io.space(con);
+    region r {
+        let text = alloc_slice[r](2 * len(bytes), byte_of(0));
+        var i = 0;
+        while i < len(bytes) {
+            text[2 * i] = byte_of(hex_digit(int_of(bytes[i]) >> 4));
+            text[2 * i + 1] = byte_of(hex_digit(int_of(bytes[i]) & 15));
+            i = i + 1;
+        }
+        io.write_all(con, text);
+    }
+    io.newline(con);
+    return 0;
+}
+
+fn answers[&o](con: &!o Io) -> [io_write] int {
+    region r {
+        let key = alloc_slice[r](32, byte_of(0));
+        let nonce = alloc_slice[r](12, byte_of(0));
+        let block = alloc_slice[r](64, byte_of(0));
+        var i = 0;
+        while i < 32 {
+            key[i] = byte_of(i);
+            i = i + 1;
+        }
+        nonce[3] = byte_of(0x09);
+        nonce[7] = byte_of(0x4a);
+        chacha20.block(key, 1, nonce, block);
+        line(con, "chacha20", block);
+
+        let abc = alloc_slice[r](3, byte_of(0x61));
+        abc[1] = byte_of(0x62);
+        abc[2] = byte_of(0x63);
+        let digest = alloc_slice[r](32, byte_of(0));
+        crypto.sha256(abc, digest);
+        line(con, "sha256", digest);
+
+        // SP 800-38A F.5.1 (CTR-AES128): four blocks, so that both blocks of the bitsliced pair are used, from the counter block f0..ff, whose last
+        // four bytes are `ctr32`'s counter.
+        let aes_key = alloc_slice[r](16, byte_of(0));
+        let iv = alloc_slice[r](12, byte_of(0));
+        let plain = alloc_slice[r](64, byte_of(0));
+        from_hex(aes_key, "2b7e151628aed2a6abf7158809cf4f3c");
+        from_hex(iv, "f0f1f2f3f4f5f6f7f8f9fafb");
+        from_hex(plain, "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+        let skey = alloc_slice[r](aes.skey_len(), 0);
+        let nr = aes.expand(aes_key, skey);
+        let cipher = alloc_slice[r](64, byte_of(0));
+        aes.ctr32(nr, skey, iv, 0xfcfdfeff, plain, cipher);
+        line(con, "aes128", cipher);
+
+        let state = alloc_slice[r](blake3.size() + 8, 0);
+        let h1 = alloc_slice[r](sha1.size(), 0);
+        sha1.init(h1, 0);
+        sha1.update(h1, 0, abc);
+        let out1 = alloc_slice[r](20, byte_of(0));
+        sha1.finish(h1, 0, out1);
+        line(con, "sha1", out1);
+
+        blake3.init(state, 0);
+        blake3.finish(state, 0, blake3.size());
+        let out3 = alloc_slice[r](32, byte_of(0));
+        i = 0;
+        while i < 32 {
+            out3[i] = byte_of(state[blake3.size() + i / 4] >> 8 * (i % 4) & 255);
+            i = i + 1;
+        }
+        line(con, "blake3", out3);
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    borrow mut io as &!o in {
+        answers(o);
+    }
+    release(io);
+    return 0;
+}
