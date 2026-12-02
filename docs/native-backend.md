@@ -2532,6 +2532,7 @@ unswitched on a value, a case split on a range. Each pass of N9 to N11, read for
 | folding (22.3) | a value found to be a number; a branch on a number made a jump; blocks no longer reached removed | allowed: what is decided is decided for every input. The barrier is a call, so it is not folded, whatever its operand |
 | dead code (22.4) | an instruction of no use with no effect removed | allowed: it removes; a call (the barrier) is kept |
 | strength reduction (22.6) | a multiplication or division by a constant written as shifts, a multiplication by a magic number | allowed: by a constant only, and the sequence is the same for every operand (it removes a `sdiv`, whose time depends on its operands on many cores) |
+| a rotation by a number (33) | `or` of two shifts of one value (and an `and` with its mask) made one `ror` | allowed: by a number only, one instruction for four, the same for every value; no branch and no address is added |
 | checks merged in a stretch (30.3) | an index check given a constant to add to its index; the checks after it in the stretch removed | allowed: it removes branches and adds none; the constant is the same for every input, and which checks are merged is decided from the text |
 | a jump to an empty block's successor (30.4) | a jump of distance 0 left out | allowed: no branch on a value is added or removed |
 | the code generator's `select` (12, 18) | of a scalar, `csel` or `fcsel`; **of an aggregate, a `tbz` on the condition over one copy, then the other** | scalar: allowed. **Aggregate: not allowed**: it is a branch on a value the text used as data. In a marked function it is refused (`unsupported-by-backend`), since no branch-free copy is written today; 23.4 counts how often the front end writes one |
@@ -3571,3 +3572,127 @@ and after, and the self-build's object the same.
 - `r10` given to values (32.5): one more register for a value that meets no call, after copies' sources, cycles, callees and `cpuid` move to `rdx` and `r11`.
 - The time: the instructions run fell by 6 % and the self-build by nothing this machine resolves; a machine that measures cycles (`perf`) would say where
   the saves cost.
+
+## 33. A rotation by a number as one instruction (after the epic): the design
+
+The second part of row 2 of [`native-gap.md`](native-gap.md), left by 21.11 ("**`ror`.** ... It is SHA-384's largest share left") and by
+[`native-wide.md`](native-wide.md) (P7, section 9). The language has no rotate (`docs/crypto.md` §2): a program writes one as two shifts and an `or`,
+and since 21.9 the inliner copies `std.crypto.rotr64` and its callees into every call with `n` a number, so what is left in SHA-384's compression is a
+shift, a mask, a shift and an `or` (and on x86-64 both shifts through `cl`) where clang writes one `ror`. Written before the code; what was measured is
+33.6, and where building shows a claim here wrong it is corrected in place and says so.
+
+### 33.1 Where it starts: the rotations, counted
+
+`rotr64(x, n)` is `lshr64(x, n) | x << 64 - n` and `lshr64(x, n)` is `x >> n & low_mask64(64 - n)`. Copied with `n` a number `k` and folded, it is
+
+```
+%a = ashr i64 %x, k
+%m = and i64 %a, 2^(64-k) - 1      ; low_mask64(64 - k), whose branch on `== 63` folding decides
+%l = shl i64 %x, 64 - k
+%r = or i64 %m, %l
+```
+
+with one thing the text does not show: the mask is the result of a copied function with two `return`s, so it reaches the `and` as a variable stored on
+both sides of the branch on `64 - k == 63`, which `mem2reg` makes a phi of the two numbers. Folding decides the branch (22.3) but a phi is a number for it
+only when all its values are, whatever edge they come on; dead code then removes the block not reached, and the phi is left with the one value, which the
+generator moves into a register (`movabs` and an `and` of two registers on x86-64). So the mask is a number only on the edges that can still be taken,
+which is known once dead code has marked the blocks reached.
+
+The 32-bit spellings are `m32(x << n | x >> 32 - n)` (`std.chacha20.rotl32`, the compiler's `sha1.rotl`) and `mask32(x >> n | x << 32 - n)`
+(`std.crypto.rotr32`, the compiler's `blake3.rotr`), each `and (or (shl x, a), (ashr x, 32 - a)), 0xffffffff` once folded. That is a rotation of `x`'s low
+32 bits **only when `x`'s bits from 32 up are zero**: the right shift brings bits 32 to 63 − a of `x` down into the low 32, where they are `or`ed into the
+result. Every one of these functions is written for a word in `[0, 2^32)` (the comments say so), but that is not in the text: `rotl32(x[d] ^ x[a], 16)`
+rotates a value loaded from memory, and nothing the backend knows says a load is below 2^32.
+
+Counted with a copy of the pass that only counts (each program's module, `cancho check --backend native --report-checks`, the count put where the pass
+of strength reduction counts, with that pass left out; at bdbda34, every number of every program below):
+
+| program | of 64 bits | of 32 bits, `x` proven below 2^32 | of 32 bits, not proven | AES's `x >> 8 \| m32(x << 24)` |
+|---|---|---|---|---|
+| the TLS bench (`tests/programs/tls_prims_bench.cho`) | **10** (`compress512`'s ten `rotr64`) | 0 | 14 (ChaCha20's 4 `rotl32` in `quarter`, SHA-256's 10 `rotr32` in `compress`) | 28 |
+| the compiler (`compiler/cancho.files`) | 10 (the same, `std.crypto` is in it) | **2** (the second two of BLAKE3's `g`, whose operand is a rotation and a masked sum) | 5 (BLAKE3's first two, SHA-1's three) | 0 |
+| cancho-tools' `hash` (cc18da9) | 10 (its SHA-512's `rotr64`) | 0 | 0: its SHA-256 rotates a word written twice, `x << 32 \| x`, with one shift | 0 |
+| `seek` | 0 | 0 | 0 | 0 |
+| `tests/accept`, `examples` | `ed25519*` (3 programs) and `sha512`: 10 each | 0 | `sha256`: 10 | 0 |
+
+And clang does no better with the 32-bit ones: the bench built by the LLVM backend has 12 rotations on x86-64, ten of a 64-bit register (`compress512`'s,
+one `ror` and nine `rol`) and two `rol` of a 16-bit one by 8 (a swap of two bytes), and on AArch64 `ror x` 4 times and `eor ..., ror #n` 6 times; none of
+a 32-bit register on either. So **the premise for ChaCha20 is wrong**: its `rotl32` is not a rotation the
+text proves, for either compiler, and `native-wide.md` section 3.3 ("ChaCha20's `rotl32(x, n)` is the same in 32 bits") is corrected there. What this
+slice reaches is SHA-384 (and SHA-512, HKDF and HMAC over it, Ed25519's hash) and, in the compiler, two of BLAKE3's four rotations.
+
+### 33.2 The design
+
+A pass, `rotate.cho`, over each function `mem2reg` was given, **after dead code** (`passes.after`), rewrites the reader's record of the `or` (or the
+`and`) as one of two instructions the reader never gives, as `wide.cho` makes `umulh` (op 48):
+
+- **`op_rotr` (49)**, `x` rotated right by the number `k`, for an `or` of `shl x, c` and the logical shift right of the same local `x` by `64 - c`, the
+  operands either way round, `0 < c < 64`. The logical shift right is `lshr x, k`, or `and` of `ashr x, k` (or `lshr`) and the number `2^(64-k) − 1`,
+  either way round. It is sound: `lshr x, k` has `x`'s bits `k..63` at `0..63−k` and zeros above, `shl x, 64 − k` has bits `0..k−1` at `64−k..63`
+  and zeros below, so their `or` is `x` rotated right by `k`; and `and (ashr x, k), 2^(64-k) − 1` is `lshr x, k` exactly, since the mask clears the `k`
+  bits `ashr` copied the sign into and keeps the rest. Only that mask: one bit shorter clears a bit of `x`, one bit longer keeps a copy of the sign.
+- **`op_rotr32` (50)**, `x`'s low 32 bits rotated right by `k`, the bits above zero, for an `and` of the number `0xffffffff` and the `or` of `shl x, a`
+  and `ashr x, 32 − a` (or `lshr`) of the same local, `0 < a < 32`, **when `x`'s bits from 32 up are proven zero** by how `x` is made: a number below
+  2^32; `zext` of 32 bits or fewer; `and` with such a value; `or` and `xor` of two; `lshr` of such a value, or by 32 or more; a 32-bit rotation this
+  pass made (walked at most six deep, no phi). Without the `and` of `0xffffffff` the `shl` leaves bits above 32 and it is no 32-bit rotation either.
+- **A number** is an integer the operand is written as, a local folding found to be one, or a phi of `mem2reg` whose values on every edge that may be
+  taken are the same number: the edge from a block dead code marked reached, whose branch, if folding or the intervals decided it, goes to the phi's
+  block. That is why the pass runs after dead code's mark; dead code is run again after it, when it made a rotation, for the shifts and the mask it
+  leaves unused (a shift used elsewhere too stays for that use).
+- **Amounts of 0 and of the width are not rotations here**: `shl x, 64` and `lshr x, 64` are LLVM's poison, and cancho's own shift traps on an amount of
+  64 or more before it is made, so `0 < c < 64` and `0 < a < 32` are required, not assumed.
+- **`xor` and `add` of the two halves** are the same bits (they are disjoint), so taking them would be sound; they are not taken, because no program
+  writes them: every rotation in `std`, `compiler` and cancho-tools is written with `|`. A shape no program asks for is a shape to keep tested for nothing.
+- **One direction.** A rotation left by `c` is a rotation right by `64 − c`, so one instruction, right, says both, with the amount the code has: the
+  table holds `k`, the shift right's amount. x86-64's `rol` by `w − k` is the same as its `ror` by `k`, so only `ror` is written there too.
+
+**The code** of both, from the operand `x` (its register, or a scratch register it is loaded into) into the result's register:
+
+- AArch64: `ror` is `extr` of one register (C6.2.104, `extr Xd, Xn, Xn, #k`), `a64.extr` already in the encoder (section 11's row of `extr`, held to
+  clang by `tests/native/a64.vectors`); of `x` registers for 64 bits, of `w` for 32, whose write clears the bits above.
+- x86-64: `ror r64, imm8` (`REX.W c1 /1 ib`, `d1 /1` by one), and `ror r32, imm8` for 32 bits, whose write clears the bits above: `x64.shift_ri`
+  with operation 1, already in the encoder, worked out in the result's register when it has one (as `x64gen.binary`'s operations of two registers).
+
+Each generator refuses a rotation whose amount is out of range (`out.why_operand`, the backend's refusal, `unsupported-by-backend`), which the pass never
+makes: it is the invariant between them written as a refusal rather than a trap.
+
+**`--without rotate`** leaves the pass out (bit 16 of the passes, set to leave out, as `--without widen` is bit 8), so that what it buys can be measured
+and its tests can see the shifts it replaces.
+
+**Constant time** (23.3): the rewrite makes one instruction of four, the same instruction for every value; it adds no branch and no address, so it is
+allowed in a marked function, and a row says so in 23.3's table.
+
+### 33.3 Where it is
+
+`compiler/native/rotate.cho` (new: the shapes, the proof of the 32-bit one, the rewrite), `passes.cho` (run after dead code, and dead code again),
+`opt.cho` (`defined_by`, moved out of `wide.cho`, which both use; `p_no_rotate`), `a64gen.cho` and `x64gen.cho` (the two instructions), `clibase.cho`
+(`--without rotate`). The file lists that name `wide.cho` name `rotate.cho` after it.
+
+### 33.4 What will say it is right
+
+- `native_rotate` (`tests/native/rotate_test.cho`): each shape of 33.2 made one rotation with the right amount, the shifts gone and one `ror` of the
+  right width in AArch64's words; the mask of an inlined copy (a phi whose branch folding decides) and not when the branch is not decided; every shape
+  that is not a rotation left (two values, amounts that do not add up, a mask a bit short and a bit long, `ashr` unmasked, amounts of 0 and 64, `xor`,
+  `add`, an amount not a number; for 32 bits a value that may have bits above 32, a 33-bit mask, an `or` with a parameter, `lshr` by 31, not cut to 32
+  bits, cut with another mask, two values, amounts of 0 and 32); x86-64's `ror` of each width; `--without rotate` and `--without fold`; no truncation of
+  a module reaches a trap on either machine.
+- `tests/native/gen/rotate.ll`, every shape above with values whose top bits are set, printing what clang's build of it prints
+  (`tests/native/gen/rotate.run`): run under qemu by `native_gen` with the pass and without it, its AArch64 code kept (`rotate-registers.s`, nine
+  rotations), and natively by `native_x64gen` (nine `ror`s).
+- The encoder's vectors: `ror` of both widths by every amount, as clang assembles the alias (`a64.vectors`) and `ror` of a 32-bit and a 64-bit register by
+  every amount (`x64.vectors`), appended after the others so that no line before them changes.
+- Each shown able to fail, the mistake planted in a copy of the sources: the rotation left instead of right (AArch64 and x86-64 each); the amount `c`
+  where `k` is meant; the 32-bit shape taken without its `and` of `0xffffffff`; taken without the proof; the two shifts of different values; amounts of
+  0 and of the width allowed; the wrong register width (each machine); the mask not checked; a phi's value on an edge not taken counted.
+- The random differentials (`regalloc_random.sh` under qemu, `x64_random.sh` natively), whose generator is given rotations to make; the 176 programs
+  against LLVM's builds on both machines; the self-build with no linker on both; the cryptography's recorded cases.
+
+### 33.5 Not in this slice
+
+- **The 32-bit rotations of ChaCha20 and SHA-256** (33.1): not provable from the text. `rotl32(m32(x), n)` in the library would make them provable for
+  one `and` more, and is the library's change, not the backend's; clang would gain from it too.
+- **AES's `x >> 8 | m32(x << 24)`** (`std.aes.rotr8`, `rotr16`, the software AES): the same proof, the other way round; not counted further.
+- **A rotation folded into the instruction that uses it**: clang's AArch64 code for SHA-384 is `eor x, y, z, ror #n` (the logical operations take a
+  rotated register), one instruction where this slice leaves two. That is a shifted operand, which the generator writes for none of the shifts either.
+- **x86-64's shifts by a number through `cl`** (21.10): every `shl`, `ashr` and `lshr` by a number is still `mov ecx, n` and a shift by `cl`; the rotation
+  takes two of them out where it applies, the rest stay.
