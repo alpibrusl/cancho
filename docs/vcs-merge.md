@@ -94,10 +94,15 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `tests/vcs_fixtures/merge/driver.cho`: A (both changes taken), C (a conflict on the changed declaration, the other
    taken), B (both taken with an unchanged key between them), D (a conflict on the name added twice), a removal, and no
    change. Slice 2 decides *which* declarations are taken or conflicting; it does not write text.
-3. Writing the merged program text. **Span measured**: a function declaration's node span `nstart`..`nend` (byte offsets,
-   `compiler/ast.cho` slots 1 and 2) covers exactly its text from `fn` to the closing `}`, with no surrounding whitespace.
-   Measured by parsing a two-function program (`ast.parse` through `ast.size_for`, `coderoom.layout_emit`, `ast.set_file`):
-   the spans were 0..38 and 40..89, and the text each covered was `fn first() ... }` and `fn second(x: int) ... }`. Slot 13
-   of a declaration is its module index (`ast.place` writes `st[9]`), not an offset, as an earlier note wrongly said. Still
-   to do: assembling the merged text from the decisions in base order; the gate on the merged result; the command; the op
-   records. Measured for the common case only (no imports, no module header, no nested items).
+3. Writing the merged program text. **Built for root-module functions:** `compiler/vcsassemble.cho`, `assemble`, takes the
+   base and variant views and texts, decides with `vcsmerge.decide`, and writes, for each taken key `fn NAME`, the text of
+   that function from `fn` to its closing brace (`nstart`..`nend`; the span measurement is in the probe of the section 6
+   entry for slice 3 above). A conflict writes nothing and returns the conflicts. The header is the base's text before the
+   first declaration (its `module` line); a variant whose header differs is refused. Measured by
+   `tests/commands/vcs_assemble.sh` on `tests/vcs_fixtures/assemble/driver.cho`: A (a change and an addition taken, text
+   written), B (a conflict, no text), C (an import in the variant that changes g: refused), D (a variant with another
+   module line: refused). **Limits, all recorded in the module's header:** only root-module `fn` declarations (a `type`, a
+   `static`, or an import in a text a taken declaration comes from is refused); comments and blank lines between
+   declarations are not kept; the key order is `decide`'s, not the base order section 3 names; the fixture's views are
+   written by hand, not from `vcsdecl.view`, so the link between a view's bodies and a text is not yet measured on real
+   files. Still to do: that link on real programs; the gate on the merged result; the command; the op records.

@@ -18,7 +18,7 @@ import std.buffer;
 import std.bytes;
 
 // The index of the first byte `b` in `s` from `from`, or the length of `s`.
-fn next_byte[&s](s: &s [byte], from: int, b: int) -> [] int {
+pub fn next_byte[&s](s: &s [byte], from: int, b: int) -> [] int {
     var i = from;
     while i < len(s) {
         if int_of(s[i]) == b {
@@ -43,7 +43,7 @@ fn before[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
 
 // The value of the key `key` in the view `view`: its bytes from the NUL after the key to the end of its line (the NUL included, so two values are equal exactly
 // when they are equal bytes), and whether the view has the key.
-fn lookup[&h, &v, &k](heap: &!h Heap, view: &v [byte], key: &k [byte]) -> [heap] (buffer.Buffer, bool) {
+pub fn lookup[&h, &v, &k](heap: &!h Heap, view: &v [byte], key: &k [byte]) -> [heap] (buffer.Buffer, bool) {
     var at = 0;
     while at < len(view) {
         let end = next_byte(view, at, 10);
