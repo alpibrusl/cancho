@@ -3813,3 +3813,92 @@ So SHA-512 by `hash` went from 3.5 to 2.2 times LLVM's time on x86-64, and from 
 - A rotation inside the operation that uses it, AArch64's `eor x, y, z, ror #n` (clang's SHA-384), and x86-64's shifts by a number through `cl`: what is
   left of SHA-384 against LLVM (2.5 times its instructions on AArch64, 3.6 on x86-64).
 - Time on an AArch64 machine: under qemu this change is below what the timing resolves; only the instructions say it there.
+
+## 34. The 32-bit rotations of the library, proven (after the epic): the design
+
+What 33.5 and 33.7 left: the 32-bit rotations of ChaCha20, SHA-256 and the software AES, and three of the compiler's (BLAKE3's first two, SHA-1's
+three), have the shape `rotate.cho` takes, but the text does not prove their operand below 2^32, and without that the shape is no rotation (33.1).
+Written before the code; what was measured is 34.7, and where building shows a claim here wrong it is corrected in place and says so.
+
+### 34.1 Where it starts
+
+33.1's counts, at bdbda34 and the same at 461ca6a (#965's head): in the TLS bench, 0 rotations of 32 bits proven and 14 not (ChaCha20's 4 `rotl32` in
+`quarter`, SHA-256's 10 `rotr32` in `compress`), and 28 of AES's other spelling, `x >> 8 | m32(x << 24)` (`std.aes.rotr8`, `rotr16`), which the pass does
+not take at all; in the compiler 2 proven (the second two of BLAKE3's `g`) and 5 not. The native code of the bench has no `ror` of a 32-bit register on
+either machine, and neither does clang's (33.1). Each helper is written for a word in `[0, 2^32)`, and says so in a comment; what the proof sees is
+what the word is made of:
+
+| helper | its calls | the word |
+|---|---|---|
+| `std.chacha20.rotl32(x, n)`, `m32(x << n \| x >> 32 - n)` | 4 in `quarter` | `x[d] ^ x[a]`: two loads from the working copy |
+| `std.crypto.rotr32(x, n)`, `mask32(x >> n \| x << 32 - n)` | 10 in `compress` | `state[74 + t - 15]` and `[74 + t - 2]` (loads), `we` and `wa` (the loop's variables: phis, which the walk does not enter) |
+| `std.aes.rotr8(x)`, `rotr16(x)`, `x >> 8 \| m32(x << 24)` | 16 in `mix_columns` | `q[i]` (loads) and `q0 ^ r0` (a load and a rotation of it) |
+| the compiler's `blake3.rotr`, `sha1.rotl` | 4 in `g` (2 proven), 3 in `compress` | `wd ^ wa` with `wd` loaded; the schedule's loads, `a` and `bb` (phis) |
+
+### 34.2 What was weighed
+
+- **(a) The library says it: the helper cuts its word to 32 bits before it rotates it.** `rotl32(x, n)` becomes `let w = m32(x); return m32(w << n |
+  w >> 32 - n);`, and the same for the others. The proof of 33.2 then holds as it is (`and` with a number below 2^32). It costs an `and` where the
+  rotation is made, unless the pass reads past it, which it may: `op_rotr32` reads only the low 32 bits of its operand (`ror` of a `w` register, of a
+  32-bit register), and `y` and `y & 0xffffffff` have the same low 32 bits, so a rotation of the cut is a rotation of `y`, and the cut is dead code's
+  when nothing else uses it. Then the change costs nothing where it proves the rotation. Where a helper is not copied with a number for `n` (no call
+  of these does that), the cut is one instruction more. Bounding the words where they are loaded instead puts the cut at every load (eight in
+  `quarter`, two and the two variables in `compress`, sixteen in `mix_columns`) rather than in one place, for the same proof.
+- **(b) The proof learns more.** "A load from a slice every store to which was masked" needs every store to that slice, and the slice is a parameter
+  (`quarter`'s `x` is written by `block_into` and by `quarter` itself, called from another function): the pass sees one function, so within it the
+  fact is unsound (a store from elsewhere), and across functions it is an analysis of what may alias, much larger than the rest of the pass. Rejected.
+  Walking into phis (each incoming value proven, a cycle cut by the depth) is sound, but reaches only SHA-256's and SHA-1's loop variables, not one
+  load: not taken.
+- **(c) A rotation in the language** (`rotr32`, `rotl32` as builtins): a builtin in the checked-in tables (`scripts/builtin_tables.py`), the amount out of
+  range to refuse with a rule or to trap on, both backends (LLVM's `fshr` of `i32` between a `trunc` and a `zext`), the interpreter, an edition if a
+  name it takes is a program's (the library's own helpers have these names), and `docs/crypto.md` §2's "the language has no rotate" reversed. Larger
+  by far, for what (a) buys. Rejected while (a) works.
+
+**What is done: (a), and the pass reads past the cut.** It is the smallest change, and it puts the fact where it is true: the comment that says every
+word is below 2^32 becomes text the compiler reads. clang can read it too (34.7 measures whether it does).
+
+### 34.3 The design
+
+- **The library**: `std.chacha20.rotl32`, `std.crypto.rotr32` and `std.aes.rotr8` and `rotr16` each cut the word first (`let w = m32(x)`, or
+  `mask32`), and rotate `w`; AES's two take the spelling of the others, the mask around the `or` (`m32(w >> 8 | w << 24)`), which is the same value for a
+  word below 2^32. The compiler's `blake3.rotr` and `sha1.rotl` the same, with their `mask()`. `compiler/stdsource.cho`, the library's text in the
+  compiler, is written again by `compiler/regen.cho`, not by hand.
+- **The output is the same**: for a word in `[0, 2^32)` the cut is the word, so each helper returns what it returned. And every call gives such a
+  word: ChaCha20's working copy holds the key's and nonce's `le32`, the constants, the counter (`block` and `xor` refuse one above `0xffffffff`), and
+  results of `m32` and of `rotl32`; SHA-256's schedule is `load256`'s four bytes and `mask32` of sums, its variables `mask32` of sums; AES's bitsliced
+  words are made of `le32`, `swap32`, `ortho`'s masked swaps, the round keys (masked the same way) by `xor`, and `shift_rows`'s masks of 32 bits; BLAKE3's
+  and SHA-1's words are masked sums and loads of bytes. A word that were not below 2^32 (no call gives one) would now have its low 32 bits rotated,
+  which is what a 32-bit rotation is; before, bits from above it came down into the result.
+- **The pass**: once 33.2's proof holds for the operand `x` of a 32-bit rotation, when `x` is made by a kept `and y, 0xffffffff` (either way round, 64
+  bits, `y` a local), the rotation is made of `y`. Only that mask: a cut of fewer bits (`0xffff`) proves the rotation too, but clears bits the rotation
+  reads, so the rotation stays of the cut. Dead code, run again after the pass when it made a rotation (33.2), removes the cut if nothing else uses it.
+- **The inliner**: a copy of `rotl32` costs one more (the cut is not a number), 7 of the limit's 16 (21.9): still copied.
+- **Constant time** (23.3): the cut is an `and` with a number, the same instruction for every value, and reading past it removes an instruction; no
+  branch and no address is added. 23.3's row of the rotation says so.
+
+### 34.4 Where it is
+
+`std/chacha20.cho`, `std/crypto.cho`, `std/aes.cho` (the helpers), `compiler/stdsource.cho` (written by `regen`), `compiler/blake3.cho`,
+`compiler/sha1.cho`, `compiler/native/rotate.cho` (`low_of`).
+
+### 34.5 What will say it is right
+
+- `native_rotate`: a cut of `0xffffffff` read past and removed, either way round and of an `xor` of two values nothing bounds; a cut used again stays
+  and the rotation is made all the same; a cut of 16 bits, and of `0xfffffffe`, stays the rotation's operand.
+- `tests/native/gen/rotate.ll`: two functions more (a cut of an `xor`, a cut of 16 bits), with values whose top bits are set, printing what clang's
+  build prints, under qemu and natively (`native_gen`, `native_x64gen`).
+- `native_rot32` (new, `tests/commands/native_rot32.sh`): `tests/programs/rotations32.cho`, which reaches each helper once with a published answer
+  (RFC 8439 §2.3.2, FIPS 180-4's "abc", FIPS-197 C.1, BLAKE3's hash of nothing), built natively for both machines: its rotations of a 32-bit register
+  counted, and none with `--without rotate`; run on Linux on x86-64, its answers the published ones. It is the test that sees a helper that stopped
+  cutting its word: nothing else would, since the output is the same.
+- The cryptography's recorded cases on both machines and both backends; the constant-time trace; the random differentials; the 176 programs; the
+  self-build with no linker.
+- Each shown able to fail: the cut dropped from each helper; a cut of the wrong width in a helper; the pass reading past any `and`; reading past
+  without the proof; the proof taking a load as below 2^32.
+
+### 34.6 Not in this slice
+
+- **AES's key schedule**, `m32(tmp << 24) | tmp >> 8` in `expand` and `round_keys`: once per key, left as it is.
+- **cancho-ssh's SHA-256** (`ssh_sha256.rotr32`), which cancho-os's `sum` and SSH's hashes use: its own copy, changed there or not at all. cancho-tools'
+  `hash` rotates its SHA-256 another way (33.1).
+- **A rotation inside the operation that uses it**, and x86-64's shifts through `cl` (33.5).
