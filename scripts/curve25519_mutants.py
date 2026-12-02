@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mutation check of `std/field25519.cho`, `std/field25519_51.cho`, `std/x25519.cho` and the ported `std/ed25519.cho`
-(docs/x25519.md §5, docs/wide-multiply.md §10).
+(docs/x25519.md §5, docs/wide-multiply.md §10, docs/ed25519.md §8).
 
     python3 scripts/curve25519_mutants.py <cancho binary>
 
@@ -55,10 +55,32 @@ MUTANTS = [
     ("x25519", "the zero secret accepted", "    if diff == 0 {\n        return refused_zero_secret();", "    if diff == 256 {\n        return refused_zero_secret();"),
     ("x25519", "z3 not multiplied by x1", "            field25519_51.mul(z3, z3, x1);\n", ""),
     ("ed25519", "the ladder's swap back left out", "            point_copy(sum, acc);\n            point_cswap(acc, other, b);", "            point_copy(sum, acc);"),
-    ("ed25519", "the square root's second candidate never tried", "                field25519.mul(cand, cand, sqrt_m1_limbs, w);", "                field25519.mul(cand, cand, d_limbs, w);"),
-    ("ed25519", "the sign bit ignored on decompression", "                if field25519.parity(cand, w) != sign {", "                if field25519.parity(cand, w) != 0 {"),
-    ("ed25519", "point_equal compares x only", "        same = xs & field25519.equal(a, b, w);", "        same = xs;"),
-    ("ed25519", "x = 0 with the sign bit set accepted", "            if have_root == 1 && sign == 1 && field25519.equal(cand, zero, w) == 1 {", "            if have_root == 1 && sign == 2 && field25519.equal(cand, zero, w) == 1 {"),
+    ("ed25519", "the square root's second candidate never tried", "                field25519_51.mul(cand, cand, sqrt_m1_limbs);", "                field25519_51.mul(cand, cand, d_limbs);"),
+    ("ed25519", "the sign bit ignored on decompression", "                if fe_parity(cand) != sign {", "                if fe_parity(cand) != 0 {"),
+    ("ed25519", "point_equal compares x only", "        same = xs & fe_equal(a, b);", "        same = xs;"),
+    ("ed25519", "x = 0 with the sign bit set accepted", "            if have_root == 1 && sign == 1 && fe_equal(cand, zero) == 1 {", "            if have_root == 1 && sign == 2 && fe_equal(cand, zero) == 1 {"),
+    # What Ed25519 needs of the field beyond X25519 (docs/ed25519.md section 8.1), in std/ed25519.cho.
+    ("ed25519", "pow2523 squares three times at the end, not two", "fe_square_n(v, 2);\n        field25519_51.mul(o, v, a);", "fe_square_n(v, 3);\n        field25519_51.mul(o, v, a);"),
+    ("ed25519", "pow2523 leaves out its last multiplication by a", "field25519_51.mul(o, v, a);", "field25519_51.copy(o, v);"),
+    ("ed25519", "pow2523's 2^100 step squares 99 times", "fe_square_n(v, 100);", "fe_square_n(v, 99);"),
+    ("ed25519", "equal compares 31 bytes", "        while i < 32 {\n            diff = diff | int_of(pa[i]) ^ int_of(pb[i]);", "        while i < 31 {\n            diff = diff | int_of(pa[i]) ^ int_of(pb[i]);"),
+    ("ed25519", "parity reads the second bit", "bit = int_of(pa[0]) & 1;", "bit = int_of(pa[0]) >> 1 & 1;"),
+    # The addition, the doubling and verify's double-scalar multiplication (docs/ed25519.md section 8).
+    ("ed25519", "the addition's c is d T1 T2, not 2d T1 T2", "        field25519_51.mul(c, ta, d2_limbs);", "        field25519_51.mul(c, ta, d_limbs);"),
+    ("ed25519", "the doubling's B is Z^2, not 2 Z^2", "        field25519_51.add(bb, bb, bb);", ""),
+    ("ed25519", "the doubling's Z' is XX - YY", "        field25519_51.sub(z1, yy, xx);", "        field25519_51.sub(z1, xx, yy);"),
+    ("ed25519", "the doubling's X' is Y' - AA", "        field25519_51.sub(x1, aa, y1);", "        field25519_51.sub(x1, y1, aa);"),
+    ("ed25519", "the doubling's T' is Z' - B", "        field25519_51.sub(t1, bb, z1);", "        field25519_51.sub(t1, z1, bb);"),
+    ("ed25519", "the doubling's Y' not reduced before it is subtracted", "        field25519_51.add(y1, yy, xx);\n        field25519_51.mul_small(y1, y1, 1);", "        field25519_51.add(y1, yy, xx);"),
+    ("ed25519", "the doubling's Z' not reduced before it is subtracted", "        field25519_51.sub(z1, yy, xx);\n        field25519_51.mul_small(z1, z1, 1);", "        field25519_51.sub(z1, yy, xx);"),
+    ("ed25519", "the table's entry 1 is 2P, every entry one off", "    point_copy(p, t[20..40]);", "    point_double(p, t[20..40]);"),
+    ("ed25519", "a window of three doublings, not four", "                while k < 4 {", "                while k < 3 {"),
+    ("ed25519", "the second table read by the first scalar's window", "            let y = 20 * nibble_of(b, i);", "            let y = 20 * nibble_of(a, i);"),
+    ("ed25519", "a byte's two windows read high first", "    return int_of(s[i >> 1]) >> 4 * (i & 1) & 15;", "    return int_of(s[i >> 1]) >> 4 * (1 - (i & 1)) & 15;"),
+    ("ed25519", "verify adds k A, not -k A", "                point_negate(point_a, neg_a);", "                point_copy(point_a, neg_a);"),
+    ("ed25519", "negation leaves T", "        field25519_51.sub(o[15..20], zero, p[15..20]);\n        field25519_51.mul_small(o[15..20], o[15..20], 1);", ""),
+    ("ed25519", "verify's two scalars swapped", "                point_straus(lhs, point_b, s, neg_a, kscalar);", "                point_straus(lhs, point_b, kscalar, neg_a, s);"),
+    ("ed25519", "an R that does not decode is compared anyway", "                if r_ok == 1 && point_equal(lhs, point_r) == 1 {", "                if point_equal(lhs, point_r) == 1 {"),
     ("ed25519", "a signature of any length passed on", "    if len(pk) != 32 || len(sig) != 64 {", "    if len(pk) != 32 || len(sig) < 64 {"),
 ]
 
