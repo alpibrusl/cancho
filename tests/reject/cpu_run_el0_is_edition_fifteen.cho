@@ -1,0 +1,16 @@
+//~ ERROR `cpu_run_el0` is not a function in this program
+//~ RULE not-a-function
+// `docs/cpu.md` 7: the way down to a program is absent before edition 15; an edition-14 file has `Cpu` and may declare the name for itself.
+edition 14;
+
+fn down[&c, &r](cpu: &!c Cpu, regs: &!r [int]) -> [] int {
+    return cpu_run_el0(cpu, "el0", regs);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio);
+    release(cpu);
+    return 0;
+}

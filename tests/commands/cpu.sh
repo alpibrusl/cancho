@@ -14,6 +14,11 @@ if "$cancho" build tests/probes/cpu.cho --target aarch64-none-elf --emit ll -o "
     same "$(grep -c 'call void asm sideeffect "wfi", ""()$' "$work/cpu.ll")" 1 "the wait"
     same "$(grep -c 'call void asm sideeffect "tlbi vmalle1\\0Adsb nsh\\0Aisb", ""()$' "$work/cpu.ll")" 1 "the flush"
     same "$(grep -c 'asm sideeffect "m[rs][rs] ' "$work/cpu.ll")" 4 "and no other register"
+    # the way down to a program (docs/cpu.md section 7): one call, after the check that the registers are 102 words, and the two functions written once
+    same "$(grep -c 'call i64 @cancho_el0_run(ptr %t[0-9]*)$' "$work/cpu.ll")" 1 "the way down is one call"
+    same "$(grep -B8 'call i64 @cancho_el0_run(ptr %t' "$work/cpu.ll" | grep -c 'icmp ult i64 %t[0-9]*, 102$')" 1 "after the check of the registers' length"
+    same "$(grep -c '^define i64 @cancho_el0_run(ptr %regs) naked noinline {$' "$work/cpu.ll") $(grep -c '^define void @cancho_el0_left() naked noinline {$' "$work/cpu.ll")" "1 1" "the two functions of it"
+    same "$(grep -c 'msr spsr_el1, x1\\0A.*\\0Aeret", ""()$' "$work/cpu.ll")" 1 "the one eret, after the flags are set"
 else
     fail "--emit ll said: $(head -c 300 "$work/ll.txt")"
 fi
@@ -22,7 +27,7 @@ end
 begin the_report_names_each_register_and_no_foreign_code
 "$cancho" authority tests/probes/cpu.cho > "$work/auth.txt" 2>&1
 same "$?" 0 "the status"
-same "$(grep '^    cpu(' "$work/auth.txt" | tr -d ' \n')" 'cpu("cntfrq_el0")cpu("cntv_ctl_el0")cpu("cntv_tval_el0")cpu("cntvct_el0")cpu("tlbi_vmalle1")cpu("wfi")' "the registers and the instructions"
+same "$(grep '^    cpu(' "$work/auth.txt" | tr -d ' \n')" 'cpu("cntfrq_el0")cpu("cntv_ctl_el0")cpu("cntv_tval_el0")cpu("cntvct_el0")cpu("el0")cpu("tlbi_vmalle1")cpu("wfi")' "the registers, the instructions and the way down"
 same "$(grep -c '^    foreign code$' "$work/auth.txt")" 1 "foreign code is never touched"
 same "$(grep -c 'UNBOUNDED' "$work/auth.txt")" 0 "and the program is bounded"
 end
@@ -30,7 +35,7 @@ end
 # Another machine has other registers, and a program under a system is not let near them: the access is a trap, and none of the assembly is in the module.
 begin on_another_target_an_access_traps
 if "$cancho" build tests/probes/cpu.cho --emit ll -o "$work/host.ll" > "$work/hostll.txt" 2>&1; then
-    same "$(grep -c 'mrs \|msr \|wfi\|tlbi' "$work/host.ll")" 0 "no AArch64 instruction in the module for this machine"
+    same "$(grep -c 'mrs \|msr \|wfi\|tlbi\|eret\|cancho_el0' "$work/host.ll")" 0 "no AArch64 instruction in the module for this machine"
 else
     fail "--emit ll for this machine said: $(head -c 300 "$work/hostll.txt")"
 fi

@@ -9,6 +9,7 @@ module selfhost.wordcode;
 import selfhost.nativert;
 import selfhost.emit;
 import selfhost.mmio;
+import selfhost.syscode;
 
 fn line[&s](st: &!s [int], text: &static [byte]) -> [] int {
     let n = emit.start(st);
@@ -517,5 +518,29 @@ pub fn cpu[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, kind: int
         emit.str(st, "  call void asm sideeffect \"tlbi vmalle1\\0Adsb nsh\\0Aisb\", \"\"()\n");
     }
     done(st, n);
+    return result;
+}
+
+// `cpu_run_el0(cpu, "el0", regs)` (`docs/cpu.md` 7), the arguments pushed: the capability, the literal (two operands, unused) and the slice of the registers (its
+// pointer and its length). A slice of fewer than 102 words is a trap; then the one call of `@cancho_el0_run`, which answers why the program left. Where the machine is
+// not a bare AArch64 there is no program to go down to, and it traps. Answers the temporary of the reason, never a number known when the program is compiled.
+pub fn cpu_run[&s](st: &!s [int], bare: bool) -> [] int {
+    var result = 0 - 1;
+    if !bare {
+        stop(st);
+        result = line(st, "add i64 0, 0");
+    } else {
+        let short = emit.start(st);
+        emit.str(st, "icmp ult i64 ");
+        emit.last_operand(st, 5, 4);
+        emit.str(st, ", 102\n");
+        emit.trap_if(st, short);
+        result = emit.start(st);
+        emit.str(st, "call i64 @cancho_el0_run(ptr ");
+        emit.last_operand(st, 5, 3);
+        emit.str(st, ")\n");
+        st[55] = st[55] | syscode.el0_bit();
+    }
+    done(st, 5);
     return result;
 }

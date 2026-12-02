@@ -72,6 +72,8 @@ cpu_register_unknown.cho
 cpu_register_write_only.cho
 cpu_row_names_another_register.cho
 cpu_row_through_a_call.cho
+cpu_run_el0_is_edition_fifteen.cho
+cpu_run_el0_names_el0.cho
 cpu_write_through_shared.cho
 defer_consumes_twice.cho
 defer_leaks_its_value.cho

@@ -337,6 +337,8 @@ that never replaces a name, and `dir_mode` and `dir_own_mode` ([`directory-listi
 Each is a builtin under an existing label and a name an older file may already declare, so it is absent before
 edition 7 (`tests/reject/dir_rename_new_is_edition_seven.cho`) and nothing else about edition 6 changes.
 
+**Edition 15 is edition 14 plus the way down to a program** ([`cpu.md`](cpu.md) section 7): the builtin `cpu_run_el0`, under the label `cpu` that edition 14 has. It is a name an older file may already declare, so it is absent before edition 15 (`tests/reject/cpu_run_el0_is_edition_fifteen.cho`); it adds no type and no `Split` field, and nothing else about edition 14 changes.
+
 **Edition 14 is edition 13 plus the processor's registers** ([`cpu.md`](cpu.md)): the type `Cpu`, the builtins `cpu_read`, `cpu_write` and `cpu_do`, and **a sixteenth `Split` field**, `cpu`, after `mmio` (`tests/reject/cpu_is_edition_fourteen.cho`).
 
 **Edition 13 is edition 12 plus the memory of the machine** ([`mmio.md`](mmio.md)): the type `Mmio`, the builtins `mmio_read8`, `mmio_read32`, `mmio_read64`, `mmio_write8`, `mmio_write32` and `mmio_write64`, and **a fifteenth `Split` field**, `mmio`, after `speaker`. `Split` changes shape, so it is an edition (`tests/reject/mmio_is_edition_thirteen.cho`).
