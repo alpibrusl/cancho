@@ -447,6 +447,29 @@ for backend in llvm native; do
 done
 end
 
+# A function that asks its system more than once is asked again where it was told "later" (docs/bare-system.md, 11g): `dir_stat` asks three
+# times, and a system that answers one call each time the program is entered gives all three in three more entries. A `dir_stat` that went back
+# to its first ask would be left waiting for ever. Built by LLVM and by the backend of cancho's own, the serial is the same.
+begin a_function_that_asks_three_times_is_asked_again_where_it_was
+stats=" 4/ 4/ 4/s 2=163/#4/d/"
+if "$cancho" build tests/probes/bare_runs_stat.cho tests/probes/bare_runs_stat_sys.cho --target aarch64-none-elf --emit ll -o "$work/stat.ll" > "$work/stat.txt" 2>&1; then
+    same "$(sed -n '/^define void @cancho_dir_stat/,/^}/p' "$work/stat.ll" | grep -c 'br label %lent$')" 1 "the branches back to the first ask: its own, and not the second's or the third's"
+else
+    fail "a program that asks about a file said: $(head -c 300 "$work/stat.txt")"
+fi
+for backend in llvm native; do
+    if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs_stat.cho tests/probes/bare_runs_stat_sys.cho --target aarch64-none-elf --emit obj --backend $backend -o "$work/stat.$backend.o" > "$work/stato.txt" 2>&1; then
+        clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/statboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/statboot.o" "$work/stat.$backend.o" -o "$work/stat.$backend.elf"
+        rm -f "$work/stat.serial"
+        (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/stat.serial" -kernel "$work/stat.$backend.elf" > /dev/null 2>&1 &
+         pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/stat.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+        same "$(tr '\n' '/' < "$work/stat.serial")" "$stats" "what the probe prints on the serial line, built by $backend"
+    else
+        echo "freestanding: no qemu-system-aarch64 or ld.lld here, or the $backend object was not made: the file asked about was not booted" >&2
+    fi
+done
+end
+
 # A program that listens (docs/bare-system.md, 11h): a `Ports` the block makes, `tcp_listen` held to its bound, `tcp_accept` told "later"
 # twice before a connection is taken, and what comes on it read. Built by LLVM and by the backend of cancho's own, the serial is the same.
 begin a_block_that_runs_listens_and_takes_a_connection

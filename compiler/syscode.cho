@@ -202,6 +202,10 @@ fn system_asks[&s](st: &!s [int], callee: int, n: int, more: bool, turn: int) ->
         emit.llvm_type(st, st[at]);
         emit.str(st, " %l");
         emit.nat(st, i);
+        if turn >= 1 {
+            emit.str(st, ".");
+            emit.nat(st, turn);
+        }
         i = i + 1;
     }
     if more && n > 0 {
@@ -259,10 +263,51 @@ fn system_later_at[&s](st: &!s [int], label: &static [byte], turn: int) -> [] in
     later_n(st, turn);
     emit.str(st, ":\n  call void %waiter");
     later_n(st, turn);
-    emit.str(st, "()\n  br label %lent\n");
+    if turn >= 1 {
+        // the ask that was told "later" is asked again, not the first: what the earlier asks answered is kept (`system_again`)
+        emit.str(st, "()\n  br label %");
+        emit.str(st, label);
+        emit.nat(st, turn - 1);
+        emit.str(st, ".on\n");
+    } else {
+        emit.str(st, "()\n  br label %lent\n");
+    }
     emit.str(st, label);
     later_n(st, turn);
     return emit.str(st, ":\n");
+}
+
+// Before ask `turn` (at least 1) of a function that asks more than once: the place it is asked again from when it is told "later",
+// `<label><turn - 1>.on`, and what is lent loaded anew there as `%l<i>.<turn>`, as `lent` loads it for the first ask. An ask told
+// "later" must not go back to the first: a system that gives a program one answer each time it is entered (cancho-os's kernel,
+// once an answer has taken the program's turn) would be asked the first for ever, and the function would never return.
+fn system_again[&s](st: &!s [int], label: &static [byte], n: int, turn: int) -> [] int {
+    emit.str(st, "  br label %");
+    emit.str(st, label);
+    emit.nat(st, turn - 1);
+    emit.str(st, ".on\n");
+    emit.str(st, label);
+    emit.nat(st, turn - 1);
+    emit.str(st, ".on:\n");
+    if is_program(st) {
+        return 0;
+    }
+    let first = st[52] - n;
+    var i = 0;
+    while i < n {
+        let at = st[51] + 4 * (first + i);
+        emit.str(st, "  %l");
+        emit.nat(st, i);
+        emit.str(st, ".");
+        emit.nat(st, turn);
+        emit.str(st, " = load ");
+        emit.llvm_type(st, st[at]);
+        emit.str(st, ", ");
+        system_at(st, i);
+        emit.str(st, "\n");
+        i = i + 1;
+    }
+    return 0;
 }
 
 fn later_n[&s](st: &!s [int], turn: int) -> [] int {
@@ -464,6 +509,9 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  %o3 = getelementptr inbounds i64, ptr %out, i64 3\n  %o4 = getelementptr inbounds i64, ptr %out, i64 4\n  store i64 0, ptr %o1\n  store i64 0, ptr %o2\n  store i64 0, ptr %o3\n  %one = call i1 @cancho_sys_component(ptr %name, i64 %len)\n  br i1 %one, label %go, label %no\nno:\n  store i64 1, ptr %out\n  store i64 22, ptr %o4\n  ret void\ngo:\n  %h = load i64, ptr %dir\n");
         var w = 0;
         while w < 3 {
+            if w >= 1 {
+                system_again(st, "took", n, w);
+            }
             system_asks(st, callee, n, true, w);
             emit.str(st, "i64 %h, ptr %name, i64 %len, i64 ");
             emit.nat(st, w);

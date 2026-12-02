@@ -708,6 +708,12 @@ next call after 10 ms, whichever call it is.
 times, checks each answer, with labels of its own. With no program running the answer goes on as it is, as in 11f;
 the cost in a module with no `runs` is a compare and a branch never taken after each call.
 
+**Asked again where it was.** A function that asks more than once (`stat`) asks again the ask that was told "later", with
+what is lent loaded anew, and keeps what the earlier asks answered. Until 2026-12-02 it went back to its first ask. A system
+whose first answer takes the program's whole turn then says "later" to the second ask every time, and the function never
+returned: cancho-os on a real Pi 4, where `list --long` of a directory of two clusters ran for minutes and one of one cluster
+for 30 ms. `tests/probes/bare_runs_stat.cho`: a system that gives one answer each time the program is entered.
+
 **The rule a system keeps.** A function of the system answers "later" before it has done anything: asked again, the
 same function with the same arguments, it must do what it would have done the first time. The compiler cannot check
 that; it is the system's to keep. A system that says "later" after a write was half done would write twice.

@@ -1,0 +1,67 @@
+edition 14;
+module probe_stat;
+
+// bare_runs_stat_sys.cho -- the system of tests/probes/bare_runs_stat.cho (`docs/bare-system.md`, 11g). What a program writes goes to the
+// PL011 of QEMU's `virt` machine. `who[1]` is how many answers the program is given before it is told "later": the kernel sets it to 1
+// each time it enters the program, so a program gets one answer about the files each time it is entered, as a kernel gives when each
+// answer takes the program's whole turn. `who[2]` counts the answers given. Writing is never "later".
+
+pub fn out[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: &p [byte]) -> [mmio("0x9000000..0x9000048")] int {
+    var i = 0;
+    while i < len(p) {
+        mmio_write8(con, 0x9000000, int_of(p[i]));
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn err[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], p: &p [byte]) -> [mmio("0x9000000..0x9000048")] int {
+    return out(con, who, p);
+}
+
+pub fn flush[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int]) -> [] int {
+    return 0;
+}
+
+// Is this call answered now? One is, each time the program is entered.
+fn now[&w](who: &!w [int]) -> [] bool {
+    if who[1] <= 0 {
+        return false;
+    }
+    who[1] = who[1] - 1;
+    who[2] = who[2] + 1;
+    return true;
+}
+
+fn later() -> [] int {
+    return 0 - 9223372036854775807 - 1;
+}
+
+// One directory, `/`, handle 1.
+pub fn folder[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], path: &p [byte]) -> [] int {
+    if !now(who) {
+        return later();
+    }
+    return 1;
+}
+
+// `note` under it: a file (kind 1) of 6 bytes, changed at 1700000003. `which`: 0 the kind, 1 the size, 2 when it was changed.
+pub fn stat[&m, &w, &p](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], dir: int, name: &p [byte], which: int) -> [] int {
+    if !now(who) {
+        return later();
+    }
+    if dir != 1 || len(name) != 4 {
+        return 0 - 2;
+    }
+    if which == 0 {
+        return 1;
+    }
+    if which == 1 {
+        return 6;
+    }
+    return 1700000003;
+}
+
+pub fn close[&m, &w](con: &!m Mmio("0x9000000..0x9000048"), who: &!w [int], handle: int) -> [] int {
+    return 0;
+}
