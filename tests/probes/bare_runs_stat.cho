@@ -1,0 +1,105 @@
+edition 14;
+
+// bare_runs_stat.cho -- a program for no system, in a block of its own, that asks about a file (`docs/bare-system.md`, 11g): `dir_stat`
+// asks its system three times (the kind, the size, the time), and the system answers one call each time the kernel enters the program
+// and "later" to the next. Each ask that is told "later" must be asked again where it was: a `dir_stat` that went back to its first ask
+// would be given the kind for ever. The program ends with the kind, the size and the last digit of the time as 163; the kernel prints the
+// state it was left in each time, and at the end how many answers the system gave: 4, the directory and the three.
+// tests/commands/freestanding.sh boots it in QEMU as `virt`.
+import probe_stat;
+
+fn program[&i, &f](io: &!i Io, fs: &f Fs("")) -> [io_write, fs_read(""), dir_read] int {
+    var total = 0 - 1;
+    match open_dir(fs, "/") {
+        DirOpened::Ok(d) => {
+            var root = d;
+            borrow root as &r in {
+                match dir_stat(r, "note") {
+                    DirStat::Ok(kind, size, seconds) => {
+                        total = kind * 100 + size * 10 + seconds % 10;
+                    }
+                    DirStat::Failed(e) => {
+                        total = 0 - 2;
+                    }
+                }
+            }
+            dir_close(root);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    write_bytes(io, "s");
+    flush_out(io);
+    return total;
+}
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    release(cpu);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48400000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            region r {
+                let who = alloc_slice[r](3, 0);
+                mmio_write64(m, 0x48100000, 0);
+                var turns = 0;
+                var going = true;
+                while going && turns < 12 {
+                    going = false;
+                    let block = 0x48100000;
+                    let before = mmio_read64(m, block);
+                    if before == 0 || before == 4 {
+                        who[1] = 1;
+                        system probe_stat(c, who) runs (m, block, 1048576) as (io: Io, fs: Fs("")) in {
+                            return program(io, fs);
+                        }
+                        let state = mmio_read64(m, block);
+                        put(c, ' ');
+                        number(c, state);
+                        if state != 4 {
+                            put(c, '=');
+                            number(c, mmio_read64(m, block + 8));
+                        }
+                        put(c, 10);
+                        going = true;
+                    }
+                    turns = turns + 1;
+                }
+                put(c, '#');
+                number(c, who[2]);
+                put(c, 10);
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    return 0;
+}

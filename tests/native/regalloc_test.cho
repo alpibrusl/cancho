@@ -3,6 +3,8 @@
 // than there are registers (the ones that end last stay in memory), two `phi`s that swap in registers (a cycle broken through `x17`); and no damaged byte
 // and no truncation of a module, once read, reaches a trap in the allocator or in the code generator with it; and the processors' descriptions the allocator
 // reads (`regs.cho`): no register a code generator works in is one it may give, and on x86-64 a value has only `rdi` or one a callee keeps.
+// And a value's copy before its first call (section 31): a parameter and a call's result passed on in the register they were made in have one, and
+// none is made across a call, a back edge or a join, in another register, of an `i32`, with a result in memory on x86-64, or where another value wants it.
 //
 //     cancho test --std compiler/native/llmod.cho compiler/native/llread.cho compiler/native/llbody.cho compiler/native/lltop.cho compiler/native/lllayout.cho compiler/native/llout.cho compiler/native/llvalue.cho compiler/native/a64.cho compiler/native/a64sys.cho compiler/native/a64frame.cho compiler/native/a64call.cho compiler/native/a64gen.cho compiler/native/a64simd.cho compiler/native/a64vec.cho compiler/native/llvector.cho compiler/native/a64fn.cho compiler/native/wide.cho compiler/native/mem2reg.cho compiler/native/regs.cho compiler/native/regalloc.cho compiler/native/share.cho tests/native/regalloc_test.cho
 
@@ -575,9 +577,9 @@ fn damage[&h, &t, &w](heap: &!h Heap, text: &t [byte], with: &w [byte]) -> [heap
     return had;
 }
 
-// A register x86-64's allocation may give: `rdi`, or one a callee keeps (`rbx`, `r12` to `r15`).
+// A register x86-64's allocation may give: `rsi`, `rdi`, `r8`, `r9` (`docs/native-backend.md` section 32), or one a callee keeps (`rbx`, `r12` to `r15`).
 fn x64_general(r: int) -> [] bool {
-    return r == 7 || r == 3 || r >= 12 && r <= 15;
+    return r == 6 || r == 7 || r == 8 || r == 9 || r == 3 || r >= 12 && r <= 15;
 }
 
 fn test_the_processors_descriptions_keep_the_registers_the_generators_work_in_out[&h](heap: &!h Heap) -> [heap] int {
@@ -596,6 +598,9 @@ fn test_the_processors_descriptions_keep_the_registers_the_generators_work_in_ou
     let x = regs.of(regs.x86_64());
     test.assert_eq((x.callee_gp | x.caller_gp) & (1 | 1 << 1 | 1 << 2 | 1 << 4 | 1 << 5), 0);
     test.assert_eq(x.scratch & (1 | 1 << 1 | 1 << 2), 1 | 1 << 1 | 1 << 2);
+    // Section 32: the generator works in `rax`, `rcx`, `rdx`, `r10`, `r11`, `xmm0`, `xmm1` and nothing else; `rsi`, `rdi`, `r8`, `r9` are a caller's to give.
+    test.assert_eq(x.scratch, 1 | 1 << 1 | 1 << 2 | 1 << 10 | 1 << 11 | 1 << 32 | 1 << 33);
+    test.assert_eq(x.caller_gp, 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9);
     test.assert_eq(regs.argument(1, 1, 0), 1 << 7);
     test.assert_eq(regs.argument(1, 1, 1), 1 << 6);
     test.assert_eq(regs.argument(1, 1, 2), 1 << 2);
@@ -741,5 +746,182 @@ fn test_no_damage_to_a_module_reaches_a_trap_in_the_allocation[&h](heap: &!h Hea
     test.assert(had < 13 * len(swap()));
     let more = damage(heap, variables(), " %s\n:1d");
     test.assert(more > 100);
+    return 0;
+}
+
+// ---- a value's copy before its first call (`docs/native-backend.md` section 31) ----
+
+fn copy_param() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %a, %c\n  ret i64 %d\n}\n";
+}
+
+fn copy_result() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %r = call i64 @g(i64 %a)\n  %c = call i64 @g(i64 %r)\n  %d = add i64 %r, %c\n  ret i64 %d\n}\n";
+}
+
+// A straight line of blocks: `next` is the only block `entry` goes to, and `entry` the only way into `next`.
+fn copy_line() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %b = add i64 %a, 5\n  br label %next\nnext:\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %a, %c\n  %e = add i64 %d, %b\n  ret i64 %e\n}\n";
+}
+
+// The result of the first call is passed at the third: the second call writes `x0` between.
+fn copy_between() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %r = call i64 @g(i64 %a)\n  %x = call i64 @g(i64 5)\n  %c = call i64 @g(i64 %r)\n  %d = add i64 %r, %c\n  %e = add i64 %d, %x\n  ret i64 %e\n}\n";
+}
+
+// A parameter passed at the second call: the first writes `x0` between.
+fn copy_late() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %x = call i64 @g(i64 3)\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %a, %c\n  %e = add i64 %d, %x\n  ret i64 %e\n}\n";
+}
+
+// The first call is in a loop the entry jumps to: the edge back comes from after it.
+fn copy_loop() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a, i64 %n) {\nentry:\n  br label %head\nhead:\n  %i = phi i64 [ 0, %entry ], [ %i2, %body ]\n  %t = icmp slt i64 %i, %n\n  br i1 %t, label %body, label %done\nbody:\n  %c = call i64 @g(i64 %a)\n  %i2 = add i64 %i, %c\n  br label %head\ndone:\n  ret i64 %a\n}\n";
+}
+
+// The first call is after a join one of whose ways in has a call.
+fn copy_join() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a, i1 %p) {\nentry:\n  br i1 %p, label %then, label %join\nthen:\n  %x = call i64 @g(i64 7)\n  br label %join\njoin:\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %a, %c\n  ret i64 %d\n}\n";
+}
+
+// Passed in another register than the one it arrives in.
+fn copy_moved() -> [] &static [byte] {
+    return "declare i64 @g2(i64, i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %c = call i64 @g2(i64 5, i64 %a)\n  %d = add i64 %a, %c\n  ret i64 %d\n}\n";
+}
+
+fn copy_narrow() -> [] &static [byte] {
+    return "declare i32 @h(i32)\ndefine i32 @f(i32 %a) {\nentry:\n  %c = call i32 @h(i32 %a)\n  %d = add i32 %a, %c\n  ret i32 %d\n}\n";
+}
+
+// Nine values live at once before the call and none after it, more than the registers a caller keeps that are left beside the copy's (eight on AArch64,
+// none on x86-64).
+fn copy_crowded() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine i64 @f(i64 %a) {\nentry:\n  %v1 = mul i64 %a, 3\n  %v2 = mul i64 %a, 5\n  %v3 = mul i64 %a, 7\n  %v4 = mul i64 %a, 11\n  %v5 = mul i64 %a, 13\n  %v6 = mul i64 %a, 17\n  %v7 = mul i64 %a, 19\n  %v8 = mul i64 %a, 23\n  %v9 = mul i64 %a, 29\n  %w1 = add i64 %v1, %v2\n  %w2 = add i64 %w1, %v3\n  %w3 = add i64 %w2, %v4\n  %w4 = add i64 %w3, %v5\n  %w5 = add i64 %w4, %v6\n  %w6 = add i64 %w5, %v7\n  %w7 = add i64 %w6, %v8\n  %w8 = add i64 %w7, %v9\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %a, %c\n  %e = add i64 %d, %w8\n  ret i64 %e\n}\n";
+}
+
+// A result in memory: on x86-64 the parameters arrive one register later than they are counted.
+fn copy_in_memory() -> [] &static [byte] {
+    return "declare i64 @g(i64)\ndefine { i64, i64, i64 } @f(i64 %a) {\nentry:\n  %c = call i64 @g(i64 %a)\n  %d = add i64 %a, %c\n  %r = insertvalue { i64, i64, i64 } zeroinitializer, i64 %d, 0\n  ret { i64, i64, i64 } %r\n}\n";
+}
+
+// What the allocation of the last function of `text`, for the processor `machine`, says of the local `name` (section 31): `what` 0 the register of its
+// copy (-1: none), 1 its own register, 2 whether its copy is read at the call whose result is `%c` (1) or not (0), 3 whether any other value of its kind
+// has the copy's register while the copy holds it (1: one does, which must not be); -2 when the module was not read or no allocation was made.
+fn said[&h, &t, &n](heap: &!h Heap, text: &t [byte], machine: int, name: &n [byte], what: int) -> [heap] int {
+    var answer = 0 - 2;
+    let table = box_slice(heap, lm.room(text), 0);
+    borrow mut table as &!tw in {
+        let m = contents(tw);
+        if lt.read(text, m, 0) == 0 {
+            let func = last_function(m);
+            let side = box_slice(heap, m2.room(m), 0);
+            borrow mut side as &!sw in {
+                let s = contents(sw);
+                if m2.layout(m, s) == 0 && m2.promote(m, s, func) == 0 && ra.allocate_for(text, m, s, func, true, machine) > 0 {
+                    let id = id_of(text, m, func, name);
+                    if what == 0 {
+                        answer = ra.copy_register(s, id);
+                    } else if what == 1 {
+                        answer = ra.register(s, id);
+                    } else if what == 2 {
+                        let call = id_of(text, m, func, "c");
+                        let names = lm.cell(m, func + 9);
+                        answer = 0;
+                        if call >= 0 && ra.copy_call(s, id) == lm.cell(m, names + 3 + 4 * call + 1) {
+                            answer = 1;
+                        }
+                    } else {
+                        answer = 0;
+                        let r = ra.copy_register(s, id);
+                        var other = 0;
+                        while other < lm.cell(m, lm.cell(m, func + 9) + 2) {
+                            if other != id && r >= 0 && ra.register(s, other) == r && ra.start(s, other) <= ra.copy_end(s, id) && ra.end(s, other) >= ra.start(s, id) {
+                                answer = 1;
+                            }
+                            other = other + 1;
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, side);
+        }
+    }
+    unbox_slice(heap, table);
+    return answer;
+}
+
+fn test_a_parameter_passed_on_in_its_own_register_and_used_after_the_call_is_read_from_its_copy[&h](heap: &!h Heap) -> [heap] int {
+    let a64 = regs.aarch64();
+    test.assert_eq(said(heap, copy_param(), a64, "a", 0), 0);
+    test.assert_eq(said(heap, copy_param(), a64, "a", 2), 1);
+    test.assert(kept(said(heap, copy_param(), a64, "a", 1)));
+    test.assert_eq(said(heap, copy_param(), a64, "a", 3), 0);
+    // On x86-64 in `rdi`, and its own register is one a callee keeps (`rbx`, `r12` to `r15`).
+    let x = regs.x86_64();
+    test.assert_eq(said(heap, copy_param(), x, "a", 0), 7);
+    test.assert_eq(said(heap, copy_param(), x, "a", 2), 1);
+    test.assert(1 << said(heap, copy_param(), x, "a", 1) & regs.of(x).callee_gp != 0);
+    // Through a straight line of blocks too.
+    test.assert_eq(said(heap, copy_line(), a64, "a", 0), 0);
+    test.assert_eq(said(heap, copy_line(), a64, "a", 2), 1);
+    test.assert_eq(said(heap, copy_line(), x, "a", 0), 7);
+    return 0;
+}
+
+fn test_a_result_passed_on_in_x0_at_the_next_call_and_used_after_it_is_read_from_its_copy[&h](heap: &!h Heap) -> [heap] int {
+    let a64 = regs.aarch64();
+    test.assert_eq(said(heap, copy_result(), a64, "r", 0), 0);
+    test.assert_eq(said(heap, copy_result(), a64, "r", 2), 1);
+    test.assert(kept(said(heap, copy_result(), a64, "r", 1)));
+    test.assert_eq(said(heap, copy_result(), a64, "r", 3), 0);
+    // `a` ends at the first call, where it is passed in its own register: it has that register and needs no copy.
+    test.assert_eq(said(heap, copy_result(), a64, "a", 1), 0);
+    test.assert_eq(said(heap, copy_result(), a64, "a", 0), 0 - 1);
+    // On x86-64 a result is in `rax`, which no value has.
+    test.assert_eq(said(heap, copy_result(), regs.x86_64(), "r", 0), 0 - 1);
+    return 0;
+}
+
+fn test_no_copy_across_a_call_a_back_edge_or_a_join[&h](heap: &!h Heap) -> [heap] int {
+    let a64 = regs.aarch64();
+    let x = regs.x86_64();
+    // A call between: `x0` is its result when `r` is passed.
+    test.assert_eq(said(heap, copy_between(), a64, "r", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_between(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_late(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_late(), x, "a", 0), 0 - 1);
+    // The first call in a loop: on the second run `x0` is the call's result.
+    test.assert_eq(said(heap, copy_loop(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_loop(), x, "a", 0), 0 - 1);
+    // After a join one of whose ways in has a call.
+    test.assert_eq(said(heap, copy_join(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_join(), x, "a", 0), 0 - 1);
+    return 0;
+}
+
+fn test_no_copy_in_another_register_of_a_narrow_value_or_with_a_result_in_memory[&h](heap: &!h Heap) -> [heap] int {
+    let a64 = regs.aarch64();
+    let x = regs.x86_64();
+    test.assert_eq(said(heap, copy_moved(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_narrow(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_narrow(), x, "a", 0), 0 - 1);
+    // On x86-64 `rdi` is where the result goes, not `a`; AArch64 passes that address in `x8`, and `a` is in `x0`.
+    test.assert_eq(said(heap, copy_in_memory(), x, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_in_memory(), a64, "a", 0), 0);
+    return 0;
+}
+
+fn test_a_copy_gives_its_register_to_a_value_that_would_have_none_a_caller_keeps[&h](heap: &!h Heap) -> [heap] int {
+    let a64 = regs.aarch64();
+    let x = regs.x86_64();
+    // On x86-64 `v1` to `v3` take `r9`, `r8` and `rsi`, and `v4` wants `rdi`, the last register a caller keeps it may have (section 32), and takes it
+    // from the copy, which then has none.
+    test.assert_eq(said(heap, copy_crowded(), x, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_crowded(), x, "v1", 1), 9);
+    test.assert_eq(said(heap, copy_crowded(), x, "v4", 1), 7);
+    // On AArch64 the ninth of them takes `x0` from it.
+    test.assert_eq(said(heap, copy_crowded(), a64, "a", 0), 0 - 1);
+    test.assert_eq(said(heap, copy_crowded(), a64, "a", 3), 0);
+    test.assert_eq(said(heap, copy_crowded(), x, "a", 3), 0);
     return 0;
 }

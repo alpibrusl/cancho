@@ -33,7 +33,7 @@ same "$?" 0 "the status for AArch64"
 same "$(cat "$work/a64.txt")" "ok: imports 2 relative 0 bytes 9304" "what it says for AArch64"
 same "$(field "$work/tricky-x64" 16 4)" "03003e00" "a PIE for x86-64"
 same "$(field "$work/tricky-a64" 16 4)" "0300b700" "a PIE for AArch64"
-same "$(sum "$work/tricky-x64")" "29647b0974e40370ef5a774d2942ac16c04d93e360a0d67f079ee6add0247992" "the bytes for x86-64"
+same "$(sum "$work/tricky-x64")" "2795a2bfb1e85acb5ce146b9ffabfb1e32f31196f9a30ab52ab5d83411dbd522" "the bytes for x86-64"
 same "$(sum "$work/tricky-a64")" "7e26fd448be36efccad09a59b5adc9e97a75084860250c564346c04cc78a7a95" "the bytes for AArch64"
 end
 

@@ -43,7 +43,7 @@ begin the_x86_64_generator_writes_the_cipher_code_that_was_run
 if "$cancho" build tests/native/x64_object.cho $x64native --std -o "$work/object" > "$work/build-x64.txt" 2>&1; then
     "$work/object" compiler/runtime/crypto_x86_64.ll registers > "$work/x64.o" 2> "$work/x64.txt"
     same "$?" 0 "the status"
-    same "$(sed 's/ promoted.*//' "$work/x64.txt")" "ok: bytes 34043 functions 21 relocations 34" "what it says"
+    same "$(sed 's/ promoted.*//' "$work/x64.txt")" "ok: bytes 33574 functions 21 relocations 34" "what it says"
     hex "$work/x64.o" > "$work/x64.o.hex"
     same "$(cmp -s "$work/x64.o.hex" tests/native/gen/ciphers-x64.o.hex; echo $?)" 0 "the object against tests/native/gen/ciphers-x64.o.hex"
     "$work/object" compiler/runtime/crypto_x86_64.ll > "$work/x640.o" 2> "$work/x640.txt"

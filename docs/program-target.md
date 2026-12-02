@@ -72,6 +72,11 @@ ld.lld -T program.ld prog.o -o PROG.ELF                                         
 And **nothing else moves**: cancho-os's `kernel8.img` and `kernel-virt.elf` (0.0.65), built by the compiler before and after this,
 are the same bytes, with each backend (2026-11-30, on a Mac).
 
+**How a kernel enters such a program** (added with edition 15): `cpu_run_el0(cpu, "el0", regs)`, [`cpu.md`](cpu.md) section 7.
+It loads the program's registers and returns to EL0; the program's `svc` enters the kernel's vector table, whose entry branches to
+`cancho_el0_left`, and the call comes back with the program's registers stored, the operation's number in word 8 and its
+arguments in words 0 to 6. Translation tables, and loading the program, are the kernel's and are not part of it.
+
 Not built yet: `--emit exe` with `--layout` for a program (the native backend writing the ELF itself, as it does a kernel image);
 objects are linked by `ld.lld` for now, by either backend.
 

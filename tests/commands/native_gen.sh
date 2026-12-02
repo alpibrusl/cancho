@@ -96,6 +96,27 @@ if command -v qemu-aarch64 > /dev/null && command -v aarch64-linux-gnu-gcc > /de
 fi
 end
 
+# A value's copy before its first call (docs/native-backend.md section 31): tests/native/gen/copies.ll has a parameter and a call's result passed on in
+# the register they were made in and used after the call, a straight line of blocks, and the cases that must read no copy (a call between, a second call,
+# a parameter after a call, a loop, a join, nine values that want the copy's register, an `i32`); its code with registers is tests/native/gen/
+# copies-registers.s, eight moves fewer than with no copies (469 words). Where there is an AArch64 toolchain and qemu-aarch64 it is run, and prints
+# tests/native/gen/copies.run, what clang's build prints.
+begin a_value_is_passed_from_its_copy_at_its_first_call
+"$work/dump" tests/native/gen/copies.ll registers counts > "$work/copies.s" 2> "$work/copies.txt"
+same "$?" 0 "the status"
+same "$(cat "$work/copies.txt")" "ok: words 461 functions 18 relocations 48 promoted 0 allocated 103 spilled 0 without 0 shared 2 again 0 folded 0 decided 0 reduced 0 removed 0 unreached 0" "what it says"
+same "$(cmp -s "$work/copies.s" tests/native/gen/copies-registers.s; echo $?)" 0 "the assembly against tests/native/gen/copies-registers.s"
+if command -v qemu-aarch64 > /dev/null && command -v aarch64-linux-gnu-gcc > /dev/null && command -v clang > /dev/null && command -v python3 > /dev/null; then
+    python3 tests/native/gen_data.py tests/native/gen/copies.ll "$work/copies-data.ll"
+    clang --target=aarch64-linux-gnu -O1 -Wno-override-module -c "$work/copies-data.ll" -o "$work/copies-data.o"
+    clang --target=aarch64-linux-gnu -c "$work/copies.s" -o "$work/copies.o"
+    aarch64-linux-gnu-gcc "$work/copies.o" "$work/copies-data.o" -o "$work/copies" > "$work/copies.link" 2>&1 || fail "linking copies said: $(head -c 300 "$work/copies.link")"
+    timeout 60 qemu-aarch64 -L /usr/aarch64-linux-gnu "$work/copies" > "$work/copies.out" 2>&1
+    echo "status $?" >> "$work/copies.out"
+    same "$(cmp -s "$work/copies.out" tests/native/gen/copies.run; echo $?)" 0 "what copies.ll printed"
+fi
+end
+
 # One instruction changed in the module is a change in what is written: the comparison above can fail.
 begin a_changed_instruction_is_other_code
 sed 's/^  %d = sub i64 %b, %m$/  %d = add i64 %b, %m/' tests/native/gen/tricky.ll > "$work/changed.ll"

@@ -645,18 +645,24 @@ pub fn function[&o](o: &o [int], k: int, c: int) -> [] int {
 
 // ---- the locals of the function being written ----
 
+// The cells of a local: its slot, its `phi`'s second slot, its label, its register, the local it shares a place with, and its copy's register and the
+// call that reads it (`docs/native-backend.md` section 31.3).
+fn loc_cells() -> [] int {
+    return 7;
+}
+
 fn loc[&o](o: &o [int], id: int, c: int) -> [] int {
     if id < 0 || id >= o[h_loc_cap()] {
         return 0 - 1;
     }
-    return o[o[h_loc()] + 5 * id + c];
+    return o[o[h_loc()] + loc_cells() * id + c];
 }
 
 fn set_loc[&o](o: &!o [int], id: int, c: int, value: int) -> [] int {
     if id < 0 || id >= o[h_loc_cap()] {
         return fail(o, why_room());
     }
-    o[o[h_loc()] + 5 * id + c] = value;
+    o[o[h_loc()] + loc_cells() * id + c] = value;
     return 0;
 }
 
@@ -690,6 +696,20 @@ pub fn reg[&o](o: &o [int], id: int) -> [] int {
 
 pub fn set_reg[&o](o: &!o [int], id: int, r: int) -> [] int {
     return set_loc(o, id, 3, r);
+}
+
+// The register of local `id`'s copy (-1: none), and the record of the call whose arguments read it from there (section 31.2).
+pub fn copy_reg[&o](o: &o [int], id: int) -> [] int {
+    return loc(o, id, 5);
+}
+
+pub fn copy_call[&o](o: &o [int], id: int) -> [] int {
+    return loc(o, id, 6);
+}
+
+pub fn set_copy[&o](o: &!o [int], id: int, r: int, call: int) -> [] int {
+    set_loc(o, id, 5, r);
+    return set_loc(o, id, 6, call);
 }
 
 pub fn shares[&o](o: &o [int], id: int) -> [] int {
@@ -749,7 +769,7 @@ pub fn begin_function[&o](o: &!o [int], func: int, locals: int) -> [] int {
         return fail(o, why_room());
     }
     var k = 0;
-    while k < 5 * locals {
+    while k < loc_cells() * locals {
         o[o[h_loc()] + k] = 0 - 1;
         k = k + 1;
     }
@@ -789,7 +809,7 @@ pub fn room_first[&m](m: &m [int]) -> [] int {
     }
     let instructions = lm.cell(m, lm.h_ninstr());
     let functions_n = lm.cell(m, lm.h_nfuncs());
-    let first = header() + (5 + share_cells()) * (2 * lm.cell(m, lm.h_li_cap()) + 8) + moves_room() + 3 * functions_n + 3 + fixes_first(instructions) + relocations_first(instructions) + 4 * instructions + 64 * functions_n + 4096;
+    let first = header() + (loc_cells() + share_cells()) * (2 * lm.cell(m, lm.h_li_cap()) + 8) + moves_room() + 3 * functions_n + 3 + fixes_first(instructions) + relocations_first(instructions) + 4 * instructions + 64 * functions_n + 4096;
     // (a small module's `room` is the smaller: its fixed 1024s are more than its instructions' share)
     if first > room(m) {
         return room(m);
@@ -813,7 +833,7 @@ pub fn room[&m](m: &m [int]) -> [] int {
     let records = lm.cell(m, lm.h_top()) - lm.cell(m, lm.h_rec());
     let instructions = lm.cell(m, lm.h_ninstr());
     let functions_n = lm.cell(m, lm.h_nfuncs());
-    return header() + 96 * instructions + 2 * records + 64 * functions_n + 4096 + (5 + share_cells()) * (2 * lm.cell(m, lm.h_li_cap()) + 8) + 3 * functions_n + 3 + moves_room();
+    return header() + 96 * instructions + 2 * records + 64 * functions_n + 4096 + (loc_cells() + share_cells()) * (2 * lm.cell(m, lm.h_li_cap()) + 8) + 3 * functions_n + 3 + moves_room();
 }
 
 // The table `o` laid out for the module in `m`, empty. A table smaller than `room_first(m)` is a refusal, as is every write after it; from there to `room(m)`
@@ -839,7 +859,7 @@ pub fn layout[&m, &o](m: &m [int], o: &!o [int]) -> [] int {
     o[h_loc()] = next;
     // As many again for the new `phi`s of `mem2reg.cho`.
     o[h_loc_cap()] = 2 * lm.cell(m, lm.h_li_cap()) + 8;
-    next = next + 5 * o[h_loc_cap()];
+    next = next + loc_cells() * o[h_loc_cap()];
     o[h_share()] = next;
     next = next + share_cells() * o[h_loc_cap()];
     o[h_moves()] = next;

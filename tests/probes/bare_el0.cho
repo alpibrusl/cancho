@@ -1,0 +1,99 @@
+edition 15;
+
+// bare_el0.cho -- a kernel that goes down to a program at EL0 and is entered again when the program asks (`docs/cpu.md` 7). `main`
+// writes seven instructions at 0x48000000:
+//
+//     mov x0, #42 / mov x8, #7 / fmov d1, x0 / svc #0 / add x0, x0, #1 / svc #0 / b .
+//
+// and runs them with `cpu_run_el0`, twice, the registers untouched between the two, so that the second goes on after the first
+// `svc`. After each it prints why the program left (0: a synchronous exception), x0, x8, the class of the exception (21: an `svc`
+// from AArch64), how far the program counter is from the program's start, and three words of the vector registers: the low one
+// of q1, which the program wrote, and the low one of q0 and the high one of q31, which the kernel set and the program did not
+// touch. Then `d`. tests/commands/freestanding.sh boots it in QEMU as `virt` behind tests/native/asm/virt_el0.S, whose vector
+// table branches to `cancho_el0_left`, built by either backend.
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+// What the kernel sees of the program once it has left.
+fn report[&m, &r](con: &!m Mmio("0x9000000..0x9000048"), why: int, regs: &r [int], start: int) -> [mmio("0x9000000..0x9000048")] int {
+    number(con, why);
+    put(con, ' ');
+    number(con, regs[0]);
+    put(con, ' ');
+    number(con, regs[8]);
+    put(con, ' ');
+    number(con, regs[34] >> 26);
+    put(con, ' ');
+    number(con, regs[32] - start);
+    put(con, ' ');
+    number(con, regs[40]);
+    put(con, ' ');
+    number(con, regs[38]);
+    put(con, ' ');
+    number(con, regs[101]);
+    return put(con, 10);
+}
+
+fn down[&c, &r](cpu: &!c Cpu, regs: &!r [int]) -> [cpu("el0")] int {
+    return cpu_run_el0(cpu, "el0", regs);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48100000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            borrow mut cpu as &!p in {
+                let start = 0x48000000;
+                mmio_write32(m, start, 0xd2800540);
+                mmio_write32(m, start + 4, 0xd28000e8);
+                mmio_write32(m, start + 8, 0x9e670001);
+                mmio_write32(m, start + 12, 0xd4000001);
+                mmio_write32(m, start + 16, 0x91000400);
+                mmio_write32(m, start + 20, 0xd4000001);
+                mmio_write32(m, start + 24, 0x14000000);
+                region r {
+                    let regs = alloc_slice[r](102, 0);
+                    regs[32] = start;
+                    regs[31] = start + 0x80000;
+                    regs[38] = 7;
+                    regs[101] = 9;
+                    let first = down(p, regs);
+                    report(c, first, regs, start);
+                    let second = down(p, regs);
+                    report(c, second, regs, start);
+                }
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    release(cpu);
+    return 0;
+}
