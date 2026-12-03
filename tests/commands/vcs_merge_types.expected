@@ -1,0 +1,39 @@
+== T1 a static and a function merged
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/out/program.cho"}
+exit 0
+== T1 the written file
+fn double(n: int) -> [] int {
+    return n * 2;
+}
+
+static limit: [int] {
+    let table = alloc_slice[static](3, 20);
+    return table;
+}
+
+fn origin() -> [] Point {
+    return Point { x: 0, y: 0 };
+}
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+== T2 a struct changed two ways
+{"command": "vcs merge", "ok": false, "refused": {"message": "two variants change one declaration in two ways", "tag": "conflicts-open", "conflicts": ["fn origin", "type Point"]}}
+exit 1
+== T3 a renamed field read by another variant
+{"command": "vcs merge", "ok": false, "refused": {"message": "the merged program does not check", "tag": "gate-failed", "path": "program.cho", "rule": 11}}
+exit 1
+== T4 an extern function
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "the merge does not take this program (an import, a type or static, or a module line that differs)",
+    "path": "program.cho",
+    "tag": "merge-unsupported"
+  }
+}
+exit 1

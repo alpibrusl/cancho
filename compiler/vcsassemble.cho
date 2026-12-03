@@ -7,9 +7,11 @@ module selfhost.vcsassemble;
 //   assemble(heap, base_view, variant_views, base_text, variant_texts) -> (text, conflicts, ok)
 //
 // The views are as `vcsmerge.decide` takes them (a line per key: `KEY NUL SIG NUL BODY`, a newline each), the variants one after another, each followed by byte 1. The texts
-// are the programs of the same views, in the same form. `text` is each taken function, from its `fn` to its closing brace, in key order, each followed by a blank line.
-// `conflicts` is what `decide` names; when there is one, `text` is empty. `ok` is false, and nothing is written, when a taken key is not a root-module function (`fn NAME`)
-// or a text it takes a declaration from has something that is not a function, which the assembly does not write yet (a text no taken declaration comes from is not read).
+// are the programs of the same views, in the same form. `text` is each taken declaration, from its first token to its closing brace or semicolon, in key order, each followed by a
+// blank line. A key is `fn NAME` (a function or a static, which the view names `fn` too), `type NAME` (a struct or an enum), as the view names them (section 6, step 5).
+// `conflicts` is what `decide` names; when there is one, `text` is empty. `ok` is false, and nothing is written, when a taken key is not a root-module declaration of one of
+// those kinds, or a text it takes a declaration from has something the assembly does not write (an `extern` declaration, which is not written yet). A text no taken declaration
+// comes from is not read.
 //
 // Not kept: comments and blank lines between declarations (`spans` takes the declarations only). The key order is `decide`'s, not the base order that section 3 names: a
 // deliberate simplification, recorded in `docs/vcs-merge.md` section 6.
@@ -37,8 +39,8 @@ fn number[&s](s: &s [byte], from: int, to: int) -> [] int {
     return n;
 }
 
-// The function declarations of `text`, one line each: `NAME NUL START NUL END` and a newline, the span of the declaration from its `fn` to its closing brace. `ok` is false
-// when the text does not parse, has an import (`st[12]`), or has a declaration that is not a function.
+// The declarations of `text` (functions, structs and enums, statics), one line each: `KIND NUL NAME NUL START NUL END` and a newline, the span of the declaration from its first
+// token to its end. `ok` is false when the text does not parse, has an import (`st[12]`), or has a declaration that is none of those kinds (an `extern`).
 fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool) {
     var out = buffer.empty(heap, 64);
     var ok = true;
@@ -53,8 +55,17 @@ fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool
         } else {
             var id = st[15];
             while id >= 0 {
-                if ast.is_kind(st, id, kinds.NK::IFn) {
+                // A static is keyed `fn NAME` as the view names it (measured: `vcsdecl.view` of a static gives `fn limit`).
+                var kind = "";
+                if ast.is_kind(st, id, kinds.NK::IFn) || ast.is_kind(st, id, kinds.NK::IStatic) {
+                    kind = "fn";
+                } else if ast.is_kind(st, id, kinds.NK::IStruct) || ast.is_kind(st, id, kinds.NK::IEnum) {
+                    kind = "type";
+                }
+                if len(kind) > 0 {
                     let name = ast.get(st, id, 4);
+                    out = buffer.append(heap, out, kind);
+                    out = buffer.push(heap, out, byte_of(0));
                     out = buffer.append(heap, out, text[ast.tstart(st, name)..ast.tend(st, name)]);
                     out = buffer.push(heap, out, byte_of(0));
                     out = buffer.push_nat(heap, out, ast.nstart(st, id));
@@ -72,8 +83,9 @@ fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool
     return (out, ok);
 }
 
-// The text of the function `name` in `text`, from its `fn` to its closing brace. `ok` is false when `text` does not parse as functions or has no such function.
-fn span_of[&h, &x, &n](heap: &!h Heap, text: &x [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
+// The text of the declaration of `kind` (`fn`, `type` or `static`) and `name` in `text`, from its first token to its end. `ok` is false when `text` does not parse as
+// declarations of those kinds or has no such declaration.
+fn span_of[&h, &x, &k, &n](heap: &!h Heap, text: &x [byte], kind: &k [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
     let (lines, parsed) = spans(heap, text);
     var out = buffer.empty(heap, 0);
     var found = false;
@@ -83,11 +95,12 @@ fn span_of[&h, &x, &n](heap: &!h Heap, text: &x [byte], name: &n [byte]) -> [hea
             var at = 0;
             while !found && at < len(lb) {
                 let eol = vcsmerge.next_byte(lb, at, 10);
-                let nul = vcsmerge.next_byte(lb, at, 0);
-                let nul2 = vcsmerge.next_byte(lb, nul + 1, 0);
-                if bytes.equal(lb[at..nul], name) {
-                    let start = number(lb, nul + 1, nul2);
-                    let end = number(lb, nul2 + 1, eol);
+                let kn = vcsmerge.next_byte(lb, at, 0);
+                let nn = vcsmerge.next_byte(lb, kn + 1, 0);
+                let ns = vcsmerge.next_byte(lb, nn + 1, 0);
+                if bytes.equal(lb[at..kn], kind) && bytes.equal(lb[kn + 1..nn], name) {
+                    let start = number(lb, nn + 1, ns);
+                    let end = number(lb, ns + 1, eol);
                     buffer.drop(heap, out);
                     out = buffer.append(heap, buffer.empty(heap, end - start), text[start..end]);
                     found = true;
@@ -108,8 +121,9 @@ fn header_of[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, 
         borrow lines as &ls in {
             let lb = buffer.bytes(ls);
             if len(lb) > 0 {
-                let nul = vcsmerge.next_byte(lb, 0, 0);
-                end = number(lb, nul + 1, vcsmerge.next_byte(lb, nul + 1, 0));
+                let kn = vcsmerge.next_byte(lb, 0, 0);
+                let nn = vcsmerge.next_byte(lb, kn + 1, 0);
+                end = number(lb, nn + 1, vcsmerge.next_byte(lb, nn + 1, 0));
             }
         }
     }
@@ -146,14 +160,21 @@ fn has_value[&h, &v, &k, &w](heap: &!h Heap, view: &v [byte], key: &k [byte], va
     return same;
 }
 
-// The text for the taken key `key` (`fn NAME`) with the view value `value`: from the base if its view has that value, else from the first variant that does.
+// The text for the taken key `key` (`KIND NAME`, `fn`, `type` or `static`) with the view value `value`: from the base if its view has that value, else from the first variant
+// that does.
 fn take[&h, &b, &v, &t, &u, &k, &w](heap: &!h Heap, base_view: &b [byte], variant_views: &v [byte], base_text: &t [byte], variant_texts: &u [byte], key: &k [byte], value: &w [byte]) -> [heap] (buffer.Buffer, bool) {
-    if len(key) < 4 || !bytes.equal(key[0..3], "fn ") {
+    let sp = vcsmerge.next_byte(key, 0, 32);
+    if sp >= len(key) {
         return (buffer.empty(heap, 0), false);
     }
-    let name = key[3..len(key)];
+    let kind = key[0..sp];
+    let name = key[sp + 1..len(key)];
+    let known = bytes.equal(kind, "fn") || bytes.equal(kind, "type");
+    if !known {
+        return (buffer.empty(heap, 0), false);
+    }
     if has_value(heap, base_view, key, value) {
-        return span_of(heap, base_text, name);
+        return span_of(heap, base_text, kind, name);
     }
     var va = 0;
     var ta = 0;
@@ -161,7 +182,7 @@ fn take[&h, &b, &v, &t, &u, &k, &w](heap: &!h Heap, base_view: &b [byte], varian
         let ve = piece_end(variant_views, va);
         let te = piece_end(variant_texts, ta);
         if has_value(heap, variant_views[va..ve], key, value) {
-            return span_of(heap, variant_texts[ta..te], name);
+            return span_of(heap, variant_texts[ta..te], kind, name);
         }
         va = ve + 1;
         ta = te + 1;

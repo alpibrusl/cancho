@@ -146,4 +146,21 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    of two files refused, M6 an OUT that is not a directory refused, M7 an OUT that already holds the file refused, M8 no
    variant refused. **Not measured:** the exit 3 write failure. The conflict and gate documents are written on one line,
    while the refusals of `clivcsout` are indented: the two shapes differ, and no reader depends on either yet. Still to do:
-   the op records (step 4); types and statics in the assembly; several files per directory.
+   the op records (step 4); several files per directory.
+   **Step 5, types and statics in the assembly (design, recorded before its code).** The assembly takes `type NAME` (a
+   struct or an enum) and statics as it takes functions: each taken key's text is the declaration's span (`nstart` to `nend`),
+   and the span line of `spans` carries the kind of the declaration (`KIND NUL NAME NUL START NUL END`), so a key `type Point`
+   finds the struct `Point`, and a key `fn f` finds the function, as before. **A static is keyed `fn NAME`**: measured, the view
+   of `static limit: [int] {...}` is the line `fn limit`, as identity names it, so the assembly matches a static under `fn` (a
+   function and a static cannot share a name in one program, so the key stays unambiguous). An earlier attempt keyed statics
+   `static`, and every merge with a static was refused for it. `extern` declarations (foreign functions) stay refused, with
+   imports, module lines that differ, and non-root names: `merge-unsupported`.
+   The gate (`vcsmergegate.merge`) checks the merged program, so a merge that breaks a use of a changed type is refused
+   `gate-failed`, not written. Measured by `tests/commands/vcs_merge_types.sh` with `cancho vcs merge` on
+   `tests/vcs_fixtures/merge_types`: T1 a changed static and an added struct are merged and check; T2 two variants change
+   the struct `Point` differently: conflicts on `type Point` **and on `fn origin`**, because identity hashes the struct into
+   the function that uses it, so a change to a struct is also a change to every function over it (the view records it, and
+   `decide` names both); T3 a variant renames a field and another reads the field it renamed: `gate-failed` (rule 11); T4 an
+   `extern` declaration: `merge-unsupported`. **Not measured:** comments and blank lines between declarations (still
+   dropped); the key order (still `decide`'s). Still to do: the op records (step 4); several
+   files per directory.
