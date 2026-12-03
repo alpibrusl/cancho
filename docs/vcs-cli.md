@@ -502,9 +502,12 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 | `io-error` (the Rust command's tag, from the golden `refuse_restore_file_became_dir.json`) | none | check the disk and permissions; exit 3 | **open**: the errno. `io` is no longer a tag: the store and the command used two names for status 10, and both now say `io-error` (measured by the golden, and by `tests/commands/vcs_repo.sh`) |
 | `bad-revision`, `bad-argument`, `not-a-repository`, `nothing-selected`, `nothing-to-record`, `revert-unsupported`, `replay-unsupported`, `ref-protected`, `git-unreadable`, `tree-invalid`, `submodule-unsupported`, `mode-unsupported`, `import-git`/`export-git` (command names, not tags) | none, or `candidates` for `bad-revision` | as the message says | none (the message names the one input at fault) |
 
-Tags in the docs that the code does not produce (`conflicts-open`, `merge-gate-failed`, `rename-edit`, `intent-missing`,
-`remote-unreachable`, `remote-diverged`) and `expect-mismatch` (the code's tag is `ref-moved`) are not refusals of the
-built commands; they are kept for the commands not yet built.
+Tags in the docs that the code does not produce (`rename-edit`, `intent-missing`, `remote-unreachable`,
+`remote-diverged`) and `expect-mismatch` (the code's tag is `ref-moved`) are not refusals of the built commands; they are
+kept for the commands not yet built. **Correction (step 3 of #520):** `conflicts-open` is now produced by `vcs merge`
+(its conflict document, exit 1, with a `conflicts` array), and a merge's gate refusal is `gate-failed`, not
+`merge-gate-failed`, which no command produces. `vcs merge` also refuses `merge-unsupported` (an input its merge does not
+take: several files in a directory, an import, a type or static) with `path`.
 
 The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
 

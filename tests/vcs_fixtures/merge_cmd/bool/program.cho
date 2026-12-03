@@ -1,0 +1,11 @@
+fn f() -> [] bool {
+    return true;
+}
+
+fn g() -> [] bool {
+    return f();
+}
+
+fn h() -> [] int {
+    return 2;
+}

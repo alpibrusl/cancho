@@ -1,0 +1,76 @@
+== M1 merged
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/out/program.cho"}
+exit 0
+== M1 the written file
+fn f() -> [] int {
+    return 5;
+}
+
+fn g() -> [] int {
+    return f() + 1;
+}
+
+fn h() -> [] int {
+    return f() * 2;
+}
+
+== M7 OUT already holds the file
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "the output already holds a file of this name",
+    "name": "SCRATCH/out/program.cho",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== M2 conflicts
+{"command": "vcs merge", "ok": false, "refused": {"message": "two variants change one declaration in two ways", "tag": "conflicts-open", "conflicts": ["fn f"]}}
+exit 1
+== M3 gate-failed
+{"command": "vcs merge", "ok": false, "refused": {"message": "the merged program does not check", "tag": "gate-failed", "path": "program.cho", "rule": 3}}
+exit 1
+== M4 an import
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "the merge does not take this program (an import, a type or static, or a module line that differs)",
+    "path": "program.cho",
+    "tag": "merge-unsupported"
+  }
+}
+exit 1
+== M5 two files in a directory
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "a directory must hold exactly one file",
+    "path": "tests/vcs_fixtures/merge_cmd/two",
+    "tag": "merge-unsupported"
+  }
+}
+exit 1
+== M6 OUT is not a directory
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "the output must be an existing directory",
+    "name": "SCRATCH/nope",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== M8 no variant
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "usage: vcs merge --base DIR VARIANT... -o OUT (at least one variant)",
+    "tag": "bad-argument"
+  }
+}
+exit 1

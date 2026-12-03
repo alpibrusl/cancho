@@ -27,6 +27,7 @@ clisync.cho
 clitest.cho
 clivcs.cho
 clivcsgit.cho
+clivcsmerge.cho
 clivcsmore.cho
 clivcsopts.cho
 clivcsout.cho
@@ -143,6 +144,7 @@ testscan.cho
 threadcode.cho
 types.cho
 vcsapply.cho
+vcsassemble.cho
 vcsattest.cho
 vcsblame.cho
 vcschange.cho
@@ -153,6 +155,8 @@ vcsgit.cho
 vcsgitout.cho
 vcsgitput.cho
 vcsgitw.cho
+vcsmerge.cho
+vcsmergegate.cho
 vcsobj.cho
 vcsread.cho
 vcsrecord.cho
