@@ -1,4 +1,4 @@
-# Apple M4 Max, Docker Desktop VM (6 vCPUs), image lexsys-hooks-env (Ubuntu 24.04, OpenSSL 3.0.13), 2026-10-13 (the VM's clock); scripts/tls_handshake_cost.py <bin> server-full client-full --seconds 8 --rounds 2 --cpu 0 --peer-cpu 1 (CPU time); `after` this branch, `before` origin/main 3d7e8e9d; alternating
+# Apple M4 Max, Docker Desktop VM (6 vCPUs), image cancho-hooks-env (Ubuntu 24.04, OpenSSL 3.0.13), 2026-10-13 (the VM's clock); scripts/tls_handshake_cost.py <bin> server-full client-full --seconds 8 --rounds 2 --cpu 0 --peer-cpu 1 (CPU time); `after` this branch, `before` origin/main 3d7e8e9d; alternating
 === after pass 1 07:02:54 load 7.63 6.07 5.18
 perf counters: none; load (7.6328125, 6.06640625, 5.17578125)
 -- round 1 of 2, load (7.6328125, 6.06640625, 5.17578125)

@@ -814,7 +814,7 @@ choice is reported.
 coalesced splits): tlslite-ng 0.8.2 (TLS 1.3, `reqCert`), `openssl s_server -tls1_2 -Verify 1` and `-tls1_3 -Verify 1` (the OpenSSL of the machine that
 recorded them, macOS: 3.6.4 at first, 4.0.3 when they were re-recorded after review, because the hedge of the signature changed; the other traces are 3.0.13). Each server verified the client's CertificateVerify and Finished, and said it saw the certificate.
 
-**Interop** (`scripts/tls_auth_interop.py`, in the `lexsys-interop` image's Ubuntu 24.04 on linux-aarch64 for OpenSSL 3.0.13, nginx 1.24.0, Go 1.22.2 and
+**Interop** (`scripts/tls_auth_interop.py`, in the `cancho-interop` image's Ubuntu 24.04 on linux-aarch64 for OpenSSL 3.0.13, nginx 1.24.0, Go 1.22.2 and
 wolfSSL 5.6.6; `fetch` built by this PR's compiler): **92 rows, 92 ok**, each a server and a `fetch`. Per server and per version (1.3, 1.2): a valid
 certificate accepted; none configured against `require` refused (`tls-alert`; nginx answers `400 No required SSL certificate was sent` after the handshake);
 a certificate from another CA refused (by the CA list, and for OpenSSL also with no authorities named, so the server's own verification refuses what is sent);
@@ -867,7 +867,7 @@ one of the server's (`start` on a server engine, now in `start_plain`) were brou
 
 **Cost of the extra signature** (`scripts/tls_client_auth_cost.py`; the machine is the M-series Mac this was built on, arm64 macOS, load average
 12 to 17 while it ran, the LLVM backend, `fetch` against `openssl s_server -www` 3.6.4 on loopback; the Docker VM had no disk left to run it
-in the `lexsys-hooks-env` image, and `gram` was not used): the client's own CPU (user and system, `wait4`) per full handshake, the best of 3 runs of
+in the `cancho-hooks-env` image, and `gram` was not used): the client's own CPU (user and system, `wait4`) per full handshake, the best of 3 runs of
 200, a connection for each request and no tickets:
 
 | | the server asks for nothing | asks, the client declines (empty Certificate) | asks, the client answers | **the signature** |

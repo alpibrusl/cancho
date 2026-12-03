@@ -1,4 +1,4 @@
-# commit 028ce885; lexsys-hooks-env, arm64 Linux on the M4 (Docker), pyca/cryptography 41.0.7, OpenSSL 3.0.13; python3 scripts/p256_mutants.py 'mul_p:' 'mac:' 'shr56:' 'sqr_p:' 'mul_n:' 'sqr_n:' 'add:' 'sub_4:' 'canon_' 'consts:'
+# commit 028ce885; cancho-hooks-env, arm64 Linux on the M4 (Docker), pyca/cryptography 41.0.7, OpenSSL 3.0.13; python3 scripts/p256_mutants.py 'mul_p:' 'mac:' 'shr56:' 'sqr_p:' 'mul_n:' 'sqr_n:' 'add:' 'sub_4:' 'canon_' 'consts:'
 scratch copy in /tmp/p256-mutants-rqdc3ija
 unmutated tree passes (43 s)
   killed   mul_p: a cross product dropped   [tests]

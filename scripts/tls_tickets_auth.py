@@ -166,7 +166,7 @@ def by_host(c):
     other = A.client_key("second client key")
     other_cert = A.client_certificate(other, L.CA, name="tls_liar second client", serial=387)
     assert identity(c, hosts=b"someone.else.example")[0] == 0
-    assert identity(c, cert=other_cert, key=other, hosts=b"*.lex-sys.test")[0] == 1
+    assert identity(c, cert=other_cert, key=other, hosts=b"*.cancho.test")[0] == 1
     s = Eng(c)
     s.client_pub, s.client_cert = other.public_key(), other_cert
     assert s.begin(L.NOW) is None

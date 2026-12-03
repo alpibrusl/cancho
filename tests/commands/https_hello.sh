@@ -27,7 +27,7 @@ if tls_build hello $example && tls_build many tests/programs/tls_many.cho $tls_p
     if tls_start "$work/hello.out" listening -- "$work/hello" --port @PORT@ --dir "$certs" --idle 1000 --handshakes 4 --connections 64; then
         tls_clients 64 99
         tls_wait "$work/hello.out" " established suite=" 64
-        same "$(grep -F ' established suite=' "$work/hello.out" | grep -vc ' sni=echo.lex-sys.test ')" 0 "every connection says its server name"
+        same "$(grep -F ' established suite=' "$work/hello.out" | grep -vc ' sni=echo.cancho.test ')" 0 "every connection says its server name"
         tls_wait "$work/hello.out" " closed ok " 64
         install renewed chain.pem key.pem
         kill -HUP "$spid"

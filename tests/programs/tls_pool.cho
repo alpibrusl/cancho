@@ -7,7 +7,7 @@ edition 5;
 //     tls_pool <slots> <areas> <steps> <seed> [hold] [tickets] [mutual] < ca.pem NUL chain.pem NUL key.pem
 //     tls_pool <slots> <areas> <steps> <seed> clientcert < ca.pem NUL chain.pem NUL key.pem NUL clients_cas.pem NUL client_chain.pem NUL client_key.pem NUL client_chain2.pem NUL client_big_chain.pem
 //
-// (the three files on standard input, a NUL byte between them; the leaf is for `echo.lex-sys.test`). It prints one
+// (the three files on standard input, a NUL byte between them; the leaf is for `echo.cancho.test`). It prints one
 // line for each thing it checks, `ok ...` or `FAIL ...`, and exits 1 if any failed:
 //
 //   handshakes   every slot is started in turn on both engines, the next only once the engine says it has an
@@ -243,7 +243,7 @@ fn drive[&i, &c, &s, &w, &a, &m, &t, &k](io: &!i Io, clock: &k Clock, cli: &!c t
     var failed = 0;
     let now = 1800000000000;
     region r {
-        let host = "echo.lex-sys.test";
+        let host = "echo.cancho.test";
         // The handshakes, one slot after another, each finished before the next is started: while a handshake
         // is in progress it holds an area, so with fewer areas than slots the pool is the bound.
         var refused = 0;
@@ -676,7 +676,7 @@ fn connect_pair[&c, &s, &w, &t, &a](cli: &!c tls.Engine, srv: &!s tls.Engine, wi
     st[k * 4 + 1] = 0;
     st[k * 4 + 2] = 0;
     tls.serve(srv, k, 1800000000000);
-    tls.start(cli, k, "echo.lex-sys.test", 1800000000000);
+    tls.start(cli, k, "echo.cancho.test", 1800000000000);
     return settle(cli, srv, wire, st, app, k, chunk);
 }
 
@@ -841,7 +841,7 @@ fn drive_clientcert[&i, &c, &s, &w, &a, &m, &t, &p, &u](io: &!i Io, cli: &!c tls
     // The store replaced while the client holds its Finished: the client's flight is fed one record at a time, and
     // the store is replaced before the last (its Finished).
     tls.serve(srv, 0, now);
-    tls.start(cli, 0, "echo.lex-sys.test", now);
+    tls.start(cli, 0, "echo.cancho.test", now);
     carry(cli, srv, wire, st, app, 0, 65536, true);
     carry(srv, cli, wire, st, app, 0, 65536, false);
     let n = tls.take(cli, 0, wire);
@@ -961,7 +961,7 @@ fn main(world: World) -> [] int {
                                         entropy[0] = byte_of(99);
                                         tls.seed(sw, entropy);
                                         let roots = tls.trust(cw, text[0..cut1]);
-                                        let id = tls.add_identity(sw, text[cut1 + 1..cut2], text[cut2 + 1..key_end], "echo.lex-sys.test", 1800000000000);
+                                        let id = tls.add_identity(sw, text[cut1 + 1..cut2], text[cut2 + 1..key_end], "echo.cancho.test", 1800000000000);
                                         if tickets {
                                             tls.set_tickets(sw, 2, 3600);
                                             tls.set_resumption(cw, true);

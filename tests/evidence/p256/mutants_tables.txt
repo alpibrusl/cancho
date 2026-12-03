@@ -1,4 +1,4 @@
-# the sources of the commit that adds this file (std/, packages/, tests/, scripts/p256_mutants.py are byte for byte those run; only docs differ); Apple M4 Max, Docker Desktop VM (6 vCPUs), image lexsys-hooks-env, Ubuntu 24.04, Linux 6.8 aarch64, pyca/cryptography 41.0.7, openssl 3.0.13; 2026-10-13
+# the sources of the commit that adds this file (std/, packages/, tests/, scripts/p256_mutants.py are byte for byte those run; only docs differ); Apple M4 Max, Docker Desktop VM (6 vCPUs), image cancho-hooks-env, Ubuntu 24.04, Linux 6.8 aarch64, pyca/cryptography 41.0.7, openssl 3.0.13; 2026-10-13
 # python3 scripts/p256_mutants.py table tabled anchors identity: "ecdsa: a P-256" verify: odd:
 scratch copy in /target/mut-tmp/p256-mutants-7yy5uaj1
 unmutated tree passes (53 s)

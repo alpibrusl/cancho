@@ -369,7 +369,7 @@ measures a different thing. It is given, and not divided.
 
 AES-256-GCM: 97 to 1,746 MB/s, 635 to 5,469, 972 to 5,970; OpenSSL 5,029 at 1 KiB (1.09) and 8,735 at 16 KiB (0.68).
 
-**aarch64 Linux, the same M4 Max in Docker (`lexsys-hooks-env`, 6 cores, load average 3), OpenSSL 3.0.13:**
+**aarch64 Linux, the same M4 Max in Docker (`cancho-hooks-env`, 6 cores, load average 3), OpenSSL 3.0.13:**
 
 | AES-128-GCM seal | before | after | after / before | OpenSSL | after / OpenSSL |
 |---|---|---|---|---|---|
@@ -486,7 +486,7 @@ under callgrind, against `benches/tls_baseline.json`, two-sided at 1.3 times. Wi
 and the six AES-GCM ones (`aes128gcm_seal` and `_open` at 64, 1,024 and 16,384 bytes) fell below 1/1.3, which is the guard working:
 §1.3 of that document asks a change that makes a primitive cheaper to re-record its baseline in the same change. Those six rows,
 and only those, were re-recorded, each on the machine its entry names (`linux-x86_64` on `gram` with valgrind 3.26,
-`linux-aarch64` in the `lexsys-hooks-env` container on the M4 with valgrind 3.22); `aes128gcm_prepare` and the other 26 rows were
+`linux-aarch64` in the `cancho-hooks-env` container on the M4 with valgrind 3.22); `aes128gcm_prepare` and the other 26 rows were
 within 1.01 of the recorded values and are untouched. Instructions a call, recorded before / after:
 
 | row | linux-x86_64 | linux-aarch64 |

@@ -41,7 +41,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INTEROP = os.path.join(ROOT, "scripts/interop")
-HOST = "mtls.lex-sys.test"
+HOST = "mtls.cancho.test"
 NOW = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 
 

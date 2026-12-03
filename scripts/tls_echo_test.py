@@ -4,7 +4,7 @@
     python3 scripts/tls_echo_test.py <tls_echo> [--cost <seconds>] [<case> ...]
 
 `tls_echo` is `examples/tls_echo/` built with `packages/tls` and `packages/x509`. The certificates are the committed
-test identities in `tests/vectors/tls/echo/` (a CA, and two leaves for `echo.lex-sys.test`: `first` and `renewed`,
+test identities in `tests/vectors/tls/echo/` (a CA, and two leaves for `echo.cancho.test`: `first` and `renewed`,
 both valid to 2125). Needs python3 (its `ssl` module) and `openssl` (`s_client`, `s_time`). Each case starts its own
 server on a free port with the options it needs, and says `ok` or what failed:
 
@@ -78,7 +78,7 @@ import shutil
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VECTORS = os.path.join(ROOT, "tests/vectors/tls/echo")
 CA = os.path.join(VECTORS, "ca.pem")
-HOST = "echo.lex-sys.test"
+HOST = "echo.cancho.test"
 
 
 def free_port():

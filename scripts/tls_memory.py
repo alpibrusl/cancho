@@ -65,7 +65,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VECTORS = os.path.join(ROOT, "tests/vectors/tls/echo")
 CA = os.path.join(VECTORS, "ca.pem")
-HOST = "echo.lex-sys.test"
+HOST = "echo.cancho.test"
 PHASES = ["start", "connected", "handshake", "established", "echoed", "partial", "all-echoed"]
 
 

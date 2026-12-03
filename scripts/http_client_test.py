@@ -56,7 +56,7 @@ import http_client_upstream as up  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 CA = os.path.join(ROOT, "tests", "vectors", "tls", "echo", "ca.pem")
-NAME = "echo.lex-sys.test"
+NAME = "echo.cancho.test"
 
 
 # For the cost rows on Linux: the server on core `SERVER_CORE`, the client on `CLIENT_CORE` (`taskset`), as `https_hello_test.py` pins

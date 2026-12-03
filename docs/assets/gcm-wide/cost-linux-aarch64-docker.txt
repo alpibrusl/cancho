@@ -1,4 +1,4 @@
-commit 37b53909 (compiler and gcm_cost.cho as of this commit); Docker lexsys-hooks-env on the Apple M4 Max
+commit 37b53909 (compiler and gcm_cost.cho as of this commit); Docker cancho-hooks-env on the Apple M4 Max
  08:35:15 up 6 days, 13:44,  0 user,  load average: 3.36, 3.19, 2.67
 6
 OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)

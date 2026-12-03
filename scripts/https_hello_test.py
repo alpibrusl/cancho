@@ -5,7 +5,7 @@
 
 `https_hello` is `examples/https_hello/` built with `examples/tls_echo/front.cho`, `identity.cho`, `packages/http-server`,
 `packages/tls` and `packages/x509`. The certificates are `scripts/tls_echo_test.py`'s: the committed test identities in
-`tests/vectors/tls/echo/` (a CA, and two leaves for `echo.lex-sys.test`). Needs python3 (`ssl`, `http.client`) and
+`tests/vectors/tls/echo/` (a CA, and two leaves for `echo.cancho.test`). Needs python3 (`ssl`, `http.client`) and
 `openssl`; `curl` is used if it was built with OpenSSL (its `--cacert` is not honoured by a SecureTransport build, and
 the case says so rather than pass). Each case starts its own server on a free port and says `ok` or what failed:
 

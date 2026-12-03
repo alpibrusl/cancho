@@ -13,7 +13,7 @@ for mode in full resumed; do
   if [ $mode = full ]; then
     n=$(taskset -c 1 openssl s_time -new -time 5 -CAfile $V/ca.pem -connect 127.0.0.1:$port 2>/dev/null | grep -o '^[0-9]* connections in' | head -1 | cut -d' ' -f1)
   else
-    n=$(taskset -c 1 $b/tconn $port 5 $V/ca.pem echo.lex-sys.test resume | awk '{print $1; exit}')
+    n=$(taskset -c 1 $b/tconn $port 5 $V/ca.pem echo.cancho.test resume | awk '{print $1; exit}')
   fi
   kill -TERM $(pgrep -P $pid) 2>/dev/null; kill -TERM $pid 2>/dev/null; wait $pid 2>/dev/null; sleep 0.5
   echo "== server $mode: $n handshakes"; awk -v n=$n '$NF ~ /^(brk|mmap|munmap|madvise)$/ {printf "  %-8s %8d calls  %.2f a handshake\n", $NF, $4, $4/n}' $w/st.$mode
@@ -23,7 +23,7 @@ port=$((20000 + RANDOM % 20000))
 taskset -c 1 openssl s_server -accept $port -tls1_3 -groups X25519 -ciphersuites TLS_AES_128_GCM_SHA256 -cert chain.pem -key key.pem -num_tickets 0 -quiet -HTTP >/dev/null 2>&1 &
 sp=$!; sleep 1
 for c in 200 1; do
-  taskset -c 0 strace -f -c -e trace=brk,mmap,munmap,madvise -o $w/cl.$c $pre $b/tls_many 127.0.0.1 $port echo.lex-sys.test $c 65536 < $V/ca.pem > $w/out.$c 2>&1
+  taskset -c 0 strace -f -c -e trace=brk,mmap,munmap,madvise -o $w/cl.$c $pre $b/tls_many 127.0.0.1 $port echo.cancho.test $c 65536 < $V/ca.pem > $w/out.$c 2>&1
   echo "== client tls_many $c: $(grep -o 'failed=[0-9]*' $w/out.$c | head -1)"; awk '$NF ~ /^(brk|mmap|munmap|madvise)$/ {printf "  %-8s %8d calls\n", $NF, $4}' $w/cl.$c
   [ -n "$shim" ] && cat $w/chunks 2>/dev/null
 done

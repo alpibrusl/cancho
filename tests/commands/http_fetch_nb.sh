@@ -92,7 +92,7 @@ end
 certs=$work/certs
 mkdir -p "$certs"
 install() { _id=$1; shift; for f in "$@"; do cp "$E/$_id/$f" "$certs/$f"; done; }
-sni=echo.lex-sys.test
+sni=echo.cancho.test
 printf 'not a pem\n' > "$work/not_a_pem"
 
 begin "it fetches over TLS from https_hello, verifying the name and closing with close_notify (9 requests on 3 connections)"

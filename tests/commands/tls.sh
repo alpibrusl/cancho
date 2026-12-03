@@ -191,7 +191,7 @@ if tls_build many tests/programs/tls_many.cho $tls_package && tls_build replay t
         chunk=$1; mode=$2
         extra=; [ "$mode" = cut ] && extra=cut
         if tls_start "$work/replay.out" ready stdin "$V/streams.txt" -- "$work/replay" @PORT@ 64 $extra; then
-            "$work/many" 127.0.0.1 "$port" liar.lex-sys.test 64 "$chunk" "$seed" < "$V/streams.pem" > "$work/many.out" 2> "$work/many.err"
+            "$work/many" 127.0.0.1 "$port" liar.cancho.test 64 "$chunk" "$seed" < "$V/streams.pem" > "$work/many.out" 2> "$work/many.err"
             tls_end
             same "$status" 0 "chunk $chunk $mode: the server's status"
             same "$(tail -n 1 "$work/replay.out")" "served 64" "chunk $chunk $mode: the server answered every connection"

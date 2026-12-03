@@ -59,7 +59,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.x509.oid import NameOID
 
-HOST = b"liar.lex-sys.test"
+HOST = b"liar.cancho.test"
 RANDOM = bytes(range(96))
 HRR = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 REQUEST = b"GET / HTTP/1.0\r\n\r\n"

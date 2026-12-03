@@ -1,4 +1,4 @@
-# after the rebase onto f067d065 (#463), the sources of 6588698b: python3 scripts/tls_mutants.py <cancho> --only ticket --only pool --only area: --only save; Apple M4 Max, Docker VM, lexsys-hooks-env, openssl 3.0.13
+# after the rebase onto f067d065 (#463), the sources of 6588698b: python3 scripts/tls_mutants.py <cancho> --only ticket --only pool --only area: --only save; Apple M4 Max, Docker VM, cancho-hooks-env, openssl 3.0.13
 unmutated: passes
 killed   a suite with another hash accepted for the ticket: tls-illegal-psk resumption: a suite whose hash is not the ticket's (exit 0)
 killed   a ticket's PSK without its nonce: ok resumption: a ticket, then a second connection offering it, the binder checked; no Certificate (exit 0)

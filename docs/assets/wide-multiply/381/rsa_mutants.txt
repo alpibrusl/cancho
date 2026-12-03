@@ -1,4 +1,4 @@
-# commit 8a596168 (std.bigmod as at the head); lexsys-hooks-env, arm64 Linux on the M4 (Docker), pyca/cryptography 41.0.7, OpenSSL 3.0.13; python3 scripts/rsa_mutants.py <cancho>
+# commit 8a596168 (std.bigmod as at the head); cancho-hooks-env, arm64 Linux on the M4 (Docker), pyca/cryptography 41.0.7, OpenSSL 3.0.13; python3 scripts/rsa_mutants.py <cancho>
 unmutated: passes 3819 cases and the differential
 killed        bigmod: n' not negated: case 0: S 32 32 0 00a2b451a07d0aa5f96e...: -19 rsa-pss-trailer -
 killed        bigmod: too few Newton steps for n': case 0: S 32 32 0 00a2b451a07d0aa5f96e...: -19 rsa-pss-trailer -

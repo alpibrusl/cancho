@@ -223,7 +223,7 @@ the same session; raw output in [`assets/region-chunk-cache/`](assets/region-chu
 
 | | x86-64 | arm64 |
 |---|---|---|
-| machine | `gram`, i7-1260P, Linux 7.0.0-38, glibc 2.43, `powersave`; CPUs 0 to 3, the server on 0 and its peer on 1; load average 0.1 to 3.6 (another user's build at 10 during one memory run, §8.5) | Apple M4 Max, Docker Desktop VM (6 vCPUs), image `lexsys-hooks-env`, Ubuntu 24.04, Linux 6.8.0-100, glibc 2.39; VM load average 1.6 to 3.4 |
+| machine | `gram`, i7-1260P, Linux 7.0.0-38, glibc 2.43, `powersave`; CPUs 0 to 3, the server on 0 and its peer on 1; load average 0.1 to 3.6 (another user's build at 10 during one memory run, §8.5) | Apple M4 Max, Docker Desktop VM (6 vCPUs), image `cancho-hooks-env`, Ubuntu 24.04, Linux 6.8.0-100, glibc 2.39; VM load average 1.6 to 3.4 |
 | counters | user and kernel cycles through `sudo perf` (`perf_event_paranoid` stayed at 4) | none: CPU time |
 | OpenSSL | 3.5.5 | 3.0.13 |
 

@@ -132,7 +132,7 @@ fn server[&h, &i, &t](heap: &!h Heap, io: &!i Io, text: &t [byte]) -> [heap, io_
             borrow mut work as &!ww in {
                 let c = contents(cw);
                 let w = contents(ww);
-                let loaded = tls_identity.load(c, 0, first_chain, first_key, "echo.lex-sys.test", false, now, w);
+                let loaded = tls_identity.load(c, 0, first_chain, first_key, "echo.cancho.test", false, now, w);
                 failed = failed + say(io, loaded == 0 && p256_vf.table_for(tls_identity.table(c, 0), tls_identity.point(c, 0)) && len(tls_identity.check_key(c, 0)) == p256_vf.table_len() && tls_identity.table_residue(c) == 0, "identity: loaded, its table is its point's, and the check verifies under it");
                 crypto.sha256(tls_identity.table(c, 0), old);
                 var dirty = 0;
@@ -150,7 +150,7 @@ fn server[&h, &i, &t](heap: &!h Heap, io: &!i Io, text: &t [byte]) -> [heap, io_
                 let refused = tls_identity.load(c, 0, first_chain, renewed_key, renewed_chain[0..0], true, now, w);
                 crypto.sha256(tls_identity.table(c, 0), held);
                 failed = failed + say(io, refused != 0 && same(new, held) && p256_vf.table_for(tls_identity.table(c, 0), tls_identity.point(c, 0)), "identity: a refused replacement leaves the table as it was");
-                let second = tls_identity.load(c, 1, first_chain, first_key, "other.lex-sys.test", false, now, w);
+                let second = tls_identity.load(c, 1, first_chain, first_key, "other.cancho.test", false, now, w);
                 failed = failed + say(io, second == 0 && p256_vf.table_for(tls_identity.table(c, 1), tls_identity.point(c, 1)) && !p256_vf.table_for(tls_identity.table(c, 0), tls_identity.point(c, 1)) && tls_identity.table_residue(c) == 0, "identity: a second identity has its own table, not the first's, and the unused ones none");
                 failed = failed + say(io, len(tls_identity.check_key(c, 2)) == 65, "identity: one whose table is not its point's is checked under the point");
                 tls_identity.wipe(c);

@@ -37,8 +37,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.x509.oid import NameOID
 
-HOST = b"liar.lex-sys.test"
-OTHER = b"www.other.lex-sys.test"
+HOST = b"liar.cancho.test"
+OTHER = b"www.other.cancho.test"
 SEED = bytes(range(32, 64))
 HRR = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 SUITES = {0x1301: (AESGCM, 16, hashlib.sha256), 0x1302: (AESGCM, 32, hashlib.sha384),
@@ -116,7 +116,7 @@ def key_pem(key, sec1=False):
 MAIN_KEY = p256_key("main")
 MAIN = leaf(MAIN_KEY, [HOST.decode()])
 OTHER_KEY = p256_key("other")
-OTHER_CERT = leaf(OTHER_KEY, ["*.other.lex-sys.test"], serial=8)
+OTHER_CERT = leaf(OTHER_KEY, ["*.other.cancho.test"], serial=8)
 CHAIN = pem(MAIN) + pem(CA)
 OTHER_CHAIN = pem(OTHER_CERT) + pem(CA)
 
@@ -264,7 +264,7 @@ class Client:
         f = self.c.ask(f"E {seed.hex()}")
         assert f[:2] == ["0", "ok"], f
         for chain, key, names in identities or [(CHAIN, key_pem(MAIN_KEY), HOST),
-                                                (OTHER_CHAIN, key_pem(OTHER_KEY, sec1=True), b"*.other.lex-sys.test")]:
+                                                (OTHER_CHAIN, key_pem(OTHER_KEY, sec1=True), b"*.other.cancho.test")]:
             f = self.c.ask(f"I {chain.hex()} {key.hex()} {names.hex()} {NOW_MS}")
             assert f[1] == "ok", f
         if alpn is not None:

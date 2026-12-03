@@ -381,7 +381,7 @@ cargo run -p cancho -- build --std examples/tls_echo/*.cho \
     packages/x509/{verify,names,x509,key}.cho -o tls_echo
 mkdir -p /tmp/certs && cp tests/vectors/tls/echo/first/* /tmp/certs/   # chain.pem, key.pem, names
 ./tls_echo --port 8443 --dir /tmp/certs --alpn echo
-openssl s_client -connect localhost:8443 -servername echo.lex-sys.test \
+openssl s_client -connect localhost:8443 -servername echo.cancho.test \
     -CAfile tests/vectors/tls/echo/ca.pem -alpn echo -quiet
 kill -HUP <pid>                                         # read the certificate again
 ```
@@ -418,8 +418,8 @@ cargo run -p cancho -- build --std examples/https_hello/{hello,loop,app}.cho \
     packages/tls/{tls,record,message,slot,cident,client12,client,hello,identity,clientauth,ticket,server}.cho \
     packages/x509/{verify,names,x509,key}.cho -o https_hello
 ./https_hello --port 8443 --dir /tmp/certs
-curl --cacert tests/vectors/tls/echo/ca.pem --resolve echo.lex-sys.test:8443:127.0.0.1 \
-    https://echo.lex-sys.test:8443/hello/world
+curl --cacert tests/vectors/tls/echo/ca.pem --resolve echo.cancho.test:8443:127.0.0.1 \
+    https://echo.cancho.test:8443/hello/world
 ```
 
 `tls_echo`'s program with [`packages/http-server`](../docs/http-server.md) where the echo was, fed bytes
@@ -437,8 +437,8 @@ cargo run -p cancho -- build --std examples/http_fetch_nb/{fetch,fetch_io}.cho \
     packages/tls/{tls,record,message,slot,cident,client12,client,hello,identity,clientauth,ticket,server}.cho \
     packages/x509/{verify,names,x509,key}.cho -o http_fetch_nb
 ./http_fetch_nb --repeat 100 http://127.0.0.1:8080/a http://127.0.0.1:8080/b
-./http_fetch_nb --resolve echo.lex-sys.test=127.0.0.1 --repeat 3 \
-    https://echo.lex-sys.test:8443/hello/world < tests/vectors/tls/echo/ca.pem
+./http_fetch_nb --resolve echo.cancho.test=127.0.0.1 --repeat 3 \
+    https://echo.cancho.test:8443/hello/world < tests/vectors/tls/echo/ca.pem
 ```
 
 [`packages/http-client`](../docs/http-client.md) (a non-blocking HTTP/1.1 client with no socket in it) driven by a loop that owns the
