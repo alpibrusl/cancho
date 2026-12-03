@@ -149,10 +149,25 @@ fn gate_out[&h, &i, &n](heap: &!h Heap, io: &!i Io, name: &n [byte], rule: int) 
     return 1;
 }
 
-// The merged file written to `out/name` (exit 0), said as `{"command": "vcs merge", "ok": true, "file": ...}`; a write that fails exits 3.
-fn write_merged[&h, &i, &f, &o, &n, &m](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), out: &o [byte], name: &n [byte], merged: &m [byte]) -> [heap, io_write, fs_read(""), fs_write(""), file_read, file_write] int {
+// The merged file written to `out/name` (exit 0), said as `{"command": "vcs merge", "ok": true, "file": ..., "decls": [...]}`. The `decls` are the declaration records of the
+// change from the base view `base_view` to the view of `merged` (`vcsdecl.decl_changes`, the records a change carries). A merged text with no view is refused and nothing is
+// written; a write that fails exits 3.
+fn write_merged[&h, &i, &f, &o, &n, &m, &v](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), out: &o [byte], name: &n [byte], merged: &m [byte], base_view: &v [byte]) -> [heap, io_write, fs_read(""), fs_write(""), file_read, file_write] int {
     var full = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + len(name) + 2), out), "/");
     full = buffer.append(heap, full, name);
+    let (merged_view, view_ok) = vcsdecl.view(heap, io, merged);
+    if !view_ok {
+        buffer.drop(heap, merged_view);
+        buffer.drop(heap, full);
+        return clivcsout.refused(heap, io, "vcs merge", "the merged text has no declaration view", "merge-unsupported");
+    }
+    var changes = buffer.empty(heap, 1);
+    borrow merged_view as &mv in {
+        let (c, k) = vcsdecl.decl_changes(heap, buffer.empty(heap, 128), true, 0, name, base_view, buffer.bytes(mv));
+        buffer.drop(heap, changes);
+        changes = c;
+    }
+    buffer.drop(heap, merged_view);
     var stored = 0;
     var exists = false;
     var code = 0;
@@ -166,8 +181,12 @@ fn write_merged[&h, &i, &f, &o, &n, &m](heap: &!h Heap, io: &!i Io, fs: &f Fs(""
         } else {
             stored = filewrite.store(fs, buffer.bytes(fu), merged);
             if stored == 0 {
-                let said = jsonwrite.string(heap, buffer.append(heap, buffer.empty(heap, 96), "{\"command\": \"vcs merge\", \"ok\": true, \"file\": "), buffer.bytes(fu));
-                let line = buffer.append(heap, said, "}\n");
+                var said = jsonwrite.string(heap, buffer.append(heap, buffer.empty(heap, 96), "{\"command\": \"vcs merge\", \"ok\": true, \"file\": "), buffer.bytes(fu));
+                said = buffer.append(heap, said, ", \"decls\": [");
+                borrow changes as &cb in {
+                    said = buffer.append(heap, said, buffer.bytes(cb));
+                }
+                let line = buffer.append(heap, said, "]}\n");
                 borrow line as &lb in {
                     buffer.write(io, lb);
                 }
@@ -177,6 +196,7 @@ fn write_merged[&h, &i, &f, &o, &n, &m](heap: &!h Heap, io: &!i Io, fs: &f Fs(""
             }
         }
     }
+    buffer.drop(heap, changes);
     buffer.drop(heap, full);
     return code;
 }
@@ -311,12 +331,13 @@ pub fn command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f
     buffer.drop(heap, views);
     buffer.drop(heap, texts);
     buffer.drop(heap, base_text);
-    buffer.drop(heap, base_view);
     var code = 0;
     borrow name as &nb in {
         if status == 0 {
             borrow merged as &mg in {
-                code = write_merged(heap, io, fs, arg(args, out_at), buffer.bytes(nb), buffer.bytes(mg));
+                borrow base_view as &bvw in {
+                    code = write_merged(heap, io, fs, arg(args, out_at), buffer.bytes(nb), buffer.bytes(mg), buffer.bytes(bvw));
+                }
             }
         } else if status == 1 {
             borrow conflicts as &cf in {
@@ -328,6 +349,7 @@ pub fn command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f
             code = gate_out(heap, io, buffer.bytes(nb), rule);
         }
     }
+    buffer.drop(heap, base_view);
     buffer.drop(heap, name);
     buffer.drop(heap, merged);
     buffer.drop(heap, conflicts);

@@ -164,3 +164,12 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `extern` declaration: `merge-unsupported`. **Not measured:** comments and blank lines between declarations (still
    dropped); the key order (still `decide`'s). Still to do: the op records (step 4); several
    files per directory.
+   **Step 4, the op records (design, recorded before its code).** A merge that is written reports the declaration records of
+   its change: `vcsdecl.decl_changes` over the base view and the view of the merged text, the same `{"path", "name", "kind"}`
+   records a change carries, with `kind` one of `added`, `removed`, `signature-changed`, `body-changed`. They are the `decls`
+   of the merge's document (`path` is the file's name). **Not built, and not claimed:** section 3's "the same op log a single
+   writer would have produced": the merge does not record a change into the repository's history (that is `vcs record`, a
+   later step), so the records are reported, not stored. Measured by `tests/commands/vcs_merge_cmd.sh`: M1 reports `fn f` and
+   `fn h` body-changed (`h` calls `f` in the variant, its body changed; the base has `h` already); M9 (the variant `remove`
+   keeps only `f`) reports `fn f` body-changed and `fn g` and `fn h` removed. `tests/commands/vcs_merge_types.sh` reports `fn double`
+   added and `fn limit` body-changed. The kind `signature-changed` is not measured by a transcript yet.
