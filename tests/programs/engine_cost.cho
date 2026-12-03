@@ -12,7 +12,7 @@ edition 5;
 // client sends 40 bytes, the server receives every request, then answers each with `size` bytes, then every client
 // receives its answer), so one connection's calls are not consecutive. Prints `<mode> <size> <conns> <ms> <records or
 // requests> <checksum>`; the time is the clock's (milliseconds), for runs of a size that a harness times or counts the
-// instructions of (`perf stat`). The leaf is for `echo.lex-sys.test`.
+// instructions of (`perf stat`). The leaf is for `echo.cancho.test`.
 import std.buffer;
 import std.io;
 import tls;
@@ -70,7 +70,7 @@ fn drain[&e, &a](engine: &!e tls.Engine, app: &!a [byte], k: int) -> [] int {
 fn handshake[&c, &s, &w](cli: &!c tls.Engine, srv: &!s tls.Engine, wire: &!w [byte], k: int) -> [] bool {
     let now = 1800000000000;
     tls.serve(srv, k, now);
-    tls.start(cli, k, "echo.lex-sys.test", now);
+    tls.start(cli, k, "echo.cancho.test", now);
     var moved = 1;
     while moved > 0 {
         moved = carry(cli, srv, wire, k) + carry(srv, cli, wire, k);
@@ -208,7 +208,7 @@ fn main(world: World) -> [] int {
                                     entropy[0] = byte_of(99);
                                     tls.seed(sw, entropy);
                                     let roots = tls.trust(cw, text[0..cut1]);
-                                    let id = tls.add_identity(sw, text[cut1 + 1..cut2], text[cut2 + 1..len(text)], "echo.lex-sys.test", 1800000000000);
+                                    let id = tls.add_identity(sw, text[cut1 + 1..cut2], text[cut2 + 1..len(text)], "echo.cancho.test", 1800000000000);
                                     if roots < 1 || id < 0 || size > 16384 || conns < 1 {
                                         io.error_all(i, "engine_cost: the identity or the root was refused, or a size over 16384\n");
                                     } else {

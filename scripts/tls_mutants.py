@@ -664,7 +664,7 @@ def serve_streams(tls_many, chunk, cut):
     threading.Thread(target=accept, daemon=True).start()
     pem = open(os.path.join(ROOT, "tests/vectors/tls/streams.pem"), "rb").read()
     try:
-        r = subprocess.run([tls_many, "127.0.0.1", str(listener.getsockname()[1]), "liar.lex-sys.test", "64",
+        r = subprocess.run([tls_many, "127.0.0.1", str(listener.getsockname()[1]), "liar.cancho.test", "64",
                             chunk, seed], input=pem, capture_output=True, timeout=90)
     except subprocess.TimeoutExpired:
         listener.close()

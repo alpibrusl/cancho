@@ -1,6 +1,6 @@
 # python3 scripts/tls_server_mutants.py <cancho> --shard k/3, k = 0 to 2, on the branch of docs/tls-memory.md §11 (a verified
 # client's leaf kept outside the work area), 2026-10-12, packages/tls and tests/programs/tls_pool.cho as committed with it; Linux
-# arm64 (Docker on an Apple M4 Max, image lexsys-hooks-env). 227 mutants: 211 of #398's (one rewritten for the new keeps_area)
+# arm64 (Docker on an Apple M4 Max, image cancho-hooks-env). 227 mutants: 211 of #398's (one rewritten for the new keeps_area)
 # and 16 on the moved code. 223 killed, 4 equivalent (argued in the script), 0 survived.
 
 ## shard 0/3

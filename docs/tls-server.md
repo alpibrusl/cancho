@@ -580,7 +580,7 @@ tls_echo --port <n> --dir <directory> [--identity <subdirectory>]... [--alpn <p1
 It logs, per connection, what was negotiated and how it ended:
 
 ```
-conn 7 peer=127.0.0.1:51109 established suite=TLS_AES_128_GCM_SHA256 group=x25519 sni=echo.lex-sys.test alpn=echo hrr=no waited=0 handshake=5
+conn 7 peer=127.0.0.1:51109 established suite=TLS_AES_128_GCM_SHA256 group=x25519 sni=echo.cancho.test alpn=echo hrr=no waited=0 handshake=5
 conn 7 peer=127.0.0.1:51109 closed ok in=11 ms=1009
 ```
 
@@ -1423,7 +1423,7 @@ and each connection line gains `client=<subject>` (an RFC 4514-style rendering o
 only, anything else escaped, `-` when there is none) and `fp=<first 16 hex digits of the fingerprint>`:
 
 ```
-conn 7 peer=127.0.0.1:51109 established suite=TLS_AES_128_GCM_SHA256 group=x25519 sni=echo.lex-sys.test alpn=echo hrr=no client=CN=device-17 fp=3fa1c0de9b21aa07 waited=0 handshake=7
+conn 7 peer=127.0.0.1:51109 established suite=TLS_AES_128_GCM_SHA256 group=x25519 sni=echo.cancho.test alpn=echo hrr=no client=CN=device-17 fp=3fa1c0de9b21aa07 waited=0 handshake=7
 ```
 
 - **The authority report does not change.** The file is read beneath the `Dir` the program already holds (`file_read`,

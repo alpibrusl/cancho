@@ -31,7 +31,7 @@ they were. **The `linux-aarch64` entries were not re-recorded**: the Docker VM's
 in it (a build of an older revision of this branch counted the same five about as many times fewer). A `check` on Linux aarch64
 will fail on those five until they are; CI runs the guard on x86-64 only.
 
-**Docker arm64**: the image `lexsys-hooks-env` on the same M4 Max, in Docker Desktop's 6-vCPU Linux VM. Load average 4.3.
+**Docker arm64**: the image `cancho-hooks-env` on the same M4 Max, in Docker Desktop's 6-vCPU Linux VM. Load average 4.3.
 - **gram**: Intel Core i7-1260P (Alder Lake, performance core 2 of a hyper-threaded pair; `taskset -c 2`), Linux x86-64,
   the `powersave` governor. Load average 5 to 6 (a soak of another project on cores 8 to 15, other agents on 0-1, 4-5 and 6).
 
@@ -437,7 +437,7 @@ An earlier, quieter minute (load 5.8, `docs/p256-fast.md` §1's first table) gav
 1,231 µs for `verify`; the prototype multiplication on that machine was 44 ns against 167 ns generic. So an unloaded i7 signs in about
 a tenth of 1.24 ms by the ratio, which is not a measurement. **Not measured on a quiet core: it was not available.**
 
-**Docker arm64** (the image `lexsys-hooks-env`, a 6-vCPU Linux VM on the same M4 Max): `main` before, measured early (load 4.3):
+**Docker arm64** (the image `cancho-hooks-env`, a 6-vCPU Linux VM on the same M4 Max): `main` before, measured early (load 4.3):
 `public_key` 757 µs, `shared` 746, `sign` 808, `sign_checked` 1,631, `verify` 848, multiplication 114 ns, inversions 44.7 and 50.1 µs. The
 **after** was not measured: the VM's disk filled (other jobs' images; 63 GB of 90, 36 GB of volumes) while the mutant run was in it,
 and no container could start. What ran in it before that: the whole `cargo test --workspace --no-fail-fast` of this branch, Linux
@@ -621,7 +621,7 @@ other agents' benchmarks on cores 0, 1, 4 and 5, so the cycles moved by up to 20
 - **Against `docs/tls-performance.md` §10.8's projection:** B2 was "7.5 points" of the handshake before A1 and the check 1.44 times
   cheaper; as built the check is 2.03 times cheaper and the server's handshake 24% fewer instructions. B3 was "4.7 points"; as built
   18% of the client's instructions. The split-wNAF table beats the two combs the projection assumed, at an eighth of their memory.
-- **arm64** (the M4's Docker VM, `lexsys-hooks-env`, OpenSSL 3.0.13, CPU time a handshake, CPUs 0 and 1 of the VM, the same
+- **arm64** (the M4's Docker VM, `cancho-hooks-env`, OpenSSL 3.0.13, CPU time a handshake, CPUs 0 and 1 of the VM, the same
   script and alternation, the least of four rounds; VM load average 7.2 to 8.2, the Mac busy with other jobs): the server's full
   handshake **0.292 → 0.232 ms** (−20.5%; `s_server` 0.192 and 0.189 ms in the same passes: **1.52 → 1.23 times**), the client's
   **0.422 → 0.364 ms** (−13.7%; `tconn` 0.277 and 0.278: **1.52 → 1.31 times**).
@@ -644,7 +644,7 @@ other agents' benchmarks on cores 0, 1, 4 and 5, so the cycles moved by up to 20
   when replaced, unchanged by a refused replacement, zeros when wiped; a store's tables follow the store, `tls.residue` 0.
 - **Mutants** (`scripts/p256_mutants.py`, now also over the key tables' users in `packages/x509` and `packages/tls`, its evidence
   adding the x509 replays and `key_tables`): 53 run, the 35 new ones, the 12 of `verify` (7 of whose code moved into `prepare`) and 6
-  older ones on the generator's tables and the signer's wipe, on arm64 (`lexsys-hooks-env`, pyca/cryptography 41, `openssl` 3.0.13):
+  older ones on the generator's tables and the signer's wipe, on arm64 (`cancho-hooks-env`, pyca/cryptography 41, `openssl` 3.0.13):
   **49 killed, 4 survived, 0 failed to build, every survivor argued equivalent** in `EQUIVALENT`, each argument printed beside it:
   u1's and u2's digits at width 5 (all in their tables); a refusal after the entries are written (a multiple at infinity, which no
   point of the curve gives); and a chain's anchor verified without its table, which changes the cost and not the answer (the tabled

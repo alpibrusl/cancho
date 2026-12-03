@@ -245,7 +245,7 @@ def stall(tls_many, reads):
                 return
 
     threading.Thread(target=accept, daemon=True).start()
-    proc = subprocess.Popen([tls_many, "127.0.0.1", str(sock.getsockname()[1]), "stall.lex-sys.test", "1", "65536"],
+    proc = subprocess.Popen([tls_many, "127.0.0.1", str(sock.getsockname()[1]), "stall.cancho.test", "1", "65536"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     proc.stdin.write(ORIGINAL_ROOTS)
     proc.stdin.close()

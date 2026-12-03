@@ -100,7 +100,7 @@ fn main(world: World) -> [] int {
                     let c2 = nul(text, 2);
                     borrow mut srv as &!sw in {
                         say(i, "server engine open", rss(s));
-                        let id = tls.add_identity(sw, text[c1 + 1..c2], text[c2 + 1..len(text)], "echo.lex-sys.test", 1780272000000);
+                        let id = tls.add_identity(sw, text[c1 + 1..c2], text[c2 + 1..len(text)], "echo.cancho.test", 1780272000000);
                         say(i, "identity added (code)", id);
                         say(i, "after add_identity", rss(s));
                     }

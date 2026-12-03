@@ -168,7 +168,7 @@ tls_start() {
 # is not empty, with that many bytes back and the same bytes for every one (`<slot> <code> <tag> <bytes> <sha256>` a line, then `done ok=N failed=N`). With `resume` a second round offers the tickets the first was sent, and
 # $resumed is how many of the lines say `resumed`.
 tls_clients() {
-    "$work/many" 127.0.0.1 "$port" echo.lex-sys.test "$1" 65536 $3 < tests/vectors/tls/echo/ca.pem > "$work/clients.out" 2> "$work/clients.err"
+    "$work/many" 127.0.0.1 "$port" echo.cancho.test "$1" 65536 $3 < tests/vectors/tls/echo/ca.pem > "$work/clients.out" 2> "$work/clients.err"
     same "$(tail -n 1 "$work/clients.out")" "done ok=$1 failed=0" "the clients"
     if [ -n "$2" ]; then
         same "$(head -n "$1" "$work/clients.out" | awk -v s="$2" 'NR == 1 { h = $5 } { if ($4 != s) bad++; if ($5 != h) other++ } END { print bad + 0, other + 0 }')" "0 0" "every answer whole ($2 bytes) and the same bytes"

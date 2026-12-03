@@ -291,7 +291,7 @@ case("client auth: the authorities name the client's issuer", "ok")(
 case("client auth: a context echoed in Certificate", "ok")(
     lambda s: (setattr(s, "cr_context", b"ctx"), mutual("chain", 1, SIG)(s)))
 case("client auth: the identity named by a wildcard host", "ok")(
-    mutual("chain", 1, SIG, hosts=b"*.lex-sys.test"))
+    mutual("chain", 1, SIG, hosts=b"*.cancho.test"))
 case("client auth: the identity named for every host", "ok")(mutual("chain", 1, SIG, hosts=b"*"))
 case("client auth: an unknown extension in the request is ignored", "ok")(
     mutual("chain", 1, SIG + ext(0x7a7a, b"opaque")))

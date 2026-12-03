@@ -59,7 +59,7 @@ socket memory is not in the RSS and is the same for both. *One change to the exa
 `--connections` over 4,096, because a queue entry packs `id * 4096 + slot` into one word; `front.cho` has `slot_base()` = 1,048,576
 and the options take that much.
 
-Machines. **arm64:** this Mac's Docker, native Linux 6.8 (not emulated), image `lexsys-hooks-env`, OpenSSL 3.0.13, 4 KiB pages.
+Machines. **arm64:** this Mac's Docker, native Linux 6.8 (not emulated), image `cancho-hooks-env`, OpenSSL 3.0.13, 4 KiB pages.
 **x86-64:** `ssh gram`, Linux 7.0, OpenSSL 3.5.5, 4 KiB pages, the same sources, on cores 6 and 7 with the host's other work on its other
 cores. Nothing here is a timing, and gram was not quiet.
 

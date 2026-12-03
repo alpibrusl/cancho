@@ -3,10 +3,10 @@ module fuzz_server_fixture;
 
 // The server's identity for `fuzz_server` (docs/tls-server.md §7): the chain
 // and P-256 key of `scripts/tls_liar_client.py`'s first identity, for
-// `liar.lex-sys.test`, from fixed seeds, and the time it is loaded at.
+// `liar.cancho.test`, from fixed seeds, and the time it is loaded at.
 
 pub fn chain() -> [] &static [byte] {
-    return "-----BEGIN CERTIFICATE-----\nMIIBNjCB6aADAgECAgEHMAUGAytlcDAdMRswGQYDVQQDDBJ0bHNfbGlhcl9jbGll\nbnQgY2EwHhcNMjYwMTAxMDAwMDAwWhcNMzUxMjMwMDAwMDAwWjAcMRowGAYDVQQD\nDBFsaWFyLmxleC1zeXMudGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABG5j\n0KxljpBfHu2cnqg4fXMUVoaF9WmeRP5ULsShpiFFrHPwo6b1lfIXwBMbDA2pBFrs\nOTiRKn4Fre8jnv9vupmjIDAeMBwGA1UdEQQVMBOCEWxpYXIubGV4LXN5cy50ZXN0\nMAUGAytlcANBAIYr2ICh6qjBNZZZsqy2j2Nqpku1usKxjF2x9tpNr7Gh3Ox6sjYo\nBwO4pqdnNOf0yGQUpfLCF3Uj16ygDO0xrQ0=\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIH7MIGuoAMCAQICAQEwBQYDK2VwMB0xGzAZBgNVBAMMEnRsc19saWFyX2NsaWVu\ndCBjYTAeFw0yNjAxMDEwMDAwMDBaFw0zNTEyMzAwMDAwMDBaMB0xGzAZBgNVBAMM\nEnRsc19saWFyX2NsaWVudCBjYTAqMAUGAytlcAMhAFIl3fqi3k6Nmh5EUDHpVvqa\np1RfQJuY5LVZdN8iarPloxMwETAPBgNVHRMBAf8EBTADAQH/MAUGAytlcANBADP+\nqA6Kif1yHBgc9UKoDvjQpGWbB4iPQlcHyoE6/P9ZSJNVnXtoAUG4+1EMc9sLP0D7\njpnxRg2DySyrpRaA2wo=\n-----END CERTIFICATE-----\n";
+    return "-----BEGIN CERTIFICATE-----\nMIIBNDCB56ADAgECAgEHMAUGAytlcDAdMRswGQYDVQQDDBJ0bHNfbGlhcl9jbGll\nbnQgY2EwHhcNMjYwMTAxMDAwMDAwWhcNMzUxMjMwMDAwMDAwWjAbMRkwFwYDVQQD\nDBBsaWFyLmNhbmNoby50ZXN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbmPQ\nrGWOkF8e7ZyeqDh9cxRWhoX1aZ5E/lQuxKGmIUWsc/CjpvWV8hfAExsMDakEWuw5\nOJEqfgWt7yOe/2+6maMfMB0wGwYDVR0RBBQwEoIQbGlhci5jYW5jaG8udGVzdDAF\nBgMrZXADQQCYQulgZKl38aKfb2FaRtfQEmXPQDrPOOo1dWdVkSXEhpbxPavT4lCr\nIZGbINSW8NqCK4dwATMozzbNIqpFGgYF\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIH7MIGuoAMCAQICAQEwBQYDK2VwMB0xGzAZBgNVBAMMEnRsc19saWFyX2NsaWVu\ndCBjYTAeFw0yNjAxMDEwMDAwMDBaFw0zNTEyMzAwMDAwMDBaMB0xGzAZBgNVBAMM\nEnRsc19saWFyX2NsaWVudCBjYTAqMAUGAytlcAMhAFIl3fqi3k6Nmh5EUDHpVvqa\np1RfQJuY5LVZdN8iarPloxMwETAPBgNVHRMBAf8EBTADAQH/MAUGAytlcANBADP+\nqA6Kif1yHBgc9UKoDvjQpGWbB4iPQlcHyoE6/P9ZSJNVnXtoAUG4+1EMc9sLP0D7\njpnxRg2DySyrpRaA2wo=\n-----END CERTIFICATE-----\n";
 }
 
 pub fn key() -> [] &static [byte] {
@@ -14,7 +14,7 @@ pub fn key() -> [] &static [byte] {
 }
 
 pub fn names() -> [] &static [byte] {
-    return "liar.lex-sys.test";
+    return "liar.cancho.test";
 }
 
 pub fn now_ms() -> [] int {

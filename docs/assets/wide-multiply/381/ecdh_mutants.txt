@@ -1,4 +1,4 @@
-# commit 8a596168 (std.bigmod as at the head); lexsys-hooks-env, arm64 Linux on the M4 (Docker), pyca/cryptography 41.0.7, OpenSSL 3.0.13; python3 scripts/ecdh_mutants.py <cancho>
+# commit 8a596168 (std.bigmod as at the head); cancho-hooks-env, arm64 Linux on the M4 (Docker), pyca/cryptography 41.0.7, OpenSSL 3.0.13; python3 scripts/ecdh_mutants.py <cancho>
 unmutated: passes 1277 cases and the differential
 killed        ecdh: b times the wrong product in the addition: case 60: K 384 df17be65645873cb7c70c57b19fe3af1d2e3ab20f2d9a00a78dc1b
 killed        ecdh: the doubling's Z one factor of 2 short: case 60: K 384 df17be65645873cb7c70c57b19fe3af1d2e3ab20f2d9a00a78dc1b

@@ -1,4 +1,4 @@
-# commit ed51aed6 (the branch rebased onto #463, whose in-place mutants this includes); lexsys-hooks-env, arm64 Linux on the M4 (Docker), OpenSSL 3.0.13; python3 scripts/chacha20_mutants.py <cancho>
+# commit ed51aed6 (the branch rebased onto #463, whose in-place mutants this includes); cancho-hooks-env, arm64 Linux on the M4 (Docker), OpenSSL 3.0.13; python3 scripts/chacha20_mutants.py <cancho>
 unmutated: passes 3324 cases and the differential
 killed        rotation 16 becomes 15: case 0: B 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c
 killed        rotation 7 becomes 8: case 0: B 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c

@@ -41,7 +41,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VECTORS = os.path.join(HERE, "..", "tests", "vectors", "tls", "echo")
-HOST = "echo.lex-sys.test"
+HOST = "echo.cancho.test"
 
 
 def free_port():

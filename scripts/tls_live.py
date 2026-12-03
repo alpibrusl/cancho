@@ -51,7 +51,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 from cryptography.x509.oid import NameOID
 
-HOST = "live.lex-sys.test"
+HOST = "live.cancho.test"
 
 
 def certificate(kind):
@@ -313,7 +313,7 @@ def main():
     # The chain itself refused: a host the certificate does not name, and
     # roots from another CA.
     _, _, other_ca = certificate("p384")  # another name too: "tls_live p384 CA"
-    for what, roots, host, want in [("another host", ca, "other.lex-sys.test", "x509-name-mismatch"),
+    for what, roots, host, want in [("another host", ca, "other.cancho.test", "x509-name-mismatch"),
                                     ("another CA's root", other_ca, HOST, "x509-unknown-issuer")]:
         server = Server(cert, key)
         code, lines = run(exe, server, roots, conc, 65536, host)

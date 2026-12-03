@@ -122,7 +122,7 @@ so the improvement cannot be given back unnoticed.
 
 | | x86-64 | arm64 |
 |---|---|---|
-| machine | `gram`: Intel Core i7-1260P (12th gen, hybrid: 4 P-cores with 2 threads, 8 E-cores), 16 logical CPUs | Apple M4 Max, native arm64 under Docker Desktop 29.2.1 (a VM of 6 vCPUs), image `lexsys-hooks-env` |
+| machine | `gram`: Intel Core i7-1260P (12th gen, hybrid: 4 P-cores with 2 threads, 8 E-cores), 16 logical CPUs | Apple M4 Max, native arm64 under Docker Desktop 29.2.1 (a VM of 6 vCPUs), image `cancho-hooks-env` |
 | system | Ubuntu 26.04.1, Linux 7.0.0-38-generic | Ubuntu 24.04.5, Linux 6.8.0-100-generic |
 | clock | `intel_pstate`, governor `powersave`, 0.4 to 4.7 GHz; **measured 1.4 to 2.1 GHz in the runs that counted cycles** (cycles over task-clock); the first runs of the day were about twice as fast (OpenSSL signed 59,000 times a second then, 24,000 to 38,000 an hour later) | not visible from the VM |
 | THP | `madvise` | `madvise` |
@@ -719,7 +719,7 @@ the same form as T1 to T3. As built it is 2.34 and 2.37 times; with glibc not tr
 
 | | x86-64 | arm64 |
 |---|---|---|
-| machine | `gram`, Intel Core i7-1260P, as §2.1 | Apple M4 Max, Docker Desktop 29.2.1 (a VM of 6 vCPUs), image `lexsys-hooks-env`, as §2.1 |
+| machine | `gram`, Intel Core i7-1260P, as §2.1 | Apple M4 Max, Docker Desktop 29.2.1 (a VM of 6 vCPUs), image `cancho-hooks-env`, as §2.1 |
 | system | Ubuntu 26.04.1, Linux 7.0.0-38-generic, governor `powersave`, THP `madvise`; clang 21.1.8, valgrind 3.26 | Ubuntu 24.04.5, Linux 6.8.0-100-generic, THP `madvise`; clang 18.1.3, valgrind 3.22 |
 | clock | 2.6 to 4.25 GHz in these runs (cycles over time); quieter than §2.1's session | not visible from the VM |
 | load | load average 0.2 to 3.5 (2026-10-12, 21:19 to 22:07 CEST); a soak's database and other containers on the box; this work on CPUs 0 to 3 only | VM load average 1.4 to 4.5; the Mac's own 4.6 to 11 (other containers and builds) |

@@ -46,7 +46,7 @@ from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.x509.oid import NameOID  # noqa: E402
 
 # The same length as HOST, so that only comparing its bytes tells them apart.
-OTHER_HOST = b"lier.lex-sys.test"
+OTHER_HOST = b"lier.cancho.test"
 assert len(OTHER_HOST) == len(L.HOST)
 
 
