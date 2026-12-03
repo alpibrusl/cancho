@@ -1,5 +1,5 @@
 == M1 merged
-{"command": "vcs merge", "ok": true, "file": "SCRATCH/out/program.cho"}
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/out/program.cho", "decls": [{"path":"program.cho","name":"fn f","kind":"body-changed"},{"path":"program.cho","name":"fn h","kind":"body-changed"}]}
 exit 0
 == M1 the written file
 fn f() -> [] int {
@@ -74,3 +74,11 @@ exit 1
   }
 }
 exit 1
+== M9 two removals and a change, with the declaration records
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/out9/program.cho", "decls": [{"path":"program.cho","name":"fn f","kind":"body-changed"},{"path":"program.cho","name":"fn g","kind":"removed"},{"path":"program.cho","name":"fn h","kind":"removed"}]}
+exit 0
+== M9 the written file
+fn f() -> [] int {
+    return 5;
+}
+

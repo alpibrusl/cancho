@@ -2,7 +2,8 @@
 # tests/vcs_fixtures/merge_cmd, each holding one program file, program.cho: base (the gate's base), five (f changed to 5), uses (h calls f), bool (f and g changed to
 # bool), imports (base with an import), two (base and a second file). M1 merges five and uses into OUT and writes it; M2 conflicts on f; M3 is refused gate-failed (rule 3);
 # M4 is refused merge-unsupported (an import); M5 is refused merge-unsupported (a directory of two files); M6 is refused bad-argument (OUT is not a directory); M7 is
-# refused bad-argument (OUT already holds the file); M8 is refused bad-argument (no variant). $1 is the compiler, $2 a scratch directory; run from the root of the
+# refused bad-argument (OUT already holds the file); M8 is refused bad-argument (no variant); M9 merges five and remove (a removal of g and h), and its document lists the
+# declaration records (`decls`). $1 is the compiler, $2 a scratch directory; run from the root of the
 # repository. The transcript is what the command prints, with the scratch directory named SCRATCH; `vcs_merge_cmd.expected` is it.
 cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 rm -rf "$2/vcs_merge_cmd"
@@ -32,4 +33,8 @@ scenario "M4 an import" --base $fx/base -o "$out" $fx/imports
 scenario "M5 two files in a directory" --base $fx/two -o "$out" $fx/five
 scenario "M6 OUT is not a directory" --base $fx/base -o "$scratch/nope" $fx/five
 scenario "M8 no variant" --base $fx/base -o "$out"
+mkdir -p "$scratch/out9"
+scenario "M9 two removals and a change, with the declaration records" --base $fx/base -o "$scratch/out9" $fx/five $fx/remove
+echo "== M9 the written file"
+cat "$scratch/out9/program.cho"
 

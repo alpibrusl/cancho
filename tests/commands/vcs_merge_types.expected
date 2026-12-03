@@ -1,5 +1,5 @@
 == T1 a static and a function merged
-{"command": "vcs merge", "ok": true, "file": "SCRATCH/out/program.cho"}
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/out/program.cho", "decls": [{"path":"program.cho","name":"fn double","kind":"added"},{"path":"program.cho","name":"fn limit","kind":"body-changed"}]}
 exit 0
 == T1 the written file
 fn double(n: int) -> [] int {
