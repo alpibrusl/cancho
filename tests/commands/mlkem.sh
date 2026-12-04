@@ -181,8 +181,9 @@ awk -v into="$work/in" '
     }'
 "$work/driver" < "$work/in" > "$work/got" 2> "$work/err" || fail "the driver stopped: $(head -c 200 "$work/err")"
 same "$(grep -c '^mlkem-key-range$' "$work/got")" 300 "keys refused"
-same "$(grep -c -E '^[0-9a-f]{2176} [0-9a-f]{64}$' "$work/got")" 300 "encapsulations answered"
-same "$(grep -c -E '^[0-9a-f]{64}$' "$work/got")" 300 "decapsulations answered"
+# By length and not by a counted pattern: a BSD grep takes no count above 255.
+same "$(awk '/^[0-9a-f]+ [0-9a-f]+$/ && length($1) == 2176 && length($2) == 64' "$work/got" | wc -l | tr -d ' ')" 300 "encapsulations answered"
+same "$(awk '/^[0-9a-f]+$/ && length($0) == 64' "$work/got" | wc -l | tr -d ' ')" 300 "decapsulations answered"
 same "$(grep -c dirty "$work/got")" 0 "work areas left with something in them"
 end
 
