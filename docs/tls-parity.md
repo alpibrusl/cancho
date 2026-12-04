@@ -712,6 +712,10 @@ the host to the CA and needs an HTTP client inside the TLS client) and CRLSet or
 
 ### 6.9 X25519MLKEM768: the decision, proposed
 
+> *Reopened (2026-12-04): the owner decided cancho is to be ready for post-quantum, because customers ask for it, which is
+> the last trigger below. The design is [`mlkem.md`](mlkem.md); what follows is the reasoning as it stood, and its facts are
+> that document's sources.*
+
 **Proposed: do not build it now; do not claim the client reaches every server; add a check to the interop matrix that reports `tls-alert` 40 or 70 from a
 server with a post-quantum-only policy, and revisit on the triggers below.**
 

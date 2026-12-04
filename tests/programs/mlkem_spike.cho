@@ -1,0 +1,711 @@
+edition 7;
+
+// A spike for docs/mlkem.md: ML-KEM-768 (FIPS 203) over a Keccak, to measure what the design claims.
+// Not the module: no audit of branches or timing was made of this file.
+import std.buffer;
+import std.io;
+
+static rc: [int] {
+    let k = alloc_slice[static](24, 0);
+    k[0] = 0x00000000 << 32 | 0x00000001;
+    k[1] = 0x00000000 << 32 | 0x00008082;
+    k[2] = 0x80000000 << 32 | 0x0000808a;
+    k[3] = 0x80000000 << 32 | 0x80008000;
+    k[4] = 0x00000000 << 32 | 0x0000808b;
+    k[5] = 0x00000000 << 32 | 0x80000001;
+    k[6] = 0x80000000 << 32 | 0x80008081;
+    k[7] = 0x80000000 << 32 | 0x00008009;
+    k[8] = 0x00000000 << 32 | 0x0000008a;
+    k[9] = 0x00000000 << 32 | 0x00000088;
+    k[10] = 0x00000000 << 32 | 0x80008009;
+    k[11] = 0x00000000 << 32 | 0x8000000a;
+    k[12] = 0x00000000 << 32 | 0x8000808b;
+    k[13] = 0x80000000 << 32 | 0x0000008b;
+    k[14] = 0x80000000 << 32 | 0x00008089;
+    k[15] = 0x80000000 << 32 | 0x00008003;
+    k[16] = 0x80000000 << 32 | 0x00008002;
+    k[17] = 0x80000000 << 32 | 0x00000080;
+    k[18] = 0x00000000 << 32 | 0x0000800a;
+    k[19] = 0x80000000 << 32 | 0x8000000a;
+    k[20] = 0x80000000 << 32 | 0x80008081;
+    k[21] = 0x80000000 << 32 | 0x00008080;
+    k[22] = 0x00000000 << 32 | 0x80000001;
+    k[23] = 0x80000000 << 32 | 0x80008008;
+    return k;
+}
+
+fn rotl(x: int, n: int) -> [] int {
+    return x << n | x >> 64 - n & ~(0 - 1 << n);
+}
+
+// Keccak-f[1600] on the 25 words at `s`; 30 words of scratch follow them.
+fn permute[&w](w: &!w [int], s: int) -> [] int {
+    var round = 0;
+    while round < 24 {
+        var x = 0;
+        while x < 5 {
+            w[s + 25 + x] = w[s + x] ^ w[s + x + 5] ^ w[s + x + 10] ^ w[s + x + 15] ^ w[s + x + 20];
+            x = x + 1;
+        }
+        x = 0;
+        while x < 5 {
+            let d = w[s + 25 + (x + 4) % 5] ^ rotl(w[s + 25 + (x + 1) % 5], 1);
+            var y = 0;
+            while y < 25 {
+                w[s + x + y] = w[s + x + y] ^ d;
+                y = y + 5;
+            }
+            x = x + 1;
+        }
+        var px = 1;
+        var py = 0;
+        var cur = w[s + 1];
+        var t = 0;
+        while t < 24 {
+            let nx = py;
+            let ny = (2 * px + 3 * py) % 5;
+            px = nx;
+            py = ny;
+            let idx = s + px + 5 * py;
+            let tmp = w[idx];
+            w[idx] = rotl(cur, (t + 1) * (t + 2) / 2 % 64);
+            cur = tmp;
+            t = t + 1;
+        }
+        var y = 0;
+        while y < 25 {
+            x = 0;
+            while x < 5 {
+                w[s + 25 + x] = w[s + y + x];
+                x = x + 1;
+            }
+            x = 0;
+            while x < 5 {
+                w[s + y + x] = w[s + 25 + x] ^ ~w[s + 25 + (x + 1) % 5] & w[s + 25 + (x + 2) % 5];
+                x = x + 1;
+            }
+            y = y + 5;
+        }
+        w[s] = w[s] ^ rc[round];
+        round = round + 1;
+    }
+    return 0;
+}
+
+// The sponge in one call: `ilen` bytes of `inp` at `ioff` in, `olen` bytes out to `out` at `ooff`.
+fn keccak[&w, &a, &b](w: &!w [int], s: int, rate: int, suffix: int, inp: &a [byte], ioff: int, ilen: int, out: &!b [byte], ooff: int, olen: int) -> [] int {
+    var i = 0;
+    while i < 25 {
+        w[s + i] = 0;
+        i = i + 1;
+    }
+    var pos = 0;
+    i = 0;
+    while i < ilen {
+        w[s + pos / 8] = w[s + pos / 8] ^ int_of(inp[ioff + i]) << 8 * (pos % 8);
+        pos = pos + 1;
+        if pos == rate {
+            permute(w, s);
+            pos = 0;
+        }
+        i = i + 1;
+    }
+    w[s + pos / 8] = w[s + pos / 8] ^ suffix << 8 * (pos % 8);
+    w[s + (rate - 1) / 8] = w[s + (rate - 1) / 8] ^ 0x80 << 8 * ((rate - 1) % 8);
+    permute(w, s);
+    pos = 0;
+    i = 0;
+    while i < olen {
+        if pos == rate {
+            permute(w, s);
+            pos = 0;
+        }
+        out[ooff + i] = byte_of(w[s + pos / 8] >> 8 * (pos % 8) & 255);
+        pos = pos + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn q() -> [] int {
+    return 3329;
+}
+
+// a - q when a >= q, with no branch; a in [0, 2q).
+fn csub(a: int) -> [] int {
+    let r = a - 3329;
+    return r + (3329 & r >> 63);
+}
+
+// a mod q for 0 <= a < 2^24, with no division.
+fn red(a: int) -> [] int {
+    return csub(a - (a * 5039 >> 24) * 3329);
+}
+
+// a / q for 0 <= a < 2^24, with no division.
+fn quo(a: int) -> [] int {
+    let t = a * 5039 >> 24;
+    let r = a - t * 3329 - 3329;
+    return t + 1 + (r >> 63);
+}
+
+fn bitrev7(i: int) -> [] int {
+    var r = 0;
+    var b = 0;
+    while b < 7 {
+        r = r | (i >> b & 1) << 6 - b;
+        b = b + 1;
+    }
+    return r;
+}
+
+fn power17(e: int) -> [] int {
+    var r = 1;
+    var i = 0;
+    while i < e {
+        r = red(r * 17);
+        i = i + 1;
+    }
+    return r;
+}
+
+fn zetas() -> [] int {
+    return 24 * 256;
+}
+
+fn gammas() -> [] int {
+    return 24 * 256 + 128;
+}
+
+fn sponge() -> [] int {
+    return 25 * 256;
+}
+
+fn tables[&w](w: &!w [int]) -> [] int {
+    var i = 0;
+    while i < 128 {
+        w[zetas() + i] = power17(bitrev7(i));
+        w[gammas() + i] = power17(2 * bitrev7(i) + 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn ntt[&w](w: &!w [int], f: int) -> [] int {
+    var k = 1;
+    var n = 128;
+    while n >= 2 {
+        var start = 0;
+        while start < 256 {
+            let zeta = w[zetas() + k];
+            k = k + 1;
+            var j = start;
+            while j < start + n {
+                let t = red(zeta * w[f + j + n]);
+                w[f + j + n] = csub(w[f + j] + 3329 - t);
+                w[f + j] = csub(w[f + j] + t);
+                j = j + 1;
+            }
+            start = start + 2 * n;
+        }
+        n = n / 2;
+    }
+    return 0;
+}
+
+fn invntt[&w](w: &!w [int], f: int) -> [] int {
+    var k = 127;
+    var n = 2;
+    while n <= 128 {
+        var start = 0;
+        while start < 256 {
+            let zeta = w[zetas() + k];
+            k = k - 1;
+            var j = start;
+            while j < start + n {
+                let t = w[f + j];
+                w[f + j] = csub(t + w[f + j + n]);
+                w[f + j + n] = red(zeta * (w[f + j + n] + 3329 - t));
+                j = j + 1;
+            }
+            start = start + 2 * n;
+        }
+        n = n * 2;
+    }
+    var i = 0;
+    while i < 256 {
+        w[f + i] = red(w[f + i] * 3303);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// h = h + f * g, all three in the NTT's domain.
+fn mul_add[&w](w: &!w [int], h: int, f: int, g: int) -> [] int {
+    var i = 0;
+    while i < 128 {
+        let a0 = w[f + 2 * i];
+        let a1 = w[f + 2 * i + 1];
+        let b0 = w[g + 2 * i];
+        let b1 = w[g + 2 * i + 1];
+        let c0 = red(a0 * b0) + red(red(a1 * b1) * w[gammas() + i]);
+        let c1 = red(a0 * b1) + red(a1 * b0);
+        w[h + 2 * i] = csub(csub(c0) + w[h + 2 * i]);
+        w[h + 2 * i + 1] = csub(csub(c1) + w[h + 2 * i + 1]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn clear[&w](w: &!w [int], f: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn add_into[&w](w: &!w [int], f: int, g: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = csub(w[f + i] + w[g + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The matrix: polynomial 3 * i + j is A[i][j], from `rho` (32 bytes of `src` at `at`).
+fn matrix[&w, &a, &s](w: &!w [int], src: &a [byte], at: int, sb: &!s [byte]) -> [] int {
+    var i = 0;
+    while i < 32 {
+        sb[i] = src[at + i];
+        i = i + 1;
+    }
+    var row = 0;
+    while row < 3 {
+        var col = 0;
+        while col < 3 {
+            sb[32] = byte_of(col);
+            sb[33] = byte_of(row);
+            keccak(w, sponge(), 168, 0x1f, sb[0..34], 0, 34, sb, 64, 840);
+            let f = (3 * row + col) * 256;
+            var n = 0;
+            var p = 64;
+            while n < 256 {
+                let d1 = int_of(sb[p]) + 256 * (int_of(sb[p + 1]) & 15);
+                let d2 = (int_of(sb[p + 1]) >> 4) + 16 * int_of(sb[p + 2]);
+                if d1 < 3329 {
+                    w[f + n] = d1;
+                    n = n + 1;
+                }
+                if d2 < 3329 && n < 256 {
+                    w[f + n] = d2;
+                    n = n + 1;
+                }
+                p = p + 3;
+            }
+            col = col + 1;
+        }
+        row = row + 1;
+    }
+    return 0;
+}
+
+// A polynomial of small coefficients from the 32 bytes of `sb` at 0 and the counter `n` (eta = 2).
+fn noise[&w, &s](w: &!w [int], f: int, sb: &!s [byte], n: int) -> [] int {
+    sb[32] = byte_of(n);
+    keccak(w, sponge(), 136, 0x1f, sb[0..33], 0, 33, sb, 64, 128);
+    var i = 0;
+    while i < 256 {
+        let nib = int_of(sb[64 + i / 2]) >> 4 * (i % 2) & 15;
+        let a = (nib & 1) + (nib >> 1 & 1);
+        let b = (nib >> 2 & 1) + (nib >> 3 & 1);
+        w[f + i] = csub(a + 3329 - b);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 256 values of `bits` bits each, packed into `out` at `at`.
+fn encode[&w, &o](w: &w [int], f: int, bits: int, out: &!o [byte], at: int) -> [] int {
+    var acc = 0;
+    var have = 0;
+    var p = at;
+    var i = 0;
+    while i < 256 {
+        acc = acc | w[f + i] << have;
+        have = have + bits;
+        while have >= 8 {
+            out[p] = byte_of(acc & 255);
+            p = p + 1;
+            acc = acc >> 8;
+            have = have - 8;
+        }
+        i = i + 1;
+    }
+    return p;
+}
+
+fn decode[&w, &s](w: &!w [int], f: int, bits: int, src: &s [byte], at: int) -> [] int {
+    var acc = 0;
+    var have = 0;
+    var p = at;
+    var i = 0;
+    while i < 256 {
+        while have < bits {
+            acc = acc | int_of(src[p]) << have;
+            p = p + 1;
+            have = have + 8;
+        }
+        w[f + i] = acc & (1 << bits) - 1;
+        acc = acc >> bits;
+        have = have - bits;
+        i = i + 1;
+    }
+    return p;
+}
+
+fn compress[&w](w: &!w [int], f: int, bits: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = quo((w[f + i] << bits) + 1664) & (1 << bits) - 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn decompress[&w](w: &!w [int], f: int, bits: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = w[f + i] * 3329 + (1 << bits - 1) >> bits;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ek (1,184 bytes) and the secret vector (1,152) from `d`, 32 bytes of `seed` at `at`.
+fn pke_keygen[&w, &a, &s, &e, &d](w: &!w [int], seed: &a [byte], at: int, sb: &!s [byte], ek: &!e [byte], dk: &!d [byte]) -> [] int {
+    var i = 0;
+    while i < 32 {
+        sb[i] = seed[at + i];
+        i = i + 1;
+    }
+    sb[32] = byte_of(3);
+    keccak(w, sponge(), 72, 0x06, sb[0..33], 0, 33, sb, 1024, 64);
+    matrix(w, sb[1024..1056], 0, sb);
+    i = 0;
+    while i < 32 {
+        sb[i] = sb[1056 + i];
+        ek[1152 + i] = sb[1024 + i];
+        i = i + 1;
+    }
+    var n = 0;
+    while n < 3 {
+        noise(w, (12 + n) * 256, sb, n);
+        noise(w, (15 + n) * 256, sb, 3 + n);
+        ntt(w, (12 + n) * 256);
+        ntt(w, (15 + n) * 256);
+        n = n + 1;
+    }
+    var row = 0;
+    while row < 3 {
+        let t = (9 + row) * 256;
+        clear(w, t);
+        var col = 0;
+        while col < 3 {
+            mul_add(w, t, (3 * row + col) * 256, (12 + col) * 256);
+            col = col + 1;
+        }
+        add_into(w, t, (15 + row) * 256);
+        encode(w, t, 12, ek, 384 * row);
+        encode(w, (12 + row) * 256, 12, dk, 384 * row);
+        row = row + 1;
+    }
+    return 0;
+}
+
+// The ciphertext (1,088 bytes at `cat`) of the 32 bytes of `m` at `mat`, under `ek`, with the coins at sb[0..32].
+fn pke_encrypt[&w, &e, &m, &s, &c](w: &!w [int], ek: &e [byte], m: &m [byte], mat: int, sb: &!s [byte], ct: &!c [byte], cat: int) -> [] int {
+    var row = 0;
+    while row < 3 {
+        decode(w, (9 + row) * 256, 12, ek, 384 * row);
+        noise(w, (15 + row) * 256, sb, row);
+        noise(w, (18 + row) * 256, sb, 3 + row);
+        ntt(w, (15 + row) * 256);
+        row = row + 1;
+    }
+    noise(w, 21 * 256, sb, 6);
+    var keep = 0;
+    while keep < 32 {
+        sb[1100 + keep] = sb[keep];
+        keep = keep + 1;
+    }
+    matrix(w, ek, 1152, sb);
+    row = 0;
+    while row < 3 {
+        let u = 22 * 256;
+        clear(w, u);
+        var col = 0;
+        while col < 3 {
+            mul_add(w, u, (3 * col + row) * 256, (15 + col) * 256);
+            col = col + 1;
+        }
+        invntt(w, u);
+        add_into(w, u, (18 + row) * 256);
+        compress(w, u, 10);
+        encode(w, u, 10, ct, cat + 320 * row);
+        row = row + 1;
+    }
+    let v = 22 * 256;
+    clear(w, v);
+    var col = 0;
+    while col < 3 {
+        mul_add(w, v, (9 + col) * 256, (15 + col) * 256);
+        col = col + 1;
+    }
+    invntt(w, v);
+    add_into(w, v, 21 * 256);
+    decode(w, 23 * 256, 1, m, mat);
+    decompress(w, 23 * 256, 1);
+    add_into(w, v, 23 * 256);
+    compress(w, v, 4);
+    encode(w, v, 4, ct, cat + 960);
+    return 0;
+}
+
+// dk: the secret vector, ek, H(ek), z: 2,400 bytes.
+fn keygen[&w, &a, &s, &e, &d](w: &!w [int], seed: &a [byte], sb: &!s [byte], ek: &!e [byte], dk: &!d [byte]) -> [] int {
+    pke_keygen(w, seed, 0, sb, ek, dk);
+    var i = 0;
+    while i < 1184 {
+        dk[1152 + i] = ek[i];
+        i = i + 1;
+    }
+    keccak(w, sponge(), 136, 0x06, ek, 0, 1184, dk, 2336, 32);
+    i = 0;
+    while i < 32 {
+        dk[2368 + i] = seed[32 + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The shared secret into ss[sat..sat + 32] and the ciphertext into ct at `cat`, from m (32 bytes at `mat`).
+fn encaps[&w, &e, &m, &s, &c, &k](w: &!w [int], ek: &e [byte], m: &m [byte], mat: int, sb: &!s [byte], ct: &!c [byte], cat: int, ss: &!k [byte], sat: int) -> [] int {
+    var i = 0;
+    while i < 32 {
+        sb[1200 + i] = m[mat + i];
+        i = i + 1;
+    }
+    keccak(w, sponge(), 136, 0x06, ek, 0, 1184, sb, 1232, 32);
+    keccak(w, sponge(), 72, 0x06, sb[1200..1264], 0, 64, sb, 1300, 64);
+    i = 0;
+    while i < 32 {
+        ss[sat + i] = sb[1300 + i];
+        sb[i] = sb[1332 + i];
+        i = i + 1;
+    }
+    pke_encrypt(w, ek, m, mat, sb, ct, cat);
+    return 0;
+}
+
+fn decaps[&w, &d, &c, &s, &x, &k](w: &!w [int], dk: &d [byte], ct: &c [byte], cat: int, sb: &!s [byte], big: &!x [byte], ss: &!k [byte], sat: int) -> [] int {
+    var row = 0;
+    let acc = 22 * 256;
+    clear(w, acc);
+    while row < 3 {
+        let u = 23 * 256;
+        decode(w, u, 10, ct, cat + 320 * row);
+        decompress(w, u, 10);
+        ntt(w, u);
+        decode(w, 12 * 256, 12, dk, 384 * row);
+        mul_add(w, acc, 12 * 256, u);
+        row = row + 1;
+    }
+    invntt(w, acc);
+    let v = 23 * 256;
+    decode(w, v, 4, ct, cat + 960);
+    decompress(w, v, 4);
+    var i = 0;
+    while i < 256 {
+        w[v + i] = csub(w[v + i] + 3329 - w[acc + i]);
+        i = i + 1;
+    }
+    compress(w, v, 1);
+    // m' at big[0..32], then H(ek) from dk.
+    encode(w, v, 1, big, 0);
+    i = 0;
+    while i < 32 {
+        big[32 + i] = dk[2336 + i];
+        i = i + 1;
+    }
+    keccak(w, sponge(), 72, 0x06, big[0..64], 0, 64, sb, 1300, 64);
+    i = 0;
+    while i < 32 {
+        ss[sat + i] = sb[1300 + i];
+        sb[i] = sb[1332 + i];
+        i = i + 1;
+    }
+    // c' at big[1200..2288], under the ek kept in dk.
+    pke_encrypt(w, dk[1152..2336], big[0..32], 0, sb, big, 1200);
+    var diff = 0;
+    i = 0;
+    while i < 1088 {
+        diff = diff | int_of(big[1200 + i]) ^ int_of(ct[cat + i]);
+        i = i + 1;
+    }
+    // J(z || c), taken when the two differ.
+    i = 0;
+    while i < 32 {
+        big[2400 + i] = dk[2368 + i];
+        i = i + 1;
+    }
+    i = 0;
+    while i < 1088 {
+        big[2432 + i] = ct[cat + i];
+        i = i + 1;
+    }
+    keccak(w, sponge(), 136, 0x1f, big[2400..3520], 0, 1120, sb, 1400, 32);
+    let mask = value_barrier(0 - ((diff | 0 - diff) >> 63 & 1));
+    i = 0;
+    while i < 32 {
+        let a = int_of(ss[sat + i]);
+        let b = int_of(sb[1400 + i]);
+        ss[sat + i] = byte_of(a ^ (a ^ b) & mask & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+fn hex_out[&i, &s](io: &!i Io, s: &s [byte], at: int, n: int) -> [io_write] int {
+    region r {
+        let line = alloc_slice[r](2 * n + 1, byte_of(10));
+        var j = 0;
+        while j < n {
+            let v = int_of(s[at + j]);
+            let hi = v >> 4;
+            let lo = v & 15;
+            if hi < 10 {
+                line[2 * j] = byte_of(48 + hi);
+            } else {
+                line[2 * j] = byte_of(87 + hi);
+            }
+            if lo < 10 {
+                line[2 * j + 1] = byte_of(48 + lo);
+            } else {
+                line[2 * j + 1] = byte_of(87 + lo);
+            }
+            j = j + 1;
+        }
+        io.write_all(io, line);
+    }
+    return 0;
+}
+
+// Input: `<iterations> <op> ` then hex: d, z (64 bytes), m (32), a second ciphertext (1,088).
+fn work[&i, &s, &w, &b](io: &!i Io, s: &s [byte], w: &!w [int], all: &!b [byte]) -> [io_write] int {
+    var at = 0;
+    var iters = 0;
+    while int_of(s[at]) != 32 {
+        iters = iters * 10 + int_of(s[at]) - 48;
+        at = at + 1;
+    }
+    let op = int_of(s[at + 1]) - 48;
+    at = at + 3;
+    // all: input 0..1184; ek 2000; dk 4000; ct 7000; ss 8200 (three of 32); sb 9000..10500; big 11000..14600
+    var j = 0;
+    while j < 1184 {
+        all[j] = byte_of(nibble(int_of(s[at + 2 * j])) * 16 + nibble(int_of(s[at + 2 * j + 1])));
+        j = j + 1;
+    }
+    tables(w);
+    region r {
+        let ek = alloc_slice[r](1184, byte_of(0));
+        let dk = alloc_slice[r](2400, byte_of(0));
+        let ct = alloc_slice[r](1088, byte_of(0));
+        let ss = alloc_slice[r](96, byte_of(0));
+        let sb = alloc_slice[r](1500, byte_of(0));
+        let big = alloc_slice[r](3600, byte_of(0));
+        keygen(w, all[0..64], sb, ek, dk);
+        encaps(w, ek, all, 64, sb, ct, 0, ss, 0);
+        decaps(w, dk, ct, 0, sb, big, ss, 32);
+        decaps(w, dk, all, 96, sb, big, ss, 64);
+        hex_out(io, ek, 0, 1184);
+        hex_out(io, ct, 0, 1088);
+        hex_out(io, ss, 0, 32);
+        hex_out(io, ss, 32, 32);
+        hex_out(io, ss, 64, 32);
+        var n = 0;
+        while n < iters {
+            if op == 1 {
+                keygen(w, all[0..64], sb, ek, dk);
+            }
+            if op == 2 {
+                encaps(w, ek, all, 64, sb, ct, 0, ss, 0);
+            }
+            if op == 3 {
+                decaps(w, dk, ct, 0, sb, big, ss, 32);
+            }
+            if op == 4 {
+                keccak(w, sponge(), 136, 0x06, ek, 0, 1088, sb, 0, 32);
+            }
+            n = n + 1;
+        }
+    }
+    return 0;
+}
+
+fn read_stdin[&h, &i](heap: &!h Heap, io: &!i Io, text: buffer.Buffer) -> [heap, io_read] buffer.Buffer {
+    var out = text;
+    var c = getchar(io);
+    while c >= 0 {
+        out = buffer.push(heap, out, byte_of(c));
+        c = getchar(io);
+    }
+    return out;
+}
+
+fn run[&h, &i](heap: &!h Heap, io: &!i Io) -> [heap, io_read, io_write] int {
+    var text = buffer.empty(heap, 4096);
+    text = read_stdin(heap, io, text);
+    let w = box_slice(heap, 26 * 256, 0);
+    let all = box_slice(heap, 1200, byte_of(0));
+    borrow text as &b in {
+        borrow mut w as &!x in {
+            borrow mut all as &!y in {
+                work(io, buffer.bytes(b), contents(x), contents(y));
+            }
+        }
+    }
+    unbox_slice(heap, w);
+    unbox_slice(heap, all);
+    buffer.drop(heap, text);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(args);
+    release(fs);
+    release(ffi);
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            run(h, i);
+        }
+    }
+    release(heap);
+    release(io);
+    return 0;
+}
