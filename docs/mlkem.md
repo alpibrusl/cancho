@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: design, with a spike measured (§3). Nothing here is built.** The owner's word, 2026-12-04: cancho is to be
+> **Status: slice 1 of seven built ([`keccak.md`](keccak.md)); the rest is design, with a spike measured (§3).** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -11,6 +11,8 @@
 > Claims are marked **[measured]** (run here, with the command in §12), **[read]** (from a source named beside it),
 > **[memory]** (a fact about a standard that could not be re-read from this session, to be re-read before the code that
 > depends on it) or **[choice]** (a decision, listed again in §11 when it is a person's).
+>
+> *Decided (2026-12-04): the owner took the five proposals of §11 as they stood.*
 
 ---
 
@@ -122,12 +124,17 @@ input. It has no vectors but the reference's own answers, no mutants, and no tim
 
 ## 4. `std.keccak`
 
-`std` has no SHA-3. ML-KEM needs four functions of it, and ML-DSA would need the same (§9), so it is a module of its
+> *Built: [`keccak.md`](keccak.md). Two things below were changed by the build and are corrected here: the general
+> `start` is private, behind four named starts (no caller can hold a rate the code was not written for), and a state
+> is 29 words. The cost: a whole SHA3-256 of 32 bytes is 0.48 µs on the LLVM backend, where the spike's permutation
+> alone was 5.4 µs.*
+
+`std` had no SHA-3. ML-KEM needs four functions of it, and ML-DSA would need the same (§9), so it is a module of its
 own.
 
 ```cancho
 keccak.state_len() -> [] int
-keccak.start(st: &! [int], rate: int, suffix: int) -> [] int
+keccak.start_sha3_256(st: &! [int]) -> [] int        // and start_sha3_512, start_shake128, start_shake256
 keccak.absorb(st: &! [int], data: & [byte]) -> [] int
 keccak.squeeze(st: &! [int], out: &! [byte]) -> [] int                   // may be called again
 keccak.sha3_256(m, out)   keccak.sha3_512(m, out)   keccak.shake128(m, out)   keccak.shake256(m, out)
@@ -368,7 +375,7 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 
 | | Slice | Repository | Rough size |
 |---|---|---|---|
-| 1 | `std.keccak`, its gates, the permutation's cost measured | cancho | 300 lines and vectors |
+| 1 | `std.keccak`, its gates, the permutation's cost measured. **Built:** [`keccak.md`](keccak.md) | cancho | 355 lines and vectors |
 | 2 | `std.mlkem`: the three operations, the vectors, the differential, the mutants. The spike is deleted | cancho | 550 lines and vectors |
 | 3 | The constant-time audit of §6 as its own PR, with what it found written in this document | cancho | scripts, and whatever it finds |
 | 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests | cancho-ssh, cancho-os | about 150 lines |
@@ -379,6 +386,8 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 Slice 4 needs only encapsulation, so it can follow slice 3 while 5 and 6 are written.
 
 ## 11. Decisions for a person
+
+*All five were decided as proposed, by the owner, on 2026-12-04.*
 
 1. **The client sends both shares by default** (§7.2, proposed), or the hybrid only after a HelloRetryRequest
    (smaller hellos, and no post-quantum secrecy with a server that prefers what it was sent).
