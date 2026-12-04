@@ -1,0 +1,179 @@
+edition 7;
+
+// ct_mlkem.cho -- `std.mlkem` under the two instruments of `docs/mlkem-audit.md`: the trace test of `docs/native-backend.md` section 23
+// (`tests/native/ct_trace.py`, an interpreter that compares, for four secrets, the addresses of the instructions executed and of the memory
+// read and written) and Valgrind's Memcheck with the secret undefined (`tests/ct/mlkem_ct.c`, `scripts/mlkem_ctgrind.sh`). The machine is the
+// program's four foreign functions: `ct_word(i)` answers word `i` of the run's secret (word -1 says which sections to run), `ct_mark(k)` says
+// that section `k` begins (0 ends it), `ct_out(v)` takes a word of the answer, and `ct_pub(v)` answers `v`, now public: a key or a ciphertext
+// made from a secret is public, and Memcheck has to be told.
+//
+//     1  encapsulate     the coins are the secret; the key is public
+//     2  decapsulate     z is the secret, and whether the ciphertext is one the key made
+//     3  decapsulate     the whole seed is the secret
+//     4  public_key      the whole seed is the secret
+//     5  encapsulate     nothing is secret but the key's seed of the matrix, which is public: the control
+//
+// Sections 1 and 2 must be the same for every secret. Sections 3 and 4 are not and cannot be: the matrix is sampled by rejection from a seed
+// that is public and is made from the secret seed, so what differs must be that sampling and nothing else. Section 5 shows where that is.
+//
+// Nothing here may branch on a secret or index by one: the secrets go into slices by position, and the answers out by position.
+
+import std.mlkem;
+
+extern fn ct_word[&f](ffi: &f Ffi("ct"), i: int) -> [ffi("ct")] int;
+
+extern fn ct_mark[&f](ffi: &f Ffi("ct"), k: int) -> [ffi("ct")] int;
+
+extern fn ct_out[&f](ffi: &f Ffi("ct"), v: int) -> [ffi("ct")] int;
+
+extern fn ct_pub[&f](ffi: &f Ffi("ct"), v: int) -> [ffi("ct")] int;
+
+// Bytes of the secret from word `at` on, one byte a word.
+fn secret_bytes[&f, &o](ffi: &f Ffi("ct"), at: int, out: &!o [byte]) -> [ffi("ct")] int {
+    var i = 0;
+    while i < len(out) {
+        out[i] = byte_of(ct_word(ffi, at + i) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fixed_bytes[&o](out: &!o [byte], step: int) -> [] int {
+    var i = 0;
+    while i < len(out) {
+        out[i] = byte_of(i * step + 11 & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn publish[&f, &s](ffi: &f Ffi("ct"), s: &!s [byte]) -> [ffi("ct")] int {
+    var i = 0;
+    while i < len(s) {
+        s[i] = byte_of(ct_pub(ffi, int_of(s[i])));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn out_bytes[&f, &s](ffi: &f Ffi("ct"), s: &s [byte]) -> [ffi("ct")] int {
+    var i = 0;
+    while i < len(s) {
+        ct_out(ffi, int_of(s[i]));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// `which` is the section: 1 with secret coins, 5 with public ones and the matrix's seed from the run's words.
+fn encapsulate[&f](ffi: &f Ffi("ct"), which: int) -> [ffi("ct")] int {
+    region r {
+        let work = alloc_slice[r](mlkem.work_len(), 0);
+        let seed = alloc_slice[r](64, byte_of(0));
+        let ek = alloc_slice[r](mlkem.ek_len(), byte_of(0));
+        let coins = alloc_slice[r](32, byte_of(0));
+        let ct = alloc_slice[r](mlkem.ct_len(), byte_of(0));
+        let secret = alloc_slice[r](32, byte_of(0));
+        fixed_bytes(seed, 37);
+        mlkem.public_key(seed, ek, work);
+        if which == 1 {
+            secret_bytes(ffi, 0, coins);
+        } else {
+            fixed_bytes(coins, 101);
+            secret_bytes(ffi, 0, ek[1152..1184]);
+        }
+        ct_mark(ffi, which);
+        let code = mlkem.encapsulate(ek, coins, ct, secret, work);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, ct);
+        out_bytes(ffi, secret);
+    }
+    return 0;
+}
+
+// `which` is the section: 2 with a public d, a secret z and a ciphertext that is or is not the key's, 3 with the whole seed secret.
+fn decapsulate[&f](ffi: &f Ffi("ct"), which: int) -> [ffi("ct")] int {
+    region r {
+        let work = alloc_slice[r](mlkem.work_len(), 0);
+        let seed = alloc_slice[r](64, byte_of(0));
+        let ek = alloc_slice[r](mlkem.ek_len(), byte_of(0));
+        let coins = alloc_slice[r](32, byte_of(0));
+        let ct = alloc_slice[r](mlkem.ct_len(), byte_of(0));
+        let secret = alloc_slice[r](32, byte_of(0));
+        fixed_bytes(seed, 37);
+        fixed_bytes(coins, 101);
+        if which == 2 {
+            secret_bytes(ffi, 32, seed[32..64]);
+        } else {
+            secret_bytes(ffi, 0, seed);
+        }
+        mlkem.public_key(seed, ek, work);
+        publish(ffi, ek);
+        mlkem.encapsulate(ek, coins, ct, secret, work);
+        if which == 2 {
+            // One bit of the ciphertext, changed or not by a bit of the secret: which it was is what a decapsulation must not show.
+            ct[700] = byte_of(int_of(ct[700]) ^ (ct_word(ffi, 100) & 1) << 4);
+        }
+        ct_mark(ffi, which);
+        let code = mlkem.decapsulate(seed, ct, secret, work);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, secret);
+    }
+    return 0;
+}
+
+fn public_key[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    region r {
+        let work = alloc_slice[r](mlkem.work_len(), 0);
+        let seed = alloc_slice[r](64, byte_of(0));
+        let ek = alloc_slice[r](mlkem.ek_len(), byte_of(0));
+        secret_bytes(ffi, 0, seed);
+        ct_mark(ffi, 4);
+        let code = mlkem.public_key(seed, ek, work);
+        ct_mark(ffi, 0);
+        ct_out(ffi, code);
+        out_bytes(ffi, ek);
+    }
+    return 0;
+}
+
+fn all[&f](ffi: &f Ffi("ct")) -> [ffi("ct")] int {
+    let which = ct_word(ffi, 0 - 1);
+    if which & 1 != 0 {
+        encapsulate(ffi, 1);
+    }
+    if which & 2 != 0 {
+        decapsulate(ffi, 2);
+    }
+    if which & 4 != 0 {
+        decapsulate(ffi, 3);
+    }
+    if which & 8 != 0 {
+        public_key(ffi);
+    }
+    if which & 16 != 0 {
+        encapsulate(ffi, 5);
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(io);
+    release(fs);
+    release(args);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(heap);
+    let ct = narrow(ffi, "ct");
+    var status = 0;
+    borrow ct as &p in {
+        status = all(p);
+    }
+    release(ct);
+    return status;
+}

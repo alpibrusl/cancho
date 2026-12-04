@@ -1,18 +1,19 @@
 # `std.mlkem`: ML-KEM-768, built
 
-> **Status: built, and used by nothing yet. Not independently reviewed, and its timing is not audited.** Slice 2 of
+> **Status: built, audited for constant time ([`mlkem-audit.md`](mlkem-audit.md)), and used by nothing yet. Not
+> independently reviewed.** Slice 2 of
 > [`mlkem.md`](mlkem.md) (ready for post-quantum): the three operations of FIPS 203 for the one parameter set, pure,
 > on [`std.keccak`](keccak.md). Every answer of NIST's samples, Wycheproof's files and the hash Go publishes for ten
 > thousand operations of each kind; 0 differences from pyca/cryptography in 50,000 checks a backend; 80 of
-> 80 mutants killed and one argued (§4). **The constant-time audit of `mlkem.md` §6 is slice 3, its own PR, and
-> no consumer may be written before it.** Until then this module is right and is not known to be safe with a
-> long-lived key.
+> 80 mutants killed and one argued (§4). *Slice 3, the constant-time audit of `mlkem.md` §6, has been run since:
+> it changed the module's arithmetic on secrets to the wrapping forms, and §1, §4 and §5 below are of the module
+> after it.*
 
 Claims are **[measured]** (run on this change, with the command in §7) or **[read]** (from a source named beside it).
 
 ## 1. What is built
 
-`std/mlkem.cho`, 643 lines, importing `std.keccak`, `std.bytes` and `std.bignum` (for the two functions that write
+`std/mlkem.cho`, 659 lines, importing `std.keccak`, `std.bytes` and `std.bignum` (for the two functions that write
 zeros) and nothing else:
 
 ```cancho
@@ -30,7 +31,7 @@ design did not list, `mlkem-work-length` (a work area under `work_len()` words) 
 or `secret` not exactly its length). Every function answers 0 or a negative code, as `std.ecdh` does.
 
 - **The key that is kept is the 64-byte seed.** `decapsulate` makes the key again each time. That costs what a key
-  generation costs, 78 of its 161 µs (§5), and it is why two groups of NIST's samples cannot be run (§2).
+  generation costs, 73 of its 148 µs (§5), and it is why two groups of NIST's samples cannot be run (§2).
 - **The matrix is never held.** An entry is made from the stream, multiplied into a sum and written over. An operation
   holds eight polynomials: the secret vector (three), `t` (three), a sum, and one that is in turn a matrix entry, a
   polynomial of noise and a polynomial of the ciphertext.
@@ -110,28 +111,29 @@ answer changes only for an honest ciphertext within that margin of failing, whic
 
 **What the script cannot see:** a change that only moves time (a mask without its `value_barrier`, a `%` where the
 multiplication is), and whether the 612 bytes of the region are written over. Both belong to slice 3.
+*Slice 3 answered both ([`mlkem-audit.md`](mlkem-audit.md) §2, §3 and §6), and ran this script again on the
+module it changed: 80 of 80 killed, the one argued as argued.*
 
 ## 5. What it costs
 
-One core of a Xeon at 2.10 GHz, the minimum of 15 runs of 3,000 calls through the driver, less the time the driver
-takes to read the same lines and do nothing **[measured]**:
+One core of a Xeon at 2.10 GHz, the minimum of 5 runs of 3,000 calls through the driver, less the time the driver
+takes to read the same lines and do nothing **[measured]**, after slice 3 (before it, with a checked operator on
+every coefficient: 78, 97 and 161 µs on LLVM, 315, 404 and 731 on the native backend):
 
 | | LLVM backend | native backend | the spike (`mlkem.md` §3), LLVM | OpenSSL through pyca |
 |---|---|---|---|---|
-| `public_key` | 78 µs | 315 µs | 382 µs | 121 µs |
-| `encapsulate` | 97 µs | 404 µs | 382 µs | 47 µs |
-| `decapsulate` | 161 µs | 731 µs | 430 µs | 36 µs |
+| `public_key` | 73 µs | 259 µs | 382 µs | 121 µs |
+| `encapsulate` | 94 µs | 341 µs | 382 µs | 47 µs |
+| `decapsulate` | 148 µs | 576 µs | 430 µs | 36 µs |
 
-The gain over the spike is `std.keccak`'s unrolled permutation, as `mlkem.md` §4 expected. `decapsulate` is 4.5 times
+The gain over the spike is `std.keccak`'s unrolled permutation, as `mlkem.md` §4 expected. `decapsulate` is 4 times
 OpenSSL's because it makes the key again from the seed and OpenSSL keeps it expanded; `mlkem.md` §5.1 chose that for
 64 bytes kept in place of 2,400, and a TLS or SSH handshake decapsulates once. The object for `aarch64-none-elf`,
-the three operations with `std.keccak`, is 52 KB of code.
+the three operations with `std.keccak`, is 53 KB of code.
 
 ## 6. Not done here
 
-- **The constant-time audit** (`mlkem.md` §6: branches and divisions in the objects, ctgrind, the timing test, the
-  native backend's trace). The module is written to the five rules of `mlkem.md` §5.3 and nothing has checked that the
-  compilers kept them. No consumer before that.
+- **The constant-time audit** was not done here and has been done since: [`mlkem-audit.md`](mlkem-audit.md).
 - **A consumer.** Nothing in `packages/` imports the module.
 - **ML-KEM-512 and ML-KEM-1024.** The code is written over a rank and exposes one.
 - **The standard's expanded decapsulation key**, in or out. Asked for by nobody; it is what would let NIST's

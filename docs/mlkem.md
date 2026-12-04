@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: slices 1 and 2 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md)); the rest is design. The module is used by nothing until slice 3, its constant-time audit.** The owner's word, 2026-12-04: cancho is to be
+> **Status: slices 1 to 3 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md)); the rest is design. The module is audited for constant time and used by nothing yet.** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -82,7 +82,7 @@ the module:** no audit of its branches or its timing was made, and it is deleted
 
 *Slice 2 deleted it, as said: `tests/programs/mlkem_spike.cho` and `scripts/mlkem_spike.py` are in the history at
 commit `9a860a6` and nowhere else. What this section measured is kept as it was written; the module's own numbers are
-in [`mlkem-results.md`](mlkem-results.md) §5 (an encapsulation: 382 µs here, 97 µs there).*
+in [`mlkem-results.md`](mlkem-results.md) §5 (an encapsulation: 382 µs here, 97 µs there, 94 after slice 3).*
 
 **It is right [measured].** 300 random cases on each backend (LLVM and native, x86-64), 600 in all, 0 differences. A case
 checks four things:
@@ -185,7 +185,8 @@ mlkem.decapsulate(seed: & [byte], ct: & [byte], secret: &! [byte], work: &! [int
 
 *As built (slice 2):* the API also has `coins_len()`, `secret_len()` and `refusal_tag(code)`; every function answers 0
 or a negative code. `work_len()` is 2,080 words. The cost of keeping the seed was measured: a decapsulation is
-161 µs, of which 78 are the key made again ([`mlkem-results.md`](mlkem-results.md) §5).
+161 µs, of which 78 are the key made again ([`mlkem-results.md`](mlkem-results.md) §5); 148 and 73 after
+slice 3.
 
 ### 5.2 What is checked, and the tags
 
@@ -218,6 +219,9 @@ The rules, each with the failure it is written against:
    and correct by one under a mask. KyberSlash recovered keys from exactly this division in the reference code
    (`tls-parity.md` §6.9 **[read]**). The audit searches the module's functions for a division instruction on both
    architectures and both backends, and a mutant that writes `% 3329` in the compression must be caught by it.
+   *Wrong, and corrected by slice 3: no object shows that mutant, because both compilers make a multiplication of
+   a division by a constant. The rule is held on the source, where the gate checks it; the objects are the second
+   look ([`mlkem-audit.md`](mlkem-audit.md) §2).*
 2. **Every mask made from a secret passes through `value_barrier` once** ([`value-barrier.md`](value-barrier.md) §4).
    LLVM turned `x & mask` into a branch in `std.ecdh`; the conditional subtraction of 3,329, the message bit that
    becomes a coefficient, and the selection between the secret and the rejection secret are the same shape. The
@@ -227,6 +231,11 @@ The rules, each with the failure it is written against:
 4. **Sampling the matrix rejects candidates, and that is variable time on purpose.** It is a function of `ek`'s public
    seed only.
 5. **No index depends on a secret.** The noise sampler reads bits by position and adds them.
+
+*Slice 3 added a sixth, from what it found:* **6. Arithmetic on a secret is `wrapping_add`, `wrapping_sub` or
+`wrapping_mul`.** A checked `+`, `-` or `*` is followed by a conditional jump to the trap; it is never taken, and it
+is still a jump on a flag made from a secret, which Valgrind reports 72,064 times in one encapsulation
+([`mlkem-audit.md`](mlkem-audit.md) §1).
 
 ### 5.4 Memory
 
@@ -248,7 +257,7 @@ The two tables of constants (256 words) are a `static`. Two bounds make this a r
 ### 5.5 Size
 
 `std/keccak.cho` about 300 lines and `std/mlkem.cho` about 550, from the spike's 579 for both with no checks and no
-streaming. *As built: 355 and 643.* Neither is near the 2,000-line budget.
+streaming. *As built: 355 and 643 (659 after slice 3).* Neither is near the 2,000-line budget.
 
 ## 6. Gates for `std.mlkem`
 
@@ -281,6 +290,12 @@ here:*
 | a dudect timing test, as [`scripts/ecdh_timing.py`](../scripts/ecdh_timing.py): a fixed seed against random ones for `decapsulate`, fixed coins against random for `encapsulate`, a valid ciphertext against an invalid one | max \|t\| under 4.5, with the machine and its load said |
 | the native backend's trace ([`native-backend.md`](native-backend.md) §23, `tests/commands/ct_trace.sh`) | the same trace for four secrets |
 | the no-trap test of §5.2; the build for `aarch64-none-elf`; `cancho authority` | no trap; builds; "performs nothing" |
+
+*Slice 3 ran the four constant-time rows; [`mlkem-audit.md`](mlkem-audit.md) has what each showed. Three are
+corrected by it: the branch audit's script finds functions by a name the objects no longer carry, so Valgrind and
+the trace are the branch audit, and a trap's jump is not let through either; the `% 3329` mutant is caught on the
+source and by no object; and the timing test uses one key, since the time to make a key again depends on its public
+seed of the matrix.*
 
 **The constant-time rows are a gate of their own PR, before any consumer** (§10). That is what
 `tls-parity.md` §6.9 asked of a build: "the constant-time audit as its first gate".
@@ -407,7 +422,7 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 |---|---|---|---|
 | 1 | `std.keccak`, its gates, the permutation's cost measured. **Built:** [`keccak.md`](keccak.md) | cancho | 355 lines and vectors |
 | 2 | `std.mlkem`: the three operations, the vectors, the differential, the mutants. The spike is deleted. **Built:** [`mlkem-results.md`](mlkem-results.md) | cancho | 643 lines and vectors |
-| 3 | The constant-time audit of §6 as its own PR, with what it found written in this document | cancho | scripts, and whatever it finds |
+| 3 | The constant-time audit of §6 as its own PR, with what it found written in this document. **Run:** [`mlkem-audit.md`](mlkem-audit.md) | cancho | four scripts, a gate test, and the module's arithmetic on secrets made wrapping |
 | 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests | cancho-ssh, cancho-os | about 150 lines |
 | 5 | The TLS server's hybrid | cancho | as `ecdh.md`'s TLS PR |
 | 6 | The TLS client's hybrid, the setting and the accessor of §7.4 | cancho | the same |

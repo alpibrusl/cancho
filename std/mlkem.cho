@@ -2,7 +2,8 @@ edition 7;
 module std.mlkem;
 
 // `std.mlkem` -- ML-KEM-768 (FIPS 203), the key encapsulation that a quantum computer is not known to break.
-// `docs/mlkem.md` is the design; `docs/mlkem-results.md` is what was measured.
+// `docs/mlkem.md` is the design; `docs/mlkem-results.md` is what was measured, and `docs/mlkem-audit.md` what
+// the constant-time audit showed.
 //
 // Three operations, each pure: the caller brings the random bytes (64 for a key, 32 for an encapsulation) and the
 // scratch. The key that is kept is the 64-byte seed, FIPS 203's `d || z`; any 64 bytes are a key.
@@ -11,6 +12,8 @@ module std.mlkem;
 // secret, and in `decapsulate` whether the ciphertext was one this key made. What is public: `ek` (so the matrix)
 // and the ciphertext. On a secret there is no `/`, no `%`, no branch and no index: reduction multiplies by
 // 5039 = floor(2^24 / 3329), and a mask made from a secret goes through `value_barrier` before it is used.
+// Arithmetic on a secret is `wrapping_add`, `wrapping_sub`, `wrapping_mul` (here `fadd`, `fsub`, `fmul`): a checked
+// operator is followed by a jump to the trap, and that is a jump on a secret (`docs/mlkem-audit.md`, section 1).
 // Sampling the matrix rejects candidates and so takes a time that depends on `ek`'s public seed, on purpose.
 //
 // `work` is `work_len()` words:
@@ -142,7 +145,7 @@ fn power17(e: int) -> [] int {
     var r = 1;
     var i = 0;
     while i < e {
-        r = red(r * 17);
+        r = fmul(r, 17);
         i = i + 1;
     }
     return r;
@@ -150,20 +153,33 @@ fn power17(e: int) -> [] int {
 
 // a - 3329 when a >= 3329, for a in [0, 6658): no branch, and the mask does not become one.
 fn csub(a: int) -> [] int {
-    let r = a - 3329;
-    return r + (3329 & value_barrier(r >> 63));
+    let r = wrapping_sub(a, 3329);
+    return wrapping_add(r, 3329 & value_barrier(r >> 63));
 }
 
 // a mod 3329 for 0 <= a < 2^24, with no division: the estimate of the quotient is right or one short.
 fn red(a: int) -> [] int {
-    return csub(a - (a * 5039 >> 24) * 3329);
+    return csub(wrapping_sub(a, wrapping_mul(wrapping_mul(a, 5039) >> 24, 3329)));
+}
+
+// The three operations modulo 3329, of values under it.
+fn fadd(a: int, b: int) -> [] int {
+    return csub(wrapping_add(a, b));
+}
+
+fn fsub(a: int, b: int) -> [] int {
+    return csub(wrapping_sub(wrapping_add(a, 3329), b));
+}
+
+fn fmul(a: int, b: int) -> [] int {
+    return red(wrapping_mul(a, b));
 }
 
 // a / 3329 for 0 <= a < 2^24, with no division.
 fn quo(a: int) -> [] int {
-    let t = a * 5039 >> 24;
-    let r = a - t * 3329 - 3329;
-    return t + 1 + (r >> 63);
+    let t = wrapping_mul(a, 5039) >> 24;
+    let r = wrapping_sub(wrapping_sub(a, wrapping_mul(t, 3329)), 3329);
+    return wrapping_add(wrapping_add(t, 1), r >> 63);
 }
 
 // FIPS 203 algorithm 9.
@@ -177,9 +193,9 @@ fn ntt[&w](w: &!w [int], f: int) -> [] int {
             k = k + 1;
             var j = start;
             while j < start + n {
-                let t = red(zeta * w[f + j + n]);
-                w[f + j + n] = csub(w[f + j] + 3329 - t);
-                w[f + j] = csub(w[f + j] + t);
+                let t = fmul(zeta, w[f + j + n]);
+                w[f + j + n] = fsub(w[f + j], t);
+                w[f + j] = fadd(w[f + j], t);
                 j = j + 1;
             }
             start = start + 2 * n;
@@ -201,8 +217,8 @@ fn invntt[&w](w: &!w [int], f: int) -> [] int {
             var j = start;
             while j < start + n {
                 let t = w[f + j];
-                w[f + j] = csub(t + w[f + j + n]);
-                w[f + j + n] = red(zeta * csub(w[f + j + n] + 3329 - t));
+                w[f + j] = fadd(t, w[f + j + n]);
+                w[f + j + n] = fmul(zeta, fsub(w[f + j + n], t));
                 j = j + 1;
             }
             start = start + 2 * n;
@@ -211,7 +227,7 @@ fn invntt[&w](w: &!w [int], f: int) -> [] int {
     }
     var i = 0;
     while i < 256 {
-        w[f + i] = red(w[f + i] * 3303);
+        w[f + i] = fmul(w[f + i], 3303);
         i = i + 1;
     }
     return 0;
@@ -225,10 +241,10 @@ fn mul_add[&w](w: &!w [int], h: int, f: int, g: int) -> [] int {
         let a1 = w[f + 2 * i + 1];
         let b0 = w[g + 2 * i];
         let b1 = w[g + 2 * i + 1];
-        let c0 = red(a0 * b0) + red(red(a1 * b1) * gammas[i]);
-        let c1 = red(a0 * b1) + red(a1 * b0);
-        w[h + 2 * i] = csub(csub(c0) + w[h + 2 * i]);
-        w[h + 2 * i + 1] = csub(csub(c1) + w[h + 2 * i + 1]);
+        let c0 = fadd(fmul(a0, b0), fmul(fmul(a1, b1), gammas[i]));
+        let c1 = fadd(fmul(a0, b1), fmul(a1, b0));
+        w[h + 2 * i] = fadd(c0, w[h + 2 * i]);
+        w[h + 2 * i + 1] = fadd(c1, w[h + 2 * i + 1]);
         i = i + 1;
     }
     return 0;
@@ -247,7 +263,7 @@ fn clear[&w](w: &!w [int], f: int) -> [] int {
 fn add_into[&w](w: &!w [int], f: int, g: int) -> [] int {
     var i = 0;
     while i < 256 {
-        w[f + i] = csub(w[f + i] + w[g + i]);
+        w[f + i] = fadd(w[f + i], w[g + i]);
         i = i + 1;
     }
     return 0;
@@ -294,10 +310,10 @@ fn noise[&w, &b](w: &!w [int], f: int, b: &!b [byte], n: int) -> [] int {
     var i = 0;
     while i < 128 {
         let v = int_of(b[100 + i]);
-        let lo = (v & 1) + (v >> 1 & 1) + 3329 - (v >> 2 & 1) - (v >> 3 & 1);
-        let hi = (v >> 4 & 1) + (v >> 5 & 1) + 3329 - (v >> 6 & 1) - (v >> 7 & 1);
-        w[f + 2 * i] = csub(lo);
-        w[f + 2 * i + 1] = csub(hi);
+        let lo = fsub(wrapping_add(v & 1, v >> 1 & 1), wrapping_add(v >> 2 & 1, v >> 3 & 1));
+        let hi = fsub(wrapping_add(v >> 4 & 1, v >> 5 & 1), wrapping_add(v >> 6 & 1, v >> 7 & 1));
+        w[f + 2 * i] = lo;
+        w[f + 2 * i + 1] = hi;
         i = i + 1;
     }
     return 0;
@@ -347,7 +363,7 @@ fn decode[&w, &s](w: &!w [int], f: int, bits: int, src: &s [byte], at: int) -> [
 fn compress[&w](w: &!w [int], f: int, bits: int) -> [] int {
     var i = 0;
     while i < 256 {
-        w[f + i] = quo((w[f + i] << bits) + 1664) & (1 << bits) - 1;
+        w[f + i] = quo(wrapping_add(w[f + i] << bits, 1664)) & (1 << bits) - 1;
         i = i + 1;
     }
     return 0;
@@ -357,7 +373,7 @@ fn compress[&w](w: &!w [int], f: int, bits: int) -> [] int {
 fn decompress[&w](w: &!w [int], f: int, bits: int) -> [] int {
     var i = 0;
     while i < 256 {
-        w[f + i] = w[f + i] * 3329 + (1 << bits - 1) >> bits;
+        w[f + i] = wrapping_add(wrapping_mul(w[f + i], 3329), 1 << bits - 1) >> bits;
         i = i + 1;
     }
     return 0;
@@ -369,7 +385,7 @@ fn message[&w, &m](w: &!w [int], f: int, m: &m [byte]) -> [] int {
     var i = 0;
     while i < 256 {
         let bit = int_of(m[i >> 3]) >> (i & 7) & 1;
-        w[f + i] = 1665 & value_barrier(0 - bit);
+        w[f + i] = 1665 & value_barrier(wrapping_sub(0, bit));
         i = i + 1;
     }
     return 0;
@@ -597,7 +613,7 @@ pub fn decapsulate[&s, &c, &k, &w](seed: &s [byte], ct: &c [byte], secret: &!k [
         decompress(work, one, 4);
         var i = 0;
         while i < 256 {
-            work[one + i] = csub(work[one + i] + 3329 - work[sum + i]);
+            work[one + i] = fsub(work[one + i], work[sum + i]);
             i = i + 1;
         }
         compress(work, one, 1);
@@ -629,7 +645,7 @@ pub fn decapsulate[&s, &c, &k, &w](seed: &s [byte], ct: &c [byte], secret: &!k [
         keccak.absorb(work[0..29], seed[32..64]);
         keccak.absorb(work[0..29], ct);
         keccak.squeeze(work[0..29], b[580..612]);
-        let other = value_barrier(0 - diff >> 63) & 255;
+        let other = value_barrier(wrapping_sub(0, diff) >> 63) & 255;
         i = 0;
         while i < 32 {
             let mine = int_of(b[i]);
