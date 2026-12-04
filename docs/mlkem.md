@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: slice 1 of seven built ([`keccak.md`](keccak.md)); the rest is design, with a spike measured (§3).** The owner's word, 2026-12-04: cancho is to be
+> **Status: slices 1 and 2 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md)); the rest is design. The module is used by nothing until slice 3, its constant-time audit.** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -79,6 +79,10 @@ Two consequences:
 Keccak written for it: 711 lines with its driver, 579 without. `scripts/mlkem_spike.py` checks it against
 pyca/cryptography 50.0.1's ML-KEM-768, a second implementation (OpenSSL's, inside the wheel). **It is a spike and not
 the module:** no audit of its branches or its timing was made, and it is deleted by the PR that lands `std.mlkem`.
+
+*Slice 2 deleted it, as said: `tests/programs/mlkem_spike.cho` and `scripts/mlkem_spike.py` are in the history at
+commit `9a860a6` and nowhere else. What this section measured is kept as it was written; the module's own numbers are
+in [`mlkem-results.md`](mlkem-results.md) §5 (an encapsulation: 382 µs here, 97 µs there).*
 
 **It is right [measured].** 300 random cases on each backend (LLVM and native, x86-64), 600 in all, 0 differences. A case
 checks four things:
@@ -179,6 +183,10 @@ mlkem.decapsulate(seed: & [byte], ct: & [byte], secret: &! [byte], work: &! [int
   any 64 bytes are a key.
 - **`work` is cleared before every return**, on success and on refusal.
 
+*As built (slice 2):* the API also has `coins_len()`, `secret_len()` and `refusal_tag(code)`; every function answers 0
+or a negative code. `work_len()` is 2,080 words. The cost of keeping the seed was measured: a decapsulation is
+161 µs, of which 78 are the key made again ([`mlkem-results.md`](mlkem-results.md) §5).
+
 ### 5.2 What is checked, and the tags
 
 | Refusal | When |
@@ -187,11 +195,16 @@ mlkem.decapsulate(seed: & [byte], ct: & [byte], secret: &! [byte], work: &! [int
 | `mlkem-key-range` | a coefficient of `ek` is 3,329 or more (FIPS 203 §7.2, the modulus check) |
 | `mlkem-ciphertext-length` | `ct` is not 1,088 bytes |
 | `mlkem-seed-length`, `mlkem-coins-length` | the caller's bytes are the wrong length |
+| `mlkem-work-length`, `mlkem-output-length` | *added by slice 2:* `work` is under `work_len()` words; `ek`, `ct` or `secret` is not exactly its length |
 
 A ciphertext of the right length is never refused: a wrong one gives a secret that agrees with nobody, by design of
 the algorithm. No input reaches a trap: every product of two coefficients is under 2^24, every shift amount is a
 constant, and every index is a loop counter. The gate has a no-trap test over random bytes of every length from 0 to
 2,500 for each argument.
+
+*As built:* the test is two. Every length from 0 to 2,500 of each argument is answered by a length check before a
+byte is read, so those 12,505 calls use bytes of a pattern and compare the tag; random bytes are where they can
+matter, at the right lengths (900 calls). [`mlkem-results.md`](mlkem-results.md) §2.
 
 ### 5.3 Constant time
 
@@ -222,6 +235,9 @@ drops it **[choice]**, so an operation holds the secret vector (3 polynomials), 
 polynomial of noise and one of scratch.
 
 **Target: `work_len()` at most 2,150 words (17 KB)**, eight polynomials and the sponge, to be measured by the slice.
+*Measured by slice 2: 2,080 words, 16,640 bytes. And one thing this section had wrong: not everything is in `work`.
+A sponge takes and gives bytes and `work` is words, so each operation also has a region of 612 bytes of its own,
+written over before it ends, as `std.x25519` has. A caller on a bare machine gives room for that region too.*
 The two tables of constants (256 words) are a `static`. Two bounds make this a requirement and not a wish:
 
 - `ecdh.work_len()` is 77 KB of words that a TLS handshake already leases (`tls_slot.ints_len()` **[read]**). Under it,
@@ -232,12 +248,26 @@ The two tables of constants (256 words) are a `static`. Two bounds make this a r
 ### 5.5 Size
 
 `std/keccak.cho` about 300 lines and `std/mlkem.cho` about 550, from the spike's 579 for both with no checks and no
-streaming. Neither is near the 2,000-line budget.
+streaming. *As built: 355 and 643.* Neither is near the 2,000-line budget.
 
 ## 6. Gates for `std.mlkem`
 
 In the order they are built. None of the vector files could be fetched from this session, so their counts are filled
 in by the slice.
+
+*Slice 2 fetched them and built the rows down to the mutants; the counts are in
+[`mlkem-results.md`](mlkem-results.md) §2 to §4. Two rows promised more than the files can give, and are corrected
+here:*
+
+- *NIST's decapsulation and decapsulation-key-check groups give the standard's 2,400-byte key and no seed, so a
+  module that keeps the seed (§5.1) cannot run them. Key generation, encapsulation and the encapsulation key check
+  are run; decapsulation is compared by Wycheproof's cases, which give seeds, by the accumulated hash and by the
+  differential.*
+- *CCTV's files are of the draft of the standard, which made a key from `d` alone. Its keys from seeds and its
+  accumulated hashes are not reached by an implementation of FIPS 203. What starts from `ek` is run (the
+  encapsulations, the 780 keys that are not reduced), and the accumulated hash is the one in Go's `crypto/mlkem`,
+  made the same way from the standard. It runs in the gate, at 10,000, because a mutant passed every file and not
+  it.*
 
 | Evidence | What it must show |
 |---|---|
@@ -376,7 +406,7 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 | | Slice | Repository | Rough size |
 |---|---|---|---|
 | 1 | `std.keccak`, its gates, the permutation's cost measured. **Built:** [`keccak.md`](keccak.md) | cancho | 355 lines and vectors |
-| 2 | `std.mlkem`: the three operations, the vectors, the differential, the mutants. The spike is deleted | cancho | 550 lines and vectors |
+| 2 | `std.mlkem`: the three operations, the vectors, the differential, the mutants. The spike is deleted. **Built:** [`mlkem-results.md`](mlkem-results.md) | cancho | 643 lines and vectors |
 | 3 | The constant-time audit of §6 as its own PR, with what it found written in this document | cancho | scripts, and whatever it finds |
 | 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests | cancho-ssh, cancho-os | about 150 lines |
 | 5 | The TLS server's hybrid | cancho | as `ecdh.md`'s TLS PR |
@@ -397,6 +427,8 @@ Slice 4 needs only encapsulation, so it can follow slice 3 while 5 and 6 are wri
 5. **ML-DSA waits for an asker** (§9, proposed), or is scheduled now.
 
 ## 12. The spike's commands
+
+*The two files are deleted (slice 2); these commands run at commit `9a860a6`.*
 
 ```sh
 sh scripts/build-standalone.sh --out /tmp/cancho-out --rev $(git rev-parse HEAD)
