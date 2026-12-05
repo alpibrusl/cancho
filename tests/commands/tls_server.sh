@@ -8,10 +8,10 @@ work=$2
 
 V=tests/vectors/tls
 
-begin "every lying client is refused with its own tag (190)"
+begin "every lying client is refused with its own tag (219)"
 if tls_build driver tests/programs/tls_server_driver.cho $tls_package; then
     count=$(tls_cases "$V/liar_client.txt" "$work/liar" tagged)
-    same "$count" 190 "the number of cases"
+    same "$count" 219 "the number of cases"
     i=1
     while [ "$i" -le "$count" ]; do
         c=$work/liar/$i; cname=$(cat "$c.name"); tag=$(cat "$c.tag")
@@ -52,6 +52,6 @@ if [ -x "$work/driver" ]; then
     done
     [ "$honest" -ge 20 ] || fail "$honest honest connections, wanted at least 20"
     # The number is pinned: a recording that loses honest connections is a narrower test.
-    same "$honest" 26 "the number of honest connections replayed bytewise"
+    same "$honest" 31 "the number of honest connections replayed bytewise"
 fi
 end

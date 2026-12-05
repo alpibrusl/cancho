@@ -1,5 +1,5 @@
 # tls.sh -- the script of tests/commands/tls_scripts.cho for `conformance/tls.rs` (deleted): packages/tls with no network (docs/tls-core.md section 6.1). Recorded handshakes replayed byte for byte (tlslite-ng, `openssl s_server`), the TLS 1.2 PRF,
-# the same bytes in any split, a wrong root, a crafted ServerHello for each rule of RFC 8446 section 4.1.3, the 84 connections of a lying server, the engine's rules for offering a ticket, 64 connections on one thread against recorded streams,
+# the same bytes in any split, a wrong root, a crafted ServerHello for each rule of RFC 8446 section 4.1.3, the 115 connections of a lying server, the engine's rules for offering a ticket, 64 connections on one thread against recorded streams,
 # one RFC 8448 record, and the record layer's opening in place. $1 is the compiler, $2 a scratch directory; run from the root of the repository. One backend (LLVM): the Cranelift leg of the Rust tests went with D2.
 cancho=$1
 work=$2
@@ -28,9 +28,9 @@ done
 same "$n" 14 "the number of traces"
 end
 
-begin "every lying server is refused with its own tag (84)"
+begin "every lying server is refused with its own tag (115)"
 count=$(tls_cases "$V/liar.txt" "$work/liar" tagged)
-same "$count" 84 "the number of cases"
+same "$count" 115 "the number of cases"
 i=1
 while [ "$i" -le "$count" ]; do
     c=$work/liar/$i; cname=$(cat "$c.name"); tag=$(cat "$c.tag")

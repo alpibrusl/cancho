@@ -144,6 +144,10 @@ not be pointed at the permutation: in the driver's object LLVM has inlined the m
 theirs is left. The audit of slice 3 (`mlkem.md` §6) covers the permutation where `std.mlkem` calls it on secrets,
 with the branch audit, ctgrind and the native backend's trace.
 
+*Slice 3 ran it ([`mlkem-audit.md`](mlkem-audit.md) §3 and §4):* with the coins of an encapsulation and the z and
+message of a decapsulation undefined, every one of which this module absorbs, Valgrind reports nothing in it on
+either backend, and the native backend's trace is the same for four secrets.
+
 ## 7. Not done here
 
 - **SHA3-224, SHA3-384, cSHAKE, KMAC**: no asker.

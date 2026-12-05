@@ -125,6 +125,7 @@
 - [Ready for post-quantum: `std.mlkem` and the hybrid key exchange](mlkem.md)
 - [`std.keccak`: SHA-3 and SHAKE](keccak.md)
 - [`std.mlkem`: ML-KEM-768, built](mlkem-results.md)
+- [`std.mlkem`: the constant-time audit](mlkem-audit.md)
 - [`std.p256`: faster P-256](p256-fast.md)
 - [Hardware AES and carry-less multiply](crypto-builtins.md)
 - [Wide multiply and add-with-carry](wide-multiply.md)

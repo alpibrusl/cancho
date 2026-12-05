@@ -8,7 +8,8 @@ laid out in a memory of its own (its sections, a table of the addresses it takes
 `__cancho_heap_start`.. `__cancho_heap_end`, a stack), its relocations are applied, and its C `main` is run, once a
 secret, by an interpreter of the encoded instructions. The program's three foreign functions are the interpreter's:
 `ct_word(i)` answers word `i` of the run's secret (word -1, which sections to run, is the same for every run),
-`ct_mark(k)` begins section `k` (0 ends it), `ct_out(v)` takes a word of the answer.
+`ct_mark(k)` begins section `k` (0 ends it), `ct_out(v)` takes a word of the answer. A program may have a fourth, `ct_pub(v)`,
+which answers `v` (tests/native/ct_mlkem.cho).
 
 Within a section, the interpreter keeps the address of every instruction executed, and the address and size of every
 load and store. A section is constant-time, in the sense of section 23.1, when those two sequences are the same for
@@ -91,7 +92,7 @@ def link(path):
     symtab = next(s for s in sections if s["kind"] == 2)
     names = sections[symtab["link"]]
     symbols = []
-    stubs = {"ct_word": STUBS, "ct_mark": STUBS + 4, "ct_out": STUBS + 8}
+    stubs = {"ct_word": STUBS, "ct_mark": STUBS + 4, "ct_out": STUBS + 8, "ct_pub": STUBS + 12}
     got_at = (at + 15) // 16 * 16
     got = {}
     heap_start = (got_at + 8 * 4096 + 0xFFFF) // 0x10000 * 0x10000
@@ -275,7 +276,7 @@ class Machine:
         X[1] = 0
         X[30] = HALT
         code = self.code
-        for stub in (STUBS, STUBS + 4, STUBS + 8):
+        for stub in (STUBS, STUBS + 4, STUBS + 8, STUBS + 12):
             code[stub] = self.foreign
         mem = self.mem
         executed = self.pcs.append
@@ -313,6 +314,9 @@ class Machine:
             del self.pcs[:]
             del self.accesses[:]
             X[0] = 0
+        elif pc == STUBS + 12:
+            # `ct_pub(v)` is `v`: it is for an instrument that tracks what is secret (tests/ct/mlkem_ct.c), and this one does not.
+            pass
         else:
             self.out.append(v)
             X[0] = 0

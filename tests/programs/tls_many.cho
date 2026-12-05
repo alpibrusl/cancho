@@ -3,7 +3,7 @@ edition 5;
 // `docs/tls-core.md` §10: `conc` TLS 1.3 connections from `packages/tls`
 // on ONE thread, driven by the `Poller`, to one server.
 //
-//     tls_many <ip> <port> <host> <conc> <chunk> [<seed> | resume]  < roots.pem
+//     tls_many <ip> <port> <host> <conc> <chunk> [<seed> | resume | - [off | offer | require]]  < roots.pem
 //
 // Standard input is the PEM bundle of roots the engine trusts
 // (`docs/x509-verify.md`). Each connection does a handshake, sends `GET / HTTP/1.0`, reads
@@ -22,6 +22,10 @@ edition 5;
 // With `resume`, a second round follows the first: each connection offers a
 // ticket the first round saved (`tls.save`, `tls.start_with`;
 // `docs/tls-resumption.md`), and each line ends with `resumed` or `full`.
+//
+// With a seventh word, the engine's post-quantum setting is that (`tls.set_post_quantum`, `docs/mlkem.md` §7.4;
+// `offer` is what an engine does unasked) and each line ends with ` group=<n>`, the group agreed (`tls.group`:
+// 4588 is X25519MLKEM768, 29 X25519).
 //
 // The engine's entropy is 32 bytes of /dev/urandom, or `seed`, 64 hex
 // digits, for tests only: with a fixed seed every key is predictable, and
@@ -247,7 +251,7 @@ fn advance[&e, &t, &p, &s, &q, &a, &i, &r, &h](engine: &!e tls.Engine, tab: &!t 
     return 0;
 }
 
-fn report[&i, &e, &s](io: &!i Io, engine: &e tls.Engine, st: &!s [int], conc: int, show_resumed: bool) -> [io_write] int {
+fn report[&i, &e, &s](io: &!i Io, engine: &e tls.Engine, st: &!s [int], conc: int, show_resumed: bool, show_group: bool) -> [io_write] int {
     var ok = 0;
     var failed = 0;
     region r {
@@ -272,6 +276,10 @@ fn report[&i, &e, &s](io: &!i Io, engine: &e tls.Engine, st: &!s [int], conc: in
                 } else {
                     io.write_all(io, " full");
                 }
+            }
+            if show_group {
+                io.write_all(io, " group=");
+                io.print_int(io, tls.group(engine, slot));
             }
             io.newline(io);
             if code == 0 {
@@ -300,7 +308,7 @@ fn read_stdin[&h, &i](heap: &!h Heap, io: &!i Io, text: buffer.Buffer) -> [heap,
     return out;
 }
 
-fn drive[&h, &n, &k, &i, &q, &g, &e, &u](heap: &!h Heap, net: &n Net(""), clock: &k Clock, io: &!i Io, ip: &q [byte], host: &g [byte], engine: &!e tls.Engine, entropy: &u [byte], port: int, conc: int, chunk: int, rounds: int) -> [heap, net_out(""), conn_read, conn_write, poll, clock, io_write] int {
+fn drive[&h, &n, &k, &i, &q, &g, &e, &u](heap: &!h Heap, net: &n Net(""), clock: &k Clock, io: &!i Io, ip: &q [byte], host: &g [byte], engine: &!e tls.Engine, entropy: &u [byte], port: int, conc: int, chunk: int, rounds: int, show_group: bool) -> [heap, net_out(""), conn_read, conn_write, poll, clock, io_write] int {
     tls.seed(engine, entropy);
     match poller_new() {
         Polling::Failed(e) => {
@@ -432,7 +440,7 @@ fn drive[&h, &n, &k, &i, &q, &g, &e, &u](heap: &!h Heap, net: &n Net(""), clock:
                                                 }
                                                 s = s + 1;
                                             }
-                                            failed = failed + report(io, engine, st, conc, rounds > 1);
+                                            failed = failed + report(io, engine, st, conc, rounds > 1, show_group);
                                             round = round + 1;
                                         }
                                     }
@@ -504,12 +512,24 @@ fn main(world: World) -> [] int {
                                 if rounds > 1 {
                                     tls.set_resumption(ew, true);
                                 }
+                                var show_group = false;
+                                if arg_count(g) >= 8 {
+                                    show_group = true;
+                                    let mode = arg(g, 7);
+                                    var pq = tls.pq_offer();
+                                    if len(mode) == 3 {
+                                        pq = tls.pq_off();
+                                    } else if len(mode) == 7 {
+                                        pq = tls.pq_require();
+                                    }
+                                    tls.set_post_quantum(ew, pq);
+                                }
                                 if roots < 1 {
                                     io.error_all(i, "tls_many: no root certificate on standard input\n");
                                 } else {
                                     borrow net as &nn in {
                                         borrow clock as &cc in {
-                                            status = drive(h, nn, cc, i, arg(g, 1), arg(g, 3), ew, entropy, port, conc, chunk, rounds);
+                                            status = drive(h, nn, cc, i, arg(g, 1), arg(g, 3), ew, entropy, port, conc, chunk, rounds, show_group);
                                         }
                                     }
                                 }

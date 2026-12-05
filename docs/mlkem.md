@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: slices 1 and 2 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md)); the rest is design. The module is used by nothing until slice 3, its constant-time audit.** The owner's word, 2026-12-04: cancho is to be
+> **Status: slices 1 to 6 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md), cancho-ssh's hybrid exchange (§8), the TLS server's ([`tls-server.md`](tls-server.md) §14), the TLS client's and the setting ([`tls-parity.md`](tls-parity.md) §7)); the matrix is to do. Not independently reviewed.** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -82,7 +82,7 @@ the module:** no audit of its branches or its timing was made, and it is deleted
 
 *Slice 2 deleted it, as said: `tests/programs/mlkem_spike.cho` and `scripts/mlkem_spike.py` are in the history at
 commit `9a860a6` and nowhere else. What this section measured is kept as it was written; the module's own numbers are
-in [`mlkem-results.md`](mlkem-results.md) §5 (an encapsulation: 382 µs here, 97 µs there).*
+in [`mlkem-results.md`](mlkem-results.md) §5 (an encapsulation: 382 µs here, 97 µs there, 94 after slice 3).*
 
 **It is right [measured].** 300 random cases on each backend (LLVM and native, x86-64), 600 in all, 0 differences. A case
 checks four things:
@@ -185,7 +185,8 @@ mlkem.decapsulate(seed: & [byte], ct: & [byte], secret: &! [byte], work: &! [int
 
 *As built (slice 2):* the API also has `coins_len()`, `secret_len()` and `refusal_tag(code)`; every function answers 0
 or a negative code. `work_len()` is 2,080 words. The cost of keeping the seed was measured: a decapsulation is
-161 µs, of which 78 are the key made again ([`mlkem-results.md`](mlkem-results.md) §5).
+161 µs, of which 78 are the key made again ([`mlkem-results.md`](mlkem-results.md) §5); 148 and 73 after
+slice 3.
 
 ### 5.2 What is checked, and the tags
 
@@ -218,6 +219,9 @@ The rules, each with the failure it is written against:
    and correct by one under a mask. KyberSlash recovered keys from exactly this division in the reference code
    (`tls-parity.md` §6.9 **[read]**). The audit searches the module's functions for a division instruction on both
    architectures and both backends, and a mutant that writes `% 3329` in the compression must be caught by it.
+   *Wrong, and corrected by slice 3: no object shows that mutant, because both compilers make a multiplication of
+   a division by a constant. The rule is held on the source, where the gate checks it; the objects are the second
+   look ([`mlkem-audit.md`](mlkem-audit.md) §2).*
 2. **Every mask made from a secret passes through `value_barrier` once** ([`value-barrier.md`](value-barrier.md) §4).
    LLVM turned `x & mask` into a branch in `std.ecdh`; the conditional subtraction of 3,329, the message bit that
    becomes a coefficient, and the selection between the secret and the rejection secret are the same shape. The
@@ -227,6 +231,11 @@ The rules, each with the failure it is written against:
 4. **Sampling the matrix rejects candidates, and that is variable time on purpose.** It is a function of `ek`'s public
    seed only.
 5. **No index depends on a secret.** The noise sampler reads bits by position and adds them.
+
+*Slice 3 added a sixth, from what it found:* **6. Arithmetic on a secret is `wrapping_add`, `wrapping_sub` or
+`wrapping_mul`.** A checked `+`, `-` or `*` is followed by a conditional jump to the trap; it is never taken, and it
+is still a jump on a flag made from a secret, which Valgrind reports 72,064 times in one encapsulation
+([`mlkem-audit.md`](mlkem-audit.md) §1).
 
 ### 5.4 Memory
 
@@ -248,7 +257,7 @@ The two tables of constants (256 words) are a `static`. Two bounds make this a r
 ### 5.5 Size
 
 `std/keccak.cho` about 300 lines and `std/mlkem.cho` about 550, from the spike's 579 for both with no checks and no
-streaming. *As built: 355 and 643.* Neither is near the 2,000-line budget.
+streaming. *As built: 355 and 643 (659 after slice 3).* Neither is near the 2,000-line budget.
 
 ## 6. Gates for `std.mlkem`
 
@@ -282,6 +291,12 @@ here:*
 | the native backend's trace ([`native-backend.md`](native-backend.md) §23, `tests/commands/ct_trace.sh`) | the same trace for four secrets |
 | the no-trap test of §5.2; the build for `aarch64-none-elf`; `cancho authority` | no trap; builds; "performs nothing" |
 
+*Slice 3 ran the four constant-time rows; [`mlkem-audit.md`](mlkem-audit.md) has what each showed. Three are
+corrected by it: the branch audit's script finds functions by a name the objects no longer carry, so Valgrind and
+the trace are the branch audit, and a trap's jump is not let through either; the `% 3329` mutant is caught on the
+source and by no object; and the timing test uses one key, since the time to make a key again depends on its public
+seed of the matrix.*
+
 **The constant-time rows are a gate of their own PR, before any consumer** (§10). That is what
 `tls-parity.md` §6.9 asked of a build: "the constant-time audit as its first gate".
 
@@ -296,11 +311,17 @@ bytes; the server's is the ciphertext then its X25519 share, 1,120 bytes; the sh
 - `hello.group_bit` gains the group, and `share_group` prefers it when the client sent a share of it **[choice]**.
 - The share must be exactly 1,216 bytes. `ek` is checked (§5.2); a refusal is `illegal_parameter`, as a point off its
   curve is.
-- It draws 32 bytes of coins and an X25519 scalar, and answers 1,120 bytes. `max_client_hello` is already 16,384
+- ~~It draws 32 bytes of coins and an X25519 scalar~~ *Corrected by the build: it draws nothing more than the slot's
+  32 secret bytes, and derives the X25519 scalar and the coins from them with two labels (`"hybrid x25519"`,
+  `"mlkem coins"`); the 32 bytes themselves are no key. See the rule under §7.2.* It answers 1,120 bytes. `max_client_hello` is already 16,384
   (`hello.cho` **[read]**: it was sized for this share), so only the ServerHello's bound grows.
 - **No HelloRetryRequest to get the hybrid** when the client listed the group and sent only a classical share
   **[choice]**, unless the policy of §7.4 requires it. A retry costs a round trip, and whether that is worth it is the
-  operator's call.
+  operator's call. *Built so; OpenSSL 3.5.9 was measured to do the other thing, a retry for the hybrid
+  (`tls-server.md` §14.4), so a client that lists the hybrid and sends X25519 alone gets the hybrid from OpenSSL and
+  X25519 from this server.*
+
+*Built: [`tls-server.md`](tls-server.md) §14, with what was not run.*
 
 ### 7.2 The client
 
@@ -312,9 +333,17 @@ bytes; the server's is the ciphertext then its X25519 share, 1,120 bytes; the sh
 - The ML-KEM seed and the hybrid's X25519 scalar are derived from the slot's 32 secret bytes with labels
   (`"mlkem seed"`, `"hybrid x25519"`), as `slot.new_ecdh_share` derives the P-256 scalar after a HelloRetryRequest
   **[read]**. So a slot holds no more secret than today, and the two shares do not use one X25519 key.
+- **A rule the server's build found, which this section had wrong by omission.** The classical X25519 share's
+  scalar is the slot's 32 secret bytes today. If the hybrid's secrets were derived from those same bytes, a quantum
+  computer that finds the classical share's scalar from its public key would hold the bytes the ML-KEM seed is
+  derived from, and the hybrid would be worth X25519 alone. So with the hybrid offered or required, **no share's
+  secret is the slot's bytes:** the classical scalar is a third derivation (`"x25519"`), and what is found from a
+  public key leads HKDF nowhere. With the setting `off`, the hello and its scalar are today's to the byte.
 - `max_client_hello` (`message.cho`) grows by 1,220. A ClientHello no longer fits one TCP segment. That is allowed, and
   it is where Chrome met middleboxes that assumed otherwise (§6.9 **[read]**); the caller can turn the hybrid off.
 - The server's share must be exactly 1,120 bytes, else `illegal_parameter`.
+
+*Built: [`tls-parity.md`](tls-parity.md) §7, with what was not run. `max_client_hello` grew by 1,222 (the entry's four bytes and the group's two with the share), not 1,220.*
 
 ### 7.3 What does not change
 
@@ -327,8 +356,15 @@ group turned off, every existing suite must pass byte for byte as it does now.
 - **A setting of three values [choice]:** `off` (today's hello, to the byte), `offer` (the default: §7.1 and §7.2), and
   `require` (a handshake that would finish on a classical group is refused instead, with its own tag,
   `tls-pq-required`; a server then sends a HelloRetryRequest for the hybrid before it gives up).
+  *Built as `tls.set_post_quantum(engine, tls.pq_off() | pq_offer() | pq_require())`; a value that is none of the
+  three is `tls-pq-config`. One thing the build decided that this did not say: a client under `require` still lists
+  the classical groups, and sends no share of them, so that a server without the hybrid answers in a way the client
+  can name (`tls-pq-required`) where a hello listing the hybrid alone got only an alert
+  ([`tls-parity.md`](tls-parity.md) §7.1).*
 - **An accessor, `tls.group(ints)`**, answers the group a connection agreed on, so a program can write it in its log.
-  cancho-os's record of a connection out is the first place for it.
+  cancho-os's record of a connection out is the first place for it. *`tls.group(engine, slot)` existed already and
+  answers 4588 (`tls.group_hybrid()`) for the hybrid; before the server has chosen it answers the client's first
+  share's group. cancho-os's record does not write it yet.*
 
 ### 7.5 Gates
 
@@ -352,7 +388,9 @@ cancho-ssh offers only `curve25519-sha256`. So every such client that logs in to
 connection is weak. That is the gap a customer sees without asking.
 
 **The exchange [memory].** The IETF document (`draft-ietf-sshm-mlkem-hybrid-kex`) could not be reached from this
-session; what follows is to be re-read from it and from OpenSSH's `kexmlkem768x25519.c` before the code:
+session; what follows is to be re-read from it and from OpenSSH's `kexmlkem768x25519.c` before the code.
+*Slice 4 built it as written here, and OpenSSH 10.0p2 and 10.2p1 and asyncssh log in with it, which is the judge
+this section named:*
 
 - the client sends `SSH_MSG_KEX_HYBRID_INIT` (30) with one string, `ek` then its X25519 key: 1,216 bytes;
 - the server answers `SSH_MSG_KEX_HYBRID_REPLY` (31): the host key, one string of the ciphertext then its X25519 key
@@ -376,6 +414,19 @@ Whatever the re-reading corrects, the judge is OpenSSH's client logging in.
 - `cancho.toml` pins the compiler at `e9cbde8`, before `std.keccak` exists: the pin moves, and with it cancho-os's
   `SSH_REF`.
 - The host key and user keys stay Ed25519: SSH has no post-quantum signature to agree on **[memory]** (§9).
+
+*Built (cancho-ssh's `docs/design.md` §3 and §9, cancho-os's `docs/ssh.md`). What the build corrects here:*
+
+- *OpenSSH prints its warning only when `KexAlgorithms` was not set by the user (`sshconnect.c`, read at 10.2p1).
+  So "a 10.1 client prints no warning" is tested with the client's own list, and a check that pins
+  `curve25519-sha256` and expects the warning can never see one.*
+- *The names are the client's order, so a client that lists `curve25519-sha256` first gets it. The server's order
+  only says which guess is right.*
+- *The machine this was written on has OpenSSH 9.6, with no hybrid. Its client's hybrid is seen in cancho-ssh's CI
+  (a job in an Ubuntu 26.04 container) and nowhere else; here the peer was asyncssh.*
+- *Measured with asyncssh, 1,000 logins on a Xeon: 0.8 ms a login with the curve, 0.9 to 1.0 with the hybrid. The
+  bare object's code is 135,188 bytes before and 148,959 after. In cancho-os the image grows by 16,400 bytes
+  (native backend). The Pi 4's time is still not measured: no board was on the line.*
 
 **Gates:** OpenSSH's client, 9.9 or later, logs in with `-o KexAlgorithms=mlkem768x25519-sha256`, and `ssh -v` names
 it; a 10.1 client prints no warning; a client that offers only `curve25519-sha256` still logs in; a share one byte
@@ -407,10 +458,10 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 |---|---|---|---|
 | 1 | `std.keccak`, its gates, the permutation's cost measured. **Built:** [`keccak.md`](keccak.md) | cancho | 355 lines and vectors |
 | 2 | `std.mlkem`: the three operations, the vectors, the differential, the mutants. The spike is deleted. **Built:** [`mlkem-results.md`](mlkem-results.md) | cancho | 643 lines and vectors |
-| 3 | The constant-time audit of §6 as its own PR, with what it found written in this document | cancho | scripts, and whatever it finds |
-| 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests | cancho-ssh, cancho-os | about 150 lines |
-| 5 | The TLS server's hybrid | cancho | as `ecdh.md`'s TLS PR |
-| 6 | The TLS client's hybrid, the setting and the accessor of §7.4 | cancho | the same |
+| 3 | The constant-time audit of §6 as its own PR, with what it found written in this document. **Run:** [`mlkem-audit.md`](mlkem-audit.md) | cancho | four scripts, a gate test, and the module's arithmetic on secrets made wrapping |
+| 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests. **Built:** cancho-ssh#3, cancho-os#173 (§8) | cancho-ssh, cancho-os | about 150 lines |
+| 5 | The TLS server's hybrid. **Built:** [`tls-server.md`](tls-server.md) §14 | cancho | about 100 lines, 15 cases of the lying client, 12 mutants |
+| 6 | The TLS client's hybrid, the setting and the accessor of §7.4. **Built:** [`tls-parity.md`](tls-parity.md) §7 | cancho | about 260 lines, 31 cases of the lying server and 14 of the lying client, 21 mutants |
 | 7 | The interop matrix with the group, `tls-parity.md` §6.9 and the READMEs rewritten to say what is true | all three | documents and CI |
 
 Slice 4 needs only encapsulation, so it can follow slice 3 while 5 and 6 are written.

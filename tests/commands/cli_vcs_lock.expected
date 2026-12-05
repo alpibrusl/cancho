@@ -75,9 +75,9 @@ step 1: vcs lock --store <root>/packages/net-sockets/.cancho-vcs -o out.lock --a
 == a store of packages/, all: tls/.cancho-vcs/tls
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls -o out.lock --all
   exit 0
-  out: 134 lines, 3931298804 2431
+  out: 140 lines, 1594974420 2535
   err: (nothing)
-  file ./out.lock 753370866 38230
+  file ./out.lock 2812749183 39936
 == a store of packages/, all: tls/.cancho-vcs/tls_cident
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_cident -o out.lock --all
   exit 0
@@ -87,9 +87,9 @@ step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_cident -o out.lock 
 == a store of packages/, all: tls/.cancho-vcs/tls_client
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_client -o out.lock --all
   exit 0
-  out: 47 lines, 1744349800 869
+  out: 51 lines, 3428678374 956
   err: (nothing)
-  file ./out.lock 3861752737 13439
+  file ./out.lock 3597357927 14594
 == a store of packages/, all: tls/.cancho-vcs/tls_client12
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_client12 -o out.lock --all
   exit 0
@@ -108,7 +108,7 @@ step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_client12 -o out.loc
   out| locked take_alpn
   out| locked verify_data
   err: (nothing)
-  file ./out.lock 2802928033 4067
+  file ./out.lock 3559230168 4067
 == a store of packages/, all: tls/.cancho-vcs/tls_clientauth
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_clientauth -o out.lock --all
   exit 0
@@ -138,9 +138,9 @@ step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_clientauth -o out.l
 == a store of packages/, all: tls/.cancho-vcs/tls_hello
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_hello -o out.lock --all
   exit 0
-  out: 45 lines, 2126694377 929
+  out: 50 lines, 86980323 1037
   err: (nothing)
-  file ./out.lock 306472534 12965
+  file ./out.lock 3758012605 14408
 == a store of packages/, all: tls/.cancho-vcs/tls_identity
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_identity -o out.lock --all
   exit 0
@@ -150,15 +150,15 @@ step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_identity -o out.loc
 == a store of packages/, all: tls/.cancho-vcs/tls_message
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_message -o out.lock --all
   exit 0
-  out: 84 lines, 1744400968 1828
+  out: 89 lines, 3241446676 1965
   err: (nothing)
-  file ./out.lock 2894166630 24277
+  file ./out.lock 4196110112 25749
 == a store of packages/, all: tls/.cancho-vcs/tls_record
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_record -o out.lock --all
   exit 0
-  out: 128 lines, 1254199232 3024
+  out: 130 lines, 289041314 3060
   err: (nothing)
-  file ./out.lock 1404359633 37221
+  file ./out.lock 4194813414 37791
 == a store of packages/, all: tls/.cancho-vcs/tls_saved
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_saved -o out.lock --all
   exit 0
@@ -186,15 +186,15 @@ step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_saved -o out.lock -
 == a store of packages/, all: tls/.cancho-vcs/tls_server
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_server -o out.lock --all
   exit 0
-  out: 24 lines, 1673269056 462
+  out: 25 lines, 570842370 485
   err: (nothing)
-  file ./out.lock 675140899 6891
+  file ./out.lock 2425979276 7181
 == a store of packages/, all: tls/.cancho-vcs/tls_slot
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_slot -o out.lock --all
   exit 0
-  out: 193 lines, 612495687 3779
+  out: 195 lines, 2047493292 3811
   err: (nothing)
-  file ./out.lock 963074461 55331
+  file ./out.lock 2165448937 55897
 == a store of packages/, all: tls/.cancho-vcs/tls_ticket
 step 1: vcs lock --store <root>/packages/tls/.cancho-vcs/tls_ticket -o out.lock --all
   exit 0

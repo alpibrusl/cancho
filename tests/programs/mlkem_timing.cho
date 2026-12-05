@@ -1,0 +1,133 @@
+// `docs/mlkem-audit.md` section 5: the timing of `std.mlkem.encapsulate` and `std.mlkem.decapsulate`, for the
+// dudect-style test `scripts/mlkem_timing.py` runs.
+//
+// Standard input is one header line, `E` or `D`, then records in lowercase hex, back to back with no separator:
+// for `E` the 32 bytes of coins, for `D` the 1,088 bytes of a ciphertext. The key is the one of the seed
+// `seed()` below, which the script makes too: one key, since the time of making a key again depends on its seed
+// of the matrix, which is public (`docs/mlkem-audit.md` section 3).
+//
+// Everything is read and decoded before anything is timed. Each call's time is read with the `tick` library's
+// `cancho_tick` (a cycle counter, `scripts/gcm_timing.py`), so this program is built with `-l tick -L <dir>`;
+// the times are printed, one a line, once every call has run.
+import std.buffer;
+import std.io;
+import std.mlkem;
+
+extern fn cancho_tick[&f](ffi: &f Ffi("tick")) -> [ffi("tick")] int;
+
+fn read_stdin[&h, &i](heap: &!h Heap, io: &!i Io, text: buffer.Buffer) -> [heap, io_read] buffer.Buffer {
+    var out = text;
+    var c = getchar(io);
+    while c >= 0 {
+        out = buffer.push(heap, out, byte_of(c));
+        c = getchar(io);
+    }
+    return out;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+// Byte `i` of the seed of the one key: the script's `SEED`.
+fn seed_byte(i: int) -> [] int {
+    return i * 37 + 11 & 255;
+}
+
+// Decodes the records into `all`, then times every call into `times`.
+fn time_into[&f, &s, &a, &t, &w](ffi: &f Ffi("tick"), s: &s [byte], op: int, size: int, all: &!a [byte], times: &!t [int], work: &!w [int]) -> [ffi("tick")] int {
+    var j = 0;
+    while j < len(all) {
+        all[j] = byte_of(nibble(int_of(s[2 + 2 * j])) * 16 + nibble(int_of(s[3 + 2 * j])));
+        j = j + 1;
+    }
+    region r {
+        let seed = alloc_slice[r](mlkem.seed_len(), byte_of(0));
+        let ek = alloc_slice[r](mlkem.ek_len(), byte_of(0));
+        let ct = alloc_slice[r](mlkem.ct_len(), byte_of(0));
+        let secret = alloc_slice[r](mlkem.secret_len(), byte_of(0));
+        j = 0;
+        while j < len(seed) {
+            seed[j] = byte_of(seed_byte(j));
+            j = j + 1;
+        }
+        mlkem.public_key(seed, ek, work);
+        var i = 0;
+        while i < len(times) {
+            let rec = all[i * size..i * size + size];
+            let t0 = cancho_tick(ffi);
+            if op == 69 {
+                mlkem.encapsulate(ek, rec, ct, secret, work);
+            } else {
+                mlkem.decapsulate(seed, rec, secret, work);
+            }
+            times[i] = cancho_tick(ffi) - t0;
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+fn time_all[&h, &i, &f, &s](heap: &!h Heap, io: &!i Io, ffi: &f Ffi("tick"), s: &s [byte]) -> [heap, io_write, ffi("tick")] int {
+    let op = int_of(s[0]);
+    var size = mlkem.ct_len();
+    if op == 69 {
+        size = mlkem.coins_len();
+    }
+    let count = (len(s) - 2) / (2 * size);
+    // On the heap: a region holds at most one 64 KiB chunk.
+    let all = box_slice(heap, count * size, byte_of(0));
+    let times = box_slice(heap, count, 0);
+    let work = box_slice(heap, mlkem.work_len(), 0);
+    borrow mut all as &!x in {
+        borrow mut times as &!y in {
+            borrow mut work as &!z in {
+                time_into(ffi, s, op, size, contents(x), contents(y), contents(z));
+            }
+        }
+    }
+    borrow times as &y in {
+        let t = contents(y);
+        var i = 0;
+        while i < len(t) {
+            io.print_int(io, t[i]);
+            io.newline(io);
+            i = i + 1;
+        }
+    }
+    unbox_slice(heap, all);
+    unbox_slice(heap, times);
+    unbox_slice(heap, work);
+    return 0;
+}
+
+fn run[&h, &i, &f](heap: &!h Heap, io: &!i Io, ffi: &f Ffi("tick")) -> [heap, io_read, io_write, ffi("tick")] int {
+    var text = buffer.empty(heap, 1 << 20);
+    text = read_stdin(heap, io, text);
+    borrow text as &b in {
+        time_all(heap, io, ffi, buffer.bytes(b));
+    }
+    buffer.drop(heap, text);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(fs);
+    let tick = narrow(ffi, "tick");
+    borrow tick as &f in {
+        borrow mut heap as &!h in {
+            borrow mut io as &!i in {
+                run(h, i, f);
+            }
+        }
+    }
+    release(tick);
+    release(heap);
+    release(io);
+    return 0;
+}

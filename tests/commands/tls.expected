@@ -1,6 +1,6 @@
 ok the driver builds
 ok every recorded handshake replays byte for byte (14)
-ok every lying server is refused with its own tag (84)
+ok every lying server is refused with its own tag (115)
 ok the same bytes in any split give the same connection (one byte a line, and the flight in one line)
 ok a certificate from another CA is refused
 ok every ServerHello rule is refused with its own tag (26), and a bit flipped in the encrypted flight is a bad record MAC
