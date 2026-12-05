@@ -1770,7 +1770,9 @@ The server has a fourth group, 0x11EC. Three files changed, about a hundred line
 **The rules, as the code has them.**
 
 - **A share of the hybrid is taken wherever it stands in the ClientHello**, before any classical share. The client
-  said it can; the server prefers it. There is no setting yet: the three values of `mlkem.md` §7.4 are slice 6's.
+  said it can; the server prefers it. ~~There is no setting yet~~ *Since slice 6 there is: `tls.set_post_quantum`,
+  with what a server does under `off` and `require`, [`tls-parity.md`](tls-parity.md) §7.1. This section is `offer`,
+  the default.*
 - **No round trip is spent to get it.** A client that lists the hybrid and sends only an X25519 share gets X25519. A
   HelloRetryRequest names the hybrid only for a client that lists no classical group of the server's.
   **OpenSSL 3.5.9 does otherwise:** given the hybrid listed and an X25519 share, it retries for the hybrid
@@ -1827,7 +1829,7 @@ itself and the handshake finishes only if both secrets are the server's.
   group when it is not listed: `tls-server-illegal-parameter`.
 
 `mlkem.md` §7.5 also asked for "a ciphertext with a bit flipped". The server makes the ciphertext and does not read
-one, so that case is the lying *server's*, in slice 6.
+one, so that case is the lying *server's*: [`tls-parity.md`](tls-parity.md) §7.3 has it.
 
 ### 14.4 The differential
 
@@ -1872,10 +1874,9 @@ hello, left to its own choice of shares. A browser's was 1,818 (§5.2).*
 
 ### 14.7 Not done here
 
-- **The setting** (`off`, `offer`, `require`) **and `tls.group`**: slice 6. Until then a server cannot be told to
-  refuse a classical handshake, nor to answer as it did before this change.
-- **The client.** `packages/tls`'s own client does not send the group, so the gate's tests of client against server
-  agree on X25519 as before.
+- ~~The setting and the client~~ *Built since, in slice 6:* [`tls-parity.md`](tls-parity.md) §7. `packages/tls`'s
+  client sends the hybrid's share by default now, so the gate's tests of client against server agree on the hybrid
+  where neither side was told otherwise.
 - **The fuzzing corpus** was not extended and AFL++ was not run on this change (it is not on this machine).
   `scripts/tls_fuzz.py --server` takes the liar's honest connections as its seeds, the hybrid's among them:
   **200,000 mutated connections over 112 recorded handshakes, 0 traps**.

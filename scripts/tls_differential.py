@@ -351,6 +351,9 @@ def completed(cls, step):
     return wrapped
 
 
+# What the first ClientHello must hold is a rule of `packages/tls` (its groups, its shares' derivations), not of TLS.
+tls_liar.Server.check_first_hello = lambda self, hello: None
+
 for _cls, _step in ((tls_liar.Server, "check_client_finished"), (tls_liar.Server12, "check_request")):
     setattr(_cls, _step, completed(_cls, _step))
 
@@ -548,9 +551,14 @@ def main():
     if sys.argv[1:2] == ["--handshakes"]:
         sys.exit(1 if handshakes(os.path.abspath(sys.argv[2])) else 0)
     wanted = sys.argv[1:]
-    differ = alerts = agree = known = 0
+    differ = alerts = agree = known = skipped = 0
     for name, tag, alert, encrypted, fn, server_class in tls_liar.CASES:
         if wanted and not any(w in name for w in wanted):
+            continue
+        if name.startswith("hybrid ") or "the hybrid" in name:
+            # The cases of the post-quantum setting (docs/mlkem.md §7.5) ask the client for one of its three
+            # values, which `s_client` has no word for, and check a ClientHello that is `packages/tls`'s own.
+            skipped += 1
             continue
         ours = ("accepted", None) if tag == "ok" else ("refused", alert)
         *theirs, step = openssl_outcome(name, fn, server_class)
@@ -575,7 +583,7 @@ def main():
             note += f" | {EXPECTED[name]}"
         print(f"{verdict:6} | {name} | packages/tls: {show(ours)} ({tag}) | openssl: {show(theirs)}{note}", flush=True)
     print(f"differential: {agree} agree, {alerts} differ in the alert only, {known} differ as documented, "
-          f"{differ} differ otherwise")
+          f"{differ} differ otherwise; {skipped} cases of the post-quantum setting not run")
     sys.exit(1 if differ else 0)
 
 

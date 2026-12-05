@@ -94,6 +94,15 @@ pub fn share_len(group: int) -> [] int {
     return 0;
 }
 
+// The length of a server's share of `group`: `share_len`, and the hybrid's 1,120 bytes (`tls_client` refuses it
+// when the hybrid was not offered).
+pub fn server_share_len(group: int) -> [] int {
+    if group == group_x25519mlkem768() {
+        return hybrid_server_share_len();
+    }
+    return share_len(group);
+}
+
 // The longest cookie a HelloRetryRequest may carry here. RFC 8446 allows
 // 2^16 - 1 bytes; a stateless server's cookie is a few hundred, and a
 // longer one is refused rather than grow every slot (`docs/tls-parity.md`
@@ -179,7 +188,7 @@ pub fn copy_to[&s, &o](src: &s [byte], out: &!o [byte], at: int) -> [] int {
 // share, the longest cookie, the fixed extensions, and a ticket of
 // `max_ticket()` bytes with a SHA-384 binder.
 pub fn max_client_hello() -> [] int {
-    return 704 + max_cookie() + 6 + 4 + 2 + 2 + max_ticket() + 4 + 2 + 1 + 48 + 4 + 2 + tls_slot_alpn_cap();
+    return 704 + max_cookie() + 6 + 4 + 2 + 2 + max_ticket() + 4 + 2 + 1 + 48 + 4 + 2 + tls_slot_alpn_cap() + 2 + 4 + hybrid_client_share_len();
 }
 
 // The longest ALPN offer in wire form (`tls_slot.alpn_offer_cap()`; this
@@ -216,6 +225,14 @@ pub fn binders_len(hash_len: int) -> [] int {
 // ALPN offer in wire form (`docs/tls-parity.md` §6.6), sent as the extension
 // between `signature_algorithms_cert` and `supported_versions`.
 pub fn client_hello[&r, &s, &k, &c, &h, &t, &a, &o](random: &r [byte], session_id: &s [byte], group: int, share: &k [byte], cookie: &c [byte], host: &h [byte], modes: bool, ticket: &t [byte], age: int, hash_len: int, alpn: &a [byte], out: &!o [byte]) -> [] int {
+    return client_hello_pq(random, session_id, group, share, 0, share[0..0], cookie, host, modes, ticket, age, hash_len, alpn, out);
+}
+
+// `client_hello` with the post-quantum hybrid group (`docs/mlkem.md` §7.2). `pq` 0: the hello above, to the byte.
+// Otherwise `supported_groups` lists X25519MLKEM768 first. `hybrid`, if not empty, is a share of it, sent before
+// `share`; `share`, if empty, is not sent (an engine that requires the hybrid still lists the other groups, so a
+// server without it answers with a retry or TLS 1.2, which the client can name: `tls-pq-required`).
+pub fn client_hello_pq[&r, &s, &k, &q, &c, &h, &t, &a, &o](random: &r [byte], session_id: &s [byte], group: int, share: &k [byte], pq: int, hybrid: &q [byte], cookie: &c [byte], host: &h [byte], modes: bool, ticket: &t [byte], age: int, hash_len: int, alpn: &a [byte], out: &!o [byte]) -> [] int {
     var at = 4;
     at = put(out, at, 0x0303, 2);
     at = copy_to(random, out, at);
@@ -258,8 +275,15 @@ pub fn client_hello[&r, &s, &k, &c, &h, &t, &a, &o](random: &r [byte], session_i
     at = put(out, at, 0, 2);
     // supported_groups: x25519, secp256r1, secp384r1.
     at = put(out, at, 10, 2);
-    at = put(out, at, 8, 2);
-    at = put(out, at, 6, 2);
+    var groups = 6;
+    if pq != 0 {
+        groups = 8;
+    }
+    at = put(out, at, groups + 2, 2);
+    at = put(out, at, groups, 2);
+    if pq != 0 {
+        at = put(out, at, group_x25519mlkem768(), 2);
+    }
     at = put(out, at, group_x25519(), 2);
     at = put(out, at, group_p256(), 2);
     at = put(out, at, group_p384(), 2);
@@ -304,13 +328,27 @@ pub fn client_hello[&r, &s, &k, &c, &h, &t, &a, &o](random: &r [byte], session_i
     at = put(out, at, 4, 1);
     at = put(out, at, 0x0304, 2);
     at = put(out, at, 0x0303, 2);
-    // key_share: one share.
+    // key_share: one share, or the hybrid's and then that one.
+    var shares = 0;
+    if len(hybrid) > 0 {
+        shares = shares + len(hybrid) + 4;
+    }
+    if len(share) > 0 {
+        shares = shares + len(share) + 4;
+    }
     at = put(out, at, 51, 2);
-    at = put(out, at, len(share) + 6, 2);
-    at = put(out, at, len(share) + 4, 2);
-    at = put(out, at, group, 2);
-    at = put(out, at, len(share), 2);
-    at = copy_to(share, out, at);
+    at = put(out, at, shares + 2, 2);
+    at = put(out, at, shares, 2);
+    if len(hybrid) > 0 {
+        at = put(out, at, group_x25519mlkem768(), 2);
+        at = put(out, at, len(hybrid), 2);
+        at = copy_to(hybrid, out, at);
+    }
+    if len(share) > 0 {
+        at = put(out, at, group, 2);
+        at = put(out, at, len(share), 2);
+        at = copy_to(share, out, at);
+    }
     if len(cookie) > 0 {
         // cookie: the HelloRetryRequest's, unchanged (RFC 8446 §4.2.2).
         at = put(out, at, 44, 2);
@@ -512,13 +550,14 @@ pub fn server_hello[&b, &s, &i](b: &b [byte], session_id: &s [byte], info: &!i [
                 return tls_record.decode_error();
             }
             if retry {
-                // A HelloRetryRequest names a group, with no share: one
-                // offered, and not X25519, whose share was sent.
+                // A HelloRetryRequest names a group, with no share: one of the
+                // classical three. `tls_client` refuses X25519 when its share
+                // was sent, and any of them when the hybrid is required.
                 if size != 2 {
                     return tls_record.decode_error();
                 }
                 group = get(b, body, 2);
-                if group != group_p256() && group != group_p384() {
+                if group != group_p256() && group != group_p384() && group != group_x25519() {
                     return tls_record.key_share();
                 }
             } else {
@@ -526,7 +565,7 @@ pub fn server_hello[&b, &s, &i](b: &b [byte], session_id: &s [byte], info: &!i [
                     return tls_record.decode_error();
                 }
                 group = get(b, body, 2);
-                let want = share_len(group);
+                let want = server_share_len(group);
                 if want == 0 || size != 4 + want || get(b, body + 2, 2) != want {
                     return tls_record.key_share();
                 }

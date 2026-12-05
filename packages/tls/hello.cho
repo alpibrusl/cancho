@@ -149,6 +149,14 @@ pub fn group_bit(group: int) -> [] int {
     return 0;
 }
 
+// `group_bit` for a server whose hybrid group is on (`pq` 1) or off (0).
+fn bit_of(group: int, pq: int) -> [] int {
+    if pq == 0 && group == tls_message.group_x25519mlkem768() {
+        return 0;
+    }
+    return group_bit(group);
+}
+
 // The length of a client's share of `group`, one of this server's: the classical groups' is the same both ways,
 // the hybrid's is not.
 pub fn client_share_len(group: int) -> [] int {
@@ -279,7 +287,7 @@ fn server_name[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] 
 // `key_share` (§4.2.8): each share of this server's groups is kept, at
 // its group's length; others (another hybrid, GREASE) are skipped. Two shares
 // of one group are refused, as §4.2.8 lets a server.
-fn key_share[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] int {
+fn key_share[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int], pq: int) -> [] int {
     if size < 2 || tls_message.get(b, at, 2) + 2 != size {
         return tls_record.server_client_hello_format();
     }
@@ -295,7 +303,7 @@ fn key_share[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] in
         if n == 0 || p + 4 + n > end {
             return tls_record.server_client_hello_format();
         }
-        let bit = group_bit(group);
+        let bit = bit_of(group, pq);
         if bit != 0 {
             if seen & bit != 0 || n != client_share_len(group) {
                 return tls_record.server_illegal_parameter();
@@ -426,6 +434,12 @@ fn u16_list_has[&b](b: &b [byte], at: int, size: int, prefix: int, want: int) ->
 // of: version (from `supported_versions` alone), compression, a missing extension, a share outside
 // `supported_groups`, suite, signature scheme, group.
 pub fn client_hello[&b, &i](b: &b [byte], info: &!i [int]) -> [] int {
+    return client_hello_as(b, info, 1);
+}
+
+// `client_hello` for a server whose hybrid group is on (`pq` 1) or off (0): off, X25519MLKEM768 is a group
+// this server does not have, its share skipped unread, as it was before the group existed.
+pub fn client_hello_as[&b, &i](b: &b [byte], info: &!i [int], pq: int) -> [] int {
     var k = 0;
     while k < ch_info_len() {
         info[k] = 0;
@@ -501,7 +515,7 @@ pub fn client_hello[&b, &i](b: &b [byte], info: &!i [int]) -> [] int {
                             groups_seen = true;
                             var q = body + 2;
                             while q < body + size {
-                                info[ch_groups()] = info[ch_groups()] | group_bit(tls_message.get(b, q, 2));
+                                info[ch_groups()] = info[ch_groups()] | bit_of(tls_message.get(b, q, 2), pq);
                                 q = q + 2;
                             }
                         }
@@ -521,7 +535,7 @@ pub fn client_hello[&b, &i](b: &b [byte], info: &!i [int]) -> [] int {
                         }
                     } else if kind == 51 {
                         shares_seen = true;
-                        code = key_share(b, body, size, info);
+                        code = key_share(b, body, size, info, pq);
                     } else if kind == 16 {
                         // ALPN (RFC 7301 §3.1): a list of non-empty names.
                         if size < 2 || tls_message.get(b, body, 2) + 2 != size || size == 2 {

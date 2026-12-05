@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: slices 1 to 5 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md), cancho-ssh's hybrid exchange (§8), the TLS server's ([`tls-server.md`](tls-server.md) §14)); the TLS client, the setting and the matrix are design. Not independently reviewed.** The owner's word, 2026-12-04: cancho is to be
+> **Status: slices 1 to 6 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md), cancho-ssh's hybrid exchange (§8), the TLS server's ([`tls-server.md`](tls-server.md) §14), the TLS client's and the setting ([`tls-parity.md`](tls-parity.md) §7)); the matrix is to do. Not independently reviewed.** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -343,6 +343,8 @@ bytes; the server's is the ciphertext then its X25519 share, 1,120 bytes; the sh
   it is where Chrome met middleboxes that assumed otherwise (§6.9 **[read]**); the caller can turn the hybrid off.
 - The server's share must be exactly 1,120 bytes, else `illegal_parameter`.
 
+*Built: [`tls-parity.md`](tls-parity.md) §7, with what was not run. `max_client_hello` grew by 1,222 (the entry's four bytes and the group's two with the share), not 1,220.*
+
 ### 7.3 What does not change
 
 TLS 1.2 has no hybrid group, so a caller that requires post-quantum gets TLS 1.3 or nothing. Certificates and
@@ -354,8 +356,15 @@ group turned off, every existing suite must pass byte for byte as it does now.
 - **A setting of three values [choice]:** `off` (today's hello, to the byte), `offer` (the default: §7.1 and §7.2), and
   `require` (a handshake that would finish on a classical group is refused instead, with its own tag,
   `tls-pq-required`; a server then sends a HelloRetryRequest for the hybrid before it gives up).
+  *Built as `tls.set_post_quantum(engine, tls.pq_off() | pq_offer() | pq_require())`; a value that is none of the
+  three is `tls-pq-config`. One thing the build decided that this did not say: a client under `require` still lists
+  the classical groups, and sends no share of them, so that a server without the hybrid answers in a way the client
+  can name (`tls-pq-required`) where a hello listing the hybrid alone got only an alert
+  ([`tls-parity.md`](tls-parity.md) §7.1).*
 - **An accessor, `tls.group(ints)`**, answers the group a connection agreed on, so a program can write it in its log.
-  cancho-os's record of a connection out is the first place for it.
+  cancho-os's record of a connection out is the first place for it. *`tls.group(engine, slot)` existed already and
+  answers 4588 (`tls.group_hybrid()`) for the hybrid; before the server has chosen it answers the client's first
+  share's group. cancho-os's record does not write it yet.*
 
 ### 7.5 Gates
 
@@ -452,7 +461,7 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 | 3 | The constant-time audit of §6 as its own PR, with what it found written in this document. **Run:** [`mlkem-audit.md`](mlkem-audit.md) | cancho | four scripts, a gate test, and the module's arithmetic on secrets made wrapping |
 | 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests. **Built:** cancho-ssh#3, cancho-os#173 (§8) | cancho-ssh, cancho-os | about 150 lines |
 | 5 | The TLS server's hybrid. **Built:** [`tls-server.md`](tls-server.md) §14 | cancho | about 100 lines, 15 cases of the lying client, 12 mutants |
-| 6 | The TLS client's hybrid, the setting and the accessor of §7.4 | cancho | the same |
+| 6 | The TLS client's hybrid, the setting and the accessor of §7.4. **Built:** [`tls-parity.md`](tls-parity.md) §7 | cancho | about 260 lines, 31 cases of the lying server and 14 of the lying client, 21 mutants |
 | 7 | The interop matrix with the group, `tls-parity.md` §6.9 and the READMEs rewritten to say what is true | all three | documents and CI |
 
 Slice 4 needs only encapsulation, so it can follow slice 3 while 5 and 6 are written.

@@ -244,6 +244,7 @@ class Client:
         self.retried = False
         self.expect_suite = None
         self.expect_group = None
+        self.pq = None  # the server's post-quantum setting, when a case sets it (`setup`)
         self.expect_sni_ack = True
         self.expect_alpn = None
         self.expect_chain = [der(MAIN), der(CA)]
@@ -263,9 +264,14 @@ class Client:
         self.sh_psk = None
 
     # ---- setting up the server ----
-    def setup(self, alpn=None, identities=None, seed=SEED, tickets=None, keys=None):
+    def setup(self, alpn=None, identities=None, seed=SEED, tickets=None, keys=None, pq=None):
         f = self.c.ask(f"E {seed.hex()}")
         assert f[:2] == ["0", "ok"], f
+        self.pq = pq
+        if pq is not None:
+            # The post-quantum setting (docs/mlkem.md section 7.4): 0 off, 1 offer (the default), 2 require.
+            f = self.c.ask(f"J {pq}")
+            assert f[:3] == ["0", "ok", "0"], f
         for chain, key, names in identities or [(CHAIN, key_pem(MAIN_KEY), HOST),
                                                 (OTHER_CHAIN, key_pem(OTHER_KEY, sec1=True), b"*.other.cancho.test")]:
             f = self.c.ask(f"I {chain.hex()} {key.hex()} {names.hex()} {NOW_MS}")
@@ -317,6 +323,8 @@ class Client:
         shares = b""
         for g in self.share_groups:
             share = self.public_share(g)[:SHARE_LEN.get(g, 1216)]
+            # A case's own bytes for a group's share.
+            share = getattr(self, "share_override", {}).get(g, share)
             shares += u16(g) + u16(len(share)) + share
         e += ext(51, u16(len(shares)) + shares)
         if self.alpn is not None:
@@ -457,6 +465,7 @@ class Client:
         if self.expect_suite is not None:
             assert self.suite == self.expect_suite, f"suite {self.suite:#x}, wanted {self.expect_suite:#x}"
         group = int.from_bytes(ks[:2], "big")
+        self.group = group
         if self.expect_group is not None:
             assert group == self.expect_group, f"group {group:#x}"
         assert int.from_bytes(ks[2:4], "big") == len(ks) - 4 == SERVER_SHARE_LEN[group]
@@ -571,6 +580,10 @@ class Client:
         """The rest of an honest connection: data both ways, a KeyUpdate, close_notify both ways."""
         f = self.finish()
         assert f[2] == "3", f"established: {f[:3]}"
+        if self.pq is not None:
+            # `tls.group`, by the setting's line again: what a program writes in its log.
+            f = self.c.ask(f"J {self.pq}")
+            assert f[:2] == ["0", "ok"] and int(f[2]) == self.group, f"tls.group {f[2]}, the exchange was {self.group:#x}"
         f = self.c.feed(self.write.seal(23, b"GET / HTTP/1.0\r\n\r\n"))
         assert self.c.received.endswith(b"GET / HTTP/1.0\r\n\r\n"), "the request received"
         f = self.c.ask(f"W {b'HTTP/1.0 200 OK'.hex()}")
@@ -630,9 +643,10 @@ def refused_hello(name, tag, alert, **kw):
     """A ClientHello the server refuses, built from the honest one with `kw` changed."""
     hello = kw.pop("hello", None)
     alpn = kw.pop("setup_alpn", None)
+    pq = kw.pop("setup_pq", None)
 
     def run(c):
-        c.setup(alpn=alpn)
+        c.setup(alpn=alpn, pq=pq)
         for k, v in kw.items():
             setattr(c, k, v)
         c.send_hello(hello(c) if hello else None)
@@ -735,12 +749,12 @@ def honest_hybrid_listed(c):
     c.honest()
 
 
-def retry_case(group, groups, shares, suite):
+def retry_case(group, groups, shares, suite, pq=None):
     def run(c):
         c.suites = [suite]
         c.groups, c.share_groups = groups, shares
         c.expect_group, c.expect_suite = group, suite
-        c.setup()
+        c.setup(pq=pq)
         c.send_hello()
         c.retry()
         c.flight()
@@ -1239,6 +1253,79 @@ def off_curve(c):
     c.setup()
     bad = b"\4" + bytes(31) + b"\1" + bytes(31) + b"\1"
     c.send_hello(c.client_hello(body=replace_ext(c, 51, u16(69) + u16(P256) + u16(65) + bad)))
+
+
+# ---- The setting (docs/mlkem.md section 7.4): off, offer (every case above, the default), require ----
+
+def setting_case(name, pq, groups, shares, group, tag="ok"):
+    @case(name, tag)
+    def run(c):
+        c.groups, c.share_groups, c.expect_group = groups, shares, group
+        c.honest(pq=pq)
+    return run
+
+
+setting_case("the hybrid offered, said in so many words: its share chosen", 1, [MLKEM, X25519], [MLKEM, X25519], MLKEM)
+setting_case("the hybrid off: its share beside the X25519 one is skipped, X25519", 0, [MLKEM, X25519], [MLKEM, X25519], X25519)
+setting_case("the hybrid off: X25519 alone, as ever", 0, [X25519, P256], [X25519], X25519)
+setting_case("the hybrid required: its share chosen", 2, [MLKEM, X25519], [MLKEM, X25519], MLKEM)
+setting_case("the hybrid required: its share alone", 2, [MLKEM], [MLKEM], MLKEM)
+
+case("the hybrid required: listed with only an X25519 share, a HelloRetryRequest for the hybrid", "ok")(
+    retry_case(MLKEM, [X25519, MLKEM, P256], [X25519], 0x1303, pq=2))
+case("the hybrid off: a P-521 share, the hybrid and P-256 listed: the retry is for P-256", "ok")(
+    retry_case(P256, [P521, MLKEM, P256], [P521], 0x1303, pq=0))
+
+
+def bad_key(c):
+    share = c.public_share(MLKEM)
+    return coefficient(share, 0, 3329)
+
+
+@case("the hybrid off: a share of it that is no key (a coefficient at the modulus) is skipped unread, X25519", "ok")
+def off_bad_share(c):
+    c.groups, c.share_groups, c.expect_group = [MLKEM, X25519], [MLKEM, X25519], X25519
+    c.share_override = {MLKEM: bad_key(c)}
+    c.honest(pq=0)
+
+
+@case("the hybrid off: a share of it one byte short is skipped unread, X25519", "ok")
+def off_short_share(c):
+    c.groups, c.share_groups, c.expect_group = [MLKEM, X25519], [MLKEM, X25519], X25519
+    c.share_override = {MLKEM: c.public_share(MLKEM)[:-1]}
+    c.honest(pq=0)
+
+
+refused_hello("the hybrid off: a client that lists it alone has no group of this server's",
+              "tls-server-group", 40, setup_pq=0, groups=[MLKEM], share_groups=[MLKEM])
+refused_hello("the hybrid required: a client that does not list it", "tls-pq-required", 71, setup_pq=2,
+              groups=[X25519, P256, P384], share_groups=[X25519])
+refused_hello("the hybrid required: a client with every classical share and no word of the hybrid", "tls-pq-required", 71,
+              setup_pq=2, groups=[X25519, P256, P384], share_groups=[X25519, P256, P384])
+
+
+@case("the hybrid required: after the retry for it, a second ClientHello with an X25519 share again",
+      "tls-server-retry-share", 47)
+def require_retry_classical(c):
+    c.groups, c.share_groups = [X25519, MLKEM], [X25519]
+    c.setup(pq=2)
+    c.send_hello()
+    (rec, *rest) = c.c.take()
+    random, suite, ks = c.parse_server_hello(rec[5:])
+    assert random == HRR and int.from_bytes(ks, "big") == MLKEM, "a retry for the hybrid"
+    c.suite = suite
+    c.transcript = message(254, c.hash(c.transcript).digest()) + rec[5:]
+    c.retried = True
+    hello2 = c.client_hello()
+    c.c.feed(plain_record(22, hello2))
+
+
+@case("the setting given a value that is none of the three", "tls-pq-config", None, None)
+def setting_bad_value(c):
+    f = c.c.ask(f"E {SEED.hex()}")
+    for bad in (3, 7):
+        f = c.c.ask(f"J {bad}")
+        assert f[:2] == ["-75", "tls-pq-config"], f
 
 
 # X25519MLKEM768's share (docs/mlkem.md sections 5.2 and 7.1): 1,184 bytes of encapsulation key, then 32 of X25519.

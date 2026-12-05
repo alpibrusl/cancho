@@ -2,6 +2,8 @@
 
 > **§6 (client certificates, ALPN, and the revocation and ML-KEM decisions, #386): design, then built in the same PR; see §6.**
 >
+> **§7 (X25519MLKEM768 in the client, and the setting `off`, `offer`, `require`): built, slice 6 of [`mlkem.md`](mlkem.md). §6.9 is the decision as it stood before.**
+>
 > **Status: built (#207, all five PRs): AES-GCM (§3.1.1), P-256 and P-384 key exchange (`docs/ecdh.md`), TLS 1.3's AES-GCM suites and HelloRetryRequest (§3.3.1), TLS 1.2 (§3.4.1).** Sub-issue 10 of the self-contained TLS 1.3 client (#197). The issue asked for a
 > measured number of receivers needing TLS 1.2 or AES-GCM before anything is built. That number cannot be measured here, and
 > the requirement replaces it: **the maintainer's requirement is that the pure client be equivalent to the OpenSSL backend**
@@ -899,5 +901,164 @@ all replay as recorded: nothing was re-recorded, and the ClientHello is byte for
    x86-64.
 4. **Timing.** The signature is `std.ecdsa_sign`'s, whose constant-time argument and branch audit are `docs/ecdsa-sign.md` §2 and §6; the client adds no new
    secret-dependent branch (the code that reads the key is `tls_cident.key` and `point`, two slices handed to the signer). No dudect test of the client handshake as a whole.
-5. **Revocation and X25519MLKEM768** are §6.8 and §6.9, for a person.
+5. **Revocation and X25519MLKEM768** are §6.8 and §6.9, for a person. *X25519MLKEM768 was decided and built since: §7.*
 6. **Not independently reviewed (#209),** as the rest of the client.
+
+## 7. X25519MLKEM768 in the client, and the setting: as built
+
+*Slice 6 of [`mlkem.md`](mlkem.md), whose §7.2 and §7.4 are the design; §6.9 above is the decision it reopened. Numbers
+are **[measured]** on this change, each with the command that gives it, on one Linux x86-64 machine (a Xeon at
+2.10 GHz). Nothing here has been independently reviewed, and the hybrid has not been run on AArch64 or on a board.*
+
+### 7.1 What was built
+
+```cancho
+tls.set_post_quantum(engine, tls.pq_off() | tls.pq_offer() | tls.pq_require()) -> [] int
+tls.group(engine, slot) -> [] int        // as before; 4588 is tls.group_hybrid()
+```
+
+**The setting is the engine's**, for the connections it starts or serves from then on, and `pq_offer()` is what an
+engine has when nobody set it: a program built with this package sends the hybrid's share without a line changed.
+Any other value is refused, `tls-pq-config`, and the engine keeps what it had.
+
+| Setting | A client | A server |
+|---|---|---|
+| `pq_off()` | the ClientHello of before the group, byte for byte, its X25519 scalar the slot's 32 secret bytes as before | a share of the hybrid is passed over unread, and the group is none of the server's |
+| `pq_offer()` | lists the hybrid first and sends two shares, the hybrid's 1,216 bytes and X25519's; takes whichever the server answers with | [`tls-server.md`](tls-server.md) §14: a share of the hybrid is taken before any other, and no round trip is spent to get one |
+| `pq_require()` | lists every group, the hybrid first, and sends the hybrid's share alone; a ServerHello on a classical group, a HelloRetryRequest that names one, or TLS 1.2 is `tls-pq-required` | a client with no hybrid share is asked for one by a HelloRetryRequest if it lists the group, and refused `tls-pq-required` (alert 71, `insufficient_security`) if it does not |
+
+**The rules, as the code has them.**
+
+- **With the hybrid offered or required, no share's secret is the slot's 32 secret bytes** (`mlkem.md` §7.2). ML-KEM's
+  64-byte seed is `HKDF-Expand-Label(them, "mlkem seed")`, the hybrid's X25519 scalar `"hybrid x25519"`, the classical
+  share's scalar `"x25519"`. The lying server computes each from the bytes the driver was given and refuses a
+  ClientHello whose keys are any others; the three mutants that merge two derivations are killed (§7.5).
+- **`require` lists the classical groups it will not use.** *This is a decision the build made, and not what was
+  first written:* a ClientHello that listed the hybrid alone got, from a server without it, a `handshake_failure`
+  alert and nothing more, and the program saw `tls-alert`. Listing the others makes that server answer with a
+  ServerHello or a HelloRetryRequest for a classical group, which the client refuses itself, so the program sees
+  `tls-pq-required` and knows why. No share of a classical group is sent, so no classical secret is ever agreed.
+- **A HelloRetryRequest for X25519 is refused** (`tls-key-share`) when the X25519 share was sent, as one for the hybrid
+  is: RFC 8446 §4.1.4 allows a retry only for a group whose share was not. One that carries only a cookie is answered
+  with the same shares again.
+- **The server's share is taken only if it was offered:** 1,120 bytes under the hybrid's number when the setting is
+  off, or after a retry to another group, is `tls-key-share`. So is any other length under it, and an X25519 half
+  that gives the all-zero secret.
+- **A ciphertext that is not the one the server meant fails at the server's Finished** (`tls-bad-record-mac`), and no
+  sooner: ML-KEM answers a wrong ciphertext with a secret of its own, by design, so one bit of the ciphertext, one bit
+  of the X25519 half and the two halves in the other order all end the same way, at the same message.
+- **TLS 1.2 has no hybrid.** With `offer` a TLS 1.2 server is answered as before (its key exchange uses the slot's
+  bytes as before: no hybrid share's secret is in use on that connection). With `require` its ServerHello is
+  `tls-pq-required`.
+- **`tls.group` is what it was:** the group of the share in use. *Before the server has chosen it answers what the
+  client's first share was for, which under `offer` is X25519:* read it once the handshake is done.
+- **Memory.** The slot does not grow. The first ClientHello is made in a region that holds the 1,216-byte share,
+  `std.mlkem`'s work area (2,080 words, 16,640 bytes) and the 64-byte seed, and is gone when the hello is written; the
+  ServerHello's decapsulation takes the same again. The seed is made a second time from the slot's bytes then: a slot
+  keeps 32 bytes of secret, as it did. The engine's own words are one more. **Not measured as
+  [`tls-memory.md`](tls-memory.md) did:** this is the code read, with `std.mlkem`'s measured work area.
+
+Resumption is unchanged in code: a ticket's `psk_dhe_ke` handshake sends the same shares.
+
+### 7.2 Interop
+
+`python3 scripts/tls_hybrid_interop.py <tls_many>`, new: one server and one setting a row, four connections at once,
+and what each must end with, `tls.group`'s answer or the refusal's tag. **25 rows, 25 ok**, on this machine.
+
+| Server | Its groups | `off` | `offer` | `require` |
+|---|---|---|---|---|
+| Python `ssl` 3.13 on OpenSSL 3.5.9 | its own (the hybrid first) | X25519 | the hybrid; and resumed, 4 of 4 | the hybrid |
+| | X25519 only | X25519 | X25519 | `tls-pq-required` |
+| | P-256 only (a HelloRetryRequest) | | P-256 | `tls-pq-required` |
+| | TLS 1.2 only | | X25519 | `tls-pq-required` |
+| Go `crypto/tls` 1.24.7 | its own (the hybrid among them) | X25519 | the hybrid; and resumed | the hybrid |
+| | the hybrid only | `tls-alert` | the hybrid; and resumed | the hybrid |
+| | X25519 only | | X25519 | `tls-pq-required` |
+| | P-256 only | | P-256 | `tls-pq-required` |
+| | TLS 1.2 only | | X25519 | `tls-pq-required` |
+
+**Not run:** `openssl s_server` (this machine's is 3.0.13, without ML-KEM; the OpenSSL above is the one inside
+Python), rustls, wolfSSL, nginx, any public host, and `packages/tls`'s own server with a real socket between them
+other than in the gate's tests. **The matrix that was there** (`python3 scripts/tls_interop.py <tls_many>`), with
+the client now sending the hybrid's share by default: **37 rows ok** here, Go's 17 and rustls's 20, of which Go's TLS
+1.3 rows now agree on the hybrid. Its wolfSSL, mbedTLS, Botan, BoringSSL, nginx and GnuTLS rows do not build or
+are not installed on this machine: CI runs them, and that run is the first time those servers see this ClientHello.
+Slice 7 is the matrix with the group.
+
+### 7.3 The lying server
+
+`python3 scripts/tls_liar.py <driver> tests/vectors/tls/liar.txt`: **115 connections** (84 before, each still byte for
+byte what it was, the client told `off` being the ClientHello they were recorded with), replayed by the gate's `tls`
+test on both backends. The server's ML-KEM is `scripts/mlkem_encaps.py`, FIPS 203's encapsulation written out in
+Python with the coins given, because pyca/cryptography draws its own and a recording must be the same each time;
+run as a program it checks itself against pyca (200 ciphertexts opened there, 0 differences).
+
+- **11 honest.** The hybrid taken with each of the three suites; a server without it taking the X25519 share; the
+  hybrid required and taken; `off` said in so many words; a retry to P-256, whose second ClientHello still lists the
+  hybrid and has one share; a retry with only a cookie, then the hybrid taken, and then X25519 taken; the same with
+  the hybrid required; and a TLS 1.2 server with the hybrid offered.
+- **20 that lie.** A hybrid share never offered, and after a retry to P-256; one byte short, one long, the client's
+  length, 32 bytes under the hybrid's number, 1,120 under X25519's; the X25519 half all zero, and of low order; a
+  retry for the hybrid and one for X25519, whose shares were sent (all `tls-key-share`). One bit of the ciphertext
+  flipped, its last bit, random bytes, a bit of the X25519 half, the halves in the other order
+  (`tls-bad-record-mac`). With the hybrid required: an X25519 ServerHello, a retry for X25519, one for P-256, a
+  TLS 1.2 ServerHello (`tls-pq-required`).
+
+The lying client (`scripts/tls_liar_client.py`, the server's) has **219 connections** (205): the 14 new are the
+setting's on a server, 9 answered and 5 refused, among them a hybrid share that is no key passed over unread when
+the setting is off, and a second ClientHello that again has only an X25519 share after the retry `require` sent.
+
+### 7.4 The differential and the fuzzing
+
+`python3 scripts/tls_differential.py`: **`59 agree, 17 differ in the alert only, 8 differ as documented`**, as before
+this change. **The 31 new cases are not in it**, and the script says so: they ask the client for a setting
+`openssl s_client` has no word for, and this machine's `openssl` has no ML-KEM. So no other client has been given
+this server's lies about the hybrid; what stands in for it is §7.2, where real servers answer honestly.
+
+`python3 scripts/tls_fuzz.py <driver> 200000`: the 10 honest hybrid connections of §7.3 are seeds now, the
+ServerHello with its 1,120-byte share a line to mutate. **200,000 mutated connections over 73 recorded handshakes, 0
+traps.** AFL++ was not run on this change (it is not on this machine).
+
+### 7.5 Mutants
+
+`python3 scripts/tls_mutants.py <cancho> --only hybrid` and `--only "a retry for X25519"`: **13 of 13 killed**, each
+by a named case of §7.3. The classical scalar left as the slot's bytes; the hybrid's scalar the classical one; the
+seed and the scalar one derivation; a hybrid share taken when not offered, and after a retry to another group;
+`require` taking a classical ServerHello, TLS 1.2, or following a retry to a classical group; `require` sending an
+X25519 share too; the two secrets in the other order; the all-zero X25519 secret taken; only ML-KEM's half used; a
+retry for X25519 followed though its share was sent.
+
+`python3 scripts/tls_server_mutants.py <cancho> --only hybrid` (and the two named `the setting takes any value`,
+`tls-pq-required sent as internal_error`): **20 of 20 killed**, the 12 of [`tls-server.md`](tls-server.md) §14.5 and 8 of the
+setting: `off` taking the share all the same; `require` taking a classical share, asking a client that does not
+list the group, or refusing without the retry; the engine not telling its connections either value; any value
+taken as a setting; the alert.
+
+The other mutants of both scripts were not run again for this change.
+
+### 7.6 What it costs
+
+`python3 scripts/tls_hybrid_interop.py <tls_many> --cost`: the client's CPU a full handshake against Python's `ssl`
+on OpenSSL 3.5.9 (200 connections less 1, over 199, the least of seven), LLVM backend, P-256 chain, and the bytes of
+the first ClientHello's record from §7.3's recordings.
+
+| Setting | Client CPU a handshake | ClientHello |
+|---|---|---|
+| `off` | 0.74 ms | 248 bytes |
+| `offer` | 1.00 ms | 1,470 bytes |
+| `require` | 1.02 ms | 1,434 bytes |
+
+The difference, about 0.27 ms, is one ML-KEM key generation and one decapsulation (73 and 148 µs alone,
+[`mlkem-results.md`](mlkem-results.md) §5), a second X25519 key under `offer`, and the hashing of the longer flights.
+Verifying the chain is still most of a client's handshake. **With `offer` the ClientHello no longer fits one TCP
+segment of 1,460 bytes**; §6.9 has what Chrome met when its hello first did not, and `pq_off()` is the way back.
+
+### 7.7 Not done here
+
+- **A flag on the examples and on `packages/http`** to choose the setting: only a program that holds the engine can
+  set it. `tests/programs/tls_many.cho` takes it as a word, for the tests.
+- **cancho-os's record of a connection out** does not write the group yet (`mlkem.md` §7.4 named it as the first
+  place for it).
+- **The differential with a client that has the hybrid, AFL++, the memory measured, AArch64, the native backend's
+  cost:** §7.1, §7.4.
+- **`openssl s_server`, rustls, nginx, wolfSSL, a browser, a public host:** §7.2. Slice 7.

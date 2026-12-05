@@ -55,9 +55,12 @@ import sys
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mlkem, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.x509.oid import NameOID
+
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+import mlkem_encaps  # noqa: E402
 
 HOST = b"liar.cancho.test"
 RANDOM = bytes(range(96))
@@ -73,6 +76,9 @@ def sha256(b):
 SUITES = {0x1301: (AESGCM, 16, hashlib.sha256), 0x1302: (AESGCM, 32, hashlib.sha384),
           0x1303: (ChaCha20Poly1305, 32, hashlib.sha256)}
 X25519, P256, P384 = 0x1D, 0x17, 0x18
+# X25519MLKEM768 (docs/mlkem.md section 7): the client's share is an encapsulation key and an X25519 key, 1,216
+# bytes; the server's a ciphertext and an X25519 key, 1,120; the secret is ML-KEM's 32 bytes and then X25519's.
+HYBRID = 0x11EC
 CURVES = {P256: ec.SECP256R1(), P384: ec.SECP384R1()}
 
 
@@ -272,6 +278,23 @@ def parse_client_hello(record):
     return msg, sid, shares, cookie
 
 
+def groups_listed(msg):
+    """`supported_groups` of a ClientHello message, in its order."""
+    b = msg[4:]
+    at = 2 + 32
+    at += 1 + b[at]
+    at += 2 + int.from_bytes(b[at:at + 2], "big")
+    at += 1 + b[at]
+    end = at + 2 + int.from_bytes(b[at:at + 2], "big")
+    at += 2
+    while at < end:
+        kind, n = int.from_bytes(b[at:at + 2], "big"), int.from_bytes(b[at + 2:at + 4], "big")
+        if kind == 10:
+            return [int.from_bytes(b[at + 6 + i:at + 8 + i], "big") for i in range(0, n - 2, 2)]
+        at += 4 + n
+    return []
+
+
 class Server:
     """The honest server, whose every step a case may replace."""
 
@@ -293,6 +316,8 @@ class Server:
         self.filler = []  # more chain entries after the leaf, never parsed before #206
         self.resumed = False  # a PSK handshake (docs/tls-resumption.md): its early secret is from `psk`
         self.psk = None
+        self.coins = seeded("mlkem coins")  # the hybrid's encapsulation, the same every recording
+        self.pq = 0
 
     # ---- the flight ----
     @property
@@ -302,7 +327,16 @@ class Server:
     def ecdh_key(self, group):
         return ec.derive_private_key(int.from_bytes(seeded(f"ecdh {group}"), "big"), CURVES[group])
 
+    def hybrid_x25519(self):
+        return x25519.X25519PrivateKey.from_private_bytes(seeded("hybrid x25519"))
+
+    def hybrid_parts(self):
+        """The ciphertext for the client's key, under fixed coins, and ML-KEM's secret."""
+        return mlkem_encaps.encapsulate(self.client_shares[HYBRID][:1184], self.coins)
+
     def public_share(self):
+        if self.group == HYBRID:
+            return self.hybrid_parts()[0] + self.hybrid_x25519().public_key().public_bytes_raw()
         if self.group == X25519:
             return self.x25519.public_key().public_bytes_raw()
         return self.ecdh_key(self.group).public_key().public_bytes(
@@ -310,6 +344,9 @@ class Server:
 
     def shared_secret(self):
         peer = self.client_shares[self.group]
+        if self.group == HYBRID:
+            return self.hybrid_parts()[1] + self.hybrid_x25519().exchange(
+                x25519.X25519PublicKey.from_public_bytes(peer[1184:]))
         if self.group == X25519:
             return self.x25519.exchange(x25519.X25519PublicKey.from_public_bytes(peer))
         point = ec.EllipticCurvePublicKey.from_encoded_point(CURVES[self.group], peer)
@@ -350,10 +387,16 @@ class Server:
         msg, sid, self.client_shares, echoed = parse_client_hello(hello)
         assert sid == self.sid, "the same session id"
         assert echoed == cookie, f"the cookie echoed: {echoed!r}"
-        assert set(self.client_shares) == {group}, f"one share, of the group asked for: {sorted(self.client_shares)}"
+        if group is None:
+            assert set(self.client_shares) == set(self.first_shares), "the same shares again"
+            assert self.client_shares == self.first_shares, "the same keys again"
+        else:
+            assert set(self.client_shares) == {group}, f"one share, of the group asked for: {sorted(self.client_shares)}"
+        assert groups_listed(msg) == self.first_groups, "supported_groups as in the first ClientHello"
         first = self.hash(self.transcript).digest()
         self.transcript = message(254, first) + hrr + msg
-        self.group = group
+        if group is not None:
+            self.group = group
         self.ccs_sent = ccs
 
     def certificate_verify(self, transcript):
@@ -368,13 +411,48 @@ class Server:
             mac = bytes([mac[0] ^ 1]) + mac[1:]
         return message(20, mac)
 
-    def start(self):
-        f = self.c.ask(f"C {HOST.hex()} {RANDOM.hex()} {ROOTS.hex()} {NOW}")
+    def start(self, pq=None):
+        """The client's first ClientHello. `pq`: its post-quantum setting, 1 to offer the hybrid, 2 to require it;
+        None is the driver's `C`, which is the setting off, and 0 says off in so many words (`G ... 0`)."""
+        if pq is None:
+            f = self.c.ask(f"C {HOST.hex()} {RANDOM.hex()} {ROOTS.hex()} {NOW}")
+        else:
+            f = self.c.ask(f"G {HOST.hex()} {RANDOM.hex()} {ROOTS.hex()} {NOW} {pq}")
+        self.pq = pq or 0
         assert f[0] == "0", f
         (hello,) = self.c.take()
         msg, self.sid, self.client_shares, _ = parse_client_hello(hello)
+        self.first_shares = dict(self.client_shares)
+        self.first_groups = groups_listed(msg)
         self.transcript = msg
         self.ccs_sent = False
+        self.check_first_hello(hello)
+
+    def check_first_hello(self, hello):
+        """What the setting promises about the first ClientHello (docs/mlkem.md sections 7.2 and 7.4), and that
+        each share's secret is its own derivation of the client's 32 secret bytes: a scalar that a quantum
+        computer finds from a public key must not be what the ML-KEM seed is made from."""
+        master = RANDOM[64:96]
+        plain = x25519.X25519PrivateKey.from_private_bytes(master).public_key().public_bytes_raw()
+        if self.pq == 0:
+            assert self.first_groups == [X25519, P256, P384], self.first_groups
+            assert self.client_shares == {X25519: plain}, "one share, the X25519 key of the secret bytes"
+            return
+        seed = expand_label(master, b"mlkem seed", b"", 64)
+        ek = mlkem.MLKEM768PrivateKey.from_seed_bytes(seed).public_key().public_bytes_raw()
+        hx = x25519.X25519PrivateKey.from_private_bytes(expand_label(master, b"hybrid x25519", b"", 32))
+        want = {HYBRID: ek + hx.public_key().public_bytes_raw()}
+        if self.pq == 1:
+            assert self.first_groups == [HYBRID, X25519, P256, P384], self.first_groups
+            cx = x25519.X25519PrivateKey.from_private_bytes(expand_label(master, b"x25519", b"", 32))
+            want[X25519] = cx.public_key().public_bytes_raw()
+            assert list(self.client_shares) == [HYBRID, X25519], "the hybrid's share first"
+        else:
+            # Required: the other groups are still listed, so that a server without the hybrid says so with a retry
+            # or TLS 1.2 and the client can name the reason; the only share is the hybrid's.
+            assert self.first_groups == [HYBRID, X25519, P256, P384], self.first_groups
+        assert self.client_shares == want, "each share from its own derivation"
+        assert plain not in hello, "the secret bytes are no share's scalar"
 
     def keys(self, sh):
         self.transcript += sh
@@ -761,6 +839,140 @@ SUITES12 = {0xc02b: (AESGCM, 16, 4, hashlib.sha256), 0xc02c: (AESGCM, 32, 4, has
             0xcca8: (ChaCha20Poly1305, 32, 12, hashlib.sha256), 0xcca9: (ChaCha20Poly1305, 32, 12, hashlib.sha256)}
 
 
+# ---- The post-quantum hybrid group, X25519MLKEM768 (docs/mlkem.md sections 7.2 and 7.4) ----
+# `start(pq)` checks the first ClientHello of every case here: its groups, its shares, and where each share's
+# secret comes from.
+
+def hybrid_honest(pq, suite=0x1303, group=HYBRID):
+    def run(s):
+        s.start(pq)
+        s.suite = suite
+        s.group = group
+        honest_after_hello(s)
+    return run
+
+
+case("hybrid offered: the server takes it, ChaCha20", "ok")(hybrid_honest(1))
+case("hybrid offered: the server takes it, AES-256-GCM-SHA384", "ok")(hybrid_honest(1, 0x1302))
+case("hybrid offered: the server takes it, AES-128-GCM", "ok")(hybrid_honest(1, 0x1301))
+case("hybrid offered: a server without it takes the X25519 share", "ok")(hybrid_honest(1, group=X25519))
+case("hybrid required: the server takes it", "ok")(hybrid_honest(2))
+case("hybrid off, said in so many words: the ClientHello of before the group, X25519", "ok")(hybrid_honest(0, group=X25519))
+
+
+@case("hybrid offered: a HelloRetryRequest to P-256; the second ClientHello lists the hybrid and has one share", "ok")
+def hybrid_retry_p256(s):
+    s.start(1)
+    s.suite = 0x1301
+    s.retry(P256, cookie=b"cookie")
+    honest_after_hello(s)
+
+
+@case("hybrid offered: a HelloRetryRequest with only a cookie; both shares again, and the hybrid taken", "ok")
+def hybrid_retry_cookie(s):
+    s.start(1)
+    s.retry(None, cookie=b"only a cookie")
+    s.group = HYBRID
+    honest_after_hello(s)
+
+
+@case("hybrid offered: a HelloRetryRequest with only a cookie, then the X25519 share taken", "ok")
+def hybrid_retry_cookie_classical(s):
+    s.start(1)
+    s.retry(None, cookie=b"only a cookie")
+    honest_after_hello(s)
+
+
+def hybrid_hello(pq, **kw):
+    """A ServerHello for the hybrid with something set otherwise, to a client with the setting `pq`."""
+    def run(s):
+        s.start(pq)
+        if pq:
+            s.group = HYBRID
+        for k, v in kw.items():
+            setattr(s, k, v(s) if callable(v) else v)
+        s.c.feed(plain_record(22, s.server_hello(s.sid)))
+    return run
+
+
+def honest_share(s):
+    s.group = HYBRID
+    return s.public_share()
+
+
+# The X25519 half is a key that would be taken, so the refusal is of the group and of nothing in the share.
+case("hybrid off: a ServerHello with a hybrid share, never offered", "tls-key-share", 47)(
+    hybrid_hello(0, share_group=HYBRID, share=lambda s: bytes(1088) + s.x25519.public_key().public_bytes_raw()))
+
+
+@case("hybrid offered: after a retry to P-256, a ServerHello with a hybrid share", "tls-key-share", 47)
+def hybrid_after_group_retry(s):
+    s.start(1)
+    s.retry(P256)
+    s.share_group = HYBRID
+    s.share = bytes(1088) + s.x25519.public_key().public_bytes_raw()
+    s.c.feed(plain_record(22, s.server_hello(s.sid)))
+
+
+case("hybrid offered: its share one byte short", "tls-key-share", 47)(hybrid_hello(1, share=lambda s: honest_share(s)[:-1]))
+case("hybrid offered: its share one byte long", "tls-key-share", 47)(hybrid_hello(1, share=lambda s: honest_share(s) + b"\0"))
+case("hybrid offered: a share of the client's length, 1,216 bytes", "tls-key-share", 47)(
+    hybrid_hello(1, share=lambda s: s.client_shares[HYBRID]))
+case("hybrid offered: 32 bytes under the hybrid's number", "tls-key-share", 47)(
+    hybrid_hello(1, share=lambda s: honest_share(s)[1088:]))
+case("hybrid offered: 1,120 bytes under X25519's number", "tls-key-share", 47)(
+    hybrid_hello(1, share_group=X25519, share=honest_share))
+case("hybrid offered: its X25519 half all zero", "tls-key-share", 47)(
+    hybrid_hello(1, share=lambda s: honest_share(s)[:1088] + bytes(32)))
+case("hybrid offered: its X25519 half of low order", "tls-key-share", 47)(
+    hybrid_hello(1, share=lambda s: honest_share(s)[:1088] + b"\1" + bytes(31)))
+case("hybrid offered: a HelloRetryRequest for the hybrid, whose share was sent", "tls-key-share", 47)(
+    lambda s: (s.start(1), s.c.feed(plain_record(22, s.hello_retry(s.sid, HYBRID)))))
+case("hybrid offered: a HelloRetryRequest for X25519, whose share was sent", "tls-key-share", 47)(
+    lambda s: (s.start(1), s.c.feed(plain_record(22, s.hello_retry(s.sid, X25519)))))
+
+
+def hybrid_wrong_secret(name, change):
+    """The server's share changed after it computed its own secret: the client's secret is another, and the
+    first protected record does not open. A ciphertext nobody made is not refused where it is read (FIPS 203's
+    implicit rejection): the failure is the same whichever half was changed."""
+    @case(name, "tls-bad-record-mac", 20)
+    def run(s):
+        s.start(1)
+        s.group = HYBRID
+        honest = s.public_share()
+        s.keys(s.server_hello(s.sid))
+        s.share = change(honest)
+        sh = s.server_hello(s.sid)
+        ee, cert, cv, fin = s.flight_messages()
+        s.c.feed(plain_record(22, sh) + s.write.seal(22, ee + cert + cv + fin))
+    return run
+
+
+hybrid_wrong_secret("hybrid offered: one bit of the ciphertext flipped", lambda sh: bytes([sh[0] ^ 1]) + sh[1:])
+hybrid_wrong_secret("hybrid offered: the last bit of the ciphertext flipped", lambda sh: sh[:1087] + bytes([sh[1087] ^ 0x80]) + sh[1088:])
+hybrid_wrong_secret("hybrid offered: a ciphertext of random bytes", lambda sh: seeded("random ct") * 34 + sh[1088:])
+hybrid_wrong_secret("hybrid offered: one bit of the X25519 half flipped", lambda sh: sh[:1088] + bytes([sh[1088] ^ 1]) + sh[1089:])
+hybrid_wrong_secret("hybrid offered: the two halves in the other order", lambda sh: sh[1088:] + sh[:1088])
+
+case("hybrid required: a ServerHello with an X25519 share", "tls-pq-required", 71)(
+    hybrid_hello(2, group=X25519, share_group=X25519, share=lambda s: s.x25519.public_key().public_bytes_raw()))
+case("hybrid required: a HelloRetryRequest for X25519", "tls-pq-required", 71)(
+    lambda s: (s.start(2), s.c.feed(plain_record(22, s.hello_retry(s.sid, X25519)))))
+case("hybrid required: a HelloRetryRequest for P-256", "tls-pq-required", 71)(
+    lambda s: (s.start(2), s.c.feed(plain_record(22, s.hello_retry(s.sid, P256)))))
+
+
+@case("hybrid required: a HelloRetryRequest with only a cookie; the hybrid's share again, and taken", "ok")
+def hybrid_required_cookie(s):
+    s.start(2)
+    s.retry(None, cookie=b"only a cookie")
+    s.group = HYBRID
+    honest_after_hello(s)
+
+
+
+
 def prf(secret, label, seed, n, h):
     """RFC 5246 §5: P_hash(secret, label || seed)."""
     seed = label + seed
@@ -840,8 +1052,8 @@ class Server12(Server):
         sig = self.cv_key.sign(randoms + params)
         return message(12, params + u16(0x0807) + u16(len(sig)) + sig)
 
-    def start(self):
-        super().start()
+    def start(self, pq=None):
+        super().start(pq)
         self.client_random = self.transcript[6:38]
 
     def server_random_for_test(self):
@@ -947,6 +1159,25 @@ case12("TLS 1.2, honest: ECDHE-ECDSA-AES256-GCM-SHA384", "ok")(honest12(lambda s
 case12("TLS 1.2, honest: a CertificateRequest, AES-128-GCM", "ok")(
     honest12(lambda s: (setattr(s, "suite", 0xc02b), setattr(s, "request_cert", True))))
 case12("TLS 1.2, honest: P-256", "ok")(honest12(lambda s: setattr(s, "group", P256)))
+
+
+def honest12_pq(pq):
+    def run(s):
+        s.start(pq)
+        s.c.feed(s.flight12())
+        s.client_flight()
+        s.c.feed(s.server_finish())
+        s.check_request()
+        f = s.c.feed(s.write.seal(23, b"HTTP/1.0 200 OK\r\n\r\ntls 1.2") + s.write.seal(21, b"\1\0"))
+        assert f[2] == "4", f"closed: {f}"
+    return run
+
+
+# TLS 1.2 has no hybrid group (docs/mlkem.md section 7.3): offered, a TLS 1.2 server is answered as before;
+# required, its ServerHello is refused.
+case12("TLS 1.2, the hybrid offered: honest, as without it", "ok")(honest12_pq(1))
+case12("TLS 1.2, the hybrid required: a TLS 1.2 ServerHello", "tls-pq-required", 71)(
+    lambda s: (s.start(2), s.c.feed(plain_record(22, s.server_hello12()))))
 # RFC 6066 §3: a server that used the name sends server_name back, empty;
 # nginx does (docs/tls-assurance.md §5).
 case12("TLS 1.2, honest: server_name acknowledged", "ok")(honest12(lambda s: setattr(s, "sh_extra", ext(0, b""))))
@@ -1355,6 +1586,10 @@ def stream_for(hello):
         # A chain of about 60 KB: the slot's reassembly buffer nearly full.
         s.filler = [hashlib.shake_256(hello + bytes([i])).digest(15000) for i in range(4)]
     msg, s.sid, s.client_shares, _ = parse_client_hello(hello)
+    if HYBRID in s.client_shares and sha256(hello)[1] % 2 == 0:
+        # The engine offers the hybrid unasked (docs/mlkem.md section 7.4): half the servers take it, half do not
+        # have it and take the X25519 share.
+        s.group = HYBRID
     s.transcript = msg
     s.ccs_sent = False
     flight = s.hello_and_flight()

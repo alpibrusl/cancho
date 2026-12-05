@@ -516,6 +516,17 @@ pub fn f_leaf_kept() -> [] int {
     return 524288;
 }
 
+// The post-quantum hybrid group is in use on this connection (`docs/mlkem.md` §7.4, `tls.set_post_quantum`): a
+// client offers it, a server takes a share of it. Not set: the hellos are those of before the group existed.
+pub fn f_pq() -> [] int {
+    return 1048576;
+}
+
+// With `f_pq`: the handshake finishes on the hybrid or not at all (`tls-pq-required`).
+pub fn f_pq_require() -> [] int {
+    return 2097152;
+}
+
 // A server slot's fields for a client's identity, the client's own that a server never uses: the time
 // `serve` was given in seconds (the chain's clock), and the generation of the client store the chain was
 // verified under.
@@ -1219,6 +1230,10 @@ pub fn alert_for(code: int) -> [] int {
     }
     if code == tls_record.renegotiation() {
         return 100;
+    }
+    if code == tls_record.pq_required() {
+        // insufficient_security (RFC 8446 §6.2).
+        return 71;
     }
     if code == tls_record.key_share() || code == tls_record.hello_retry() || code == tls_record.illegal_psk() {
         return 47;

@@ -614,7 +614,13 @@ fn on_client_hello[&i, &b, &m, &c, &t](ints: &!i [int], bytes: &!b [byte], messa
     var code = 0;
     region r {
         let info = alloc_slice[r](tls_hello.ch_info_len(), 0);
-        code = tls_hello.client_hello(body, info);
+        // Without `f_pq` the hybrid is a group this server does not have: the ClientHello is read as it was
+        // before the group existed (`docs/mlkem.md` §7.4, the setting `off`).
+        var pq = 0;
+        if tls_slot.has(ints, tls_slot.f_pq()) {
+            pq = 1;
+        }
+        code = tls_hello.client_hello_as(body, info, pq);
         if code == 0 && second {
             // RFC 8446 §4.1.2: the same ClientHello but for the share, so
             // the same session id and the suite the retry named, a share
@@ -642,7 +648,15 @@ fn on_client_hello[&i, &b, &m, &c, &t](ints: &!i [int], bytes: &!b [byte], messa
             let suite = tls_hello.choose_suite(info[tls_hello.ch_suites()], hw_aes_gcm());
             ints[tls_slot.i_suite()] = suite;
             let group = tls_hello.share_group(info);
-            if group == 0 {
+            if tls_slot.has(ints, tls_slot.f_pq_require()) && group != tls_message.group_x25519mlkem768() {
+                // The hybrid or nothing: a retry to get it from a client that lists it, a refusal for one
+                // that does not.
+                if info[tls_hello.ch_groups()] & tls_hello.group_bit(tls_message.group_x25519mlkem768()) != 0 {
+                    code = retry(ints, bytes, message, suite, tls_message.group_x25519mlkem768());
+                } else {
+                    code = tls_record.pq_required();
+                }
+            } else if group == 0 {
                 code = retry(ints, bytes, message, suite, tls_hello.retry_group(info));
             } else {
                 ints[tls_slot.i_group()] = group;

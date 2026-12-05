@@ -8,10 +8,10 @@ work=$2
 
 V=tests/vectors/tls
 
-begin "every lying client is refused with its own tag (205)"
+begin "every lying client is refused with its own tag (219)"
 if tls_build driver tests/programs/tls_server_driver.cho $tls_package; then
     count=$(tls_cases "$V/liar_client.txt" "$work/liar" tagged)
-    same "$count" 205 "the number of cases"
+    same "$count" 219 "the number of cases"
     i=1
     while [ "$i" -le "$count" ]; do
         c=$work/liar/$i; cname=$(cat "$c.name"); tag=$(cat "$c.tag")

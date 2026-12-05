@@ -29,6 +29,9 @@ edition 5;
 //     O                                       the suite chosen for each mask of offered suites (`tls_hello`),
 //                                             with and without AES instructions: `0 ok` and 16 numbers
 //     G <mode>                                tls.client_auth_mode (0 off, 1 optional, 2 required): `<code> <tag>`
+//     J <mode>                                tls.set_post_quantum (0 off, 1 offer, 2 require: `docs/mlkem.md` §7.4):
+//                                             `<code> <tag> <tls.group of slot 0>`, so the same line again asks
+//                                             which group the connection agreed on
 //     H <pem>                                 tls.trust_clients: `<roots or code> <tag>`
 //     P                                       the client's verified identity, once established:
 //                                             `0 ok <peer_verified> <client_generation> <fingerprint> <subject>
@@ -360,6 +363,13 @@ fn op_line[&h, &i, &s, &e, &o, &d](heap: &!h Heap, io: &!i Io, s: &s [byte], eng
     }
     if op == 71 {
         tag_line(io, tls.client_auth_mode(engine, number(s, f)));
+        io.newline(io);
+        return 0;
+    }
+    if op == 74 {
+        tag_line(io, tls.set_post_quantum(engine, number(s, f)));
+        io.space(io);
+        io.print_int(io, tls.group(engine, 0));
         io.newline(io);
         return 0;
     }
