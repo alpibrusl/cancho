@@ -126,7 +126,7 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    **Step 3, the command (design, recorded before its code):** `cancho vcs merge --base DIR VARIANT... -o OUT`, in
    `compiler/clivcsmerge.cho`, routed from `compiler/cli.cho`. First increment:
    - Each directory argument must be a directory holding exactly one file, and every directory's file must have the same
-     name. Otherwise refused `merge-unsupported` with `path` (the directory). Several files per directory are step 6 (§6, below).
+     name. Otherwise refused `merge-unsupported` with `path` (the directory). Several files per directory are step 6 (§6, below); **correction, step 6 increment 2:** a directory of several files is merged now, and the one-file refusal above is the single-file path only.
    - `OUT` must be an existing directory that holds no file of that name; otherwise refused `bad-argument` with `name`
      (`OUT`). The command does not create directories (no `mkdir` plumbing in this slice).
    - Each file is read (`clibase.read_file`) and viewed (`vcsdecl.view`); a view that is not ok is refused
@@ -142,8 +142,8 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
      OUT that already holds a file of that name, which is never overwritten.
    Measured by `tests/commands/vcs_merge_cmd.sh` on the binary built from these sources (`scripts/build-standalone.sh --seed`),
    with the scratch directory named SCRATCH in its transcript: M1 merged (the file is written, and it is the merged text),
-   M2 conflicts (the array names `fn f`), M3 gate-failed (rule 3), M4 an import refused `merge-unsupported`, M5 a directory
-   of two files refused, M6 an OUT that is not a directory refused, M7 an OUT that already holds the file refused, M8 no
+   M2 conflicts (the array names `fn f`), M3 gate-failed (rule 3), M4 an import refused `merge-unsupported`, M5 (corrected by
+   step 6: a directory of two files is merged, the comment-only file is not written, and the test now names it so), M6 an OUT that is not a directory refused, M7 an OUT that already holds the file refused, M8 no
    variant refused. **Not measured:** the exit 3 write failure. The conflict and gate documents are written on one line,
    while the refusals of `clivcsout` are indented: the two shapes differ, and no reader depends on either yet. (Done later:
    the op records, step 4; several files per directory is step 6.)
@@ -215,5 +215,16 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    `merge_sorted` unions two tagged views sorted by key, refusing a key in both (`ok` false). `vcsmerge.before` is now public, for
    the order. Measured by `tests/commands/vcs_dirview.sh` on `tests/vcs_fixtures/dirview`: A two files joined, each line with its
    file; B one name in both files refused; C an empty file beside one with two; D two files out of key order, the union sorted.
-   **Not in increment 1:** the command does not use it yet (a directory still holds one file, refused `merge-unsupported`), so
-   the single-file transcripts are unchanged, and matching files by name is not built.
+   **Increment 2, built:** the command merges a directory of several files. `compiler/vcsmultimerge.cho`: `merge_files` decides
+   on the tagged views (a move is a change, as §6 says), writes each output file from the source that has the exact value of its
+   declaration (the base's file, else the variant's file of that name), keeps the header of each file, and checks the files
+   together (`vcsmergegate.check_raw`, the driver's mode 10 over all of them). `clivcsmerge.cho` lists every `.cho` file of a
+   directory (`set_of`), tags it and merges it by key, refuses two files that declare one name (`merge-unsupported`, `path` the
+   second file), and takes the single-file path when every directory holds one file, so its transcripts are unchanged. A file
+   with no declaration after the merge is not written; the document lists `files` (not `file`), and the `decls` records are not
+   reported for several files yet (increment 3, with `moved`). Measured: `tests/commands/vcs_merge_files.sh` on
+   `tests/vcs_fixtures/merge_files`: F1 a changed helper and an added file, F2 the helper changed two ways (a conflict on
+   `fn helper`), F3 the helper moved into prog.cho (lib.cho not written), F4 a rename that breaks a call in another file
+   (`gate-failed`, rule 32: the check across files), F5 an OUT that holds one of the files (refused); and the merge command's
+   M5 and M10 (`tests/vcs_fixtures/merge_files/dup`: two files declaring `fn f`, refused). **Not in this increment:** the
+   `decls` of a directory, and the `moved` kind (increment 3).

@@ -1,8 +1,8 @@
 edition 9;
 module selfhost.clivcsmerge;
 
-// clivcsmerge.cho -- `cancho vcs merge --base DIR VARIANT... -o OUT` (#520, `docs/vcs-merge.md` section 6, slice 3, step 3): the structural merge of the one program
-// file each directory holds, written to OUT. The views are `vcsdecl.view`; the merge and its gate are `vcsmergegate.merge`.
+// clivcsmerge.cho -- `cancho vcs merge --base DIR VARIANT... -o OUT` (#520, `docs/vcs-merge.md` section 6, slice 3, step 3): the structural merge of the program
+// files each directory holds, written to OUT. One file each is the single-file merge (`vcsmergegate`); several files are `vcsmultimerge` (step 6, increment 2). The views are `vcsdecl.view`; the merge and its gate are `vcsmergegate.merge`.
 //
 //   exit 0: the merged file is written to OUT under its name, and `{"command": "vcs merge", "ok": true, "file": ...}` is printed.
 //   exit 1: nothing is written. A refusal: `bad-argument` (a usage error, or OUT is not an existing directory, or OUT already holds the file), `merge-unsupported`
@@ -17,8 +17,12 @@ import selfhost.clibase;
 import selfhost.clivcsout;
 import selfhost.filewrite;
 import selfhost.jsonwrite;
+import selfhost.vcsassemble;
 import selfhost.vcsdecl;
+import selfhost.vcsdirview;
+import selfhost.vcsmerge;
 import selfhost.vcsmergegate;
+import selfhost.vcsmultimerge;
 import selfhost.walk;
 
 // The index of the value after the first `word` among the arguments from the third on, or -1 when there is none.
@@ -201,6 +205,265 @@ fn write_merged[&h, &i, &f, &o, &n, &m, &v](heap: &!h Heap, io: &!i Io, fs: &f F
     return code;
 }
 
+// The number of `.cho` files directly or beneath `dir` (`walk.collect`).
+fn files_in[&h, &f, &d](heap: &!h Heap, fs: &f Fs(""), dir: &d [byte]) -> [heap, fs_read(""), dir_read] int {
+    let listed = walk.collect(heap, fs, dir, buffer.empty(heap, 64));
+    var n = 0;
+    borrow listed as &l in {
+        n = count_of(buffer.bytes(l));
+    }
+    buffer.drop(heap, listed);
+    return n;
+}
+
+// Whether a directory of the merge holds other than one file: the base's or a variant's, and then the merge is of several files (`multi_command`).
+fn several[&h, &f, &a](heap: &!h Heap, fs: &f Fs(""), args: &a Args, base_at: int, out_at: int) -> [heap, fs_read(""), dir_read, args] bool {
+    if files_in(heap, fs, arg(args, base_at)) != 1 {
+        return true;
+    }
+    let count = arg_count(args);
+    var at = 3;
+    while at < count {
+        if bytes.equal(arg(args, at), "--base") || bytes.equal(arg(args, at), "-o") {
+            at = at + 2;
+        } else {
+            if files_in(heap, fs, arg(args, at)) != 1 {
+                return true;
+            }
+            at = at + 1;
+        }
+    }
+    return false;
+}
+
+// The tagged view and the file set of the directory `dir`: every `.cho` file of it, tagged with its name (`vcsdirview.tag_file`) and merged by key
+// (`vcsdirview.merge_sorted`), and kept as a record `NAME NUL LENGTH NUL TEXT`. `state` is 0 when all are got, 2 when a file cannot be read, 3 when a file's view is not
+// ok, 4 when two files declare one name; `where` is then the path of the file.
+fn set_of[&h, &i, &f, &d](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), dir: &d [byte]) -> [heap, io_write, fs_read(""), file_read, dir_read] (buffer.Buffer, buffer.Buffer, int, buffer.Buffer) {
+    let listed = walk.collect(heap, fs, dir, buffer.empty(heap, 64));
+    var tagged = buffer.empty(heap, 1);
+    var files = buffer.empty(heap, 1);
+    var state = 0;
+    var spot = buffer.empty(heap, 1);
+    borrow listed as &l in {
+        let lb = buffer.bytes(l);
+        var at = 0;
+        while state == 0 && at < len(lb) {
+            let nul = vcsmerge.next_byte(lb, at, 0);
+            let path = lb[at..nul];
+            let (text, view, s) = load(heap, io, fs, path);
+            if s != 0 {
+                state = s;
+                buffer.drop(heap, spot);
+                spot = buffer.append(heap, buffer.empty(heap, len(path) + 1), path);
+                buffer.drop(heap, text);
+                buffer.drop(heap, view);
+            } else {
+                var name = name_of(heap, path);
+                var tg = buffer.empty(heap, 1);
+                borrow view as &vb in {
+                    borrow name as &nb in {
+                        buffer.drop(heap, tg);
+                        tg = vcsdirview.tag_file(heap, buffer.bytes(vb), buffer.bytes(nb));
+                    }
+                }
+                var next = buffer.empty(heap, 1);
+                var good = false;
+                borrow tagged as &ta in {
+                    borrow tg as &tb in {
+                        let (u, k) = vcsdirview.merge_sorted(heap, buffer.bytes(ta), buffer.bytes(tb));
+                        buffer.drop(heap, next);
+                        next = u;
+                        good = k;
+                    }
+                }
+                buffer.drop(heap, tagged);
+                buffer.drop(heap, tg);
+                tagged = next;
+                if good {
+                    borrow text as &xb in {
+                        borrow name as &nb2 in {
+                            files = vcsmultimerge.add_record(heap, files, buffer.bytes(nb2), buffer.bytes(xb));
+                        }
+                    }
+                } else {
+                    state = 4;
+                    buffer.drop(heap, spot);
+                    spot = buffer.append(heap, buffer.empty(heap, len(path) + 1), path);
+                }
+                buffer.drop(heap, name);
+                buffer.drop(heap, text);
+                buffer.drop(heap, view);
+            }
+            at = nul + 1;
+        }
+    }
+    buffer.drop(heap, listed);
+    return (tagged, files, state, spot);
+}
+
+// The files of `out` named by the file set `files`, written: first all checked (a name that exists is refused, and nothing is written), then each stored. The document
+// says the names written.
+fn write_files[&h, &i, &f, &o, &s](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), out: &o [byte], files: &s [byte]) -> [heap, io_write, fs_read(""), fs_write(""), file_read, file_write] int {
+    var code = 0;
+    var at = 0;
+    while code == 0 && at < len(files) {
+        let nn = vcsmerge.next_byte(files, at, 0);
+        let ln = vcsmerge.next_byte(files, nn + 1, 0);
+        let size = vcsassemble.number(files, nn + 1, ln);
+        var full = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + nn - at + 2), out), "/");
+        full = buffer.append(heap, full, files[at..nn]);
+        borrow full as &fb in {
+            let read = clibase.read_file(heap, fs, buffer.bytes(fb));
+            let clibase.Contents { bytes, failed } = read;
+            buffer.drop(heap, bytes);
+            if failed == 0 {
+                code = clivcsout.refused_with(heap, io, "vcs merge", "the output already holds a file of this name", "bad-argument", "name", buffer.bytes(fb));
+            }
+        }
+        buffer.drop(heap, full);
+        at = ln + 1 + size;
+    }
+    if code != 0 {
+        return code;
+    }
+    at = 0;
+    var said = buffer.append(heap, buffer.empty(heap, 96), "{\"command\": \"vcs merge\", \"ok\": true, \"files\": [");
+    var first = true;
+    while code == 0 && at < len(files) {
+        let nn = vcsmerge.next_byte(files, at, 0);
+        let ln = vcsmerge.next_byte(files, nn + 1, 0);
+        let size = vcsassemble.number(files, nn + 1, ln);
+        var full = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + nn - at + 2), out), "/");
+        full = buffer.append(heap, full, files[at..nn]);
+        var stored = 0;
+        borrow full as &fb in {
+            stored = filewrite.store(fs, buffer.bytes(fb), files[ln + 1..ln + 1 + size]);
+        }
+        if stored != 0 {
+            code = clivcsout.refused(heap, io, "vcs merge", "the merged file cannot be written", "io-error") + 2;
+        }
+        if !first {
+            said = buffer.append(heap, said, ", ");
+        }
+        first = false;
+        said = jsonwrite.string(heap, said, files[at..nn]);
+        buffer.drop(heap, full);
+        at = ln + 1 + size;
+    }
+    if code != 0 {
+        buffer.drop(heap, said);
+        return code;
+    }
+    let line = buffer.append(heap, said, "]}\n");
+    borrow line as &lb in {
+        buffer.write(io, lb);
+    }
+    buffer.drop(heap, line);
+    return 0;
+}
+
+// The merge of several files (see `set_of`), and its output: the files written to OUT (exit 0), the conflicts (exit 1), or a refusal. The base is `base_at`, the
+// variants follow it, and `out_at` is the output directory.
+fn multi_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), base_at: int, out_at: int) -> [heap, io_write, args, fs_read(""), fs_write(""), file_read, file_write, dir_read] int {
+    let (bt, bf, bs, bw) = set_of(heap, io, fs, arg(args, base_at));
+    var vt = buffer.empty(heap, 1);
+    var vf = buffer.empty(heap, 1);
+    var vs = 0;
+    var vw = buffer.empty(heap, 1);
+    let count = arg_count(args);
+    var at = 3;
+    while vs == 0 && at < count {
+        if bytes.equal(arg(args, at), "--base") || bytes.equal(arg(args, at), "-o") {
+            at = at + 2;
+        } else {
+            let (t, fs2, s, w) = set_of(heap, io, fs, arg(args, at));
+            if s == 0 {
+                borrow t as &tb in {
+                    vt = take_view(heap, vt, buffer.bytes(tb));
+                }
+                borrow fs2 as &fb in {
+                    vf = take_view(heap, vf, buffer.bytes(fb));
+                }
+                buffer.drop(heap, w);
+            } else {
+                vs = s;
+                buffer.drop(heap, vw);
+                vw = w;
+            }
+            buffer.drop(heap, t);
+            buffer.drop(heap, fs2);
+            at = at + 1;
+        }
+    }
+    var code = 0;
+    if bs != 0 || vs != 0 {
+        var msg = "a file cannot be read or is not a program the merge takes";
+        var spot = buffer.empty(heap, 1);
+        if bs != 0 {
+            borrow bw as &wb in {
+                buffer.drop(heap, spot);
+                spot = buffer.append(heap, buffer.empty(heap, 1), buffer.bytes(wb));
+            }
+        } else {
+            borrow vw as &ww in {
+                buffer.drop(heap, spot);
+                spot = buffer.append(heap, buffer.empty(heap, 1), buffer.bytes(ww));
+            }
+        }
+        if bs == 4 || vs == 4 {
+            msg = "two files of one directory declare one name";
+        }
+        borrow spot as &sb in {
+            code = clivcsout.refused_with(heap, io, "vcs merge", msg, "merge-unsupported", "path", buffer.bytes(sb));
+        }
+        buffer.drop(heap, spot);
+    }
+    if code == 0 {
+        var files = buffer.empty(heap, 1);
+        var conflicts = buffer.empty(heap, 1);
+        var status = 0;
+        var rule = 0;
+        borrow vt as &vtb in {
+            borrow vf as &vfb in {
+                borrow bt as &btb in {
+                    borrow bf as &bfb in {
+                        let (m, c, s, r) = vcsmultimerge.merge_files(heap, io, buffer.bytes(btb), buffer.bytes(vtb), buffer.bytes(bfb), buffer.bytes(vfb));
+                        buffer.drop(heap, files);
+                        buffer.drop(heap, conflicts);
+                        files = m;
+                        conflicts = c;
+                        status = s;
+                        rule = r;
+                    }
+                }
+            }
+        }
+        if status == 0 {
+            borrow files as &fb in {
+                code = write_files(heap, io, fs, arg(args, out_at), buffer.bytes(fb));
+            }
+        } else if status == 1 {
+            borrow conflicts as &cf in {
+                code = conflicts_out(heap, io, buffer.bytes(cf));
+            }
+        } else if status == 2 {
+            code = clivcsout.refused_with(heap, io, "vcs merge", "the merge does not take these files (an import, a type or static, or a module line that differs)", "merge-unsupported", "path", arg(args, base_at));
+        } else {
+            code = gate_out(heap, io, arg(args, base_at), rule);
+        }
+        buffer.drop(heap, files);
+        buffer.drop(heap, conflicts);
+    }
+    buffer.drop(heap, bt);
+    buffer.drop(heap, bf);
+    buffer.drop(heap, bw);
+    buffer.drop(heap, vt);
+    buffer.drop(heap, vf);
+    buffer.drop(heap, vw);
+    return code;
+}
+
 // `vcs merge --base DIR VARIANT... -o OUT`: merges the one program file of each directory and writes the merge to OUT (see the header).
 pub fn command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs("")) -> [heap, io_write, args, fs_read(""), fs_write(""), file_read, file_write, dir_read] int {
     let base_at = value_at(args, "--base");
@@ -210,6 +473,9 @@ pub fn command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f
     }
     if !walk.is_directory(fs, arg(args, out_at)) {
         return clivcsout.refused_with(heap, io, "vcs merge", "the output must be an existing directory", "bad-argument", "name", arg(args, out_at));
+    }
+    if several(heap, fs, args, base_at, out_at) {
+        return multi_command(heap, io, args, fs, base_at, out_at);
     }
     let (base_file, base_one) = only_file(heap, fs, arg(args, base_at));
     if !base_one {

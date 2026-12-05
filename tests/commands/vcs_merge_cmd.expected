@@ -42,17 +42,11 @@ exit 1
   }
 }
 exit 1
-== M5 two files in a directory
-{
-  "command": "vcs merge",
-  "ok": false,
-  "refused": {
-    "message": "a directory must hold exactly one file",
-    "path": "tests/vcs_fixtures/merge_cmd/two",
-    "tag": "merge-unsupported"
-  }
-}
-exit 1
+== M5 two files, one a comment
+{"command": "vcs merge", "ok": true, "files": ["program.cho"]}
+exit 0
+== M5 the files written
+program.cho
 == M6 OUT is not a directory
 {
   "command": "vcs merge",
@@ -82,3 +76,14 @@ fn f() -> [] int {
     return 5;
 }
 
+== M10 two files declaring one name
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "two files of one directory declare one name",
+    "path": "tests/vcs_fixtures/merge_files/dup/program.cho",
+    "tag": "merge-unsupported"
+  }
+}
+exit 1

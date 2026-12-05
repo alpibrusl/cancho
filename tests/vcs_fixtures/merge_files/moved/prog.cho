@@ -1,0 +1,7 @@
+fn helper() -> [] int {
+    return 1;
+}
+
+fn use_it() -> [] int {
+    return helper() + 2;
+}

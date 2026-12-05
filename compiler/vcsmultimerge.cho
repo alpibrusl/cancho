@@ -1,0 +1,281 @@
+edition 12;
+module selfhost.vcsmultimerge;
+
+// vcsmultimerge.cho -- the structural merge of a directory of several files (#520, `docs/vcs-merge.md` section 6, step 6, increment 2): the merge of the tagged views
+// of `vcsdirview` and the files they name, checked together. The single-file merge is `vcsmergegate.merge`; this one takes the same decisions over a directory.
+//
+//   assemble_files(heap, base_tagged, variant_tagged, base_files, variant_files) -> (files, conflicts, ok)
+//   merge_files(heap, io, base_tagged, variant_tagged, base_files, variant_files) -> (files, conflicts, status, rule)
+//
+// The tagged views are `vcsdirview.tag_file` and `merge_sorted` over the files of a directory: a line `KEY NUL SIG NUL BODY NUL FILE`, sorted by key. The variant
+// views are joined as `vcsmerge.decide` takes them (each followed by byte 1). A file set is a run of records `NAME NUL LENGTH NUL TEXT` (LENGTH decimal), and each
+// variant's set is followed by byte 1, as its view is. `files` is a set of the same form: one record for each output file that declares something.
+//
+// `status` is 0 when the merged files check together (the driver's mode 10, over all of them), 1 for conflicts (`conflicts` names the keys), 2 for a refusal of the
+// assembly (a declaration that is not a root-module function or static, an import, an extern, a header that two sources of one file disagree on), and 3 for
+// `gate-failed`: the merged files do not check together, `rule` is the rule of the first refusal. Nothing is written in the last two cases.
+//
+// A declaration keeps its file: its placement is part of its value, so a move is a change (`vcsdirview.tag_file`). Its text is taken from the source that has its
+// exact value (the base's, else the variant's that has it), from the file of that name in that source. A file with no declaration after the merge is not in `files`.
+
+import std.buffer;
+import std.bytes;
+import selfhost.vcsassemble;
+import selfhost.vcsmerge;
+import selfhost.vcsmergegate;
+
+// The bytes of `line` after its last NUL: the file the tagged line names.
+fn file_field[&l](line: &l [byte]) -> [] &l [byte] {
+    var last = 0;
+    var at = 0;
+    while at < len(line) {
+        if line[at] == byte_of(0) {
+            last = at + 1;
+        }
+        at = at + 1;
+    }
+    return line[last..len(line)];
+}
+
+// Whether an earlier line of `mb` (before `at`) names the file `name`.
+fn named_before[&m, &n](mb: &m [byte], at: int, name: &n [byte]) -> [] bool {
+    var i = 0;
+    while i < at {
+        let eol = vcsmerge.next_byte(mb, i, 10);
+        if bytes.equal(file_field(mb[i..eol]), name) {
+            return true;
+        }
+        i = eol + 1;
+    }
+    return false;
+}
+
+// Whether the file set `recs` has the file `name`.
+fn has_record[&r, &n](recs: &r [byte], name: &n [byte]) -> [] bool {
+    var at = 0;
+    while at < len(recs) {
+        let nn = vcsmerge.next_byte(recs, at, 0);
+        let ln = vcsmerge.next_byte(recs, nn + 1, 0);
+        let size = vcsassemble.number(recs, nn + 1, ln);
+        if bytes.equal(recs[at..nn], name) {
+            return true;
+        }
+        at = ln + 1 + size;
+    }
+    return false;
+}
+
+// The text of the file `name` in the file set `recs`: the empty range when there is none.
+fn record_text[&r, &n](recs: &r [byte], name: &n [byte]) -> [] &r [byte] {
+    var at = 0;
+    while at < len(recs) {
+        let nn = vcsmerge.next_byte(recs, at, 0);
+        let ln = vcsmerge.next_byte(recs, nn + 1, 0);
+        let size = vcsassemble.number(recs, nn + 1, ln);
+        if bytes.equal(recs[at..nn], name) {
+            return recs[ln + 1..ln + 1 + size];
+        }
+        at = ln + 1 + size;
+    }
+    return recs[0..0];
+}
+
+// `out` with the record of `name` and `text` added.
+pub fn add_record[&h, &n, &x](heap: &!h Heap, out: buffer.Buffer, name: &n [byte], text: &x [byte]) -> [heap] buffer.Buffer {
+    var acc = buffer.append(heap, out, name);
+    acc = buffer.push(heap, acc, byte_of(0));
+    acc = buffer.push_nat(heap, acc, len(text));
+    acc = buffer.push(heap, acc, byte_of(0));
+    return buffer.append(heap, acc, text);
+}
+
+// The header of the file `name`: the header of its first source (the base's, else the first variant's that has it). `ok` is false when two sources disagree.
+fn file_header[&h, &b, &v, &n](heap: &!h Heap, base_files: &b [byte], variant_files: &v [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
+    var hdr = buffer.empty(heap, 1);
+    var have = false;
+    var ok = true;
+    if has_record(base_files, name) {
+        let (h0, good) = vcsassemble.header_of(heap, record_text(base_files, name));
+        buffer.drop(heap, hdr);
+        hdr = h0;
+        have = true;
+        ok = good;
+    }
+    var fa = 0;
+    while fa < len(variant_files) {
+        let fe = vcsassemble.piece_end(variant_files, fa);
+        let piece = variant_files[fa..fe];
+        if has_record(piece, name) {
+            let text = record_text(piece, name);
+            if have {
+                var same = false;
+                borrow hdr as &hb in {
+                    same = vcsassemble.same_header(heap, buffer.bytes(hb), text);
+                }
+                if !same {
+                    ok = false;
+                }
+            } else {
+                let (h1, good) = vcsassemble.header_of(heap, text);
+                buffer.drop(heap, hdr);
+                hdr = h1;
+                have = true;
+                ok = good;
+            }
+        }
+        fa = fe + 1;
+    }
+    return (hdr, ok);
+}
+
+// The text of the declaration `key` (`KIND NAME`) of the merged line whose value is `value`: from the base's file `name` when the base has that exact value, else
+// from the file `name` of the first variant that has it. `ok` is false when no source has the value.
+fn decl_text[&h, &b, &v, &t, &u, &k, &w, &n](heap: &!h Heap, base_tagged: &b [byte], variant_tagged: &v [byte], base_files: &t [byte], variant_files: &u [byte], key: &k [byte], value: &w [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
+    let sp = vcsmerge.next_byte(key, 0, 32);
+    let kind = key[0..sp];
+    let decl = key[sp + 1..len(key)];
+    if vcsassemble.has_value(heap, base_tagged, key, value) && has_record(base_files, name) {
+        return vcsassemble.span_of(heap, record_text(base_files, name), kind, decl);
+    }
+    var ta = 0;
+    var fa = 0;
+    while ta < len(variant_tagged) {
+        let te = vcsassemble.piece_end(variant_tagged, ta);
+        let fe = vcsassemble.piece_end(variant_files, fa);
+        if vcsassemble.has_value(heap, variant_tagged[ta..te], key, value) && has_record(variant_files[fa..fe], name) {
+            return vcsassemble.span_of(heap, record_text(variant_files[fa..fe], name), kind, decl);
+        }
+        ta = te + 1;
+        fa = fe + 1;
+    }
+    return (buffer.empty(heap, 0), false);
+}
+
+// The text of the output file `name`: its header, then the declarations the merge places in it, each followed by a blank line. Empty when none is placed in it.
+// `ok` is false when a declaration has no source or the file's sources disagree on its header.
+fn file_text[&h, &m, &b, &v, &t, &u, &n](heap: &!h Heap, mb: &m [byte], base_tagged: &b [byte], variant_tagged: &v [byte], base_files: &t [byte], variant_files: &u [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
+    var body = buffer.empty(heap, 256);
+    var ok = true;
+    var any = false;
+    var at = 0;
+    while ok && at < len(mb) {
+        let eol = vcsmerge.next_byte(mb, at, 10);
+        let line = mb[at..eol];
+        if bytes.equal(file_field(line), name) {
+            let nul = vcsmerge.next_byte(line, 0, 0);
+            let (part, found) = decl_text(heap, base_tagged, variant_tagged, base_files, variant_files, line[0..nul], line[nul..len(line)], name);
+            if found {
+                borrow part as &pb in {
+                    body = buffer.append(heap, body, buffer.bytes(pb));
+                }
+                body = buffer.push(heap, body, byte_of(10));
+                body = buffer.push(heap, body, byte_of(10));
+                any = true;
+            } else {
+                ok = false;
+            }
+            buffer.drop(heap, part);
+        }
+        at = eol + 1;
+    }
+    if !ok || !any {
+        buffer.drop(heap, body);
+        return (buffer.empty(heap, 0), ok);
+    }
+    let (hdr, hok) = file_header(heap, base_files, variant_files, name);
+    if !hok {
+        buffer.drop(heap, hdr);
+        buffer.drop(heap, body);
+        return (buffer.empty(heap, 0), false);
+    }
+    var out = buffer.empty(heap, 256);
+    borrow hdr as &hb in {
+        out = buffer.append(heap, out, buffer.bytes(hb));
+    }
+    buffer.drop(heap, hdr);
+    borrow body as &bb in {
+        out = buffer.append(heap, out, buffer.bytes(bb));
+    }
+    buffer.drop(heap, body);
+    return (out, true);
+}
+
+// The files of the merge (see the header), and the conflicts. `ok` is false for a refusal of the assembly.
+pub fn assemble_files[&h, &b, &v, &t, &u](heap: &!h Heap, base_tagged: &b [byte], variant_tagged: &v [byte], base_files: &t [byte], variant_files: &u [byte]) -> [heap] (buffer.Buffer, buffer.Buffer, bool) {
+    let (merged, conflicts) = vcsmerge.decide(heap, base_tagged, variant_tagged);
+    var clash = false;
+    borrow conflicts as &cf in {
+        clash = len(buffer.bytes(cf)) > 0;
+    }
+    if clash {
+        buffer.drop(heap, merged);
+        return (buffer.empty(heap, 0), conflicts, true);
+    }
+    var out = buffer.empty(heap, 256);
+    var ok = true;
+    borrow merged as &mg in {
+        let mb = buffer.bytes(mg);
+        var at = 0;
+        while ok && at < len(mb) {
+            let eol = vcsmerge.next_byte(mb, at, 10);
+            let fname = file_field(mb[at..eol]);
+            if !named_before(mb, at, fname) {
+                let (text, good) = file_text(heap, mb, base_tagged, variant_tagged, base_files, variant_files, fname);
+                if !good {
+                    ok = false;
+                }
+                borrow text as &tt in {
+                    if good && len(buffer.bytes(tt)) > 0 {
+                        out = add_record(heap, out, fname, buffer.bytes(tt));
+                    }
+                }
+                buffer.drop(heap, text);
+            }
+            at = eol + 1;
+        }
+    }
+    buffer.drop(heap, merged);
+    if !ok {
+        buffer.drop(heap, out);
+        return (buffer.empty(heap, 0), conflicts, false);
+    }
+    return (out, conflicts, true);
+}
+
+// The merge of the directory, gated together (see the header).
+pub fn merge_files[&h, &i, &b, &v, &t, &u](heap: &!h Heap, io: &!i Io, base_tagged: &b [byte], variant_tagged: &v [byte], base_files: &t [byte], variant_files: &u [byte]) -> [heap, io_write] (buffer.Buffer, buffer.Buffer, int, int) {
+    let (files, conflicts, assembled) = assemble_files(heap, base_tagged, variant_tagged, base_files, variant_files);
+    if !assembled {
+        buffer.drop(heap, files);
+        return (buffer.empty(heap, 0), conflicts, 2, 0);
+    }
+    var clash = false;
+    borrow conflicts as &cf in {
+        clash = len(buffer.bytes(cf)) > 0;
+    }
+    if clash {
+        buffer.drop(heap, files);
+        return (buffer.empty(heap, 0), conflicts, 1, 0);
+    }
+    var raw = buffer.empty(heap, 256);
+    borrow files as &fb in {
+        let rb = buffer.bytes(fb);
+        var at = 0;
+        while at < len(rb) {
+            let nn = vcsmerge.next_byte(rb, at, 0);
+            let ln = vcsmerge.next_byte(rb, nn + 1, 0);
+            let size = vcsassemble.number(rb, nn + 1, ln);
+            raw = buffer.append(heap, raw, "FILE ");
+            raw = buffer.push_nat(heap, raw, size);
+            raw = buffer.push(heap, raw, byte_of(10));
+            raw = buffer.append(heap, raw, rb[ln + 1..ln + 1 + size]);
+            at = ln + 1 + size;
+        }
+    }
+    let (passes, rule) = vcsmergegate.check_raw(heap, io, raw);
+    if passes {
+        return (files, conflicts, 0, 0);
+    }
+    buffer.drop(heap, files);
+    return (buffer.empty(heap, 0), conflicts, 3, rule);
+}

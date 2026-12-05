@@ -151,12 +151,14 @@ vcschange.cho
 vcsdecl.cho
 vcsdiff.cho
 vcsdiffdoc.cho
+vcsdirview.cho
 vcsgit.cho
 vcsgitout.cho
 vcsgitput.cho
 vcsgitw.cho
 vcsmerge.cho
 vcsmergegate.cho
+vcsmultimerge.cho
 vcsobj.cho
 vcsread.cho
 vcsrecord.cho

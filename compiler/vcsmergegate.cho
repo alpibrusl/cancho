@@ -15,11 +15,17 @@ import selfhost.driver;
 import selfhost.vcsassemble;
 
 // Whether the program `text` checks as `cancho check` says (driver mode 10), and the rule of its first refusal (0 when it checks).
+// Whether the program `text` checks as `cancho check` says (driver mode 10), and the rule of its first refusal (0 when it checks).
 fn checks[&h, &i, &x](heap: &!h Heap, io: &!i Io, text: &x [byte]) -> [heap, io_write] (bool, int) {
     var raw = buffer.append(heap, buffer.empty(heap, len(text) + 24), "FILE ");
     raw = buffer.push_nat(heap, raw, len(text));
     raw = buffer.push(heap, raw, byte_of(10));
     raw = buffer.append(heap, raw, text);
+    return check_raw(heap, io, raw);
+}
+
+// Whether the files of `raw` (each `FILE <length>` and that many bytes, as the driver reads them) check together, and the rule of the first refusal. `raw` is dropped.
+pub fn check_raw[&h, &i](heap: &!h Heap, io: &!i Io, raw: buffer.Buffer) -> [heap, io_write] (bool, int) {
     var passes = false;
     var refused = 0;
     borrow raw as &rb in {
