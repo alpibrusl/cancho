@@ -30,7 +30,7 @@ pub fn next_byte[&s](s: &s [byte], from: int, b: int) -> [] int {
 }
 
 // Whether `a` sorts before `b` (bytes, then the shorter first).
-fn before[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+pub fn before[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
     var i = 0;
     while i < len(a) && i < len(b) {
         if a[i] != b[i] {

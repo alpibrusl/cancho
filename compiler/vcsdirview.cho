@@ -1,0 +1,80 @@
+edition 12;
+module selfhost.vcsdirview;
+
+// vcsdirview.cho -- the view of a directory of files, for the structural merge of several files per directory (#520, `docs/vcs-merge.md` section 6, step 6, the
+// first increment). A program is the set of its files, in one flat namespace, so a declaration is keyed by its name alone, and the view of the directory is the
+// union of the views of its files. The two functions here build it:
+//
+//   tag_file(heap, view, name) -> tagged: each line of `view` (`KEY NUL SIG NUL BODY` and a newline, as `vcsdecl.view` gives it) with the file name appended:
+//       `KEY NUL SIG NUL BODY NUL NAME` and a newline. The placement of a declaration is part of its value, so a move is a change to its key (section 6, step 6).
+//   merge_sorted(heap, left, right) -> (union, ok): the union of two tagged views, each sorted by key, as one view sorted by key. `ok` is false, and the union is
+//       empty, when the two have a key in common: a flat program has one declaration per name, so two files that declare one name are refused by the caller.
+//
+// Both are pure over their inputs: the same views give the same bytes.
+
+import std.buffer;
+import std.bytes;
+import selfhost.vcsmerge;
+
+// The view `view` with `name` appended to each line, as `tag_file` says.
+pub fn tag_file[&h, &v, &n](heap: &!h Heap, view: &v [byte], name: &n [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(view) + len(name) + 16);
+    var at = 0;
+    while at < len(view) {
+        let eol = vcsmerge.next_byte(view, at, 10);
+        out = buffer.append(heap, out, view[at..eol]);
+        out = buffer.push(heap, out, byte_of(0));
+        out = buffer.append(heap, out, name);
+        out = buffer.push(heap, out, byte_of(10));
+        at = eol + 1;
+    }
+    return out;
+}
+
+// The key of the line of `view` that starts at `at`: its bytes up to the NUL after it.
+fn key_at[&v](view: &v [byte], at: int) -> [] &v [byte] {
+    let nul = vcsmerge.next_byte(view, at, 0);
+    return view[at..nul];
+}
+
+// The union of the tagged views `left` and `right` (each sorted by key), sorted by key, or `ok` false when a key is in both.
+pub fn merge_sorted[&h, &a, &b](heap: &!h Heap, left: &a [byte], right: &b [byte]) -> [heap] (buffer.Buffer, bool) {
+    var out = buffer.empty(heap, len(left) + len(right) + 16);
+    var i = 0;
+    var j = 0;
+    var ok = true;
+    while ok && (i < len(left) || j < len(right)) {
+        var take_left = false;
+        if i >= len(left) {
+            take_left = false;
+        } else if j >= len(right) {
+            take_left = true;
+        } else {
+            let lk = key_at(left, i);
+            let rk = key_at(right, j);
+            if bytes.equal(lk, rk) {
+                ok = false;
+            } else {
+                take_left = vcsmerge.before(lk, rk);
+            }
+        }
+        if ok {
+            if take_left {
+                let eol = vcsmerge.next_byte(left, i, 10);
+                out = buffer.append(heap, out, left[i..eol]);
+                out = buffer.push(heap, out, byte_of(10));
+                i = eol + 1;
+            } else {
+                let eol = vcsmerge.next_byte(right, j, 10);
+                out = buffer.append(heap, out, right[j..eol]);
+                out = buffer.push(heap, out, byte_of(10));
+                j = eol + 1;
+            }
+        }
+    }
+    if !ok {
+        buffer.drop(heap, out);
+        return (buffer.empty(heap, 0), false);
+    }
+    return (out, true);
+}

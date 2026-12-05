@@ -209,6 +209,11 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    **Not measured yet, to measure in the step:** the gate of a merged set that calls across files (the record gate on
    several files, the same rule numbers as `cancho ids`); the determinism of the file order (`walk.collect` is documented in its
    comment as listing paths in sorted order, which is not measured here; the merge must not depend on that order); the `moved` record in a transcript; a file that
-   ends with no declaration; a name clash between two files of one variant (the refusal). The first increment is the
-   matching by name and the union view, with the single-file transcripts unchanged; the second is the per-file assembly
-   and the set gate; the third is `moved` in the records and the transcripts.
+   ends with no declaration; a name clash between two files of one variant (the refusal). The increments: the first is the union view (built, below); the second is the matching by name in the command, the per-file
+   assembly and the set gate; the third is `moved` in the records and the transcripts.
+   **Increment 1, built:** `compiler/vcsdirview.cho`: `tag_file` appends the file name to each line of a file's view, and
+   `merge_sorted` unions two tagged views sorted by key, refusing a key in both (`ok` false). `vcsmerge.before` is now public, for
+   the order. Measured by `tests/commands/vcs_dirview.sh` on `tests/vcs_fixtures/dirview`: A two files joined, each line with its
+   file; B one name in both files refused; C an empty file beside one with two; D two files out of key order, the union sorted.
+   **Not in increment 1:** the command does not use it yet (a directory still holds one file, refused `merge-unsupported`), so
+   the single-file transcripts are unchanged, and matching files by name is not built.

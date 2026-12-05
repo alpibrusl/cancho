@@ -1,0 +1,74 @@
+module dirview_driver;
+
+// The view of a directory from its tagged file views, through `selfhost.vcsdirview` (`tests/commands/vcs_dirview.sh`). Each scenario prints its name, the union view
+// (each line `KEY NUL SIG NUL BODY NUL FILE`, shown with the NULs as spaces by the test's sed), and `--- ok` with 1 or 0. The views are written by hand, sorted by key.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.vcsdirview;
+
+fn show[&h, &j, &x](heap: &!h Heap, io: &!j Io, name: &x [byte], union_view: buffer.Buffer, ok: bool) -> [heap, io_write] int {
+    console.write_all(io, name);
+    console.newline(io);
+    borrow union_view as &ub in {
+        console.write_all(io, buffer.bytes(ub));
+    }
+    buffer.drop(heap, union_view);
+    if ok {
+        console.write_all(io, "--- ok 1\n");
+    } else {
+        console.write_all(io, "--- ok 0\n");
+    }
+    return 0;
+}
+
+// The union of the tagged views `left` and `right`, shown under `name`; both are dropped.
+fn scenario[&h, &j, &x](heap: &!h Heap, io: &!j Io, name: &x [byte], left: buffer.Buffer, right: buffer.Buffer) -> [heap, io_write] int {
+    var rc = 0;
+    borrow left as &lb in {
+        borrow right as &rb in {
+            let (u, ok) = vcsdirview.merge_sorted(heap, buffer.bytes(lb), buffer.bytes(rb));
+            rc = show(heap, io, name, u, ok);
+        }
+    }
+    buffer.drop(heap, left);
+    buffer.drop(heap, right);
+    return rc;
+}
+
+fn run[&h, &j](heap: &!h Heap, io: &!j Io) -> [heap, io_write] int {
+    // A: two files, each declaring one function: the union keeps both, each with its file.
+    let lib = vcsdirview.tag_file(heap, "fn helper\0s\0b1\n", "lib.cho");
+    let prog = vcsdirview.tag_file(heap, "fn use_it\0s\0b2\n", "prog.cho");
+    var rc = scenario(heap, io, "A two files", lib, prog);
+    // B: the same name in both files: refused.
+    let lib2 = vcsdirview.tag_file(heap, "fn f\0s\0b1\n", "lib.cho");
+    let prog2 = vcsdirview.tag_file(heap, "fn f\0s\0b2\nfn g\0s\0b3\n", "prog.cho");
+    rc = scenario(heap, io, "B a name in both files", lib2, prog2);
+    // C: a file with no declaration beside one with two: the union is the second file's lines.
+    let empty = vcsdirview.tag_file(heap, "", "empty.cho");
+    let two = vcsdirview.tag_file(heap, "fn f\0s\0b1\nfn g\0s\0b2\n", "two.cho");
+    rc = scenario(heap, io, "C an empty file", empty, two);
+    // D: the files out of key order in the directory listing: the union is sorted by key, the file of each line kept.
+    let z = vcsdirview.tag_file(heap, "fn z\0s\0b9\n", "z.cho");
+    let a = vcsdirview.tag_file(heap, "fn a\0s\0b8\nfn m\0s\0b7\n", "a.cho");
+    rc = scenario(heap, io, "D sorted by key", z, a);
+    return rc;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!j in {
+            status = run(h, j);
+        }
+    }
+    release(io);
+    release(heap);
+    return status;
+}

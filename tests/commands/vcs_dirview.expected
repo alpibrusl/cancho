@@ -1,0 +1,15 @@
+A two files
+fn helper s b1 lib.cho
+fn use_it s b2 prog.cho
+--- ok 1
+B a name in both files
+--- ok 0
+C an empty file
+fn f s b1 two.cho
+fn g s b2 two.cho
+--- ok 1
+D sorted by key
+fn a s b8 a.cho
+fn m s b7 a.cho
+fn z s b9 z.cho
+--- ok 1
