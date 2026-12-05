@@ -112,45 +112,47 @@ step 2: vcs publish --std --store <work>/case/st --requires <work>/locks/x509_.c
   file ./st/requires/1.json 778220522 5706
   file ./st/sources/2c93327d4796c8761ebfe3769b633e87ade07d12ae0f58f74fa0fdaf505d6b96.cho 965567575 35315
 == tls/.cancho-vcs/tls_hello
-step 1: vcs publish --store <work>/case/st --requires <work>/locks/tls_.cancho-vcs_tls_hello-0.lock:<root>/packages/tls/.cancho-vcs/tls_message --requires <work>/locks/tls_.cancho-vcs_tls_hello-1.lock:<root>/packages/tls/.cancho-vcs/tls_record <root>/packages/tls/.cancho-vcs/tls_hello/sources/fc8c882384626803a2f33a2cfe213572760e0463a04db0f7cf9a4e2255fe7353.cho
+step 1: vcs publish --store <work>/case/st --requires <work>/locks/tls_.cancho-vcs_tls_hello-0.lock:<root>/packages/tls/.cancho-vcs/tls_message --requires <work>/locks/tls_.cancho-vcs_tls_hello-1.lock:<root>/packages/tls/.cancho-vcs/tls_record <root>/packages/tls/.cancho-vcs/tls_hello/sources/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho
   exit 1
   out: (nothing)
-  err| `<root>/packages/tls/.cancho-vcs/tls_hello/sources/fc8c882384626803a2f33a2cfe213572760e0463a04db0f7cf9a4e2255fe7353.cho` imports `std` (directly or through a `--requires` package) but `vcs publish` was not given `--std`; pass `--std` to publish against the library (docs/package-system.md §7)
-step 2: vcs publish --std --store <work>/case/st --requires <work>/locks/tls_.cancho-vcs_tls_hello-0.lock:<root>/packages/tls/.cancho-vcs/tls_message --requires <work>/locks/tls_.cancho-vcs_tls_hello-1.lock:<root>/packages/tls/.cancho-vcs/tls_record <root>/packages/tls/.cancho-vcs/tls_hello/sources/fc8c882384626803a2f33a2cfe213572760e0463a04db0f7cf9a4e2255fe7353.cho
+  err| `<root>/packages/tls/.cancho-vcs/tls_hello/sources/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho` imports `std` (directly or through a `--requires` package) but `vcs publish` was not given `--std`; pass `--std` to publish against the library (docs/package-system.md §7)
+step 2: vcs publish --std --store <work>/case/st --requires <work>/locks/tls_.cancho-vcs_tls_hello-0.lock:<root>/packages/tls/.cancho-vcs/tls_message --requires <work>/locks/tls_.cancho-vcs_tls_hello-1.lock:<root>/packages/tls/.cancho-vcs/tls_record <root>/packages/tls/.cancho-vcs/tls_hello/sources/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho
   exit 0
-  out: 45 lines, 2482423245 1064
+  out: 48 lines, 3391718158 1144
   err: (nothing)
-  file ./st/manifest.json 502002889 14000
-  file ./st/ops/00746e56908d454ae674a57f6137b44dd32d404d32252f3f82f856bf8e61c7bd.json 3256483336 332
+  file ./st/manifest.json 2691392459 14941
   file ./st/ops/0173a6a95f109a77a1e4c8b48ee085ff381c57eb5041f0e46ff2fb826921f948.json 1392482121 332
   file ./st/ops/03654d2f6bc3ff1bdc0cfad42ba0d3b849dd475878f8a73ae640806be0a7b197.json 3683303355 332
   file ./st/ops/05fde8556ed77ebdf1264c16b7bad074ba23f9196adfe5a4983060068249d462.json 256765692 332
   file ./st/ops/0634ec08c11f265bcda2777aee98f8a7a3ecda4aa4dbdb3fdf50dca6b4f4bb58.json 1084672968 332
   file ./st/ops/0d9adfff15e30147376447d19e1382789bb8b2b263b6be6e3a1d6049b55de87c.json 3205889848 332
-  file ./st/ops/14a9bdd6f02e0c8e337ab3262019a07c24794bb5ca2668fe14a89d2fa854a717.json 3743248857 332
+  file ./st/ops/14b0230f547387fd1db2f507ddbd8b6a17bc00dd341517b45346173c6c8d57a2.json 296928086 332
   file ./st/ops/187662536fd5d4fd551faa174182f9abd71d7bb025868c3450d22df480b4c126.json 3279912054 332
   file ./st/ops/20f14e5279c97f97e6262fe7c0891e84f61684d94915cbc61e511563125bc1c3.json 2148210967 332
   file ./st/ops/24c3cf4c451617ed544f5df7dea658fd138c3070271ed3c9a5c786bbe7db5974.json 3744692475 332
   file ./st/ops/28a81bf56bf7a7358bc72618dd655bdd8eb43c8a11d64f8538bf7370e461c9f1.json 928777520 332
+  file ./st/ops/2c8986406f00597f228df42b61d316c026fcb445249a54f2cd58fb1ec787ef77.json 642069595 332
   file ./st/ops/2d6059711a65eaf30ebac8d75b234b03101fdef5685148508d568176c9176284.json 1352532874 332
+  file ./st/ops/2ea407a8f41e1aeeedac2254c68c24d63cdb7a3607c741f0c7759efe54b8b39d.json 1969535092 332
+  file ./st/ops/3792cf284f54973f1c61ebc464abe86ae3bf705834bffb1b05a114a700843367.json 3965955496 332
   file ./st/ops/3875ecf6ebb3caf6950e9d16e732a4503d789339479ba5e0c5b1dd11403b6fd2.json 162487015 332
   file ./st/ops/3ae3d3121c937881415e534f4da427ef585dd85ad8559cba792497f41028ac5c.json 1705888167 332
   file ./st/ops/3ddf678852a33131b33fa45756bf77d971258314395abcab2cb8d31b1888d720.json 487489179 332
-  file ./st/ops/482bdef6df652b3e2ca3e680e00773dd21c6bd2968c362f2272a5cb11266832b.json 4218948923 332
+  file ./st/ops/490e3a4d483c41f9079f941542c0cb5e0d00bc9b8fe8b922cf251cc5bc6f56f7.json 2046982400 332
+  file ./st/ops/4cd6e08f80ff1d8eb659a51d24cb0765831a8a1d5b6e97dbbaaa3f9cb083071b.json 2008717915 332
   file ./st/ops/4edc321f815dfd03bf8a3332d37e7bc34da0edb5ff89748ffee79533b5464215.json 321263981 332
   file ./st/ops/51f41a097e415d9b3932360f1daeaedafdc1e74b15545f376b62043667ded4f0.json 2111307461 332
+  file ./st/ops/5bc0f8ff664b4a53dea8d2750022b0688829c3a272410f8bc2bf001991e5e29a.json 2022095606 332
   file ./st/ops/5e37cc435e59db9c812c80390809fb7d35fd50e5b001bcab59197532d68f983a.json 3940447082 332
   file ./st/ops/5f86de64ff081a482a517e478f0699289f1326dade19b13c88f31047ba155ccf.json 1437612441 332
   file ./st/ops/684816d9806cd48b4bed6af8f562aa99e03bff25c0d80e15dcd62a3242d7c034.json 1472566130 332
+  file ./st/ops/6ebf343034cfa02f4a2d26076cf6ca70fa46a8fef6a1d38569526c0a704a582d.json 3183878158 332
   file ./st/ops/729b6f3d674f7810d1a0045e7173fb298f70b9a46d9be576348d2600a16efee7.json 3366417097 332
   file ./st/ops/83b28b22c50d67cd5290687e04704ed53f221c955463be36673a733a8a34a8c2.json 4228318829 332
-  file ./st/ops/8b209d4a787edd2f088c80b83e7c3d2febdf5251239ad3019b1fb136954bfd92.json 2888051296 332
   file ./st/ops/8e9c3451c81ae50b1dc6182310e3e71dd0e8b70d09c0df1d06863c1b97fb50bb.json 3511095794 332
-  file ./st/ops/915d665b6b8b3563eb47d9d1ee9b363c9d06063be3c523d0254bf6c3a7a1a0da.json 1551554004 332
   file ./st/ops/a3107af0fa354660b07e4744192ddc5532e8cec78540fb58c123dbbb2233462f.json 1688094253 332
   file ./st/ops/a87d99eada4be9da431063774a3494de02078d5dcf334c2c4a5f19c727e65e63.json 4129086220 332
   file ./st/ops/ad7c7c44abf575bfb6b693b0b40276bbd170ff94d9e59963b9f3eb33a0d6f508.json 460060417 332
-  file ./st/ops/adee355964bcda4f2be9700b719ba82507acb6739d2bf5cd4215c135540f2e37.json 778853848 332
   file ./st/ops/b5b52d09467047a56b20957b15fdf54bc199b082730d5578695892da8e58a6d5.json 3022896470 332
   file ./st/ops/c7f309c2a3ccd1f5d04d7ad048bccdd020a6633f9ffaee795ed4e22ef2c896ac.json 3598063894 332
   file ./st/ops/cdd913261c523f8e3a8535f2c7e9e47b19d73b5fa4a9885484f48f7d654faa60.json 3283054330 332
@@ -158,17 +160,18 @@ step 2: vcs publish --std --store <work>/case/st --requires <work>/locks/tls_.ca
   file ./st/ops/d4280d5bb232d24ae3739da2518c25a399549486907ebaa5ee8b56110541f32a.json 105486099 332
   file ./st/ops/d5011cc6d2c1ac4974f127a0abfcb5eb6c870edbd23ebe5243c8a0e752de432d.json 2592792060 332
   file ./st/ops/d65942b406acc587c7a819593c2d68d359184b62a027cc4e4fb721b31c0b874a.json 184398850 332
-  file ./st/ops/d6812d00cffab4020af2eb978a639c68d06b80e292302c3a97799e13eb2901c0.json 3175791197 332
+  file ./st/ops/e4072762968ee658b6978bd269753d96c90af6dd6ba8591c897852d4891a3294.json 3091386300 332
   file ./st/ops/e63c33ce0245eeed1ec47f0570035eb2219488cc8bc60aa14aca69086f145436.json 2358023534 332
   file ./st/ops/ed3a42a7bd4bb7eaa1ca2d50798f2523261bfc8f6d5a1415df8bbd1df46510d0.json 1688714214 332
   file ./st/ops/ef5df1be1187875673717e5abfb419a330b2d8d8702b2e17809508ae42a3fbf5.json 1564859464 332
   file ./st/ops/f132e7358023d8db68946975d4bad4899e94adf47342e31ff81ff3778408614a.json 2100054782 332
+  file ./st/ops/f1e417cdc9a46b63863ad13f4013edcbce35eb2b4c1195531ec82f2e4ec8df29.json 385398147 332
   file ./st/ops/f665255f264da7117f86c80916dfe1797484c07014a55b5ac61317df97eb6d46.json 1245491718 332
   file ./st/ops/fee97583d9f3ac4fcd956f82a85695e26d9a56b29afa22c90cdcfa99b5c8a561.json 4139173913 332
   file ./st/ops/ffde320d514ba5c4c03c8f663e6af76aa7b2b525dedc189d78d3e29d558a0afa.json 297528593 332
-  file ./st/requires/0.json 3377238866 25202
+  file ./st/requires/0.json 3805729302 26123
   file ./st/requires/1.json 267873404 38585
-  file ./st/sources/fc8c882384626803a2f33a2cfe213572760e0463a04db0f7cf9a4e2255fe7353.cho 1175401082 28812
+  file ./st/sources/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho 3983764836 30208
 == again, and a comment
 step 1: vcs publish --store st a.cho
   exit 0

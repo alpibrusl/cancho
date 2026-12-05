@@ -16,7 +16,7 @@ than it was given, is re-run one connection at a time to name the input.
 Exit status 1 on any trap.
 
 With `--server` (docs/tls-server.md §7), the driver is `tests/programs/tls_server_driver.cho` and the connections are
-the honest ones of `tests/vectors/tls/liar_client.txt` (`scripts/tls_liar_client.py`: the 26 honest connections and, with
+the honest ones of `tests/vectors/tls/liar_client.txt` (`scripts/tls_liar_client.py`: the 31 honest connections and, with
 session tickets, the 55 ticket cases that end `ok`, each of several connections on one engine) and of `liar_client_auth.txt`
 (`scripts/tls_liar_client_auth.py`: the client-certificate ones): what is mutated is a line of
 the client's bytes, its ClientHello most of all, and the server must answer every line and never trap. Each

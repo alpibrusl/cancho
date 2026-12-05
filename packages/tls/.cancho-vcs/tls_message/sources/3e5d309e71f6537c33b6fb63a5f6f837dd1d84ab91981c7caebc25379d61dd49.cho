@@ -64,6 +64,21 @@ pub fn group_p384() -> [] int {
     return 0x0018;
 }
 
+// X25519MLKEM768 (`docs/mlkem.md` §7): ML-KEM-768 and X25519 together. The client's share is an encapsulation key
+// and then its X25519 key; the server's is a ciphertext and then its X25519 key; the secret is ML-KEM's and then
+// X25519's, 64 bytes.
+pub fn group_x25519mlkem768() -> [] int {
+    return 0x11ec;
+}
+
+pub fn hybrid_client_share_len() -> [] int {
+    return 1216;
+}
+
+pub fn hybrid_server_share_len() -> [] int {
+    return 1120;
+}
+
 // The length of a share of `group`: X25519's 32 bytes, or an
 // uncompressed point (RFC 8446 §4.2.8.2). 0 for a group not offered.
 pub fn share_len(group: int) -> [] int {

@@ -102,8 +102,13 @@ pub fn ch_psk_count() -> [] int {
     return 17;
 }
 
-pub fn ch_info_len() -> [] int {
+// The share of X25519MLKEM768, as the three above.
+pub fn ch_share_hybrid() -> [] int {
     return 18;
+}
+
+pub fn ch_info_len() -> [] int {
+    return 19;
 }
 
 // The largest ClientHello a server reassembles (`docs/tls-server.md`
@@ -138,7 +143,26 @@ pub fn group_bit(group: int) -> [] int {
     if group == tls_message.group_p384() {
         return 4;
     }
+    if group == tls_message.group_x25519mlkem768() {
+        return 8;
+    }
     return 0;
+}
+
+// The length of a client's share of `group`, one of this server's: the classical groups' is the same both ways,
+// the hybrid's is not.
+pub fn client_share_len(group: int) -> [] int {
+    if group == tls_message.group_x25519mlkem768() {
+        return tls_message.hybrid_client_share_len();
+    }
+    return tls_message.share_len(group);
+}
+
+pub fn server_share_len(group: int) -> [] int {
+    if group == tls_message.group_x25519mlkem768() {
+        return tls_message.hybrid_server_share_len();
+    }
+    return tls_message.share_len(group);
 }
 
 // The suite this server picks of those in `mask`: AES-128-GCM first where
@@ -162,8 +186,12 @@ pub fn choose_suite(mask: int, gcm: bool) -> [] int {
     return 0;
 }
 
-// The first of X25519, P-256 and P-384 the client sent a share of, or 0.
+// The group of the exchange: the hybrid when the client sent a share of it (`docs/mlkem.md` §7.1), else the first
+// of X25519, P-256 and P-384 it sent a share of, or 0.
 pub fn share_group[&i](info: &i [int]) -> [] int {
+    if info[ch_share_hybrid()] != 0 {
+        return tls_message.group_x25519mlkem768();
+    }
     if info[ch_share_x25519()] != 0 {
         return tls_message.group_x25519();
     }
@@ -187,11 +215,15 @@ pub fn share_at[&i](info: &i [int], group: int) -> [] int {
     if group == tls_message.group_p384() {
         return info[ch_share_p384()];
     }
+    if group == tls_message.group_x25519mlkem768() {
+        return info[ch_share_hybrid()];
+    }
     return 0;
 }
 
-// The group a HelloRetryRequest asks for: the first of this server's in
-// `supported_groups`, or 0.
+// The group a HelloRetryRequest asks for: the first of this server's classical groups in `supported_groups`; the
+// hybrid only when the client lists no other of them (no retry is spent to get the hybrid: `docs/mlkem.md` §7.1);
+// or 0.
 pub fn retry_group[&i](info: &i [int]) -> [] int {
     let mask = info[ch_groups()];
     if mask & 1 != 0 {
@@ -202,6 +234,9 @@ pub fn retry_group[&i](info: &i [int]) -> [] int {
     }
     if mask & 4 != 0 {
         return tls_message.group_p384();
+    }
+    if mask & 8 != 0 {
+        return tls_message.group_x25519mlkem768();
     }
     return 0;
 }
@@ -242,7 +277,7 @@ fn server_name[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] 
 }
 
 // `key_share` (§4.2.8): each share of this server's groups is kept, at
-// its group's length; others (a hybrid, GREASE) are skipped. Two shares
+// its group's length; others (another hybrid, GREASE) are skipped. Two shares
 // of one group are refused, as §4.2.8 lets a server.
 fn key_share[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] int {
     if size < 2 || tls_message.get(b, at, 2) + 2 != size {
@@ -262,7 +297,7 @@ fn key_share[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] in
         }
         let bit = group_bit(group);
         if bit != 0 {
-            if seen & bit != 0 || n != tls_message.share_len(group) {
+            if seen & bit != 0 || n != client_share_len(group) {
                 return tls_record.server_illegal_parameter();
             }
             seen = seen | bit;
@@ -270,8 +305,10 @@ fn key_share[&b, &i](b: &b [byte], at: int, size: int, info: &!i [int]) -> [] in
                 info[ch_share_x25519()] = p + 4;
             } else if bit == 2 {
                 info[ch_share_p256()] = p + 4;
-            } else {
+            } else if bit == 4 {
                 info[ch_share_p384()] = p + 4;
+            } else {
+                info[ch_share_hybrid()] = p + 4;
             }
         }
         p = p + 4 + n;
@@ -561,6 +598,9 @@ pub fn client_hello[&b, &i](b: &b [byte], info: &!i [int]) -> [] int {
     }
     if info[ch_share_p384()] != 0 {
         shared = shared | 4;
+    }
+    if info[ch_share_hybrid()] != 0 {
+        shared = shared | 8;
     }
     if shared & info[ch_groups()] != shared {
         return tls_record.server_illegal_parameter();

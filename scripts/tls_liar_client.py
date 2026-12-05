@@ -33,7 +33,7 @@ import sys
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mlkem, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.x509.oid import NameOID
 
@@ -47,6 +47,9 @@ X25519, P256, P384 = 0x1D, 0x17, 0x18
 P521, FFDHE2048, MLKEM = 0x19, 0x100, 0x11EC
 CURVES = {P256: ec.SECP256R1(), P384: ec.SECP384R1()}
 SHARE_LEN = {X25519: 32, P256: 65, P384: 97}
+# The hybrid's shares are not the same length both ways: the client's is an encapsulation key and an X25519 key, the
+# server's a ciphertext and an X25519 key (docs/mlkem.md section 7).
+SERVER_SHARE_LEN = {**SHARE_LEN, MLKEM: 1088 + 32}
 START = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
 END = START + datetime.timedelta(days=3650)
 NOW_MS = 1780272000 * 1000  # 2026-06-01, inside every certificate's validity
@@ -292,7 +295,15 @@ class Client:
         if group in CURVES:
             return self.ecdh_key(group).public_key().public_bytes(
                 serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        if group == MLKEM:
+            return self.mlkem_key().public_key().public_bytes_raw() + self.hybrid_x25519_key().public_key().public_bytes_raw()
         return seeded(f"share {group}") * 40  # a group this server does not have: any bytes
+
+    def mlkem_key(self):
+        return mlkem.MLKEM768PrivateKey.from_seed_bytes(seeded("mlkem d") + seeded("mlkem z"))
+
+    def hybrid_x25519_key(self):
+        return x25519.X25519PrivateKey.from_private_bytes(seeded("hybrid x25519"))
 
     def extensions(self):
         e = b""
@@ -378,6 +389,10 @@ class Client:
     def shared_secret(self, group, peer):
         if group == X25519:
             return self.x25519_key().exchange(x25519.X25519PublicKey.from_public_bytes(peer))
+        if group == MLKEM:
+            # ML-KEM's secret, then X25519's: 64 bytes into the key schedule
+            return (self.mlkem_key().decapsulate(peer[:1088])
+                    + self.hybrid_x25519_key().exchange(x25519.X25519PublicKey.from_public_bytes(peer[1088:])))
         point = ec.EllipticCurvePublicKey.from_encoded_point(CURVES[group], peer)
         return self.ecdh_key(group).exchange(ec.ECDH(), point)
 
@@ -444,7 +459,7 @@ class Client:
         group = int.from_bytes(ks[:2], "big")
         if self.expect_group is not None:
             assert group == self.expect_group, f"group {group:#x}"
-        assert int.from_bytes(ks[2:4], "big") == len(ks) - 4 == SHARE_LEN[group]
+        assert int.from_bytes(ks[2:4], "big") == len(ks) - 4 == SERVER_SHARE_LEN[group]
         self.transcript += sh
         h = self.hash
         n = h().digest_size
@@ -682,10 +697,40 @@ def honest_group_order(c):
     c.honest()
 
 
-@case("honest: an X25519MLKEM768 share beside the X25519 one, the hybrid ignored", "ok")
+@case("honest: an X25519MLKEM768 share beside the X25519 one, the hybrid chosen", "ok")
 def honest_hybrid(c):
     c.groups = [MLKEM, X25519, P256]
     c.share_groups = [MLKEM, X25519]
+    c.expect_group = MLKEM
+    c.honest()
+
+
+@case("honest: the hybrid chosen though its share comes after the X25519 one", "ok")
+def honest_hybrid_second(c):
+    c.groups = [X25519, MLKEM]
+    c.share_groups = [X25519, MLKEM]
+    c.expect_group = MLKEM
+    c.honest()
+
+
+@case("honest: X25519MLKEM768 alone, AES-256-GCM (64 bytes of secret into SHA-384's schedule)", "ok")
+def honest_hybrid_sha384(c):
+    c.suites, c.groups, c.share_groups = [0x1302], [MLKEM], [MLKEM]
+    c.expect_suite, c.expect_group = 0x1302, MLKEM
+    c.honest()
+
+
+@case("honest: X25519MLKEM768 alone, AES-128-GCM", "ok")
+def honest_hybrid_aes128(c):
+    c.suites, c.groups, c.share_groups = [0x1301], [MLKEM], [MLKEM]
+    c.expect_suite, c.expect_group = 0x1301, MLKEM
+    c.honest()
+
+
+@case("honest: the hybrid listed with no share of it, an X25519 share: X25519, and no retry to get the hybrid", "ok")
+def honest_hybrid_listed(c):
+    c.groups = [MLKEM, X25519]
+    c.share_groups = [X25519]
     c.expect_group = X25519
     c.honest()
 
@@ -707,8 +752,10 @@ case("honest: HelloRetryRequest to P-256 (a P-521 share), ChaCha20", "ok")(
     retry_case(P256, [P521, P256], [P521], 0x1303))
 case("honest: HelloRetryRequest to P-384 (an ffdhe2048 share), AES-256-GCM", "ok")(
     retry_case(P384, [FFDHE2048, P384], [FFDHE2048], 0x1302))
-case("honest: HelloRetryRequest to X25519 (only an X25519MLKEM768 share), AES-128-GCM", "ok")(
-    retry_case(X25519, [MLKEM, X25519, P256], [MLKEM], 0x1301))
+case("honest: HelloRetryRequest to X25519 (a P-521 share; the hybrid listed too, and not asked for), AES-128-GCM", "ok")(
+    retry_case(X25519, [P521, MLKEM, X25519, P256], [P521], 0x1301))
+case("honest: HelloRetryRequest to X25519MLKEM768 (a P-521 share, and no other group of this server's), ChaCha20", "ok")(
+    retry_case(MLKEM, [P521, MLKEM], [P521], 0x1303))
 
 
 @case("honest: no share at all, HelloRetryRequest to X25519", "ok")
@@ -1192,6 +1239,47 @@ def off_curve(c):
     c.setup()
     bad = b"\4" + bytes(31) + b"\1" + bytes(31) + b"\1"
     c.send_hello(c.client_hello(body=replace_ext(c, 51, u16(69) + u16(P256) + u16(65) + bad)))
+
+
+# X25519MLKEM768's share (docs/mlkem.md sections 5.2 and 7.1): 1,184 bytes of encapsulation key, then 32 of X25519.
+def hybrid_share_case(name, tag, change):
+    def run(c):
+        c.groups, c.share_groups = [MLKEM, X25519], [MLKEM]
+        c.setup()
+        share = change(c.public_share(MLKEM))
+        c.send_hello(c.client_hello(body=replace_ext(c, 51, u16(4 + len(share)) + u16(MLKEM) + u16(len(share)) + share)))
+    CASES.append((name, tag, 47, "plain", run))
+
+
+def coefficient(share, index, value):
+    """The share with the 12 bits of coefficient `index` of the encapsulation key set to `value`."""
+    n = int.from_bytes(share[:1152], "little")
+    n = n & ~(0xFFF << (12 * index)) | value << (12 * index)
+    return n.to_bytes(1152, "little") + share[1152:]
+
+
+hybrid_share_case("an X25519MLKEM768 share one byte short", "tls-server-illegal-parameter", lambda s: s[:-1])
+hybrid_share_case("an X25519MLKEM768 share one byte long", "tls-server-illegal-parameter", lambda s: s + b"\0")
+hybrid_share_case("an X25519MLKEM768 share of the server's length, 1,120 bytes", "tls-server-illegal-parameter", lambda s: s[:1120])
+hybrid_share_case("an X25519MLKEM768 share whose first coefficient is the modulus", "tls-key-share", lambda s: coefficient(s, 0, 3329))
+hybrid_share_case("an X25519MLKEM768 share whose last coefficient is 4095", "tls-key-share", lambda s: coefficient(s, 767, 4095))
+hybrid_share_case("an X25519MLKEM768 share with every bit of the key set", "tls-key-share", lambda s: b"\xff" * 1184 + s[1184:])
+hybrid_share_case("an X25519MLKEM768 share with its halves in the other order", "tls-key-share", lambda s: s[1184:] + s[:1184])
+hybrid_share_case("an X25519MLKEM768 share whose X25519 key is of low order", "tls-key-share", lambda s: s[:1184] + bytes(32))
+
+
+@case("two X25519MLKEM768 shares", "tls-server-illegal-parameter", 47)
+def two_hybrid_shares(c):
+    c.groups, c.share_groups = [MLKEM, X25519], [MLKEM, MLKEM]
+    c.setup()
+    c.send_hello()
+
+
+@case("an X25519MLKEM768 share for a group the client does not list", "tls-server-illegal-parameter", 47)
+def hybrid_not_listed(c):
+    c.groups, c.share_groups = [X25519, P256], [MLKEM, X25519]
+    c.setup()
+    c.send_hello()
 
 
 # ---- The client's second flight ----

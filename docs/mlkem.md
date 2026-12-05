@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: slices 1 to 3 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md)); the rest is design. The module is audited for constant time and used by nothing yet.** The owner's word, 2026-12-04: cancho is to be
+> **Status: slices 1 to 5 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md), cancho-ssh's hybrid exchange (§8), the TLS server's ([`tls-server.md`](tls-server.md) §14)); the TLS client, the setting and the matrix are design. Not independently reviewed.** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -311,11 +311,17 @@ bytes; the server's is the ciphertext then its X25519 share, 1,120 bytes; the sh
 - `hello.group_bit` gains the group, and `share_group` prefers it when the client sent a share of it **[choice]**.
 - The share must be exactly 1,216 bytes. `ek` is checked (§5.2); a refusal is `illegal_parameter`, as a point off its
   curve is.
-- It draws 32 bytes of coins and an X25519 scalar, and answers 1,120 bytes. `max_client_hello` is already 16,384
+- ~~It draws 32 bytes of coins and an X25519 scalar~~ *Corrected by the build: it draws nothing more than the slot's
+  32 secret bytes, and derives the X25519 scalar and the coins from them with two labels (`"hybrid x25519"`,
+  `"mlkem coins"`); the 32 bytes themselves are no key. See the rule under §7.2.* It answers 1,120 bytes. `max_client_hello` is already 16,384
   (`hello.cho` **[read]**: it was sized for this share), so only the ServerHello's bound grows.
 - **No HelloRetryRequest to get the hybrid** when the client listed the group and sent only a classical share
   **[choice]**, unless the policy of §7.4 requires it. A retry costs a round trip, and whether that is worth it is the
-  operator's call.
+  operator's call. *Built so; OpenSSL 3.5.9 was measured to do the other thing, a retry for the hybrid
+  (`tls-server.md` §14.4), so a client that lists the hybrid and sends X25519 alone gets the hybrid from OpenSSL and
+  X25519 from this server.*
+
+*Built: [`tls-server.md`](tls-server.md) §14, with what was not run.*
 
 ### 7.2 The client
 
@@ -327,6 +333,12 @@ bytes; the server's is the ciphertext then its X25519 share, 1,120 bytes; the sh
 - The ML-KEM seed and the hybrid's X25519 scalar are derived from the slot's 32 secret bytes with labels
   (`"mlkem seed"`, `"hybrid x25519"`), as `slot.new_ecdh_share` derives the P-256 scalar after a HelloRetryRequest
   **[read]**. So a slot holds no more secret than today, and the two shares do not use one X25519 key.
+- **A rule the server's build found, which this section had wrong by omission.** The classical X25519 share's
+  scalar is the slot's 32 secret bytes today. If the hybrid's secrets were derived from those same bytes, a quantum
+  computer that finds the classical share's scalar from its public key would hold the bytes the ML-KEM seed is
+  derived from, and the hybrid would be worth X25519 alone. So with the hybrid offered or required, **no share's
+  secret is the slot's bytes:** the classical scalar is a third derivation (`"x25519"`), and what is found from a
+  public key leads HKDF nowhere. With the setting `off`, the hello and its scalar are today's to the byte.
 - `max_client_hello` (`message.cho`) grows by 1,220. A ClientHello no longer fits one TCP segment. That is allowed, and
   it is where Chrome met middleboxes that assumed otherwise (§6.9 **[read]**); the caller can turn the hybrid off.
 - The server's share must be exactly 1,120 bytes, else `illegal_parameter`.
@@ -367,7 +379,9 @@ cancho-ssh offers only `curve25519-sha256`. So every such client that logs in to
 connection is weak. That is the gap a customer sees without asking.
 
 **The exchange [memory].** The IETF document (`draft-ietf-sshm-mlkem-hybrid-kex`) could not be reached from this
-session; what follows is to be re-read from it and from OpenSSH's `kexmlkem768x25519.c` before the code:
+session; what follows is to be re-read from it and from OpenSSH's `kexmlkem768x25519.c` before the code.
+*Slice 4 built it as written here, and OpenSSH 10.0p2 and 10.2p1 and asyncssh log in with it, which is the judge
+this section named:*
 
 - the client sends `SSH_MSG_KEX_HYBRID_INIT` (30) with one string, `ek` then its X25519 key: 1,216 bytes;
 - the server answers `SSH_MSG_KEX_HYBRID_REPLY` (31): the host key, one string of the ciphertext then its X25519 key
@@ -391,6 +405,19 @@ Whatever the re-reading corrects, the judge is OpenSSH's client logging in.
 - `cancho.toml` pins the compiler at `e9cbde8`, before `std.keccak` exists: the pin moves, and with it cancho-os's
   `SSH_REF`.
 - The host key and user keys stay Ed25519: SSH has no post-quantum signature to agree on **[memory]** (§9).
+
+*Built (cancho-ssh's `docs/design.md` §3 and §9, cancho-os's `docs/ssh.md`). What the build corrects here:*
+
+- *OpenSSH prints its warning only when `KexAlgorithms` was not set by the user (`sshconnect.c`, read at 10.2p1).
+  So "a 10.1 client prints no warning" is tested with the client's own list, and a check that pins
+  `curve25519-sha256` and expects the warning can never see one.*
+- *The names are the client's order, so a client that lists `curve25519-sha256` first gets it. The server's order
+  only says which guess is right.*
+- *The machine this was written on has OpenSSH 9.6, with no hybrid. Its client's hybrid is seen in cancho-ssh's CI
+  (a job in an Ubuntu 26.04 container) and nowhere else; here the peer was asyncssh.*
+- *Measured with asyncssh, 1,000 logins on a Xeon: 0.8 ms a login with the curve, 0.9 to 1.0 with the hybrid. The
+  bare object's code is 135,188 bytes before and 148,959 after. In cancho-os the image grows by 16,400 bytes
+  (native backend). The Pi 4's time is still not measured: no board was on the line.*
 
 **Gates:** OpenSSH's client, 9.9 or later, logs in with `-o KexAlgorithms=mlkem768x25519-sha256`, and `ssh -v` names
 it; a 10.1 client prints no warning; a client that offers only `curve25519-sha256` still logs in; a share one byte
@@ -423,8 +450,8 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 | 1 | `std.keccak`, its gates, the permutation's cost measured. **Built:** [`keccak.md`](keccak.md) | cancho | 355 lines and vectors |
 | 2 | `std.mlkem`: the three operations, the vectors, the differential, the mutants. The spike is deleted. **Built:** [`mlkem-results.md`](mlkem-results.md) | cancho | 643 lines and vectors |
 | 3 | The constant-time audit of §6 as its own PR, with what it found written in this document. **Run:** [`mlkem-audit.md`](mlkem-audit.md) | cancho | four scripts, a gate test, and the module's arithmetic on secrets made wrapping |
-| 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests | cancho-ssh, cancho-os | about 150 lines |
-| 5 | The TLS server's hybrid | cancho | as `ecdh.md`'s TLS PR |
+| 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests. **Built:** cancho-ssh#3, cancho-os#173 (§8) | cancho-ssh, cancho-os | about 150 lines |
+| 5 | The TLS server's hybrid. **Built:** [`tls-server.md`](tls-server.md) §14 | cancho | about 100 lines, 15 cases of the lying client, 12 mutants |
 | 6 | The TLS client's hybrid, the setting and the accessor of §7.4 | cancho | the same |
 | 7 | The interop matrix with the group, `tls-parity.md` §6.9 and the READMEs rewritten to say what is true | all three | documents and CI |
 

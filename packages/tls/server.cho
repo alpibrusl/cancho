@@ -6,6 +6,7 @@ import std.ecdh;
 import std.ecdsa_sign;
 import std.hkdf;
 import std.hmac;
+import std.mlkem;
 import std.x25519;
 import tls_client;
 import tls_clientauth;
@@ -419,10 +420,44 @@ fn choose_alpn[&i, &b, &m, &f, &c](ints: &!i [int], bytes: &!b [byte], body: &m 
     return 0;
 }
 
+// X25519MLKEM768 (`docs/mlkem.md` §7.1): `peer` is the client's encapsulation key and then its X25519 key. The
+// ciphertext and this server's X25519 key go into `share`, ML-KEM's secret and then X25519's into `secret` (64
+// bytes). The X25519 scalar and the coins of the encapsulation are each HKDF-Expand-Label of the slot's 32 secret
+// bytes, under labels of their own, and those bytes are used for nothing else in this handshake: somebody who gets
+// the scalar back from this server's X25519 key, which is what a quantum computer does, learns nothing of the
+// coins. `tls-key-share` for an encapsulation key ML-KEM refuses and for X25519's all-zero secret.
+fn hybrid_exchange[&b, &p, &s, &o](bytes: &!b [byte], peer: &p [byte], share: &!s [byte], secret: &!o [byte]) -> [] int {
+    let ek = mlkem.ek_len();
+    let ct = mlkem.ct_len();
+    var code = 0;
+    region r {
+        let scalar = alloc_slice[r](32, byte_of(0));
+        let coins = alloc_slice[r](mlkem.coins_len(), byte_of(0));
+        let work = alloc_slice[r](mlkem.work_len(), 0);
+        let master = bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32];
+        hkdf.expand_label(32, master, "hybrid x25519", scalar[0..0], scalar);
+        hkdf.expand_label(32, master, "mlkem coins", coins[0..0], coins);
+        if mlkem.encapsulate(peer[0..ek], coins, share[0..ct], secret[0..32], work) != mlkem.ok() {
+            code = tls_record.key_share();
+        } else {
+            x25519.public_key(scalar, share[ct..ct + 32]);
+            if x25519.scalarmult(scalar, peer[ek..ek + 32], secret[32..64]) != 0 {
+                code = tls_record.key_share();
+            }
+        }
+        tls_slot.zero(scalar);
+        tls_slot.zero(coins);
+    }
+    return code;
+}
+
 // The shared secret with the client's `peer` share of the slot's group,
 // and the server's own share into `share`. `tls-key-share` for a share
 // that is not a point, or gives X25519's all-zero secret.
 fn key_exchange[&i, &b, &p, &s, &o](ints: &!i [int], bytes: &!b [byte], peer: &p [byte], share: &!s [byte], secret: &!o [byte]) -> [] int {
+    if ints[tls_slot.i_group()] == tls_message.group_x25519mlkem768() {
+        return hybrid_exchange(bytes, peer, share, secret);
+    }
     let curve = tls_slot.curve_of(ints[tls_slot.i_group()]);
     if curve == 0 {
         x25519.public_key(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32], share);
@@ -480,16 +515,18 @@ fn respond[&i, &b, &m, &f, &c, &t](ints: &!i [int], bytes: &!b [byte], message: 
     let h = tls_slot.hash_len(ints);
     region r {
         let at = tls_hello.share_at(info, group);
-        let size = tls_message.share_len(group);
-        let share = alloc_slice[r](size, byte_of(0));
+        let size = tls_hello.client_share_len(group);
+        let share = alloc_slice[r](tls_hello.server_share_len(group), byte_of(0));
         var secret_len = 32;
         if group == tls_message.group_p384() {
             secret_len = 48;
+        } else if group == tls_message.group_x25519mlkem768() {
+            secret_len = 64;
         }
         let secret = alloc_slice[r](secret_len, byte_of(0));
         code = key_exchange(ints, bytes, body[at..at + size], share, secret);
         if code == 0 {
-            let hello = alloc_slice[r](256, byte_of(0));
+            let hello = alloc_slice[r](159 + len(share), byte_of(0));
             let sid = bytes[tls_slot.k_session_id()..tls_slot.k_session_id() + ints[tls_slot.i_session_len()]];
             let n = tls_hello.server_hello(bytes[tls_slot.k_random()..tls_slot.k_random() + 32], sid, ints[tls_slot.i_suite()], group, share, psk, hello);
             tls_slot.transcript_add(ints, hello[0..n]);
