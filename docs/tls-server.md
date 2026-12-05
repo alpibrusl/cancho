@@ -1816,7 +1816,16 @@ run with `--need-hybrid`, where a row of the group that did not run fails the jo
 first run, 21 of them the group's: `openssl s_client` 6 (each suite, with a share and after a HelloRetryRequest that
 asks for the hybrid), curl 6 and mosquitto 6 the same, Go 2, Python's `ssl` 1. Those of `openssl`, curl and mosquitto
 had been written and never run; none needed a change. **Still not run:** wolfSSL with the group (the script does not
-ask it), a browser. Chromium's captured ClientHello of §10 was not answered again.
+ask it). Chromium's captured ClientHello of §10 was not answered again.
+
+**A browser** ([#980](https://github.com/alpibrusl/cancho/pull/980)): `python3 scripts/tls_browser_interop.py
+<tls_serve> [<chrome>]`. Chrome, headless, is told that `srv.example` is 127.0.0.1 and to use no proxy, and the row's
+CA is put in an NSS database of its own: the browser checks the chain and the name as it would a site's, and nothing
+is told to ignore a certificate. The judge is the server's line for the connection and the page the browser printed.
+**3 rows, 3 ok**, with Chrome for Testing 158.0.8127.88 on this machine and Google Chrome 158.0.8127.88 on CI's
+runner: the page comes back and the group is X25519MLKEM768, which Chrome sends unasked; the same from a new browser;
+and `https://127.0.0.1`, a name the certificate does not have, is refused by the browser (the server sees alert 46).
+**Not run:** Firefox, Safari, a browser on a phone, and any page with more than one request.
 
 ### 14.3 The lying client
 
