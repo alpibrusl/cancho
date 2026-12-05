@@ -1,0 +1,13 @@
+# A rustls server that has X25519MLKEM768, for scripts/tls_hybrid_interop.py (docs/tls-parity.md §7.2).
+# rustls on aws-lc-rs: ring, which scripts/interop/rustls_server is built on, has no ML-KEM.
+# Its own workspace: it is a test peer, not part of the compiler's.
+[package]
+name = "rustls_pq_server"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rustls = { version = "0.23.27", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
+
+[workspace]

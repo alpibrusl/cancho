@@ -15,6 +15,7 @@ tag. The servers:
              left to its own groups and held to the hybrid alone
     go       Go's crypto/tls, 1.24 or later (scripts/interop/go_server.go): its own groups (the hybrid among them),
              the hybrid alone, X25519 alone, P-256 alone (so a HelloRetryRequest comes first), and TLS 1.2
+    rustls   rustls 0.23 on aws-lc-rs (scripts/interop/rustls_pq_server; `cargo`): the same five as Go
 
     python3 scripts/tls_hybrid_interop.py <tls_many> --cost
 
@@ -141,6 +142,8 @@ class OpenSSLServer:
 
 
 class GoServer:
+    """Go's server, and rustls's, which is started the same way."""
+
     def __init__(self, exe, work, version, groups):
         s = socket.socket()
         s.bind(("127.0.0.1", 0))
@@ -292,6 +295,34 @@ def main():
                     row(f"go ({version}), {label}", server, mode, tag, group)
                 if label in ("its own groups", "the hybrid only"):
                     row(f"go ({version}), {label}", server, "offer", "ok", HYBRID, resume=True)
+                server.stop()
+
+    # ---- rustls on aws-lc-rs ----
+    if not shutil.which("cargo"):
+        print("rustls: not run, `cargo` is not installed")
+    else:
+        crate = f"{ROOT}/scripts/interop/rustls_pq_server"
+        target = os.environ.get("RUSTLS_PQ_TARGET", f"{work}/rustls")
+        built = subprocess.run(["cargo", "build", "--release", "--quiet", "--locked", "--manifest-path",
+                                f"{crate}/Cargo.toml", "--target-dir", target], capture_output=True, text=True)
+        if built.returncode != 0:
+            print(f"rustls: not run, {built.stderr.strip()[-200:]}")
+        else:
+            ran += 1
+            with_hybrid.add("rustls")
+            lock = open(f"{crate}/Cargo.lock").read().split('name = "rustls"\nversion = "')[1].split('"')[0]
+            for label, v, groups, wants in [
+                    ("its own groups", "1.3", None, [("off", "ok", X25519), ("offer", "ok", HYBRID), ("require", "ok", HYBRID)]),
+                    ("the hybrid only", "1.3", "hybrid",
+                     [("off", "tls-alert", 0), ("offer", "ok", HYBRID), ("require", "ok", HYBRID)]),
+                    ("X25519 only", "1.3", "x25519", [("offer", "ok", X25519), ("require", "tls-pq-required", 0)]),
+                    ("P-256 only", "1.3", "p256", [("offer", "ok", P256), ("require", "tls-pq-required", 0)]),
+                    ("TLS 1.2 only", "1.2", None, [("offer", "ok", X25519), ("require", "tls-pq-required", 0)])]:
+                server = GoServer(f"{target}/release/rustls_pq_server", work, v, groups)
+                for mode, tag, group in wants:
+                    row(f"rustls ({lock}, aws-lc-rs), {label}", server, mode, tag, group)
+                if label in ("its own groups", "the hybrid only"):
+                    row(f"rustls ({lock}, aws-lc-rs), {label}", server, "offer", "ok", HYBRID, resume=True)
                 server.stop()
     shutil.rmtree(work, ignore_errors=True)
     print(f"{ok + failed} rows, {ok} ok, {failed} failed")

@@ -998,8 +998,31 @@ are not installed on this machine: CI runs them, and that run is the first time 
 has rows now: left to its own groups and held to the hybrid alone (the same answers as Go's rows above, and resumed),
 and held to X25519, to P-256 and to TLS 1.2 (the same as Python's). **39 rows, 39 ok** on that job's first run: 11 of
 Python's `ssl`, 14 of `openssl s_server`, 14 of Go. On this machine, whose `openssl` is 3.0.13, the 6 classical rows
-of `s_server` run and the 8 with the hybrid print why not: 31 rows ok. **Still not run:** rustls with the group (its
-server here is built on ring, which has none), wolfSSL, nginx, BoringSSL, a browser, any public host.
+of `s_server` run and the 8 with the hybrid print why not: 31 rows ok. ~~Still not run: rustls with the group, a
+public host~~ *run since, below.*
+
+**After slice 7** ([#980](https://github.com/alpibrusl/cancho/pull/980)), the same job.
+
+- **rustls with the group:** `scripts/interop/rustls_pq_server`, rustls 0.23.48 on aws-lc-rs (the server of §2 is on
+  ring, which has no ML-KEM), with the same five rows of servers as Go. 14 rows, the same answers as Go's, here and in
+  CI: **53 rows, 53 ok** there (`--need python,openssl,go,rustls`), 45 here.
+- **Services on the internet:** `python3 scripts/tls_public_hybrid.py <tls_many>`, one connection with `offer` and one
+  with `require` to port 443 of four hosts, with the machine's own roots and clock. **Run from a GitHub runner on
+  2026-12-05, and only there:** this document's own machine reaches the internet through a proxy that ends TLS itself.
+  It is a measurement of that day, and its CI step cannot fail the job.
+
+  | Host | `offer` | `require` |
+  |---|---|---|
+  | `www.cloudflare.com` | the hybrid; 1.36 MB read to the close_notify | the hybrid |
+  | `www.google.com` | the hybrid; 95 KB read, then the connection closed with no close_notify (`tls-peer-closed`) | the same |
+  | `github.com` | X25519 | `tls-pq-required`: the client refuses |
+  | `www.wikipedia.org` | X25519 | `tls-pq-required` |
+
+  So two of four took the hybrid, and each of the other two is a service `require` cannot reach today. Each chain was
+  verified against Ubuntu's roots. *The script's first form expected the hybrid of all four and called the last two
+  rows failures; it was the expectation that was wrong, and the script now says what each host did.*
+
+**Still not run:** wolfSSL, nginx and BoringSSL with the group; any host beyond those four.
 
 ### 7.3 The lying server
 
@@ -1079,12 +1102,14 @@ segment of 1,460 bytes**; §6.9 has what Chrome met when its hello first did not
 - **CI runs `scripts/tls_hybrid_interop.py` with Go's rows only** (`tls-assurance`): its runners' OpenSSL is 3.0,
   so Python's rows print why they did not run. It does not run the self-check of `scripts/mlkem_encaps.py`, whose
   pyca has no ML-KEM there. *Slice 7 found the OpenSSL: §7.2's job on Ubuntu 26.04. Its pyca (46.0.5) has no ML-KEM
-  either, so the self-check still runs only on a machine with a newer one; the step says so when it does not run.*
+  either~~, so the self-check still runs only on a machine with a newer one~~. Since #980 the job installs PyPI's
+  pyca (51.0.1) in an environment of its own and runs the self-check: 300 keys, 0 differences.*
 - **A flag on the examples and on `packages/http`** to choose the setting: only a program that holds the engine can
   set it. `tests/programs/tls_many.cho` takes it as a word, for the tests.
 - **cancho-os's record of a connection out** does not write the group yet (`mlkem.md` §7.4 named it as the first
   place for it).
 - **The differential with a client that has the hybrid, AFL++, the memory measured, AArch64, the native backend's
   cost:** §7.1, §7.4.
-- **rustls with the group, nginx, wolfSSL, BoringSSL, a browser, a public host:** §7.2. `openssl s_server` is run
-  since slice 7. No row of any matrix is a real service on the internet.
+- **nginx, wolfSSL and BoringSSL with the group:** §7.2. `openssl s_server` is run since slice 7; rustls with the
+  group and four services on the internet since #980; a browser against the server is
+  [`tls-server.md`](tls-server.md) §14.2. No browser has been the peer of this *client*: a browser is not a server.
