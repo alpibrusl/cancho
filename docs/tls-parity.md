@@ -1060,8 +1060,9 @@ segment of 1,460 bytes**; §6.9 has what Chrome met when its hello first did not
 
 ### 7.7 Not done here
 
-- **CI does not run `scripts/tls_hybrid_interop.py` yet,** nor the self-check of `scripts/mlkem_encaps.py`: its
-  runners' OpenSSL and pyca have no ML-KEM, and what they would need installed is slice 7's to find out.
+- **CI runs `scripts/tls_hybrid_interop.py` with Go's rows only** (`tls-assurance`): its runners' OpenSSL is 3.0,
+  so Python's rows print why they did not run. It does not run the self-check of `scripts/mlkem_encaps.py`, whose
+  pyca has no ML-KEM there. An OpenSSL 3.5 on the runners is slice 7's to find.
 - **A flag on the examples and on `packages/http`** to choose the setting: only a program that holds the engine can
   set it. `tests/programs/tls_many.cho` takes it as a word, for the tests.
 - **cancho-os's record of a connection out** does not write the group yet (`mlkem.md` §7.4 named it as the first

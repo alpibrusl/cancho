@@ -211,6 +211,9 @@ jobs:
         run: python3 scripts/publish_packages.py --check
       - name: Interop matrix (docs/tls-assurance.md §5)
         run: python3 scripts/tls_interop.py "$RUNNER_TEMP/tls_many"
+      # The runner's OpenSSL (3.0) has no ML-KEM, so Python's rows print why they did not run; Go's has it.
+      - name: The post-quantum setting against servers with and without the hybrid (docs/tls-parity.md §7.2)
+        run: python3 scripts/tls_hybrid_interop.py "$RUNNER_TEMP/tls_many"
       - name: Differential, the same handshakes (§4)
         run: python3 scripts/tls_differential.py --handshakes "$RUNNER_TEMP/tls_many"
       - name: Differential, the lying server (§4)
