@@ -1,6 +1,6 @@
 # A structural merge by declaration (#520)
 
-Status: **design, nothing built.** The claims in §2 were measured on `cancho vcs sync` of this commit
+Status: **slices 1 to 5 and the op records (step 4) are built; several files per directory (step 6) is design.** The claims in §2 were measured on `cancho vcs sync` of this commit
 (a scratch git repository per scenario, `git merge` of two branches); the claims in §3 are the design and are not
 yet measured. This is the design the issue asks for (`CLAUDE.md`: the design is written before the code).
 
@@ -109,8 +109,8 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    root-module `fn` declarations are written: a real program with a type (`res struct`, `struct`, `enum`) is refused:
    the first attempt, `tests/accept/borrow_and_return.cho`, was refused, which the non-function rule accounts for (the struct
    `Ticket`), though that cause is inferred from the rule, not measured separately; comments and blank lines between declarations are not
-   kept; the key order is `decide`'s, not the base order section 3 names. Still to do: types and statics in the
-   assembly; the gate on the merged result; the command; the op records.
+   kept; the key order is `decide`'s, not the base order section 3 names. (Done later: types and statics, step 5.) Then
+   the assembly still refused types and statics; the gate on the merged result; the command; the op records.
    **Step 2, the gate (built):** `compiler/vcsmergegate.cho`, `merge`, assembles as above and then checks the merged text
    with the record gate: the driver's mode 10 (`check_quiet`, the same check `cancho vcs record` applies), not `cancho check`.
    The two differ: `cancho check` requires a `main`, the record gate does not, and a merge of library declarations has none.
@@ -121,12 +121,12 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    (`with_std`); the merge gate checks the merged text alone, so a merged program that calls the standard library would be
    refused. **Correction (step 3):** the assembly refuses every `import`, so a program that uses the library names it in an
    import and is refused at status 2 before the gate runs; the gate never checks a program that needs the library. The gap
-   is closed by that refusal, not by adding the library to the gate. Still to do: the op records (step 4); types and
-   statics in the assembly.
+   is closed by that refusal, not by adding the library to the gate. (Done later: types and statics, step 5; the op
+   records, step 4.)
    **Step 3, the command (design, recorded before its code):** `cancho vcs merge --base DIR VARIANT... -o OUT`, in
    `compiler/clivcsmerge.cho`, routed from `compiler/cli.cho`. First increment:
    - Each directory argument must be a directory holding exactly one file, and every directory's file must have the same
-     name. Otherwise refused `merge-unsupported` with `path` (the directory). Several files per directory are later.
+     name. Otherwise refused `merge-unsupported` with `path` (the directory). Several files per directory are step 6 (§6, below).
    - `OUT` must be an existing directory that holds no file of that name; otherwise refused `bad-argument` with `name`
      (`OUT`). The command does not create directories (no `mkdir` plumbing in this slice).
    - Each file is read (`clibase.read_file`) and viewed (`vcsdecl.view`); a view that is not ok is refused
@@ -145,8 +145,8 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    M2 conflicts (the array names `fn f`), M3 gate-failed (rule 3), M4 an import refused `merge-unsupported`, M5 a directory
    of two files refused, M6 an OUT that is not a directory refused, M7 an OUT that already holds the file refused, M8 no
    variant refused. **Not measured:** the exit 3 write failure. The conflict and gate documents are written on one line,
-   while the refusals of `clivcsout` are indented: the two shapes differ, and no reader depends on either yet. Still to do:
-   the op records (step 4); several files per directory.
+   while the refusals of `clivcsout` are indented: the two shapes differ, and no reader depends on either yet. (Done later:
+   the op records, step 4; several files per directory is step 6.)
    **Step 5, types and statics in the assembly (design, recorded before its code).** The assembly takes `type NAME` (a
    struct or an enum) and statics as it takes functions: each taken key's text is the declaration's span (`nstart` to `nend`),
    and the span line of `spans` carries the kind of the declaration (`KIND NUL NAME NUL START NUL END`), so a key `type Point`
@@ -162,8 +162,7 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    the function that uses it, so a change to a struct is also a change to every function over it (the view records it, and
    `decide` names both); T3 a variant renames a field and another reads the field it renamed: `gate-failed` (rule 11); T4 an
    `extern` declaration: `merge-unsupported`. **Not measured:** comments and blank lines between declarations (still
-   dropped); the key order (still `decide`'s). Still to do: the op records (step 4); several
-   files per directory.
+   dropped); the key order (still `decide`'s). (Done later: the op records, step 4; several files per directory is step 6.)
    **Step 4, the op records (design, recorded before its code).** A merge that is written reports the declaration records of
    its change: `vcsdecl.decl_changes` over the base view and the view of the merged text, the same `{"path", "name", "kind"}`
    records a change carries, with `kind` one of `added`, `removed`, `signature-changed`, `body-changed`. They are the `decls`
@@ -172,4 +171,44 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    later step), so the records are reported, not stored. Measured by `tests/commands/vcs_merge_cmd.sh`: M1 reports `fn f` and
    `fn h` body-changed (`h` calls `f` in the variant, its body changed; the base has `h` already); M9 (the variant `remove`
    keeps only `f`) reports `fn f` body-changed and `fn g` and `fn h` removed. `tests/commands/vcs_merge_types.sh` reports `fn double`
-   added and `fn limit` body-changed. The kind `signature-changed` is not measured by a transcript yet.
+   added and `fn limit` body-changed. The kind `signature-changed` is not measured by a transcript yet.   **Step 6, several files per directory (design, recorded before its code).** A program is a set of files (`cancho run`
+   takes the files on the command line), and the merge must take a directory of them. Measured on this tree with `cancho ids`
+   (the name resolution of `check`, without the need for a `main`): a file that calls a function of another file does not
+   check on its own (`prog.cho` alone: "the name in call position is not a function in this program"), and checks together
+   with the file that declares it (both listed). So **the gate must check the merged files together, not one by one.**
+   Measured also: the identity of a declaration does not depend on its file: `helper` in `lib.cho` and `use_it` in
+   `prog.cho` has the same `sig` and `body` ids as the same two in the other layout, and a `helper` moved into `prog.cho`
+   (`lib.cho` empty) has the same ids again. So a move is invisible to the views of §2, and a merge that compares only
+   the views would lose a move without a word.
+
+   The design, as increments of the command:
+   - **Files are matched by name** across the base and the variants: a file in a variant but not in the base is an added
+     file, one in the base but not in a variant is a removed file (every declaration in it leaves). Two directories
+     whose files have different names are merged by name, not refused.
+   - **The directory view** is the union of the per-file views (`vcsdecl.view` of each file), with the file name appended
+     to each line: `KEY NUL SIG NUL BODY NUL FILE`. A key that two files of one directory declare is refused
+     `merge-unsupported` with `path` (the second file): a flat program has one declaration per name.
+   - **Placement is part of the value.** `decide` compares the value from its NUL on, so a move (same text, another
+     file) is a change to the key. Two variants that move one key to the same file merge as one (case 2 of §3); two that
+     move it differently, or move it and edit it, are a conflict on that key, as two edits are. That is deliberately
+     conservative: a move and an edit of one declaration are not merged silently.
+   - **The assembly writes per file.** For each output file `F`, its header is the base's header of `F` (the text before
+     its first declaration), or the header of the first variant that has `F` when the base has none; a header two variants
+     disagree on is refused, as a module line is now. Then the taken declarations placed in `F`, in key order, each from
+     the variant file that supplied it. A file with no taken declaration is not written. Comments and blank lines between
+     declarations stay dropped, as now.
+   - **The gate checks the set.** `vcsmergegate.merge` takes the merged files together and checks them as one program
+     with the record gate (mode 10, which takes several files as `cancho ids` does). A refusal is `gate-failed` with
+     `path` (the first file that names the failing rule) and `rule`, and nothing is written.
+   - **Records.** The `decls` records of the merge get one new kind, `moved` (same declaration, another file, same text),
+     with `path` the file it is in after the merge. `moved` is not a kind `vcs record` writes yet; it is reported by the
+     merge only, until a later step decides how a move is recorded.
+   - **Writes.** Every output file is written to `OUT/NAME` only after all of them are built and gated; a name that exists
+     in `OUT` is refused `bad-argument` (as now), so a partial write does not happen.
+
+   **Not measured yet, to measure in the step:** the gate of a merged set that calls across files (the record gate on
+   several files, the same rule numbers as `cancho ids`); the determinism of the file order (`walk.collect` is documented in its
+   comment as listing paths in sorted order, which is not measured here; the merge must not depend on that order); the `moved` record in a transcript; a file that
+   ends with no declaration; a name clash between two files of one variant (the refusal). The first increment is the
+   matching by name and the union view, with the single-file transcripts unchanged; the second is the per-file assembly
+   and the set gate; the third is `moved` in the records and the transcripts.
