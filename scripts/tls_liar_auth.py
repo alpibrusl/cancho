@@ -158,6 +158,10 @@ class AuthServer(Server):
         assert f[0] == "0", f
         (hello,) = self.c.take()
         msg, self.sid, self.client_shares, _ = L.parse_client_hello(hello)
+        # What `retry` compares the second ClientHello with (tls_liar.Server.start keeps them too).
+        self.pq = 0
+        self.first_shares = dict(self.client_shares)
+        self.first_groups = L.groups_listed(msg)
         self.transcript = msg
         self.ccs_sent = False
         check_offer(self.transcript, alpn)
