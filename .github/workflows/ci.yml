@@ -221,6 +221,48 @@ jobs:
       - name: Fuzz, two minutes a harness, failing on any crash or hang (§3)
         run: python3 scripts/fuzz_afl.py "$RUNNER_TEMP/fuzz" der:120 chain:120 messages:120 client:120 flight:120
 
+  # docs/mlkem.md, slice 7: the hybrid group X25519MLKEM768 against an OpenSSL that has it. The jobs around this one are
+  # pinned to 24.04, whose OpenSSL is 3.0: there the rows of the group that need OpenSSL print why they did not run. This
+  # one is on 26.04 (OpenSSL 3.5) and takes a row of the group that did not run as a row that failed (`--need`,
+  # `--need-hybrid`): the client against `openssl s_server`, Python's `ssl` and Go, and the server answering
+  # `openssl s_client`, curl, mosquitto, Python's `ssl` and Go.
+  tls-assurance-hybrid:
+    name: tls-assurance (OpenSSL 3.5)
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sh scripts/apt-install.sh openssl curl mosquitto-clients python3-cryptography
+          openssl version && go version && curl --version | head -1
+          python3 -c "import ssl, cryptography; print('python ssl:', ssl.OPENSSL_VERSION, '| pyca', cryptography.__version__)"
+      - name: Compiler (from the seed, or the cache of the same build)
+        uses: ./.github/actions/seed-compiler
+        with:
+          out: ${{ runner.temp }}/standalone
+      - name: Compiler, the many-connection client and the server
+        run: |
+          mkdir -p target/release && cp "$RUNNER_TEMP/standalone/cancho" target/release/cancho
+          echo "127.0.0.1 srv.example other.example a.wild.example" | sudo tee -a /etc/hosts
+          for program in tls_many tls_serve; do
+            ./target/release/cancho build --std tests/programs/$program.cho \
+              packages/tls/{tls,record,message,slot,cident,client12,client,hello,identity,clientauth,ticket,server,saved}.cho \
+              packages/x509/{verify,names,x509,key}.cho \
+              -o "$RUNNER_TEMP/$program"
+          done
+      - name: The client's setting against servers with the hybrid (docs/tls-parity.md §7.2)
+        run: python3 scripts/tls_hybrid_interop.py "$RUNNER_TEMP/tls_many" --need python,openssl,go
+      - name: The server answering clients with the hybrid (docs/tls-server.md §14.2)
+        run: python3 scripts/tls_server_interop.py "$RUNNER_TEMP/tls_serve" --need-hybrid openssl curl go mosquitto python
+      # scripts/mlkem_encaps.py is the lying scripts' ML-KEM; run as a program it compares itself with pyca's, where pyca has one.
+      - name: The scripts' ML-KEM against pyca's, if this pyca has ML-KEM
+        run: |
+          if python3 -c "from cryptography.hazmat.primitives.asymmetric import mlkem" 2>/dev/null; then
+            python3 scripts/mlkem_encaps.py 300
+          else
+            echo "not run: this pyca/cryptography has no ML-KEM"
+          fi
+
   # docs/tls-server.md §10: the server against OpenSSL, curl, Go, wolfSSL and
   # mosquitto, beside `openssl s_server` on the lying client's ClientHellos,
   # and its two fuzzing harnesses.

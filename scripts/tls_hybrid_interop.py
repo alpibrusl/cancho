@@ -11,6 +11,8 @@ tag. The servers:
 
     python   Python's `ssl`, which must be on OpenSSL 3.5 or later: left to its own groups (the hybrid first),
              held to X25519, and held to TLS 1.2
+    openssl  `openssl s_server -www`: held to X25519, to P-256 and to TLS 1.2 with any OpenSSL, and with 3.5 or later
+             left to its own groups and held to the hybrid alone
     go       Go's crypto/tls, 1.24 or later (scripts/interop/go_server.go): its own groups (the hybrid among them),
              the hybrid alone, X25519 alone, P-256 alone (so a HelloRetryRequest comes first), and TLS 1.2
 
@@ -21,6 +23,11 @@ prints instead the client's CPU a full handshake in each setting, against Python
 
 A server this machine cannot run is skipped, with the reason. One line a row, then a count. Exit status 1 if a row
 failed or no server could run.
+
+    python3 scripts/tls_hybrid_interop.py <tls_many> --need python,openssl,go
+
+fails as well when one of the servers named did not run with the hybrid group: for a machine that is there to have
+them (CI's `tls-assurance (OpenSSL 3.5)`), where a row skipped would otherwise pass for a row run.
 """
 import datetime
 import os
@@ -107,6 +114,32 @@ class PythonServer:
         self.listener.close()
 
 
+class OpenSSLServer:
+    """`openssl s_server -www`: a page for each request, then close_notify."""
+
+    def __init__(self, work, args):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        s.close()
+        self.proc = subprocess.Popen(["openssl", "s_server", "-accept", f"127.0.0.1:{self.port}", "-cert", "c.pem",
+                                      "-key", "k.pem", "-www", "-quiet", *args], cwd=work,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(200):
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+                return
+            except OSError:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"openssl s_server {' '.join(args)} ended at once") from None
+                threading.Event().wait(0.05)
+        raise RuntimeError("openssl s_server did not listen")
+
+    def stop(self):
+        self.proc.kill()
+        self.proc.wait()
+
+
 class GoServer:
     def __init__(self, exe, work, version, groups):
         s = socket.socket()
@@ -166,6 +199,8 @@ def main():
     exe = os.path.abspath(sys.argv[1])
     work = tempfile.mkdtemp(prefix="tls-hybrid-")
     roots = identity(work)
+    need = sys.argv[3].split(",") if sys.argv[2:3] == ["--need"] else []
+    with_hybrid = set()
     if sys.argv[2:3] == ["--cost"]:
         if ssl.OPENSSL_VERSION_INFO < (3, 5):
             sys.exit(f"not run: {ssl.OPENSSL_VERSION} has no X25519MLKEM768")
@@ -190,6 +225,7 @@ def main():
         print(f"python: not run, its {ssl.OPENSSL_VERSION} has no X25519MLKEM768 (3.5 or later has)")
     else:
         ran += 1
+        with_hybrid.add("python")
         name = f"python ({ssl.OPENSSL_VERSION.split(' 2')[0]})"
         for label, kw, wants in [
                 ("its own groups", {}, [("off", "ok", X25519), ("offer", "ok", HYBRID), ("require", "ok", HYBRID)]),
@@ -201,6 +237,31 @@ def main():
             for mode, tag, group in wants:
                 row(f"{name}, {label}", server, mode, tag, group)
             if not kw:
+                row(f"{name}, {label}", server, "offer", "ok", HYBRID, resume=True)
+            server.stop()
+
+    # ---- openssl s_server ----
+    v = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout.split() if shutil.which("openssl") else []
+    if len(v) < 2:
+        print("openssl: not run, `openssl` is not installed")
+    else:
+        ran += 1
+        name = f"openssl s_server ({v[1]})"
+        table = [("X25519 only", ["-groups", "X25519"], [("offer", "ok", X25519), ("require", "tls-pq-required", 0)]),
+                 ("P-256 only", ["-groups", "P-256"], [("offer", "ok", P256), ("require", "tls-pq-required", 0)]),
+                 ("TLS 1.2 only", ["-tls1_2"], [("offer", "ok", X25519), ("require", "tls-pq-required", 0)])]
+        if tuple(int(x) for x in v[1].split(".")[:2]) >= (3, 5):
+            with_hybrid.add("openssl")
+            table = [("its own groups", [], [("off", "ok", X25519), ("offer", "ok", HYBRID), ("require", "ok", HYBRID)]),
+                     ("the hybrid only", ["-groups", "X25519MLKEM768"],
+                      [("off", "tls-alert", 0), ("offer", "ok", HYBRID), ("require", "ok", HYBRID)])] + table
+        else:
+            print(f"{name}: its rows with the hybrid not run, it has no X25519MLKEM768 (3.5 or later has)")
+        for label, args, wants in table:
+            server = OpenSSLServer(work, args)
+            for mode, tag, group in wants:
+                row(f"{name}, {label}", server, mode, tag, group)
+            if label in ("its own groups", "the hybrid only"):
                 row(f"{name}, {label}", server, "offer", "ok", HYBRID, resume=True)
             server.stop()
 
@@ -218,6 +279,7 @@ def main():
             print(f"go: not run, {built.stderr.strip()[-200:]}")
         else:
             ran += 1
+            with_hybrid.add("go")
             for label, v, groups, wants in [
                     ("its own groups", "1.3", None, [("off", "ok", X25519), ("offer", "ok", HYBRID), ("require", "ok", HYBRID)]),
                     ("the hybrid only", "1.3", "hybrid",
@@ -233,7 +295,10 @@ def main():
                 server.stop()
     shutil.rmtree(work, ignore_errors=True)
     print(f"{ok + failed} rows, {ok} ok, {failed} failed")
-    sys.exit(1 if failed or ran == 0 else 0)
+    missing = [n for n in need if n not in with_hybrid]
+    if missing:
+        print(f"needed and not run with the hybrid group: {', '.join(missing)}")
+    sys.exit(1 if failed or ran == 0 or missing else 0)
 
 
 if __name__ == "__main__":
