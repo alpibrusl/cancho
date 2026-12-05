@@ -6,7 +6,8 @@
 
 `driver` is `tests/programs/tls_driver.cho` built with the package's files. Each
 run takes one of the recorded handshakes in `tests/vectors/tls/` (TLS 1.3
-against tlslite-ng, TLS 1.2 against OpenSSL), mutates the bytes the server sent
+against tlslite-ng, TLS 1.2 against OpenSSL) or one of the honest hybrid
+connections of `tests/vectors/tls/liar.txt`, mutates the bytes the server sent
 in one of its `F` lines -- a bit flipped, bytes set at random, the data cut
 short, a slice duplicated or dropped, random bytes inserted, or a record or
 handshake length changed -- and replays it. The client must answer every line
@@ -16,7 +17,7 @@ than it was given, is re-run one connection at a time to name the input.
 Exit status 1 on any trap.
 
 With `--server` (docs/tls-server.md §7), the driver is `tests/programs/tls_server_driver.cho` and the connections are
-the honest ones of `tests/vectors/tls/liar_client.txt` (`scripts/tls_liar_client.py`: the 26 honest connections and, with
+the honest ones of `tests/vectors/tls/liar_client.txt` (`scripts/tls_liar_client.py`: the 31 honest connections and, with
 session tickets, the 55 ticket cases that end `ok`, each of several connections on one engine) and of `liar_client_auth.txt`
 (`scripts/tls_liar_client_auth.py`: the client-certificate ones): what is mutated is a line of
 the client's bytes, its ClientHello most of all, and the server must answer every line and never trap. Each
@@ -49,6 +50,17 @@ def traces():
             if current is not None:
                 out.append((line[3:], current))
         elif current is not None and line[:2] in ("I ", "L ", "C ", "F ", "W "):
+            current.append(line)
+    # The lying server's honest connections with the hybrid group offered or required (docs/mlkem.md §7.5): the
+    # ServerHello with its 1,120-byte share is a line to mutate, and so is a HelloRetryRequest.
+    current = None
+    for line in open(os.path.join(ROOT, "tests/vectors/tls/liar.txt")):
+        line = line.rstrip("\n")
+        if line.startswith("## "):
+            current = [] if line.startswith("## ok hybrid ") else None
+            if current is not None:
+                out.append((line[3:], current))
+        elif current is not None and not line.startswith("#") and not line.startswith("= "):
             current.append(line)
     return out
 

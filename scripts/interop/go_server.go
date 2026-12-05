@@ -5,7 +5,8 @@
 // It prints "ready" once listening, then answers each connection's request
 // (read to the blank line) with a fixed HTTP/1.0 response, and closes with
 // close_notify. With a suite name and TLS 1.2, that suite only (Go does not
-// let TLS 1.3's suites be chosen).
+// let TLS 1.3's suites be chosen). The environment's GROUPS, if set, is the one group the server has: `hybrid`
+// (X25519MLKEM768, Go 1.24 or later), `x25519` or `p256` (scripts/tls_hybrid_interop.py).
 package main
 
 import (
@@ -34,6 +35,14 @@ func main() {
 				config.CipherSuites = []uint16{s.ID}
 			}
 		}
+	}
+	switch os.Getenv("GROUPS") {
+	case "hybrid":
+		config.CurvePreferences = []tls.CurveID{tls.CurveID(0x11EC)}
+	case "x25519":
+		config.CurvePreferences = []tls.CurveID{tls.X25519}
+	case "p256":
+		config.CurvePreferences = []tls.CurveID{tls.CurveP256}
 	}
 	ln, err := tls.Listen("tcp", "127.0.0.1:"+os.Args[1], config)
 	if err != nil {

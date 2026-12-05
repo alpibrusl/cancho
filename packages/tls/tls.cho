@@ -101,6 +101,11 @@ fn m_now[&e](engine: &e Engine) -> [] int {
     return 4 + 2 * contents(engine.meta)[m_slots()];
 }
 
+// The last word of `meta`: the post-quantum setting (`set_post_quantum`).
+fn m_pq[&e](engine: &e Engine) -> [] int {
+    return len(contents(engine.meta)) - 1;
+}
+
 // Then, in `meta`: [5 + 2 slots + s] the work area slot `s` holds, plus one (0: none); [5 + 3 slots] the
 // areas, [5 + 3 slots + 1] how many are free, and the free ones as a stack from [5 + 3 slots + 2], so the area
 // last released is the next leased and the areas touched stay few. [5 + 3 slots + 2 + areas + s]: 1 while the
@@ -248,7 +253,7 @@ fn build[&h](heap: &!h Heap, slots: int, tickets: int, server: bool, mutual: boo
         srv_len = 1 + x509_key.work_len();
         roots_len = 0;
     }
-    var engine = Engine { ints: box_slice(heap, a * tls_client.ints_len(), 0), bytes: box_slice(heap, a * tls_client.bytes_len(), byte_of(0)), cints: box_slice(heap, n * tls_slot.ints_core_len(), 0), cbytes: box_slice(heap, n * core, byte_of(0)), roots: box_slice(heap, roots_len, byte_of(0)), meta: box_slice(heap, 11 + 8 * n + a, 0), drbg: box_slice(heap, 32, byte_of(0)), tickets: box_slice(heap, t * tls_saved.entry_bytes(), byte_of(0)), tmeta: box_slice(heap, tls_saved.t_entries() + t * tls_saved.t_fields(), 0), ids: box_slice(heap, ids_len, byte_of(0)), srv: box_slice(heap, srv_len, 0), tk: box_slice(heap, tk_len, byte_of(0)), peers: box_slice(heap, peers_len, byte_of(0)) };
+    var engine = Engine { ints: box_slice(heap, a * tls_client.ints_len(), 0), bytes: box_slice(heap, a * tls_client.bytes_len(), byte_of(0)), cints: box_slice(heap, n * tls_slot.ints_core_len(), 0), cbytes: box_slice(heap, n * core, byte_of(0)), roots: box_slice(heap, roots_len, byte_of(0)), meta: box_slice(heap, 12 + 8 * n + a, 0), drbg: box_slice(heap, 32, byte_of(0)), tickets: box_slice(heap, t * tls_saved.entry_bytes(), byte_of(0)), tmeta: box_slice(heap, tls_saved.t_entries() + t * tls_saved.t_fields(), 0), ids: box_slice(heap, ids_len, byte_of(0)), srv: box_slice(heap, srv_len, 0), tk: box_slice(heap, tk_len, byte_of(0)), peers: box_slice(heap, peers_len, byte_of(0)) };
     borrow mut engine as &!w in {
         if server {
             contents(w.srv)[0] = 1;
@@ -258,6 +263,7 @@ fn build[&h](heap: &!h Heap, slots: int, tickets: int, server: bool, mutual: boo
             contents(w.srv)[0] = 2;
         }
         contents(w.meta)[m_slots()] = n;
+        contents(w.meta)[m_pq(w)] = pq_offer();
         contents(w.meta)[m_areas(w)] = a;
         contents(w.meta)[m_free(w)] = a;
         contents(w.meta)[m_rest(w)] = rest_default();
@@ -846,7 +852,7 @@ fn start_plain[&e, &h, &a](engine: &!e Engine, slot: int, host: &h [byte], now_u
         draw(engine, random);
         let i = ints_of(engine, slot);
         let b = bytes_of(engine, slot);
-        code = tls_client.start_alpn(contents(engine.ints)[i..i + tls_client.ints_len()], contents(engine.bytes)[b..b + tls_client.bytes_len()], host, random, now_unix_ms / 1000, host[0..0], host[0..0], 0, 0, 0, contents(engine.tmeta)[tls_saved.t_resume()] == 1, alpn);
+        code = tls_client.start_pq(contents(engine.ints)[i..i + tls_client.ints_len()], contents(engine.bytes)[b..b + tls_client.bytes_len()], host, random, now_unix_ms / 1000, host[0..0], host[0..0], 0, 0, 0, contents(engine.tmeta)[tls_saved.t_resume()] == 1, alpn, contents(engine.meta)[m_pq(engine)]);
         contents(engine.meta)[m_started(engine, slot)] = now_unix_ms;
         var k = 0;
         while k < 96 {
@@ -1303,7 +1309,7 @@ fn start_with_wire[&e, &h, &a](engine: &!e Engine, slot: int, host: &h [byte], n
         draw(engine, random);
         let i = ints_of(engine, slot);
         let b = bytes_of(engine, slot);
-        code = tls_client.start_alpn(contents(engine.ints)[i..i + tls_client.ints_len()], contents(engine.bytes)[b..b + tls_client.bytes_len()], host, random, now_unix_ms / 1000, contents(engine.tickets)[at..at + n], contents(engine.tickets)[at + tls_saved.e_psk()..at + tls_saved.e_psk() + h], age, verified_at, not_after, true, alpn);
+        code = tls_client.start_pq(contents(engine.ints)[i..i + tls_client.ints_len()], contents(engine.bytes)[b..b + tls_client.bytes_len()], host, random, now_unix_ms / 1000, contents(engine.tickets)[at..at + n], contents(engine.tickets)[at + tls_saved.e_psk()..at + tls_saved.e_psk() + h], age, verified_at, not_after, true, alpn, contents(engine.meta)[m_pq(engine)]);
         tls_slot.zero(random);
     }
     tls_saved.wipe(contents(engine.tickets), contents(engine.tmeta), e);
@@ -1531,6 +1537,12 @@ pub fn serve[&e](engine: &!e Engine, slot: int, now_unix_ms: int) -> [] int {
         let i = ints_of(engine, slot);
         let b = bytes_of(engine, slot);
         code = tls_server.start(contents(engine.ints)[i..i + tls_client.ints_len()], contents(engine.bytes)[b..b + tls_client.bytes_len()], random);
+        if code == 0 && contents(engine.meta)[m_pq(engine)] != pq_off() {
+            tls_slot.set_flag(contents(engine.ints)[i..i + tls_client.ints_len()], tls_slot.f_pq());
+        }
+        if code == 0 && contents(engine.meta)[m_pq(engine)] == pq_require() {
+            tls_slot.set_flag(contents(engine.ints)[i..i + tls_client.ints_len()], tls_slot.f_pq_require());
+        }
         if code == 0 {
             // The mode and the clock this connection's client chain is checked by (`docs/tls-server.md` §13).
             tls_clientauth.begin(contents(engine.ints)[i..i + tls_client.ints_len()], contents(engine.ids), now_unix_ms / 1000);
@@ -1726,6 +1738,37 @@ pub fn group[&e](engine: &e Engine, slot: int) -> [] int {
         return 0;
     }
     return word(engine, slot, tls_slot.i_group());
+}
+
+// The post-quantum hybrid group, X25519MLKEM768 (`docs/mlkem.md` §7.4), for the connections this engine starts
+// or serves from now on. `pq_offer()`, the default: a client sends a share of it beside X25519's, a server takes
+// such a share before any other. `pq_off()`: both hellos are as they were before the group existed. `pq_require()`:
+// a handshake that would finish without it is refused, `tls-pq-required` (a server first asks a client that lists
+// the group for its share; TLS 1.2 has none). `group` says what a connection agreed on. Any other value:
+// `tls-pq-config`.
+pub fn set_post_quantum[&e](engine: &!e Engine, mode: int) -> [] int {
+    if mode != pq_off() && mode != pq_offer() && mode != pq_require() {
+        return tls_record.pq_config();
+    }
+    contents(engine.meta)[m_pq(engine)] = mode;
+    return 0;
+}
+
+pub fn pq_off() -> [] int {
+    return 0;
+}
+
+pub fn pq_offer() -> [] int {
+    return 1;
+}
+
+pub fn pq_require() -> [] int {
+    return 2;
+}
+
+// X25519MLKEM768's number, 0x11EC, as `group` answers it.
+pub fn group_hybrid() -> [] int {
+    return 4588;
 }
 
 pub fn retried[&e](engine: &e Engine, slot: int) -> [] bool {

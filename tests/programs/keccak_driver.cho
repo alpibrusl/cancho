@@ -1,0 +1,321 @@
+edition 7;
+
+// `docs/keccak.md` section 4: `std.keccak` driven from standard input, so NIST's response files, the lengths file
+// and the differential against Python's `hashlib` all go through one program.
+//
+// One case per line, fields separated by one space, byte strings in lowercase hex (`-` for an empty one), numbers
+// in decimal. `<f>` is the function: 1 SHA3-256, 2 SHA3-512, 3 SHAKE128, 4 SHAKE256. `<out>` is how many bytes of
+// output (32 and 64 for the two hashes, whatever is written there).
+//
+//     H <f> <out> <msg>                    in one call
+//     U <f> <out> <piece> <take> <msg>     absorbed `<piece>` bytes a call, squeezed `<take>` bytes a call
+//     R <f> <out> <msg>                    as `H`, in a state that held another message and was started again
+//     C <f> <seed>                         the Monte Carlo test of SHA-3: 100 checkpoints
+//     D <f> <min> <max> <msg>              the Monte Carlo test of SHAKE, output lengths `<min>` to `<max>` bytes
+//     A <f> <msg>                          `absorb` after a `squeeze`: the code it answers, and the state unharmed
+//
+// and one line out per case, in hex (for `C` and `D`, the checkpoints joined by `,`).
+import std.buffer;
+import std.io;
+import std.keccak;
+
+fn read_stdin[&h, &i](heap: &!h Heap, io: &!i Io, text: buffer.Buffer) -> [heap, io_read] buffer.Buffer {
+    var out = text;
+    var c = getchar(io);
+    while c >= 0 {
+        out = buffer.push(heap, out, byte_of(c));
+        c = getchar(io);
+    }
+    return out;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+fn field_end[&s](s: &s [byte], at: int) -> [] int {
+    var e = at;
+    while e < len(s) && int_of(s[e]) != 32 && int_of(s[e]) != 10 {
+        e = e + 1;
+    }
+    return e;
+}
+
+// Where field `k` (0 is the operation) of the line at `at` starts.
+fn field[&s](s: &s [byte], at: int, k: int) -> [] int {
+    var f = at;
+    var n = 0;
+    while n < k {
+        f = field_end(s, f) + 1;
+        n = n + 1;
+    }
+    return f;
+}
+
+fn hex_len[&s](s: &s [byte], at: int) -> [] int {
+    let end = field_end(s, at);
+    if end - at == 1 && int_of(s[at]) == 45 {
+        return 0;
+    }
+    return (end - at) / 2;
+}
+
+fn hex_into[&s, &o](s: &s [byte], at: int, o: &!o [byte], n: int) -> [] int {
+    var i = 0;
+    while i < n {
+        o[i] = byte_of(nibble(int_of(s[at + i * 2])) * 16 + nibble(int_of(s[at + i * 2 + 1])));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn decimal[&s](s: &s [byte], at: int) -> [] int {
+    let end = field_end(s, at);
+    var n = 0;
+    var i = at;
+    while i < end {
+        n = n * 10 + int_of(s[i]) - 48;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn put_hex[&h, &d](heap: &!h Heap, into: buffer.Buffer, d: &d [byte]) -> [heap] buffer.Buffer {
+    let digits = "0123456789abcdef";
+    var out = into;
+    var n = 0;
+    while n < len(d) {
+        let b = int_of(d[n]);
+        out = buffer.push(heap, out, digits[b >> 4]);
+        out = buffer.push(heap, out, digits[b & 15]);
+        n = n + 1;
+    }
+    return out;
+}
+
+fn begin[&s](f: int, st: &!s [int]) -> [] int {
+    if f == 1 {
+        return keccak.start_sha3_256(st);
+    }
+    if f == 2 {
+        return keccak.start_sha3_512(st);
+    }
+    if f == 3 {
+        return keccak.start_shake128(st);
+    }
+    return keccak.start_shake256(st);
+}
+
+fn one_shot[&m, &o](f: int, msg: &m [byte], out: &!o [byte]) -> [] int {
+    if f == 1 {
+        return keccak.sha3_256(msg, out);
+    }
+    if f == 2 {
+        return keccak.sha3_512(msg, out);
+    }
+    if f == 3 {
+        return keccak.shake128(msg, out);
+    }
+    return keccak.shake256(msg, out);
+}
+
+// `msg` in pieces of `piece` bytes, then `out` in pieces of `take`.
+fn streamed[&s, &m, &o](f: int, st: &!s [int], msg: &m [byte], piece: int, out: &!o [byte], take: int) -> [] int {
+    begin(f, st);
+    var at = 0;
+    while at < len(msg) {
+        var end = at + piece;
+        if end > len(msg) {
+            end = len(msg);
+        }
+        keccak.absorb(st, msg[at..end]);
+        at = end;
+    }
+    at = 0;
+    while at < len(out) {
+        var end = at + take;
+        if end > len(out) {
+            end = len(out);
+        }
+        keccak.squeeze(st, out[at..end]);
+        at = end;
+    }
+    return 0;
+}
+
+// SHA3VS section 6.2.3: a thousand digests of the digest, a hundred times.
+fn monte_sha3[&h, &d](heap: &!h Heap, f: int, md: &!d [byte], n: int, into: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = into;
+    var j = 0;
+    while j < 100 {
+        var i = 0;
+        while i < 1000 {
+            region r {
+                let next = alloc_slice[r](64, byte_of(0));
+                one_shot(f, md[0..n], next);
+                copy_into(md[0..n], next[0..n]);
+            }
+            i = i + 1;
+        }
+        if j > 0 {
+            out = buffer.push(heap, out, byte_of(','));
+        }
+        out = put_hex(heap, out, md[0..n]);
+        j = j + 1;
+    }
+    return out;
+}
+
+// SHAKEVS section 6.2.3: the message is the first 16 bytes of the last output, and the last two bytes of each output
+// choose the next one's length.
+fn monte_shake[&h, &m, &o](heap: &!h Heap, f: int, msg: &!m [byte], least: int, most: int, o: &!o [byte], into: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = into;
+    var size = most;
+    var have = 16;
+    var j = 0;
+    while j < 100 {
+        var i = 0;
+        while i < 1000 {
+            one_shot(f, msg[0..16], o[0..size]);
+            have = size;
+            var k = 0;
+            while k < 16 {
+                if k < have {
+                    msg[k] = o[k];
+                } else {
+                    msg[k] = byte_of(0);
+                }
+                k = k + 1;
+            }
+            let last = int_of(o[have - 2]) * 256 + int_of(o[have - 1]);
+            size = least + last % (most - least + 1);
+            i = i + 1;
+        }
+        if j > 0 {
+            out = buffer.push(heap, out, byte_of(','));
+        }
+        out = put_hex(heap, out, o[0..have]);
+        j = j + 1;
+    }
+    return out;
+}
+
+fn case[&h, &s, &m, &o](heap: &!h Heap, s: &s [byte], at: int, msg: &!m [byte], o: &!o [byte], into: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = into;
+    let op = int_of(s[at]);
+    let f = decimal(s, field(s, at, 1));
+    region r {
+        let st = alloc_slice[r](keccak.state_len(), 0);
+        if op == 'H' {
+            let size = decimal(s, field(s, at, 2));
+            let from = field(s, at, 3);
+            let n = hex_len(s, from);
+            hex_into(s, from, msg, n);
+            one_shot(f, msg[0..n], o[0..size]);
+            out = put_hex(heap, out, o[0..size]);
+        } else if op == 'U' {
+            let size = decimal(s, field(s, at, 2));
+            let from = field(s, at, 5);
+            let n = hex_len(s, from);
+            hex_into(s, from, msg, n);
+            streamed(f, st, msg[0..n], decimal(s, field(s, at, 3)), o[0..size], decimal(s, field(s, at, 4)));
+            out = put_hex(heap, out, o[0..size]);
+        } else if op == 'R' {
+            let size = decimal(s, field(s, at, 2));
+            let from = field(s, at, 3);
+            let n = hex_len(s, from);
+            hex_into(s, from, msg, n);
+            // Left part way through a block of input, then part way through a block of output.
+            begin(4, st);
+            keccak.absorb(st, "what was here");
+            keccak.squeeze(st, o[0..3]);
+            streamed(f, st, msg[0..n], n + 1, o[0..size], size);
+            out = put_hex(heap, out, o[0..size]);
+        } else if op == 'C' {
+            let from = field(s, at, 2);
+            let n = hex_len(s, from);
+            hex_into(s, from, msg, n);
+            out = monte_sha3(heap, f, msg, n, out);
+        } else if op == 'D' {
+            let from = field(s, at, 4);
+            hex_into(s, from, msg, 16);
+            out = monte_shake(heap, f, msg, decimal(s, field(s, at, 2)), decimal(s, field(s, at, 3)), o, out);
+        } else if op == 'A' {
+            let from = field(s, at, 2);
+            let n = hex_len(s, from);
+            hex_into(s, from, msg, n);
+            begin(f, st);
+            keccak.absorb(st, msg[0..n]);
+            keccak.squeeze(st, o[0..8]);
+            // Refused, and the output goes on as if it had not been asked.
+            if keccak.absorb(st, msg[0..n]) == -1 {
+                out = buffer.append(heap, out, "refused ");
+            }
+            keccak.squeeze(st, o[8..40]);
+            out = put_hex(heap, out, o[0..40]);
+        }
+    }
+    return buffer.push(heap, out, byte_of(10));
+}
+
+fn all[&h, &i, &s, &m, &o](heap: &!h Heap, io: &!i Io, s: &s [byte], msg: &!m [byte], o: &!o [byte]) -> [heap, io_write] int {
+    var out = buffer.empty(heap, 1 << 16);
+    var at = 0;
+    while at < len(s) {
+        out = case(heap, s, at, msg, o, out);
+        while at < len(s) && int_of(s[at]) != 10 {
+            at = at + 1;
+        }
+        at = at + 1;
+    }
+    borrow out as &b in {
+        buffer.write(io, b);
+    }
+    buffer.drop(heap, out);
+    return 0;
+}
+
+fn run[&h, &i](heap: &!h Heap, io: &!i Io) -> [heap, io_read, io_write] int {
+    var text = buffer.empty(heap, 1 << 20);
+    text = read_stdin(heap, io, text);
+    // On the heap: a region holds at most one 64 KiB chunk, and a long message is longer.
+    var size = 0;
+    borrow text as &t in {
+        size = buffer.size(t);
+    }
+    let msg = box_slice(heap, size / 2 + 64, byte_of(0));
+    let o = box_slice(heap, 1 << 16, byte_of(0));
+    borrow text as &b in {
+        borrow mut msg as &!m in {
+            borrow mut o as &!x in {
+                all(heap, io, buffer.bytes(b), contents(m), contents(x));
+            }
+        }
+    }
+    unbox_slice(heap, msg);
+    unbox_slice(heap, o);
+    buffer.drop(heap, text);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            run(h, i);
+        }
+    }
+    release(heap);
+    release(io);
+    return 0;
+}

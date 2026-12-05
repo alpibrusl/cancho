@@ -47,7 +47,7 @@ step 1: vcs log --store <root>/packages/net-sockets/.cancho-vcs
 == store tls/.cancho-vcs/tls
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls
   exit 0
-  out: 134 lines, 904374839 22780
+  out: 140 lines, 3293128813 23800
   err: (nothing)
 == store tls/.cancho-vcs/tls_cident
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_cident
@@ -57,7 +57,7 @@ step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_cident
 == store tls/.cancho-vcs/tls_client
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_client
   exit 0
-  out: 47 lines, 2213835291 7990
+  out: 51 lines, 151240412 8670
   err: (nothing)
 == store tls/.cancho-vcs/tls_client12
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_client12
@@ -72,7 +72,7 @@ step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_clientauth
 == store tls/.cancho-vcs/tls_hello
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_hello
   exit 0
-  out: 45 lines, 2322896522 7425
+  out: 50 lines, 2591615456 8250
   err: (nothing)
 == store tls/.cancho-vcs/tls_identity
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_identity
@@ -82,12 +82,12 @@ step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_identity
 == store tls/.cancho-vcs/tls_message
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_message
   exit 0
-  out: 84 lines, 3299080890 13864
+  out: 89 lines, 2270141800 14689
   err: (nothing)
 == store tls/.cancho-vcs/tls_record
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_record
   exit 0
-  out: 128 lines, 3128605598 21844
+  out: 130 lines, 3818572754 22184
   err: (nothing)
 == store tls/.cancho-vcs/tls_saved
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_saved
@@ -97,12 +97,12 @@ step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_saved
 == store tls/.cancho-vcs/tls_server
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_server
   exit 0
-  out: 24 lines, 4129641499 4080
+  out: 25 lines, 70584333 4250
   err: (nothing)
 == store tls/.cancho-vcs/tls_slot
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_slot
   exit 0
-  out: 193 lines, 2024149301 32817
+  out: 195 lines, 108912924 33157
   err: (nothing)
 == store tls/.cancho-vcs/tls_ticket
 step 1: vcs log --store <root>/packages/tls/.cancho-vcs/tls_ticket

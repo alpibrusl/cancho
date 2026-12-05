@@ -410,6 +410,17 @@ pub fn server_client_store_replaced() -> [] int {
     return -73;
 }
 
+// The engine requires the post-quantum hybrid group (`tls.set_post_quantum`, `docs/mlkem.md` §7.4) and the
+// handshake would finish without it: the peer has no X25519MLKEM768, or answered with TLS 1.2.
+pub fn pq_required() -> [] int {
+    return -74;
+}
+
+// `tls.set_post_quantum` with a value that is none of its three.
+pub fn pq_config() -> [] int {
+    return -75;
+}
+
 pub fn refusal_tag(code: int) -> [] &static [byte] {
     if code == 0 {
         return "ok";
@@ -654,6 +665,12 @@ pub fn refusal_tag(code: int) -> [] &static [byte] {
     }
     if code == -73 {
         return "tls-server-client-store-replaced";
+    }
+    if code == -74 {
+        return "tls-pq-required";
+    }
+    if code == -75 {
+        return "tls-pq-config";
     }
     return "unknown";
 }

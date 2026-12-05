@@ -17,6 +17,11 @@ against tickets on: one full handshake and then, for `seconds`, connections that
 `openssl s_time -reuse` does not resume a TLS 1.3 session), the server's CPU divided by the connections whose `conn`
 line says `resumed`. The first two measure what issuing tickets costs a full handshake; the third what a resumption
 costs. The client's own CPU is not the server's: they are separate processes.
+
+With `--hybrid` (docs/mlkem.md §7.5) the rows are two, by one client: Python's `ssl`, which must be built on OpenSSL 3.5
+or later, left to its own groups (X25519MLKEM768 first, with a share), and held to X25519. `openssl s_time` is not the
+client here because the `openssl` of most machines is older and has no such group. Each row also says the bytes of the
+client's first flight and of the server's, counted by a listener between them for one handshake.
 """
 import os
 import re
@@ -94,6 +99,65 @@ def row(exe, work, groups, seconds, tickets="-", reuse=False):
         server.stop()
 
 
+def hybrid_rows(exe, work, seconds):
+    if ssl.OPENSSL_VERSION_INFO[:2] < (3, 5):
+        print(f"not measured: Python's ssl is {ssl.OPENSSL_VERSION}, which has no X25519MLKEM768")
+        return
+    print(f"client: Python's ssl, {ssl.OPENSSL_VERSION}")
+    print(f"{'client share':28} {'handshakes':>10} {'server CPU s':>12} {'ms a handshake':>15} {'client hello':>13} {'server flight':>14}")
+    for name, curve, group in [("X25519", "X25519", 29), ("X25519MLKEM768", None, 0x11EC)]:
+        server = interop.Server(exe, "echo", work)
+        try:
+            ctx = ssl.create_default_context(cafile="ca.pem")
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            if curve:
+                ctx.set_ecdh_curve(curve)
+
+            def connect(port):
+                raw = socket.create_connection(("127.0.0.1", port), timeout=10)
+                c = ctx.wrap_socket(raw, server_hostname="srv.example")
+                c.sendall(b"x")
+                c.recv(1)
+                c.close()
+
+            # One handshake through a memory BIO, to count the bytes each side sends before any data.
+            inb, outb = ssl.MemoryBIO(), ssl.MemoryBIO()
+            obj = ctx.wrap_bio(inb, outb, server_hostname="srv.example")
+            raw = socket.create_connection(("127.0.0.1", server.port), timeout=10)
+            sent, got = [], 0
+            while True:
+                try:
+                    obj.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    out = outb.read()
+                    if out:
+                        sent.append(len(out))
+                        raw.sendall(out)
+                    data = raw.recv(65536)
+                    got += len(data)
+                    inb.write(data)
+            raw.close()
+            time.sleep(0.5)
+            before = cpu_seconds(server.proc.pid)
+            mark = server.mark()
+            n = 0
+            end = time.time() + seconds
+            while time.time() < end:
+                connect(server.port)
+                n += 1
+            time.sleep(1)
+            after = cpu_seconds(server.proc.pid)
+            with server.cond:
+                lines = [l for l in server.lines[mark:] if l.startswith("conn ")]
+            of_group = sum(1 for l in lines if l.split()[7] == str(group))
+            per = (after - before) / n * 1000
+            print(f"{name:28} {n:>10} {after - before:>12.2f} {per:>15.3f} {sent[0]:>13} {got:>14}"
+                  + ("" if of_group == n else f"   ({of_group} of them by this group)"))
+        finally:
+            server.stop()
+
+
 def openssl_row(work, seconds):
     port = interop.free_port()
     proc = subprocess.Popen(["openssl", "s_server", "-accept", str(port), "-tls1_3", "-cert", "main.pem", "-key",
@@ -144,6 +208,9 @@ def main():
     work = tempfile.mkdtemp(prefix="tls-server-cost-")
     os.chdir(work)
     interop.authority(work)
+    if "--hybrid" in sys.argv:
+        hybrid_rows(exe, work, seconds)
+        return
     if "--tickets" in sys.argv:
         rounds = int(sys.argv[sys.argv.index("--rounds") + 1]) if "--rounds" in sys.argv else 5
         tickets_rows(exe, work, seconds, rounds)

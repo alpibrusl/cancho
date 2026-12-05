@@ -289,6 +289,8 @@ fn on_server_done[&i, &b, &m, &c](ints: &!i [int], bytes: &!b [byte], message: &
         let pms = alloc_slice[r](secret_len, byte_of(0));
         let peer = bytes[tls_slot.k_peer()..tls_slot.k_peer() + size];
         if code == 0 && curve == 0 {
+            // The slot's secret bytes themselves, also when a hybrid share derived from them went in the ClientHello
+            // (`docs/mlkem.md` §7.2): that share is not used by a TLS 1.2 handshake, which has X25519's strength and no more.
             x25519.public_key(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32], share);
             if x25519.scalarmult(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32], peer, pms) != 0 {
                 code = tls_record.key_share();

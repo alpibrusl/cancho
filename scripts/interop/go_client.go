@@ -2,7 +2,8 @@
 //
 //	go_client <host:port> <server name> <ca.pem> <curves> <alpn> <message> [<client chain.pem> <client key.pem>]
 //
-// `curves` is a comma-separated list of X25519, P256, P384 and P521, in order of preference: Go sends a key share
+// `curves` is a comma-separated list of X25519, P256, P384, P521 and X25519MLKEM768 (by its number, so that a Go
+// before 1.24, which has no name for it, still builds this file), in order of preference: Go sends a key share
 // for the first only, so a first curve the server does not have makes it ask with a HelloRetryRequest. `alpn` is
 // a comma-separated list, or `-`. TLS 1.3 only; Go does not let a client choose among TLS 1.3's suites. It sends
 // `message`, reads until the server closes (with a client chain and key, Go's `tls.Config.Certificates`,
@@ -27,7 +28,8 @@ func main() {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(pem)
 	config := &tls.Config{ServerName: os.Args[2], RootCAs: roots, MinVersion: tls.VersionTLS13}
-	names := map[string]tls.CurveID{"X25519": tls.X25519, "P256": tls.CurveP256, "P384": tls.CurveP384, "P521": tls.CurveP521}
+	names := map[string]tls.CurveID{"X25519": tls.X25519, "P256": tls.CurveP256, "P384": tls.CurveP384, "P521": tls.CurveP521,
+		"X25519MLKEM768": tls.CurveID(0x11EC)}
 	for _, c := range strings.Split(os.Args[4], ",") {
 		config.CurvePreferences = append(config.CurvePreferences, names[c])
 	}

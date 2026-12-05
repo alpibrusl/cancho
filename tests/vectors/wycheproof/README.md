@@ -38,3 +38,10 @@ Apache License 2.0 in `LICENSE` beside them.
 | `ecdsa_secp384r1_sha384_p1363_test.json` | 280 | `tests/commands/ecdsa.cho` (`docs/ecdsa.md` §5.1) |
 | `ecdsa_secp384r1_sha256_test.json` | 472 | `tests/commands/ecdsa.cho` (`docs/ecdsa.md` §5.1) |
 | `ecdsa_secp384r1_sha512_test.json` | 542 | `tests/commands/ecdsa.cho` (`docs/ecdsa.md` §5.1) |
+| `mlkem_768_test.json` | 201 | `tests/commands/mlkem.sh` (`docs/mlkem-results.md` §2) |
+| `mlkem_768_encaps_test.json` | 265 | `tests/commands/mlkem.sh` |
+| `mlkem_768_keygen_seed_test.json` | 100 | `tests/commands/mlkem.sh` |
+
+The three ML-KEM files were copied on 2026-12-04 from commit `c0cfeee0`. `mlkem_768_semi_expanded_decaps_test.json`
+(9 cases) is not here: it gives the standard's 2,400-byte decapsulation key, and `std.mlkem` takes a key as its
+seed only.

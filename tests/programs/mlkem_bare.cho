@@ -1,0 +1,52 @@
+edition 7;
+
+// `docs/mlkem-results.md` section 5: the three operations of `std.mlkem` with no system under them. Built for
+// `aarch64-none-elf` by `tests/commands/mlkem.sh`; on a host it exits 0 when the key of the seed 0, 1, 2 .. 63
+// begins as another implementation's does, a ciphertext under it for the coins 32 .. 63 opens to the secret that
+// was shared, and the same ciphertext with one bit changed does not.
+import std.mlkem;
+
+fn main(world: World) -> [] int {
+    release(world);
+    var wrong = 0;
+    region r {
+        let work = alloc_slice[r](mlkem.work_len(), 0);
+        let seed = alloc_slice[r](mlkem.seed_len(), byte_of(0));
+        let ek = alloc_slice[r](mlkem.ek_len(), byte_of(0));
+        let ct = alloc_slice[r](mlkem.ct_len(), byte_of(0));
+        let secrets = alloc_slice[r](96, byte_of(0));
+        var i = 0;
+        while i < 64 {
+            seed[i] = byte_of(i);
+            i = i + 1;
+        }
+        if mlkem.public_key(seed, ek, work) != 0 || int_of(ek[0]) != 0x29 || int_of(ek[1183]) != 0x78 {
+            wrong = wrong + 1;
+        }
+        if mlkem.encapsulate(ek, seed[32..64], ct, secrets[0..32], work) != 0 || int_of(secrets[0]) != 0xdf {
+            wrong = wrong + 2;
+        }
+        if mlkem.decapsulate(seed, ct, secrets[32..64], work) != 0 {
+            wrong = wrong + 4;
+        }
+        ct[500] = byte_of(int_of(ct[500]) ^ 4);
+        if mlkem.decapsulate(seed, ct, secrets[64..96], work) != 0 {
+            wrong = wrong + 8;
+        }
+        var same = 0;
+        var other = 0;
+        i = 0;
+        while i < 32 {
+            same = same | int_of(secrets[i]) ^ int_of(secrets[32 + i]);
+            other = other | int_of(secrets[i]) ^ int_of(secrets[64 + i]);
+            i = i + 1;
+        }
+        if same != 0 {
+            wrong = wrong + 16;
+        }
+        if other == 0 {
+            wrong = wrong + 32;
+        }
+    }
+    return wrong;
+}

@@ -9,6 +9,9 @@ mosquitto 2.0); `/etc/hosts` must name `srv.example`, `other.example` and `a.wil
 `docker run --add-host` does. The clients, each skipped with the reason when it cannot run:
 
     openssl    `openssl s_client`, an HTTP request, to the server in `http` mode
+    python     Python's `ssl`, where it is built on OpenSSL 3.5 or later (it has no option for the groups but the
+               classical ones: left alone it offers X25519MLKEM768 first, held to X25519 it offers that), to the
+               server in `echo` mode
     curl       curl, to the same
     go         Go's crypto/tls (scripts/interop/go_client.go; `go` on PATH), to the server in `echo` mode
     wolfssl    wolfSSL (scripts/interop/wolfssl_client.c; libwolfssl-dev), to the same
@@ -20,6 +23,11 @@ the server must ask with a HelloRetryRequest. curl and mosquitto have no option 
 they are set for them in an `OPENSSL_CONF` (`Groups`, `Ciphersuites`). Go cannot be told TLS 1.3's suites, so its
 rows are its groups, with the suite the server prefers. Then rows for SNI choosing the identity (the second, by its
 wildcard; an unknown name and none, the default) and for ALPN agreed and refused.
+
+The rows of X25519MLKEM768 (docs/mlkem.md section 7) are run by the clients that have the group: OpenSSL 3.5 or later
+(and curl and mosquitto, which use it), Go 1.24 or later, and Python's `ssl` on such an OpenSSL. A client that has not
+got it prints `not run` for those rows, with its version: the image of `server.Dockerfile` has OpenSSL 3.0 and Go 1.22,
+so there only the classical rows run.
 
 A row passes when the client completes (and checks the chain and the name against the row's CA), its data comes
 back, and the server's line for the connection (`tls_serve`'s `conn ...`) shows the suite, group, name and protocol
@@ -51,8 +59,9 @@ INTEROP = os.path.join(ROOT, "scripts/interop")
 SUITES = {"TLS_AES_128_GCM_SHA256": 0x1301, "TLS_AES_256_GCM_SHA384": 0x1302, "TLS_CHACHA20_POLY1305_SHA256": 0x1303}
 WOLFSSL = {"TLS_AES_128_GCM_SHA256": "TLS13-AES128-GCM-SHA256", "TLS_AES_256_GCM_SHA384": "TLS13-AES256-GCM-SHA384",
            "TLS_CHACHA20_POLY1305_SHA256": "TLS13-CHACHA20-POLY1305-SHA256"}
-GROUPS = {"X25519": 0x1D, "P-256": 0x17, "P-384": 0x18}
-GO_CURVE = {"X25519": "X25519", "P-256": "P256", "P-384": "P384"}
+HYBRID = "X25519MLKEM768"
+GROUPS = {"X25519": 0x1D, "P-256": 0x17, "P-384": 0x18, HYBRID: 0x11EC}
+GO_CURVE = {"X25519": "X25519", "P-256": "P256", "P-384": "P384", HYBRID: HYBRID}
 MESSAGE = "hello over TLS 1.3"
 
 
@@ -218,6 +227,42 @@ def curl_row(srv, work, suite, group, retry):
     return check(srv, since, SUITES[suite], GROUPS[group], retry, "srv.example", "http/1.1")
 
 
+def python_row(srv, work, curve, want_group):
+    """Python's `ssl`: `curve` None leaves OpenSSL's own groups (the hybrid first, with a share), else that curve alone."""
+    import ssl
+    ctx = ssl.create_default_context(cafile=os.path.join(work, "ca.pem"))
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    if curve:
+        ctx.set_ecdh_curve(curve)
+    since = srv.mark()
+    with socket.create_connection(("127.0.0.1", srv.port), timeout=10) as s:
+        with ctx.wrap_socket(s, server_hostname="srv.example") as c:
+            c.sendall(MESSAGE.encode())
+            got = b""
+            while len(got) < len(MESSAGE):
+                more = c.recv(100)
+                if not more:
+                    break
+                got += more
+            c.unwrap()  # close_notify, and the server's: the connection ends as one that was closed, not cut
+    if got != MESSAGE.encode():
+        return f"python got {got!r}"
+    return check(srv, since, None, want_group, False, "srv.example", None)
+
+
+def has_hybrid(client, tools):
+    """None if `client` here can offer X25519MLKEM768, else why not."""
+    if client == "wolfssl":
+        return "this script does not ask wolfSSL for it"
+    if client == "go":
+        v = subprocess.run(["go", "version"], capture_output=True, text=True).stdout.split()
+        number = v[2][2:].split(".") if len(v) > 2 else ["0", "0"]
+        return None if (int(number[0]), int(number[1])) >= (1, 24) else f"{v[2] if len(v) > 2 else 'go'} has no {HYBRID} (1.24 or later has)"
+    v = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout.split()
+    number = v[1].split(".") if len(v) > 1 else ["0", "0"]
+    return None if (int(number[0]), int(number[1])) >= (3, 5) else f"OpenSSL {v[1] if len(v) > 1 else '?'} has no {HYBRID} (3.5 or later has)"
+
+
 def go_row(srv, work, exe, group, retry, sni="srv.example", alpn="-", refuse=None, chosen=None):
     curves = ("P521," if retry else "") + GO_CURVE[group]
     since = srv.mark()
@@ -325,7 +370,7 @@ def main():
         i = args.index("--corpus")
         corpus = os.path.abspath(args[i + 1])
         args = args[:i] + args[i + 2:]
-    wanted = args or ["openssl", "curl", "go", "wolfssl", "mosquitto"]
+    wanted = args or ["openssl", "curl", "go", "wolfssl", "mosquitto", "python"]
     work = tempfile.mkdtemp(prefix="tls-server-interop-")
     os.chdir(work)
     authority(work)
@@ -383,12 +428,24 @@ def main():
         print(f"{name}: {'ok' if bad is None else 'FAILED ' + bad}", flush=True)
 
     for client in wanted:
+        if client == "python":
+            import ssl
+            if ssl.OPENSSL_VERSION_INFO[:2] >= (3, 5):
+                row(f"python ({ssl.OPENSSL_VERSION}) left alone: {HYBRID}",
+                    lambda: python_row(servers["echo"], work, None, GROUPS[HYBRID]))
+                row("python held to X25519", lambda: python_row(servers["echo"], work, "X25519", GROUPS["X25519"]))
+            else:
+                print(f"python: not run, its ssl is {ssl.OPENSSL_VERSION}, which has no {HYBRID}")
+            continue
         tool = tools.get(client)
         if not isinstance(tool, str):
             print(f"{client}: not run, {tool[1] if tool else 'unknown client'}")
             continue
         for retry in (False, True):
             for group in GROUPS:
+                if group == HYBRID and has_hybrid(client, tools):
+                    print(f"{client} {group}{' retry' if retry else ''}: not run, {has_hybrid(client, tools)}")
+                    continue
                 if client == "go":
                     row(f"go {group}{' retry' if retry else ''}",
                         lambda: go_row(servers["echo"], work, tool, group, retry))

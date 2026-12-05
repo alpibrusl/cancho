@@ -24,6 +24,8 @@ aes.cho
 gcm.cho
 hmac.cho
 hkdf.cho
+keccak.cho
+mlkem.cho
 bigmod.cho
 rsa.cho
 p256_kernels.cho

@@ -17,6 +17,11 @@ line is the case, both outcomes and `agree`; `alert` when both refuse with diffe
 often leaves open; `known` when they differ on accept or refuse as `EXPECTED` below says, and why; `DIFFER` when
 they differ otherwise, and `STALE` when a difference `EXPECTED` names is gone. Exit status 1 on any `DIFFER` or
 `STALE`.
+
+The cases of X25519MLKEM768 (docs/mlkem.md section 7) need an OpenSSL that has the group, 3.5 or later. Where
+`openssl` is one, `s_server` is given the group too. Where it is older and Python's `ssl` is built on a newer OpenSSL,
+those cases are sent to a server made of that (`PY_SERVER` below: the same library, not the same program); the line
+then says `openssl (python's)`. Where neither has it, they are `not compared`, and counted so.
 """
 import os
 import select
@@ -42,6 +47,14 @@ EXPECTED = {
         "a name over 255 bytes",
     "two X25519 shares":
         "RFC 8446 §4.2.8 lets a server refuse two shares of one group (illegal_parameter); OpenSSL takes the first",
+    "two X25519MLKEM768 shares":
+        "as for two X25519 shares: RFC 8446 §4.2.8 lets a server refuse them; OpenSSL takes the first",
+    "honest: the hybrid listed with no share of it, an X25519 share: X25519, and no retry to get the hybrid":
+        "a choice (docs/mlkem.md §7.1): this server spends no round trip to get the hybrid and takes the X25519 share; "
+        "OpenSSL 3.5 prefers the hybrid enough to ask for it with a HelloRetryRequest, which this recording does not answer",
+    "honest: HelloRetryRequest to X25519 (a P-521 share; the hybrid listed too, and not asked for), AES-128-GCM":
+        "the same choice: this server's retry asks for X25519, OpenSSL 3.5's for another group, so the recording's "
+        "second ClientHello, which answers this server's, is not an answer to OpenSSL's",
     "after a retry, another session id":
         "RFC 8446 §4.1.2: the second ClientHello is the first with only the share (and cookie, early data, padding) "
         "changed, which a server may check; OpenSSL does not compare the session id",
@@ -99,9 +112,45 @@ def ours(asked, answered):
     return None
 
 
+HYBRID = "X25519MLKEM768"
+
+# One TLS 1.3 connection taken by Python's `ssl`, as `s_server` above takes one: the same identity and ALPN, no tickets,
+# OpenSSL's own groups (3.5: the hybrid first).
+PY_SERVER = """
+import socket, ssl, sys
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+ctx.load_cert_chain("main.pem", "main.key")
+ctx.set_alpn_protocols(["h2", "http/1.1"])
+ctx.num_tickets = 0
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen(1)
+c, _ = s.accept()
+try:
+    t = ctx.wrap_socket(c, server_side=True)
+    t.recv(1)
+except Exception:
+    pass
+"""
+
+
+def openssl_has_hybrid():
+    v = subprocess.run(["openssl", "version"], capture_output=True, text=True).stdout.split()
+    n = v[1].split(".") if len(v) > 1 else ["0", "0"]
+    return (int(n[0]), int(n[1])) >= (3, 5)
+
+
+def python_has_hybrid():
+    import ssl
+    return ssl.OPENSSL_VERSION_INFO[:2] >= (3, 5)
+
+
 class SServer:
-    def __init__(self, work):
+    def __init__(self, work, python=False):
         self.work = work
+        self.python = python
         self.port = liar_port = None
 
     def start(self):
@@ -109,9 +158,13 @@ class SServer:
         s.bind(("127.0.0.1", 0))
         self.port = s.getsockname()[1]
         s.close()
+        groups = "X25519:P-256:P-384"
+        if openssl_has_hybrid():
+            groups = HYBRID + ":" + groups
+        argv = [sys.executable, "-c", PY_SERVER, str(self.port)] if self.python else None
         self.proc = subprocess.Popen(
-            ["openssl", "s_server", "-accept", str(self.port), "-tls1_3", "-cert", "main.pem", "-key", "main.key",
-             "-groups", "X25519:P-256:P-384", "-ciphersuites",
+            argv or ["openssl", "s_server", "-accept", str(self.port), "-tls1_3", "-cert", "main.pem", "-key", "main.key",
+             "-groups", groups, "-ciphersuites",
              "TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_256_GCM_SHA384", "-alpn", "h2,http/1.1",
              "-num_tickets", "0", "-naccept", "1", "-quiet"],
             cwd=self.work, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -154,8 +207,8 @@ class SServer:
         self.proc.wait()
 
 
-def theirs(work, feeds):
-    srv = SServer(work)
+def theirs(work, feeds, python=False):
+    srv = SServer(work, python)
     srv.start()
     try:
         for data in feeds:
@@ -192,7 +245,14 @@ def main():
         if tag != "ok" and mine == "accepted":
             # Decided later, on records encrypted under keys this server chose: not a ClientHello's case.
             continue
-        other = theirs(work, feeds)
+        who = "openssl"
+        if (HYBRID in name or "hybrid" in name) and not openssl_has_hybrid():
+            if not python_has_hybrid():
+                counts["not compared"] = counts.get("not compared", 0) + 1
+                print(f"not compared {name}: no OpenSSL here has {HYBRID}")
+                continue
+            who = "openssl (python's)"
+        other = theirs(work, feeds, who != "openssl")
         if mine == other:
             verdict = "agree" if name not in EXPECTED else "STALE"
         elif mine.startswith("refused") and other.startswith("refused"):
@@ -204,7 +264,7 @@ def main():
         counts[verdict] = counts.get(verdict, 0) + 1
         bad += verdict in ("DIFFER", "STALE")
         why = f"  ({EXPECTED[name]})" if verdict == "known" else ""
-        print(f"{verdict:6} {name}: packages/tls {tag} {mine}; openssl {other}{why}")
+        print(f"{verdict:6} {name}: packages/tls {tag} {mine}; {who} {other}{why}")
     print(", ".join(f"{v} {n}" for v, n in sorted(counts.items())))
     sys.exit(1 if bad else 0)
 

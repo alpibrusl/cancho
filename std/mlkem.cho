@@ -1,0 +1,659 @@
+edition 7;
+module std.mlkem;
+
+// `std.mlkem` -- ML-KEM-768 (FIPS 203), the key encapsulation that a quantum computer is not known to break.
+// `docs/mlkem.md` is the design; `docs/mlkem-results.md` is what was measured, and `docs/mlkem-audit.md` what
+// the constant-time audit showed.
+//
+// Three operations, each pure: the caller brings the random bytes (64 for a key, 32 for an encapsulation) and the
+// scratch. The key that is kept is the 64-byte seed, FIPS 203's `d || z`; any 64 bytes are a key.
+//
+// What is secret: the seed and what is expanded from it, the coins and what is expanded from them, the shared
+// secret, and in `decapsulate` whether the ciphertext was one this key made. What is public: `ek` (so the matrix)
+// and the ciphertext. On a secret there is no `/`, no `%`, no branch and no index: reduction multiplies by
+// 5039 = floor(2^24 / 3329), and a mask made from a secret goes through `value_barrier` before it is used.
+// Arithmetic on a secret is `wrapping_add`, `wrapping_sub`, `wrapping_mul` (here `fadd`, `fsub`, `fmul`): a checked
+// operator is followed by a jump to the trap, and that is a jump on a secret (`docs/mlkem-audit.md`, section 1).
+// Sampling the matrix rejects candidates and so takes a time that depends on `ek`'s public seed, on purpose.
+//
+// `work` is `work_len()` words:
+//
+//     0..29        the sponge (`std.keccak`)
+//     32 + 256 n   polynomial n of eight: 0..2 the secret vector (s, then y), 3..5 t, 6 a sum, 7 one matrix
+//                  entry, one polynomial of noise, or one of the ciphertext
+//
+// The matrix is never held: an entry is made, multiplied and written over. Every coefficient is in [0, 3329).
+import std.bignum;
+import std.bytes;
+import std.keccak;
+
+pub fn ok() -> [] int {
+    return 0;
+}
+
+pub fn refused_key_range() -> [] int {
+    return -81;
+}
+
+// The stable name of a refusal code.
+pub fn refusal_tag(code: int) -> [] &static [byte] {
+    if code == 0 {
+        return "ok";
+    }
+    if code == -80 {
+        return "mlkem-key-length";
+    }
+    if code == -81 {
+        return "mlkem-key-range";
+    }
+    if code == -82 {
+        return "mlkem-ciphertext-length";
+    }
+    if code == -83 {
+        return "mlkem-seed-length";
+    }
+    if code == -84 {
+        return "mlkem-coins-length";
+    }
+    if code == -85 {
+        return "mlkem-work-length";
+    }
+    if code == -86 {
+        return "mlkem-output-length";
+    }
+    return "unknown";
+}
+
+// The rank of the module: 3 is ML-KEM-768, the one parameter set here.
+fn rank() -> [] int {
+    return 3;
+}
+
+pub fn ek_len() -> [] int {
+    return 384 * rank() + 32;
+}
+
+pub fn ct_len() -> [] int {
+    return 320 * rank() + 128;
+}
+
+pub fn seed_len() -> [] int {
+    return 64;
+}
+
+pub fn coins_len() -> [] int {
+    return 32;
+}
+
+pub fn secret_len() -> [] int {
+    return 32;
+}
+
+pub fn work_len() -> [] int {
+    return 32 + 256 * 8;
+}
+
+fn poly(n: int) -> [] int {
+    return 32 + 256 * n;
+}
+
+// The bytes, in a region of the operation's own, written over before it ends:
+//
+//     0..32     rho in key generation; the shared secret K in an encapsulation
+//     32..64    the seed of the noise: sigma in key generation, r in an encapsulation
+//     64..66    the two indices of a matrix entry, or the counter of a noise polynomial
+//     100..484  one block: of the matrix's stream, of noise, of an encoded polynomial
+//     484..548  m and H(ek), the input of G
+//     548..580  rho, kept while G's output is at 0..64
+//     580..612  the secret a wrong ciphertext gets
+fn bytes_len() -> [] int {
+    return 612;
+}
+
+// zeta^BitRev7(i) and zeta^(2 BitRev7(i) + 1) for zeta = 17: FIPS 203 appendix A. Public constants.
+static zetas: [int] {
+    let z = alloc_slice[static](128, 0);
+    var i = 0;
+    while i < 128 {
+        z[i] = power17(bitrev7(i));
+        i = i + 1;
+    }
+    return z;
+}
+
+static gammas: [int] {
+    let g = alloc_slice[static](128, 0);
+    var i = 0;
+    while i < 128 {
+        g[i] = power17(2 * bitrev7(i) + 1);
+        i = i + 1;
+    }
+    return g;
+}
+
+fn bitrev7(i: int) -> [] int {
+    var r = 0;
+    var b = 0;
+    while b < 7 {
+        r = r | (i >> b & 1) << 6 - b;
+        b = b + 1;
+    }
+    return r;
+}
+
+fn power17(e: int) -> [] int {
+    var r = 1;
+    var i = 0;
+    while i < e {
+        r = fmul(r, 17);
+        i = i + 1;
+    }
+    return r;
+}
+
+// a - 3329 when a >= 3329, for a in [0, 6658): no branch, and the mask does not become one.
+fn csub(a: int) -> [] int {
+    let r = wrapping_sub(a, 3329);
+    return wrapping_add(r, 3329 & value_barrier(r >> 63));
+}
+
+// a mod 3329 for 0 <= a < 2^24, with no division: the estimate of the quotient is right or one short.
+fn red(a: int) -> [] int {
+    return csub(wrapping_sub(a, wrapping_mul(wrapping_mul(a, 5039) >> 24, 3329)));
+}
+
+// The three operations modulo 3329, of values under it.
+fn fadd(a: int, b: int) -> [] int {
+    return csub(wrapping_add(a, b));
+}
+
+fn fsub(a: int, b: int) -> [] int {
+    return csub(wrapping_sub(wrapping_add(a, 3329), b));
+}
+
+fn fmul(a: int, b: int) -> [] int {
+    return red(wrapping_mul(a, b));
+}
+
+// a / 3329 for 0 <= a < 2^24, with no division.
+fn quo(a: int) -> [] int {
+    let t = wrapping_mul(a, 5039) >> 24;
+    let r = wrapping_sub(wrapping_sub(a, wrapping_mul(t, 3329)), 3329);
+    return wrapping_add(wrapping_add(t, 1), r >> 63);
+}
+
+// FIPS 203 algorithm 9.
+fn ntt[&w](w: &!w [int], f: int) -> [] int {
+    var k = 1;
+    var n = 128;
+    while n >= 2 {
+        var start = 0;
+        while start < 256 {
+            let zeta = zetas[k];
+            k = k + 1;
+            var j = start;
+            while j < start + n {
+                let t = fmul(zeta, w[f + j + n]);
+                w[f + j + n] = fsub(w[f + j], t);
+                w[f + j] = fadd(w[f + j], t);
+                j = j + 1;
+            }
+            start = start + 2 * n;
+        }
+        n = n >> 1;
+    }
+    return 0;
+}
+
+// FIPS 203 algorithm 10; 3303 is 128^-1.
+fn invntt[&w](w: &!w [int], f: int) -> [] int {
+    var k = 127;
+    var n = 2;
+    while n <= 128 {
+        var start = 0;
+        while start < 256 {
+            let zeta = zetas[k];
+            k = k - 1;
+            var j = start;
+            while j < start + n {
+                let t = w[f + j];
+                w[f + j] = fadd(t, w[f + j + n]);
+                w[f + j + n] = fmul(zeta, fsub(w[f + j + n], t));
+                j = j + 1;
+            }
+            start = start + 2 * n;
+        }
+        n = n * 2;
+    }
+    var i = 0;
+    while i < 256 {
+        w[f + i] = fmul(w[f + i], 3303);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// h = h + f * g, all three in the NTT's domain: FIPS 203 algorithms 11 and 12.
+fn mul_add[&w](w: &!w [int], h: int, f: int, g: int) -> [] int {
+    var i = 0;
+    while i < 128 {
+        let a0 = w[f + 2 * i];
+        let a1 = w[f + 2 * i + 1];
+        let b0 = w[g + 2 * i];
+        let b1 = w[g + 2 * i + 1];
+        let c0 = fadd(fmul(a0, b0), fmul(fmul(a1, b1), gammas[i]));
+        let c1 = fadd(fmul(a0, b1), fmul(a1, b0));
+        w[h + 2 * i] = fadd(c0, w[h + 2 * i]);
+        w[h + 2 * i + 1] = fadd(c1, w[h + 2 * i + 1]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn clear[&w](w: &!w [int], f: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// f = f + g.
+fn add_into[&w](w: &!w [int], f: int, g: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = fadd(w[f + i], w[g + i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// FIPS 203 algorithm 7: an entry of the matrix into polynomial `f`, from `rho` and the two bytes that follow it
+// in the stream's input, `j` then `i`. A candidate of 3329 or more is passed over, so the stream is read a block
+// at a time for as long as it takes: three blocks nearly always, more for a seed chosen to need them.
+fn sample_ntt[&w, &r, &b](w: &!w [int], f: int, rho: &r [byte], j: int, i: int, b: &!b [byte]) -> [] int {
+    b[64] = byte_of(j);
+    b[65] = byte_of(i);
+    keccak.start_shake128(w[0..29]);
+    keccak.absorb(w[0..29], rho);
+    keccak.absorb(w[0..29], b[64..66]);
+    var n = 0;
+    while n < 256 {
+        keccak.squeeze(w[0..29], b[100..268]);
+        var p = 100;
+        while p < 268 && n < 256 {
+            let d1 = int_of(b[p]) + 256 * (int_of(b[p + 1]) & 15);
+            let d2 = (int_of(b[p + 1]) >> 4) + 16 * int_of(b[p + 2]);
+            if d1 < 3329 {
+                w[f + n] = d1;
+                n = n + 1;
+            }
+            if d2 < 3329 && n < 256 {
+                w[f + n] = d2;
+                n = n + 1;
+            }
+            p = p + 3;
+        }
+    }
+    return 0;
+}
+
+// FIPS 203 algorithm 8 with eta = 2, over PRF(b[32..64], n): each coefficient is two bits added less two bits
+// added, read by position.
+fn noise[&w, &b](w: &!w [int], f: int, b: &!b [byte], n: int) -> [] int {
+    b[64] = byte_of(n);
+    keccak.start_shake256(w[0..29]);
+    keccak.absorb(w[0..29], b[32..64]);
+    keccak.absorb(w[0..29], b[64..65]);
+    keccak.squeeze(w[0..29], b[100..228]);
+    var i = 0;
+    while i < 128 {
+        let v = int_of(b[100 + i]);
+        let lo = fsub(wrapping_add(v & 1, v >> 1 & 1), wrapping_add(v >> 2 & 1, v >> 3 & 1));
+        let hi = fsub(wrapping_add(v >> 4 & 1, v >> 5 & 1), wrapping_add(v >> 6 & 1, v >> 7 & 1));
+        w[f + 2 * i] = lo;
+        w[f + 2 * i + 1] = hi;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// FIPS 203 algorithm 5: 256 values of `bits` bits each, packed into `out` from `at`.
+fn encode[&w, &o](w: &w [int], f: int, bits: int, out: &!o [byte], at: int) -> [] int {
+    var acc = 0;
+    var have = 0;
+    var p = at;
+    var i = 0;
+    while i < 256 {
+        acc = acc | w[f + i] << have;
+        have = have + bits;
+        while have >= 8 {
+            out[p] = byte_of(acc & 255);
+            p = p + 1;
+            acc = acc >> 8;
+            have = have - 8;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// FIPS 203 algorithm 6, without its check: 12 bits can hold 3329 and more, and `key_range` is what asks.
+fn decode[&w, &s](w: &!w [int], f: int, bits: int, src: &s [byte], at: int) -> [] int {
+    var acc = 0;
+    var have = 0;
+    var p = at;
+    var i = 0;
+    while i < 256 {
+        while have < bits {
+            acc = acc | int_of(src[p]) << have;
+            p = p + 1;
+            have = have + 8;
+        }
+        w[f + i] = acc & (1 << bits) - 1;
+        acc = acc >> bits;
+        have = have - bits;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// FIPS 203 equation 4.7: round(2^bits x / 3329) mod 2^bits.
+fn compress[&w](w: &!w [int], f: int, bits: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = quo(wrapping_add(w[f + i] << bits, 1664)) & (1 << bits) - 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// FIPS 203 equation 4.8: round(3329 y / 2^bits).
+fn decompress[&w](w: &!w [int], f: int, bits: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[f + i] = wrapping_add(wrapping_mul(w[f + i], 3329), 1 << bits - 1) >> bits;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The 32 bytes of `m` as a polynomial: a bit that is set is 1665, half the modulus. The bit is a secret, so it
+// chooses through a mask and not through a multiplication a compiler may turn into a jump.
+fn message[&w, &m](w: &!w [int], f: int, m: &m [byte]) -> [] int {
+    var i = 0;
+    while i < 256 {
+        let bit = int_of(m[i >> 3]) >> (i & 7) & 1;
+        w[f + i] = 1665 & value_barrier(wrapping_sub(0, bit));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A refusal: whatever `work` held is written over all the same.
+fn refuse[&w](w: &!w [int], code: int) -> [] int {
+    bignum.zero(w);
+    return code;
+}
+
+// FIPS 203 algorithm 13 from `d`: rho at b[0..32], s (in the NTT's domain) in polynomials 0..2 and
+// t = A s + e in polynomials 3..5.
+fn expand[&w, &d, &b](w: &!w [int], d: &d [byte], b: &!b [byte]) -> [] int {
+    b[64] = byte_of(rank());
+    keccak.start_sha3_512(w[0..29]);
+    keccak.absorb(w[0..29], d);
+    keccak.absorb(w[0..29], b[64..65]);
+    keccak.squeeze(w[0..29], b[0..64]);
+    var n = 0;
+    while n < rank() {
+        noise(w, poly(n), b, n);
+        ntt(w, poly(n));
+        n = n + 1;
+    }
+    var row = 0;
+    while row < rank() {
+        let t = poly(3 + row);
+        clear(w, t);
+        var col = 0;
+        while col < rank() {
+            sample_ntt(w, poly(7), b[0..32], col, row, b);
+            mul_add(w, t, poly(7), poly(col));
+            col = col + 1;
+        }
+        noise(w, poly(7), b, rank() + row);
+        ntt(w, poly(7));
+        add_into(w, t, poly(7));
+        row = row + 1;
+    }
+    return 0;
+}
+
+// FIPS 203 algorithm 14, begun: y (in the NTT's domain) into polynomials 0..2, from the seed at b[32..64].
+fn encrypt_begin[&w, &b](w: &!w [int], b: &!b [byte]) -> [] int {
+    var n = 0;
+    while n < rank() {
+        noise(w, poly(n), b, n);
+        ntt(w, poly(n));
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Row `row` of the ciphertext's u, compressed and encoded, into b[100..420]. The matrix is taken transposed.
+fn encrypt_u[&w, &r, &b](w: &!w [int], rho: &r [byte], row: int, b: &!b [byte]) -> [] int {
+    let u = poly(6);
+    clear(w, u);
+    var col = 0;
+    while col < rank() {
+        sample_ntt(w, poly(7), rho, row, col, b);
+        mul_add(w, u, poly(7), poly(col));
+        col = col + 1;
+    }
+    invntt(w, u);
+    noise(w, poly(7), b, rank() + row);
+    add_into(w, u, poly(7));
+    compress(w, u, 10);
+    return encode(w, u, 10, b, 100);
+}
+
+// The ciphertext's v for the message `m`, compressed and encoded, into b[100..228]; t is in polynomials 3..5.
+fn encrypt_v[&w, &m, &b](w: &!w [int], m: &m [byte], b: &!b [byte]) -> [] int {
+    let v = poly(6);
+    clear(w, v);
+    var col = 0;
+    while col < rank() {
+        mul_add(w, v, poly(3 + col), poly(col));
+        col = col + 1;
+    }
+    invntt(w, v);
+    noise(w, poly(7), b, 2 * rank());
+    add_into(w, v, poly(7));
+    message(w, poly(7), m);
+    add_into(w, v, poly(7));
+    compress(w, v, 4);
+    return encode(w, v, 4, b, 100);
+}
+
+// 0 when every coefficient of the three polynomials at 3..5 is under the modulus (FIPS 203 section 7.2). The key
+// is public, so this may stop at the first that is not.
+fn key_range[&w](w: &w [int]) -> [] int {
+    var i = poly(3);
+    while i < poly(3 + rank()) {
+        if w[i] >= 3329 {
+            return refused_key_range();
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The encapsulation key of `seed` (64 bytes: FIPS 203's d, then z), into `ek` (`ek_len()` bytes). ML-KEM.KeyGen
+// of FIPS 203, for a caller that keeps the seed and not the 2,400 bytes of the standard's decapsulation key.
+// `work` holds `work_len()` words and is zero when this returns.
+pub fn public_key[&s, &e, &w](seed: &s [byte], ek: &!e [byte], work: &!w [int]) -> [] int {
+    if len(work) < work_len() {
+        return refuse(work, -85);
+    }
+    if len(seed) != seed_len() {
+        return refuse(work, -83);
+    }
+    if len(ek) != ek_len() {
+        return refuse(work, -86);
+    }
+    region r {
+        let b = alloc_slice[r](bytes_len(), byte_of(0));
+        expand(work, seed[0..32], b);
+        var row = 0;
+        while row < rank() {
+            encode(work, poly(3 + row), 12, ek, 384 * row);
+            row = row + 1;
+        }
+        copy_into(ek[384 * rank()..ek_len()], b[0..32]);
+        bytes.zero(b);
+    }
+    bignum.zero(work);
+    return 0;
+}
+
+// ML-KEM.Encaps of FIPS 203 with the caller's 32 random bytes `coins`: the ciphertext for the key `ek` into `ct`
+// (`ct_len()` bytes) and the shared secret into `secret` (32 bytes). A key of the wrong length or with a
+// coefficient that is not reduced is refused, and nothing is written then. `work` as `public_key` takes it.
+pub fn encapsulate[&e, &c, &t, &k, &w](ek: &e [byte], coins: &c [byte], ct: &!t [byte], secret: &!k [byte], work: &!w [int]) -> [] int {
+    if len(work) < work_len() {
+        return refuse(work, -85);
+    }
+    if len(ek) != ek_len() {
+        return refuse(work, -80);
+    }
+    if len(coins) != coins_len() {
+        return refuse(work, -84);
+    }
+    if len(ct) != ct_len() || len(secret) != secret_len() {
+        return refuse(work, -86);
+    }
+    var row = 0;
+    while row < rank() {
+        decode(work, poly(3 + row), 12, ek, 384 * row);
+        row = row + 1;
+    }
+    if key_range(work) != 0 {
+        return refuse(work, refused_key_range());
+    }
+    region r {
+        let b = alloc_slice[r](bytes_len(), byte_of(0));
+        // (K, r) = G(m || H(ek)).
+        keccak.start_sha3_256(work[0..29]);
+        keccak.absorb(work[0..29], ek);
+        keccak.squeeze(work[0..29], b[516..548]);
+        copy_into(b[484..516], coins);
+        keccak.start_sha3_512(work[0..29]);
+        keccak.absorb(work[0..29], b[484..548]);
+        keccak.squeeze(work[0..29], b[0..64]);
+        encrypt_begin(work, b);
+        row = 0;
+        while row < rank() {
+            encrypt_u(work, ek[384 * rank()..ek_len()], row, b);
+            copy_into(ct[320 * row..320 * row + 320], b[100..420]);
+            row = row + 1;
+        }
+        encrypt_v(work, coins, b);
+        copy_into(ct[320 * rank()..ct_len()], b[100..228]);
+        copy_into(secret, b[0..32]);
+        bytes.zero(b);
+    }
+    bignum.zero(work);
+    return 0;
+}
+
+// ML-KEM.Decaps of FIPS 203 for the key of `seed`: the shared secret of the ciphertext `ct` into `secret`
+// (32 bytes). A ciphertext of the right length is never refused: one this key's `ek` did not make gets a secret
+// that agrees with nobody, in the same time and by the same steps as one it did. `work` as `public_key` takes it.
+pub fn decapsulate[&s, &c, &k, &w](seed: &s [byte], ct: &c [byte], secret: &!k [byte], work: &!w [int]) -> [] int {
+    if len(work) < work_len() {
+        return refuse(work, -85);
+    }
+    if len(seed) != seed_len() {
+        return refuse(work, -83);
+    }
+    if len(ct) != ct_len() {
+        return refuse(work, -82);
+    }
+    if len(secret) != secret_len() {
+        return refuse(work, -86);
+    }
+    region r {
+        let b = alloc_slice[r](bytes_len(), byte_of(0));
+        expand(work, seed[0..32], b);
+        copy_into(b[548..580], b[0..32]);
+        // H(ek), of the key as it would be encoded.
+        keccak.start_sha3_256(work[0..29]);
+        var row = 0;
+        while row < rank() {
+            encode(work, poly(3 + row), 12, b, 100);
+            keccak.absorb(work[0..29], b[100..484]);
+            row = row + 1;
+        }
+        keccak.absorb(work[0..29], b[548..580]);
+        keccak.squeeze(work[0..29], b[516..548]);
+        // m' = v - s . u (FIPS 203 algorithm 15), at b[484..516].
+        let sum = poly(6);
+        let one = poly(7);
+        clear(work, sum);
+        row = 0;
+        while row < rank() {
+            decode(work, one, 10, ct, 320 * row);
+            decompress(work, one, 10);
+            ntt(work, one);
+            mul_add(work, sum, poly(row), one);
+            row = row + 1;
+        }
+        invntt(work, sum);
+        decode(work, one, 4, ct, 320 * rank());
+        decompress(work, one, 4);
+        var i = 0;
+        while i < 256 {
+            work[one + i] = fsub(work[one + i], work[sum + i]);
+            i = i + 1;
+        }
+        compress(work, one, 1);
+        encode(work, one, 1, b, 484);
+        // (K', r') = G(m' || H(ek)), and the ciphertext m' and r' make, compared a row at a time.
+        keccak.start_sha3_512(work[0..29]);
+        keccak.absorb(work[0..29], b[484..548]);
+        keccak.squeeze(work[0..29], b[0..64]);
+        encrypt_begin(work, b);
+        var diff = 0;
+        row = 0;
+        while row < rank() {
+            encrypt_u(work, b[548..580], row, b);
+            i = 0;
+            while i < 320 {
+                diff = diff | int_of(b[100 + i]) ^ int_of(ct[320 * row + i]);
+                i = i + 1;
+            }
+            row = row + 1;
+        }
+        encrypt_v(work, b[484..516], b);
+        i = 0;
+        while i < 128 {
+            diff = diff | int_of(b[100 + i]) ^ int_of(ct[320 * rank() + i]);
+            i = i + 1;
+        }
+        // J(z || c), which is the answer when the two differ.
+        keccak.start_shake256(work[0..29]);
+        keccak.absorb(work[0..29], seed[32..64]);
+        keccak.absorb(work[0..29], ct);
+        keccak.squeeze(work[0..29], b[580..612]);
+        let other = value_barrier(wrapping_sub(0, diff) >> 63) & 255;
+        i = 0;
+        while i < 32 {
+            let mine = int_of(b[i]);
+            secret[i] = byte_of(mine ^ (mine ^ int_of(b[580 + i])) & other);
+            i = i + 1;
+        }
+        bytes.zero(b);
+    }
+    bignum.zero(work);
+    return 0;
+}

@@ -1,0 +1,35 @@
+edition 7;
+
+// `docs/keccak.md` section 5: the four functions of `std.keccak` with no system under them. Built for
+// `aarch64-none-elf` by `tests/commands/keccak.sh`; on a host it exits 0 when SHAKE256 of nothing, taken in two
+// pieces, begins as FIPS 202's does (46 b9) and the two hashes of nothing begin a7 and a6.
+import std.keccak;
+
+fn main(world: World) -> [] int {
+    release(world);
+    var wrong = 0;
+    region r {
+        let st = alloc_slice[r](keccak.state_len(), 0);
+        let out = alloc_slice[r](200, byte_of(0));
+        keccak.start_shake256(st);
+        keccak.absorb(st, "");
+        keccak.squeeze(st, out[0..1]);
+        keccak.squeeze(st, out[1..200]);
+        if int_of(out[0]) != 0x46 || int_of(out[1]) != 0xb9 {
+            wrong = wrong + 1;
+        }
+        keccak.sha3_256("", out);
+        if int_of(out[0]) != 0xa7 {
+            wrong = wrong + 2;
+        }
+        keccak.sha3_512("", out);
+        if int_of(out[0]) != 0xa6 {
+            wrong = wrong + 4;
+        }
+        keccak.shake128("", out[0..16]);
+        if int_of(out[0]) != 0x7f {
+            wrong = wrong + 8;
+        }
+    }
+    return wrong;
+}

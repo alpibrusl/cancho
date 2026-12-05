@@ -1,4 +1,5 @@
 module tls_client;
+import std.mlkem;
 import std.crypto;
 import std.ecdh;
 import std.hkdf;
@@ -93,7 +94,16 @@ pub fn alpn_wire_ok[&w](wire: &w [byte]) -> [] bool {
 // offers none, and the ClientHello is as `start_psk`'s) (`docs/tls-parity.md`
 // §6.6).
 pub fn start_alpn[&i, &b, &h, &r, &t, &k, &a](ints: &!i [int], bytes: &!b [byte], host: &h [byte], random: &r [byte], now: int, ticket: &t [byte], psk: &k [byte], age: int, verified_at: int, not_after: int, advertise: bool, alpn: &a [byte]) -> [] int {
-    if len(ints) < tls_slot.ints_len() || len(bytes) < tls_slot.bytes_len() || len(random) != 96 || len(host) > 255 || !alpn_wire_ok(alpn) {
+    return start_pq(ints, bytes, host, random, now, ticket, psk, age, verified_at, not_after, advertise, alpn, 0);
+}
+
+// `start_alpn` with the post-quantum hybrid group (`docs/mlkem.md` §7.2, §7.4). `pq` 0: off, the ClientHello of
+// `start_alpn` to the byte. 1: offer, a share of X25519MLKEM768 and then one of X25519, the hybrid listed first. 2:
+// require, the hybrid's share and no other; anything the server answers that is not the hybrid is
+// `tls-pq-required`. The other groups stay in `supported_groups`, so that a server without the hybrid answers with a
+// HelloRetryRequest or TLS 1.2, which this client can name, and not with an alert that says nothing.
+pub fn start_pq[&i, &b, &h, &r, &t, &k, &a](ints: &!i [int], bytes: &!b [byte], host: &h [byte], random: &r [byte], now: int, ticket: &t [byte], psk: &k [byte], age: int, verified_at: int, not_after: int, advertise: bool, alpn: &a [byte], pq: int) -> [] int {
+    if len(ints) < tls_slot.ints_len() || len(bytes) < tls_slot.bytes_len() || len(random) != 96 || len(host) > 255 || !alpn_wire_ok(alpn) || pq < 0 || pq > 2 {
         return tls_record.bad_slot();
     }
     if len(ticket) > tls_slot.ticket_cap() || len(ticket) > 0 && len(psk) != 32 && len(psk) != 48 {
@@ -117,6 +127,13 @@ pub fn start_alpn[&i, &b, &h, &r, &t, &k, &a](ints: &!i [int], bytes: &!b [byte]
     if advertise {
         tls_slot.set_flag(ints, tls_slot.f_advertise());
     }
+    if pq != 0 {
+        tls_slot.set_flag(ints, tls_slot.f_pq());
+    }
+    if pq == 2 {
+        tls_slot.set_flag(ints, tls_slot.f_pq_require());
+        ints[tls_slot.i_group()] = tls_message.group_x25519mlkem768();
+    }
     if len(ticket) > 0 {
         tls_slot.copy_bytes(ticket, bytes[tls_slot.b_offer()..tls_slot.b_offer() + len(ticket)]);
         tls_slot.copy_bytes(psk, bytes[tls_slot.k_offer_psk()..tls_slot.k_offer_psk() + len(psk)]);
@@ -127,20 +144,81 @@ pub fn start_alpn[&i, &b, &h, &r, &t, &k, &a](ints: &!i [int], bytes: &!b [byte]
         ints[tls_slot.i_not_after()] = not_after;
         tls_slot.set_flag(ints, tls_slot.f_psk_offered());
     }
-    var code = 0;
-    region r {
-        let share = alloc_slice[r](32, byte_of(0));
-        x25519.public_key(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32], share);
-        code = send_client_hello(ints, bytes, share, share[0..0]);
-    }
+    let code = send_first_shares(ints, bytes, host[0..0]);
     ints[tls_slot.i_state()] = tls_slot.state_wait_server_hello();
     return code;
 }
 
-// A ClientHello with one share of `ints[tls_slot.i_group()]` and `cookie`, added
-// to the transcript and queued.
-fn send_client_hello[&i, &b, &s, &c](ints: &!i [int], bytes: &!b [byte], share: &s [byte], cookie: &c [byte]) -> [] int {
+// The X25519 scalar of the classical share. Without the hybrid it is the slot's 32 secret bytes, as it always was.
+// With it, those bytes are no key: the ML-KEM seed is derived from them, and a scalar can be found from its public
+// key by the machine the hybrid is there for (`docs/mlkem.md` §7.2). So each share's secret is its own derivation.
+fn classical_scalar[&i, &b, &o](ints: &i [int], bytes: &b [byte], out: &!o [byte]) -> [] int {
+    let master = bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32];
+    if tls_slot.has(ints, tls_slot.f_pq()) {
+        hkdf.expand_label(32, master, "x25519", out[0..0], out);
+    } else {
+        tls_slot.copy_bytes(master, out);
+    }
+    return 0;
+}
+
+// The hybrid's two secrets, each derived from the slot's 32 bytes: ML-KEM's 64-byte seed and an X25519 scalar that
+// is not the classical share's.
+fn hybrid_secrets[&b, &s, &x](bytes: &b [byte], seed: &!s [byte], scalar: &!x [byte]) -> [] int {
+    let master = bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32];
+    hkdf.expand_label(32, master, "mlkem seed", seed[0..0], seed);
+    hkdf.expand_label(32, master, "hybrid x25519", scalar[0..0], scalar);
+    return 0;
+}
+
+// The first ClientHello's shares, or the same again after a HelloRetryRequest that only gave a `cookie`: the
+// hybrid's (the encapsulation key, then an X25519 key) when it is offered, and X25519's unless the hybrid is
+// required.
+fn send_first_shares[&i, &b, &c](ints: &!i [int], bytes: &!b [byte], cookie: &c [byte]) -> [] int {
     var code = 0;
+    region r {
+        let share = alloc_slice[r](32, byte_of(0));
+        let scalar = alloc_slice[r](32, byte_of(0));
+        var sn = 32;
+        var hn = 0;
+        let hybrid = alloc_slice[r](tls_message.hybrid_client_share_len(), byte_of(0));
+        if tls_slot.has(ints, tls_slot.f_pq()) {
+            let ek = mlkem.ek_len();
+            let seed = alloc_slice[r](mlkem.seed_len(), byte_of(0));
+            let work = alloc_slice[r](mlkem.work_len(), 0);
+            hybrid_secrets(bytes, seed, scalar);
+            if mlkem.public_key(seed, hybrid[0..ek], work) != mlkem.ok() {
+                code = tls_record.key_share();
+            }
+            x25519.public_key(scalar, hybrid[ek..ek + 32]);
+            tls_slot.zero(seed);
+            hn = len(hybrid);
+        }
+        if tls_slot.has(ints, tls_slot.f_pq_require()) {
+            sn = 0;
+        } else {
+            classical_scalar(ints, bytes, scalar);
+            x25519.public_key(scalar, share);
+        }
+        tls_slot.zero(scalar);
+        if code == 0 {
+            code = send_client_hello(ints, bytes, share[0..sn], hybrid[0..hn], cookie);
+        }
+    }
+    return code;
+}
+
+// A ClientHello with `hybrid` (a share of X25519MLKEM768, or empty), then `share` of `ints[tls_slot.i_group()]`
+// (or empty), and `cookie`, added to the transcript and queued.
+fn send_client_hello[&i, &b, &s, &q, &c](ints: &!i [int], bytes: &!b [byte], share: &s [byte], hybrid: &q [byte], cookie: &c [byte]) -> [] int {
+    var code = 0;
+    var pq = 0;
+    if tls_slot.has(ints, tls_slot.f_pq()) {
+        pq = 1;
+    }
+    if tls_slot.has(ints, tls_slot.f_pq_require()) {
+        pq = 2;
+    }
     region r {
         let hello = alloc_slice[r](tls_message.max_client_hello(), byte_of(0));
         var tn = 0;
@@ -149,7 +227,7 @@ fn send_client_hello[&i, &b, &s, &c](ints: &!i [int], bytes: &!b [byte], share: 
             tn = ints[tls_slot.i_offer_len()];
             h = ints[tls_slot.i_offer_hash()];
         }
-        let n = tls_message.client_hello(bytes[tls_slot.k_random()..tls_slot.k_random() + 32], bytes[tls_slot.k_session_id()..tls_slot.k_session_id() + 32], ints[tls_slot.i_group()], share, cookie, bytes[tls_slot.k_host()..tls_slot.k_host() + ints[tls_slot.i_host_len()]], tls_slot.has(ints, tls_slot.f_advertise()), bytes[tls_slot.b_offer()..tls_slot.b_offer() + tn], ints[tls_slot.i_offer_age()], h, bytes[tls_slot.b_alpn_offer()..tls_slot.b_alpn_offer() + ints[tls_slot.i_alpn_offer_len()]], hello);
+        let n = tls_message.client_hello_pq(bytes[tls_slot.k_random()..tls_slot.k_random() + 32], bytes[tls_slot.k_session_id()..tls_slot.k_session_id() + 32], ints[tls_slot.i_group()], share, pq, hybrid, cookie, bytes[tls_slot.k_host()..tls_slot.k_host() + ints[tls_slot.i_host_len()]], tls_slot.has(ints, tls_slot.f_advertise()), bytes[tls_slot.b_offer()..tls_slot.b_offer() + tn], ints[tls_slot.i_offer_age()], h, bytes[tls_slot.b_alpn_offer()..tls_slot.b_alpn_offer() + ints[tls_slot.i_alpn_offer_len()]], hello);
         if tn > 0 {
             binder(ints, bytes, hello[0..n]);
         }
@@ -219,7 +297,10 @@ fn on_server_hello[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [
             // A HelloRetryRequest committed the server to TLS 1.3.
             code = tls_record.protocol_version();
         }
-        if code == 0 && tls12 {
+        if code == 0 && tls12 && tls_slot.has(ints, tls_slot.f_pq_require()) {
+            // TLS 1.2 has no hybrid group (`docs/mlkem.md` §7.3).
+            code = tls_record.pq_required();
+        } else if code == 0 && tls12 {
             code = tls_client12.on_server_hello12(ints, bytes, message, suite, info);
         } else if code == 0 && tls_slot.has(ints, tls_slot.f_retried()) {
             // After a retry: no second one, and the suite it named.
@@ -233,7 +314,12 @@ fn on_server_hello[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [
         } else if code == 0 && info[tls_message.sh_retry()] == 1 {
             code = retry(ints, bytes, message, suite, group, info[tls_message.sh_cookie_start()], info[tls_message.sh_cookie_end()]);
         } else if code == 0 {
-            if group != ints[tls_slot.i_group()] {
+            if group == tls_message.group_x25519mlkem768() && tls_slot.has(ints, tls_slot.f_pq()) && (ints[tls_slot.i_group()] == tls_message.group_x25519() || ints[tls_slot.i_group()] == group) {
+                // The hybrid, whose share went with X25519's (and again after a retry that only gave a cookie).
+                ints[tls_slot.i_group()] = group;
+            } else if tls_slot.has(ints, tls_slot.f_pq_require()) {
+                code = tls_record.pq_required();
+            } else if group != ints[tls_slot.i_group()] {
                 // A share for a group the client has no share of.
                 code = tls_record.key_share();
             }
@@ -253,7 +339,7 @@ fn on_server_hello[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [
             if code == 0 {
                 ints[tls_slot.i_suite()] = suite;
                 tls_slot.transcript_add(ints, message);
-                code = handshake_secrets(ints, bytes, message[4 + info[tls_message.sh_share()]..4 + info[tls_message.sh_share()] + tls_message.share_len(group)]);
+                code = handshake_secrets(ints, bytes, message[4 + info[tls_message.sh_share()]..4 + info[tls_message.sh_share()] + tls_message.server_share_len(group)]);
             }
             if code == 0 {
                 ints[tls_slot.i_state()] = tls_slot.state_wait_extensions();
@@ -266,6 +352,14 @@ fn on_server_hello[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [
 // The HelloRetryRequest `message`, already parsed: `suite` and `group`
 // (0 for none), and the cookie's range in its body (0, 0 for none).
 fn retry[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [byte], suite: int, group: int, cookie_start: int, cookie_end: int) -> [] int {
+    if group != 0 && tls_slot.has(ints, tls_slot.f_pq_require()) {
+        // A retry for a classical group: the server has no hybrid.
+        return tls_record.pq_required();
+    }
+    if group == tls_message.group_x25519() {
+        // A retry for the group whose share was sent (RFC 8446 §4.1.4).
+        return tls_record.key_share();
+    }
     tls_slot.set_flag(ints, tls_slot.f_retried());
     ints[tls_slot.i_suite()] = suite;
     if tls_slot.has(ints, tls_slot.f_psk_offered()) && tls_record.hash_len(suite) != ints[tls_slot.i_offer_hash()] {
@@ -286,16 +380,14 @@ fn retry[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [byte], sui
         tls_slot.transcript_add(ints, message);
         let cookie = message[4 + cookie_start..4 + cookie_end];
         if group == 0 {
-            // Only a cookie: the same X25519 share again.
-            let share = alloc_slice[r](32, byte_of(0));
-            x25519.public_key(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32], share);
-            code = send_client_hello(ints, bytes, share, cookie);
+            // Only a cookie: the same shares again.
+            code = send_first_shares(ints, bytes, cookie);
         } else {
             ints[tls_slot.i_group()] = group;
             let share = alloc_slice[r](tls_message.share_len(group), byte_of(0));
             code = tls_slot.new_ecdh_share(ints, bytes, tls_slot.curve_of(group), share);
             if code == 0 {
-                code = send_client_hello(ints, bytes, share, cookie);
+                code = send_client_hello(ints, bytes, share, share[0..0], cookie);
             }
         }
     }
@@ -306,16 +398,38 @@ fn retry[&i, &b, &m](ints: &!i [int], bytes: &!b [byte], message: &m [byte], sui
 // secrets, the master secret and the read keys (RFC 8446 §7.1).
 fn handshake_secrets[&i, &b, &s](ints: &!i [int], bytes: &!b [byte], share: &s [byte]) -> [] int {
     let h = tls_slot.hash_len(ints);
-    let curve = tls_slot.curve_of(ints[tls_slot.i_group()]);
+    let hybrid = ints[tls_slot.i_group()] == tls_message.group_x25519mlkem768();
+    var curve = 0;
+    if !hybrid {
+        curve = tls_slot.curve_of(ints[tls_slot.i_group()]);
+    }
     var code = 0;
     region r {
         var size = 32;
         if curve != 0 {
             size = curve / 8;
         }
+        if hybrid {
+            size = 64;
+        }
         let secret = alloc_slice[r](size, byte_of(0));
-        if curve == 0 {
-            if x25519.scalarmult(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 32], share, secret) != 0 {
+        let scalar = alloc_slice[r](32, byte_of(0));
+        if hybrid {
+            // ML-KEM's secret, then X25519's (`docs/mlkem.md` §7). A ciphertext nobody made opens to a secret
+            // nobody has, in the same time: the handshake then fails at the server's Finished.
+            let ct = mlkem.ct_len();
+            let seed = alloc_slice[r](mlkem.seed_len(), byte_of(0));
+            let work = alloc_slice[r](mlkem.work_len(), 0);
+            hybrid_secrets(bytes, seed, scalar);
+            if mlkem.decapsulate(seed, share[0..ct], secret[0..32], work) != mlkem.ok() {
+                code = tls_record.key_share();
+            } else if x25519.scalarmult(scalar, share[ct..ct + 32], secret[32..64]) != 0 {
+                code = tls_record.key_share();
+            }
+            tls_slot.zero(seed);
+        } else if curve == 0 {
+            classical_scalar(ints, bytes, scalar);
+            if x25519.scalarmult(scalar, share, secret) != 0 {
                 code = tls_record.key_share();
             }
         } else if ecdh.shared(curve, bytes[tls_slot.k_ecdh()..tls_slot.k_ecdh() + size], share, secret, ints[tls_slot.i_ecdh_work()..tls_slot.i_ecdh_work() + ecdh.work_len()]) != 0 {
@@ -355,6 +469,7 @@ fn handshake_secrets[&i, &b, &s](ints: &!i [int], bytes: &!b [byte], share: &s [
             tls_slot.zero(early);
             tls_slot.zero(derived);
         }
+        tls_slot.zero(scalar);
     }
     // The key exchange's secrets have done their work.
     tls_slot.zero(bytes[tls_slot.k_x25519()..tls_slot.k_x25519() + 80]);

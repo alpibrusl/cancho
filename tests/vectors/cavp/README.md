@@ -12,6 +12,21 @@ Works of the US government, not subject to copyright.
 is left out: SHA-384's runs the same compression and the same streaming
 code, and `scripts/kdf_differential.py` covers SHA-512 at long lengths.
 
+## SHA-3 and SHAKE
+
+`SHA3_256*.rsp`, `SHA3_512*.rsp`, `SHAKE128*.rsp` and `SHAKE256*.rsp` are
+NIST's `sha-3bytetestvectors` and `shakebytetestvectors` response files
+(FIPS 202), byte-oriented: short messages, long messages (the two
+hashes), variable output lengths (the two SHAKEs) and the Monte Carlo
+test. Copied unchanged from pyca/cryptography's `cryptography_vectors`
+50.0.1 (`hashes/SHA3/`, `hashes/SHAKE/`). `tests/commands/keccak.sh`
+runs every case through `std.keccak` (`docs/keccak.md` section 4). The
+SHAKEs' long-message files (1.7 and 1.4 MB) are left out:
+`tests/vectors/keccak_lengths.txt` has both at every block boundary to
+three rates, and `scripts/keccak_differential.py` at long lengths. The
+files for SHA3-224 and SHA3-384 are not here because `std.keccak` has
+neither.
+
 ## RSA signature verification
 
 `SigVer15_186-3.rsp` and `SigVerPSS_186-3.rsp` are NIST's FIPS 186-4
