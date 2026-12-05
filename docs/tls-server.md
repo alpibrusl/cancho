@@ -1809,7 +1809,14 @@ has the group.
 The classical rows of `openssl` (23) and Go (9) pass as before: **36 rows ok here.** **Not run here at all:** curl
 (its rows name a host this machine does not resolve), wolfSSL and mosquitto (not installed), and a browser. So the
 only OpenSSL that has spoken the hybrid to this server is the one inside Python's `ssl`, and no Chrome or Firefox
-has. Slice 7 is the matrix.
+has.
+
+**Slice 7, in CI** (job `tls-assurance (OpenSSL 3.5)`, Ubuntu 26.04: OpenSSL 3.5.5, curl 8.18.0 on it, Go 1.26.11;
+run with `--need-hybrid`, where a row of the group that did not run fails the job). **91 rows, 91 ok** on that job's
+first run, 21 of them the group's: `openssl s_client` 6 (each suite, with a share and after a HelloRetryRequest that
+asks for the hybrid), curl 6 and mosquitto 6 the same, Go 2, Python's `ssl` 1. Those of `openssl`, curl and mosquitto
+had been written and never run; none needed a change. **Still not run:** wolfSSL with the group (the script does not
+ask it), a browser. Chromium's captured ClientHello of §10 was not answered again.
 
 ### 14.3 The lying client
 

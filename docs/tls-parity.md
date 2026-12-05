@@ -921,7 +921,13 @@ tls.group(engine, slot) -> [] int        // as before; 4588 is tls.group_hybrid(
 ```
 
 **The setting is the engine's**, for the connections it starts or serves from then on, and `pq_offer()` is what an
-engine has when nobody set it: a program built with this package sends the hybrid's share without a line changed.
+engine has when nobody set it: a program that holds a `tls.Engine` sends the hybrid's share without a line changed.
+~~A program built with this package sends it without a line changed~~ *was wrong for one kind of program, and slice 7
+found it:* one that drives `tls_client` itself, with no engine, calls `tls_client.start`, which is the ClientHello of
+before the group and stays so; it sends the hybrid when it calls `tls_client.start_pq` with 1 (offer) or 2 (require)
+as its last argument. cancho-os's kernel is such a program: after this section was merged it still sent no share of
+the group, a server with no other group refused it, and one call was changed there
+([cancho-os#182](https://github.com/alpibrusl/cancho-os/pull/182)).
 Any other value is refused, `tls-pq-config`, and the engine keeps what it had.
 
 | Setting | A client | A server |
@@ -986,7 +992,14 @@ other than in the gate's tests. **The matrix that was there** (`python3 scripts/
 the client now sending the hybrid's share by default: **37 rows ok** here, Go's 17 and rustls's 20, of which Go's TLS
 1.3 rows now agree on the hybrid. Its wolfSSL, mbedTLS, Botan, BoringSSL, nginx and GnuTLS rows do not build or
 are not installed on this machine: CI runs them, and that run is the first time those servers see this ClientHello.
-Slice 7 is the matrix with the group.
+
+**Slice 7, in CI** (job `tls-assurance (OpenSSL 3.5)`, Ubuntu 26.04: OpenSSL 3.5.5, Go 1.26.11; run with
+`--need python,openssl,go`, where a server that did not run with the group fails the job). `openssl s_server -www`
+has rows now: left to its own groups and held to the hybrid alone (the same answers as Go's rows above, and resumed),
+and held to X25519, to P-256 and to TLS 1.2 (the same as Python's). **39 rows, 39 ok** on that job's first run: 11 of
+Python's `ssl`, 14 of `openssl s_server`, 14 of Go. On this machine, whose `openssl` is 3.0.13, the 6 classical rows
+of `s_server` run and the 8 with the hybrid print why not: 31 rows ok. **Still not run:** rustls with the group (its
+server here is built on ring, which has none), wolfSSL, nginx, BoringSSL, a browser, any public host.
 
 ### 7.3 The lying server
 
@@ -1065,11 +1078,13 @@ segment of 1,460 bytes**; §6.9 has what Chrome met when its hello first did not
 
 - **CI runs `scripts/tls_hybrid_interop.py` with Go's rows only** (`tls-assurance`): its runners' OpenSSL is 3.0,
   so Python's rows print why they did not run. It does not run the self-check of `scripts/mlkem_encaps.py`, whose
-  pyca has no ML-KEM there. An OpenSSL 3.5 on the runners is slice 7's to find.
+  pyca has no ML-KEM there. *Slice 7 found the OpenSSL: §7.2's job on Ubuntu 26.04. Its pyca (46.0.5) has no ML-KEM
+  either, so the self-check still runs only on a machine with a newer one; the step says so when it does not run.*
 - **A flag on the examples and on `packages/http`** to choose the setting: only a program that holds the engine can
   set it. `tests/programs/tls_many.cho` takes it as a word, for the tests.
 - **cancho-os's record of a connection out** does not write the group yet (`mlkem.md` §7.4 named it as the first
   place for it).
 - **The differential with a client that has the hybrid, AFL++, the memory measured, AArch64, the native backend's
   cost:** §7.1, §7.4.
-- **`openssl s_server`, rustls, nginx, wolfSSL, a browser, a public host:** §7.2. Slice 7.
+- **rustls with the group, nginx, wolfSSL, BoringSSL, a browser, a public host:** §7.2. `openssl s_server` is run
+  since slice 7. No row of any matrix is a real service on the internet.
