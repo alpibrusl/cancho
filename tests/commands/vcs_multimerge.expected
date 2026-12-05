@@ -1,0 +1,49 @@
+A helper changed in one variant
+status 0 rule 0
+conflicts 
+lib.cho 41 fn helper() -> [] int {
+    return 3;
+}
+
+prog.cho 52 fn use_it() -> [] int {
+    return helper() + 2;
+}
+
+--- end
+B helper changed differently in two variants
+status 1 rule 0
+conflicts fn helper
+
+--- end
+C helper moved into prog.cho
+status 0 rule 0
+conflicts 
+prog.cho 93 fn helper() -> [] int {
+    return 1;
+}
+
+fn use_it() -> [] int {
+    return helper() + 2;
+}
+
+--- end
+D a file added by one variant
+status 0 rule 0
+conflicts 
+extra.cho 40 fn extra() -> [] int {
+    return 9;
+}
+
+lib.cho 41 fn helper() -> [] int {
+    return 1;
+}
+
+prog.cho 52 fn use_it() -> [] int {
+    return helper() + 2;
+}
+
+--- end
+E a rename that breaks a call in another file
+status 3 rule 32
+conflicts 
+--- end

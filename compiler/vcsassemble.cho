@@ -24,12 +24,12 @@ import selfhost.coderoom;
 import selfhost.vcsmerge;
 
 // The end of the piece of `s` that starts at `from`: its byte 1, or the length of `s`.
-fn piece_end[&s](s: &s [byte], from: int) -> [] int {
+pub fn piece_end[&s](s: &s [byte], from: int) -> [] int {
     return vcsmerge.next_byte(s, from, 1);
 }
 
 // The number written in the digits of `s` from `from` up to `to`.
-fn number[&s](s: &s [byte], from: int, to: int) -> [] int {
+pub fn number[&s](s: &s [byte], from: int, to: int) -> [] int {
     var n = 0;
     var i = from;
     while i < to {
@@ -85,7 +85,7 @@ fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool
 
 // The text of the declaration of `kind` (`fn`, `type` or `static`) and `name` in `text`, from its first token to its end. `ok` is false when `text` does not parse as
 // declarations of those kinds or has no such declaration.
-fn span_of[&h, &x, &k, &n](heap: &!h Heap, text: &x [byte], kind: &k [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
+pub fn span_of[&h, &x, &k, &n](heap: &!h Heap, text: &x [byte], kind: &k [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
     let (lines, parsed) = spans(heap, text);
     var out = buffer.empty(heap, 0);
     var found = false;
@@ -114,7 +114,7 @@ fn span_of[&h, &x, &k, &n](heap: &!h Heap, text: &x [byte], kind: &k [byte], nam
 }
 
 // The header of `text`: the text before its first declaration (its `module` line). `ok` is false when the text does not parse as functions.
-fn header_of[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool) {
+pub fn header_of[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool) {
     let (lines, parsed) = spans(heap, text);
     var end = len(text);
     if parsed {
@@ -135,7 +135,7 @@ fn header_of[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, 
 }
 
 // Whether the header of `text` is the header `base`.
-fn same_header[&h, &b, &x](heap: &!h Heap, base: &b [byte], text: &x [byte]) -> [heap] bool {
+pub fn same_header[&h, &b, &x](heap: &!h Heap, base: &b [byte], text: &x [byte]) -> [heap] bool {
     let (hd, ok) = header_of(heap, text);
     var same = false;
     if ok {
@@ -148,7 +148,7 @@ fn same_header[&h, &b, &x](heap: &!h Heap, base: &b [byte], text: &x [byte]) -> 
 }
 
 // Whether the view `view` has the key `key` with exactly the value `value` (the bytes from its NUL on, as `vcsmerge.lookup` gives them).
-fn has_value[&h, &v, &k, &w](heap: &!h Heap, view: &v [byte], key: &k [byte], value: &w [byte]) -> [heap] bool {
+pub fn has_value[&h, &v, &k, &w](heap: &!h Heap, view: &v [byte], key: &k [byte], value: &w [byte]) -> [heap] bool {
     let (found, has) = vcsmerge.lookup(heap, view, key);
     var same = false;
     if has {

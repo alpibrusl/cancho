@@ -1,0 +1,3 @@
+fn extra() -> [] int {
+    return 9;
+}

@@ -1,0 +1,124 @@
+module multimerge_driver;
+
+// The merge of a directory of several files, through `selfhost.vcsmultimerge.merge_files` (`tests/commands/vcs_multimerge.sh`). Each scenario gives the base's tagged
+// view (`KEY NUL SIG NUL BODY NUL FILE`), the two variants' tagged views, the base's file set and the two variants' (`NAME NUL LENGTH NUL TEXT`), and prints its
+// status and rule, its conflicts, and the file set it writes (NULs shown as spaces by the test). The sets are written by a generator, which measures the lengths.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import selfhost.vcsmultimerge;
+
+// `first`, then byte 1, then `second`.
+fn joined[&h, &x, &y](heap: &!h Heap, first: &x [byte], second: &y [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, len(first) + len(second) + 2), first);
+    out = buffer.push(heap, out, byte_of(1));
+    return buffer.append(heap, out, second);
+}
+
+fn put_nat[&h, &j](heap: &!h Heap, io: &!j Io, n: int) -> [heap, io_write] int {
+    var b = buffer.empty(heap, 16);
+    b = buffer.push_nat(heap, b, n);
+    borrow b as &bb in {
+        console.write_all(io, buffer.bytes(bb));
+    }
+    buffer.drop(heap, b);
+    return 0;
+}
+
+fn scenario[&h, &j, &a, &x, &y, &z, &p, &q, &w](heap: &!h Heap, io: &!j Io, label: &a [byte], base_tagged: &x [byte], v1_tagged: &y [byte], v2_tagged: &z [byte], base_files: &p [byte], v1_files: &q [byte], v2_files: &w [byte]) -> [heap, io_write] int {
+    console.write_all(io, label);
+    console.newline(io);
+    let vt = joined(heap, v1_tagged, v2_tagged);
+    let vf = joined(heap, v1_files, v2_files);
+    var files = buffer.empty(heap, 1);
+    var conflicts = buffer.empty(heap, 1);
+    var status = 0;
+    var rule = 0;
+    borrow vt as &vtb in {
+        borrow vf as &vfb in {
+            let (f, c, s, r) = vcsmultimerge.merge_files(heap, io, base_tagged, buffer.bytes(vtb), base_files, buffer.bytes(vfb));
+            buffer.drop(heap, files);
+            buffer.drop(heap, conflicts);
+            files = f;
+            conflicts = c;
+            status = s;
+            rule = r;
+        }
+    }
+    buffer.drop(heap, vt);
+    buffer.drop(heap, vf);
+    console.write_all(io, "status ");
+    put_nat(heap, io, status);
+    console.write_all(io, " rule ");
+    put_nat(heap, io, rule);
+    console.newline(io);
+    console.write_all(io, "conflicts ");
+    borrow conflicts as &cb in {
+        console.write_all(io, buffer.bytes(cb));
+    }
+    buffer.drop(heap, conflicts);
+    console.newline(io);
+    borrow files as &fb in {
+        console.write_all(io, buffer.bytes(fb));
+    }
+    buffer.drop(heap, files);
+    console.write_all(io, "--- end\n");
+    return 0;
+}
+
+fn run[&h, &j](heap: &!h Heap, io: &!j Io) -> [heap, io_write] int {
+    var rc = 0;
+    rc = scenario(heap, io, "A helper changed in one variant",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b3\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 3;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n");
+    rc = scenario(heap, io, "B helper changed differently in two variants",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b3\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b4\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 3;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 4;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n");
+    rc = scenario(heap, io, "C helper moved into prog.cho",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b1\0prog.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\016\0// nothing here\nprog.cho\092\0fn helper() -> [] int {\n    return 1;\n}\n\nfn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n");
+    rc = scenario(heap, io, "D a file added by one variant",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn extra\0s\0b9\0extra.cho\nfn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "extra.cho\039\0fn extra() -> [] int {\n    return 9;\n}\nlib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n");
+    rc = scenario(heap, io, "E a rename that breaks a call in another file",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper2\0s\0b5\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "fn helper\0s\0b1\0lib.cho\nfn use_it\0s\0b2\0prog.cho\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\041\0fn helper2() -> [] int {\n    return 5;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n",
+        "lib.cho\040\0fn helper() -> [] int {\n    return 1;\n}\nprog.cho\051\0fn use_it() -> [] int {\n    return helper() + 2;\n}\n");
+    return rc;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!j in {
+            status = run(h, j);
+        }
+    }
+    release(io);
+    release(heap);
+    return status;
+}
