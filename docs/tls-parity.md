@@ -712,8 +712,11 @@ the host to the CA and needs an HTTP client inside the TLS client) and CRLSet or
 
 **Decision for a person:** accept "not checked, documented, mitigations as above" (proposed), or ask for the opt-in stapled mode as its own change.
 
-### 6.9 X25519MLKEM768: the decision, proposed
+### 6.9 X25519MLKEM768: the decision as it stood (superseded: built, §7)
 
+> **Built since: the client sends the hybrid's share by default, and §7 is what was measured.** "Do not build it now",
+> below, is no longer the state of the code.
+>
 > *Reopened (2026-12-04): the owner decided cancho is to be ready for post-quantum, because customers ask for it, which is
 > the last trigger below. The design is [`mlkem.md`](mlkem.md); what follows is the reasoning as it stood, and its facts are
 > that document's sources.*
