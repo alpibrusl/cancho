@@ -1814,9 +1814,11 @@ has. Slice 7 is the matrix.
 ### 14.3 The lying client
 
 `python3 scripts/tls_liar_client.py <server driver> tests/vectors/tls/liar_client.txt`: **205 connections** (190
-before), replayed byte for byte by the gate's `tls_server` test on both backends. The client's ML-KEM is
-pyca/cryptography's, its key from a seed so the file is the same on every run; it opens the server's ciphertext
-itself and the handshake finishes only if both secrets are the server's.
+before), replayed byte for byte by the gate's `tls_server` test on both backends. The client's ML-KEM was
+pyca/cryptography's when the file was recorded, its key from a seed so the file is the same on every run; it opens
+the server's ciphertext itself and the handshake finishes only if both secrets are the server's. *Since slice 6 it
+is `scripts/mlkem_encaps.py`, FIPS 203 written out in Python and compared with pyca: CI's packaged pyca has no
+ML-KEM, and the script that imports this one stopped there. The recording it makes is the same file, byte for byte.*
 
 - **31 honest connections** (26 before). New or changed: the hybrid chosen with its share before the X25519 one, and after it;
   with AES-256-GCM-SHA384 and with AES-128-GCM; the hybrid listed without a share, where X25519 is used and no

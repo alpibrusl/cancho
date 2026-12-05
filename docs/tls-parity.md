@@ -989,9 +989,14 @@ Slice 7 is the matrix with the group.
 
 `python3 scripts/tls_liar.py <driver> tests/vectors/tls/liar.txt`: **115 connections** (84 before, each still byte for
 byte what it was, the client told `off` being the ClientHello they were recorded with), replayed by the gate's `tls`
-test on both backends. The server's ML-KEM is `scripts/mlkem_encaps.py`, FIPS 203's encapsulation written out in
-Python with the coins given, because pyca/cryptography draws its own and a recording must be the same each time;
-run as a program it checks itself against pyca (200 ciphertexts opened there, 0 differences).
+test on both backends. The server's ML-KEM is `scripts/mlkem_encaps.py`, FIPS 203 written out in Python: the
+encapsulation with the coins given, because pyca/cryptography draws its own and a recording must be the same each
+time, and the key from a seed and the decapsulation too, because the pyca that CI's distribution packages has no
+ML-KEM (the first push of this change failed there, on the import). Both lying scripts use it and neither needs
+pyca's ML-KEM. Run as a program it checks itself against a pyca that has it: `python3 scripts/mlkem_encaps.py 300`,
+300 keys, encapsulations and decapsulations, an honest ciphertext and one with a bit changed, 0 differences.
+**It is this session's code judging this session's code, with pyca as the check of the judge, run here and not in
+CI.**
 
 - **11 honest.** The hybrid taken with each of the three suites; a server without it taking the X25519 share; the
   hybrid required and taken; `off` said in so many words; a retry to P-256, whose second ClientHello still lists the
@@ -1055,6 +1060,8 @@ segment of 1,460 bytes**; §6.9 has what Chrome met when its hello first did not
 
 ### 7.7 Not done here
 
+- **CI does not run `scripts/tls_hybrid_interop.py` yet,** nor the self-check of `scripts/mlkem_encaps.py`: its
+  runners' OpenSSL and pyca have no ML-KEM, and what they would need installed is slice 7's to find out.
 - **A flag on the examples and on `packages/http`** to choose the setting: only a program that holds the engine can
   set it. `tests/programs/tls_many.cho` takes it as a word, for the tests.
 - **cancho-os's record of a connection out** does not write the group yet (`mlkem.md` §7.4 named it as the first

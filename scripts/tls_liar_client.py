@@ -33,9 +33,13 @@ import sys
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mlkem, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.x509.oid import NameOID
+
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+# ML-KEM-768 from the standard in Python: the pyca/cryptography a distribution packages has none (CI's).
+import mlkem_encaps  # noqa: E402
 
 HOST = b"liar.cancho.test"
 OTHER = b"www.other.cancho.test"
@@ -302,11 +306,11 @@ class Client:
             return self.ecdh_key(group).public_key().public_bytes(
                 serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
         if group == MLKEM:
-            return self.mlkem_key().public_key().public_bytes_raw() + self.hybrid_x25519_key().public_key().public_bytes_raw()
+            return mlkem_encaps.public_key(self.mlkem_seed()) + self.hybrid_x25519_key().public_key().public_bytes_raw()
         return seeded(f"share {group}") * 40  # a group this server does not have: any bytes
 
-    def mlkem_key(self):
-        return mlkem.MLKEM768PrivateKey.from_seed_bytes(seeded("mlkem d") + seeded("mlkem z"))
+    def mlkem_seed(self):
+        return seeded("mlkem d") + seeded("mlkem z")
 
     def hybrid_x25519_key(self):
         return x25519.X25519PrivateKey.from_private_bytes(seeded("hybrid x25519"))
@@ -399,7 +403,7 @@ class Client:
             return self.x25519_key().exchange(x25519.X25519PublicKey.from_public_bytes(peer))
         if group == MLKEM:
             # ML-KEM's secret, then X25519's: 64 bytes into the key schedule
-            return (self.mlkem_key().decapsulate(peer[:1088])
+            return (mlkem_encaps.decapsulate(self.mlkem_seed(), peer[:1088])
                     + self.hybrid_x25519_key().exchange(x25519.X25519PublicKey.from_public_bytes(peer[1088:])))
         point = ec.EllipticCurvePublicKey.from_encoded_point(CURVES[group], peer)
         return self.ecdh_key(group).exchange(ec.ECDH(), point)

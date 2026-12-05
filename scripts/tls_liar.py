@@ -55,7 +55,7 @@ import sys
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, mlkem, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.x509.oid import NameOID
 
@@ -439,7 +439,7 @@ class Server:
             assert self.client_shares == {X25519: plain}, "one share, the X25519 key of the secret bytes"
             return
         seed = expand_label(master, b"mlkem seed", b"", 64)
-        ek = mlkem.MLKEM768PrivateKey.from_seed_bytes(seed).public_key().public_bytes_raw()
+        ek = mlkem_encaps.public_key(seed)
         hx = x25519.X25519PrivateKey.from_private_bytes(expand_label(master, b"hybrid x25519", b"", 32))
         want = {HYBRID: ek + hx.public_key().public_bytes_raw()}
         if self.pq == 1:
