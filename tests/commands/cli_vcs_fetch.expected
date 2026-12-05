@@ -96,42 +96,42 @@ step 1: vcs fetch --lock a.lock --store <root>/packages/x509/.cancho-vcs/x509_ve
 == tls/.cancho-vcs/tls_hello: resolve, the store
 step 1: vcs resolve <root>/packages/tls/.cancho-vcs/tls_hello
   exit 0
-  out| 48 declaration(s) across 1 file(s) at `<root>/packages/tls/.cancho-vcs/tls_hello` still resolve exactly as published, plus 3 file(s) verified transitively through its own `requires/`
+  out| 50 declaration(s) across 1 file(s) at `<root>/packages/tls/.cancho-vcs/tls_hello` still resolve exactly as published, plus 3 file(s) verified transitively through its own `requires/`
   err: (nothing)
-  file ./a.lock 1469401561 13837
+  file ./a.lock 3758012605 14408
 == tls/.cancho-vcs/tls_hello: resolve, its lock
 step 1: vcs resolve --lock a.lock <root>/packages/tls/.cancho-vcs/tls_hello
   exit 0
-  out| 48 declaration(s) across 1 file(s) at `<root>/packages/tls/.cancho-vcs/tls_hello` still resolve exactly as published, plus 3 file(s) verified transitively through its own `requires/`
+  out| 50 declaration(s) across 1 file(s) at `<root>/packages/tls/.cancho-vcs/tls_hello` still resolve exactly as published, plus 3 file(s) verified transitively through its own `requires/`
   err: (nothing)
-  file ./a.lock 1469401561 13837
+  file ./a.lock 3758012605 14408
 == tls/.cancho-vcs/tls_hello: fetch
 step 1: vcs fetch --lock a.lock --store <root>/packages/tls/.cancho-vcs/tls_hello -o out
   exit 0
-  out| fetched out/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho
-  out| fetched out/3e5d309e71f6537c33b6fb63a5f6f837dd1d84ab91981c7caebc25379d61dd49.cho
-  out| fetched out/e98264d398e06e076a47040dba5cc37e8e4e4dd7598f0d2d526c70a9e65bd333.cho
+  out| fetched out/7c1f15f8f50f00a471d069b3096b50168eca676998d6ebefb6e35057d322429c.cho
+  out| fetched out/185ec866497a6315ec7ab750b6bb8ab530de196f19715e2cd7d5b6d690c022ce.cho
+  out| fetched out/58b8c40d47942337bbe84f74c792bb55d49ec65cefae43489681ed795599db4a.cho
   out| fetched out/fea7a74f2c05297d86b5e73ca13b02598108af63682a47df5dce8a8e9f4dd9fe.cho
   out| note: these files import `std`; build the consumer with `--std`
   err: (nothing)
-  file ./a.lock 1469401561 13837
-  file ./out/3e5d309e71f6537c33b6fb63a5f6f837dd1d84ab91981c7caebc25379d61dd49.cho 4196053377 37090
-  file ./out/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho 3983764836 30208
-  file ./out/e98264d398e06e076a47040dba5cc37e8e4e4dd7598f0d2d526c70a9e65bd333.cho 1453761474 33535
+  file ./a.lock 3758012605 14408
+  file ./out/185ec866497a6315ec7ab750b6bb8ab530de196f19715e2cd7d5b6d690c022ce.cho 1698889791 34028
+  file ./out/58b8c40d47942337bbe84f74c792bb55d49ec65cefae43489681ed795599db4a.cho 1493325949 39004
+  file ./out/7c1f15f8f50f00a471d069b3096b50168eca676998d6ebefb6e35057d322429c.cho 3462936049 30786
   file ./out/fea7a74f2c05297d86b5e73ca13b02598108af63682a47df5dce8a8e9f4dd9fe.cho 3603830086 44710
 == tls/.cancho-vcs/tls_hello: fetch into a directory that is there
 step 1: vcs fetch --lock a.lock --store <root>/packages/tls/.cancho-vcs/tls_hello -o out/
   exit 0
-  out| fetched out/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho
-  out| fetched out/3e5d309e71f6537c33b6fb63a5f6f837dd1d84ab91981c7caebc25379d61dd49.cho
-  out| fetched out/e98264d398e06e076a47040dba5cc37e8e4e4dd7598f0d2d526c70a9e65bd333.cho
+  out| fetched out/7c1f15f8f50f00a471d069b3096b50168eca676998d6ebefb6e35057d322429c.cho
+  out| fetched out/185ec866497a6315ec7ab750b6bb8ab530de196f19715e2cd7d5b6d690c022ce.cho
+  out| fetched out/58b8c40d47942337bbe84f74c792bb55d49ec65cefae43489681ed795599db4a.cho
   out| fetched out/fea7a74f2c05297d86b5e73ca13b02598108af63682a47df5dce8a8e9f4dd9fe.cho
   out| note: these files import `std`; build the consumer with `--std`
   err: (nothing)
-  file ./a.lock 1469401561 13837
-  file ./out/3e5d309e71f6537c33b6fb63a5f6f837dd1d84ab91981c7caebc25379d61dd49.cho 4196053377 37090
-  file ./out/c123c52abfca9743a5e9a19546ec85f741f7126e22a4fae40e3acfd8a86d8a28.cho 3983764836 30208
-  file ./out/e98264d398e06e076a47040dba5cc37e8e4e4dd7598f0d2d526c70a9e65bd333.cho 1453761474 33535
+  file ./a.lock 3758012605 14408
+  file ./out/185ec866497a6315ec7ab750b6bb8ab530de196f19715e2cd7d5b6d690c022ce.cho 1698889791 34028
+  file ./out/58b8c40d47942337bbe84f74c792bb55d49ec65cefae43489681ed795599db4a.cho 1493325949 39004
+  file ./out/7c1f15f8f50f00a471d069b3096b50168eca676998d6ebefb6e35057d322429c.cho 3462936049 30786
   file ./out/fea7a74f2c05297d86b5e73ca13b02598108af63682a47df5dce8a8e9f4dd9fe.cho 3603830086 44710
   file ./out/old 2364325333 4
 == resolve, two pins
