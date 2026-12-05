@@ -1,6 +1,6 @@
 # `std.mlkem`: ML-KEM-768, and the hybrid key exchange in TLS and SSH
 
-> **Status: slices 1 to 6 of seven built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md), cancho-ssh's hybrid exchange (§8), the TLS server's ([`tls-server.md`](tls-server.md) §14), the TLS client's and the setting ([`tls-parity.md`](tls-parity.md) §7)); the matrix is to do. Not independently reviewed.** The owner's word, 2026-12-04: cancho is to be
+> **Status: all seven slices built ([`keccak.md`](keccak.md), [`mlkem-results.md`](mlkem-results.md), [`mlkem-audit.md`](mlkem-audit.md), cancho-ssh's hybrid exchange (§8), the TLS server's ([`tls-server.md`](tls-server.md) §14), the TLS client's and the setting ([`tls-parity.md`](tls-parity.md) §7), and the matrix with an OpenSSL that has the group, in CI (§10, slice 7)). Not independently reviewed; no browser, no public host and no real board has been part of any of it.** The owner's word, 2026-12-04: cancho is to be
 > ready for post-quantum, because companies now ask for it. That reopens the decision of
 > [`tls-parity.md`](tls-parity.md) §6.9 ("not now, with triggers"), which was written from another question: whether any
 > *server* requires the hybrid. A *customer* asking is the trigger it named last. This document is the design that
@@ -462,7 +462,7 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 | 4 | `mlkem768x25519-sha256` in cancho-ssh, then the pin in cancho-os and its tests. **Built:** cancho-ssh#3, cancho-os#173 (§8) | cancho-ssh, cancho-os | about 150 lines |
 | 5 | The TLS server's hybrid. **Built:** [`tls-server.md`](tls-server.md) §14 | cancho | about 100 lines, 15 cases of the lying client, 12 mutants |
 | 6 | The TLS client's hybrid, the setting and the accessor of §7.4. **Built:** [`tls-parity.md`](tls-parity.md) §7 | cancho | about 260 lines, 31 cases of the lying server and 14 of the lying client, 21 mutants |
-| 7 | The interop matrix with the group, `tls-parity.md` §6.9 and the READMEs rewritten to say what is true | all three | documents and CI |
+| 7 | The interop matrix with the group, `tls-parity.md` §6.9 and the READMEs rewritten to say what is true. **Built:** a CI job on Ubuntu 26.04 (OpenSSL 3.5.5) that fails when a row of the group does not run, 39 rows of the client ([`tls-parity.md`](tls-parity.md) §7.2) and 91 of the server, 21 of them the group's ([`tls-server.md`](tls-server.md) §14.2). **Found:** cancho-os's kernel did not send the group, because it drives `tls_client` itself and the default of "offer" is the engine's; corrected in `tls-parity.md` §7.1 and in the kernel ([cancho-os#182](https://github.com/alpibrusl/cancho-os/pull/182), in QEMU only). cancho-ssh's README already said the exchange; nothing changed there | cancho, cancho-os | documents and CI, one call in cancho-os |
 
 Slice 4 needs only encapsulation, so it can follow slice 3 while 5 and 6 are written.
 

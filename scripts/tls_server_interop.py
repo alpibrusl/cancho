@@ -27,7 +27,9 @@ wildcard; an unknown name and none, the default) and for ALPN agreed and refused
 The rows of X25519MLKEM768 (docs/mlkem.md section 7) are run by the clients that have the group: OpenSSL 3.5 or later
 (and curl and mosquitto, which use it), Go 1.24 or later, and Python's `ssl` on such an OpenSSL. A client that has not
 got it prints `not run` for those rows, with its version: the image of `server.Dockerfile` has OpenSSL 3.0 and Go 1.22,
-so there only the classical rows run.
+so there only the classical rows run. With `--need-hybrid` a row of the group that did not run is a row that failed
+(wolfSSL's apart, which this script does not ask for it): for a machine that is there to have the group (CI's
+`tls-assurance (OpenSSL 3.5)`).
 
 A row passes when the client completes (and checks the chain and the name against the row's CA), its data comes
 back, and the server's line for the connection (`tls_serve`'s `conn ...`) shows the suite, group, name and protocol
@@ -366,6 +368,9 @@ def main():
     exe = os.path.abspath(sys.argv[1])
     args = sys.argv[2:]
     corpus = None
+    need_hybrid = "--need-hybrid" in args
+    args = [a for a in args if a != "--need-hybrid"]
+    missed = 0
     if "--corpus" in args:
         i = args.index("--corpus")
         corpus = os.path.abspath(args[i + 1])
@@ -436,15 +441,18 @@ def main():
                 row("python held to X25519", lambda: python_row(servers["echo"], work, "X25519", GROUPS["X25519"]))
             else:
                 print(f"python: not run, its ssl is {ssl.OPENSSL_VERSION}, which has no {HYBRID}")
+                missed += 1
             continue
         tool = tools.get(client)
         if not isinstance(tool, str):
             print(f"{client}: not run, {tool[1] if tool else 'unknown client'}")
+            missed += client != "wolfssl"
             continue
         for retry in (False, True):
             for group in GROUPS:
                 if group == HYBRID and has_hybrid(client, tools):
                     print(f"{client} {group}{' retry' if retry else ''}: not run, {has_hybrid(client, tools)}")
+                    missed += client != "wolfssl"
                     continue
                 if client == "go":
                     row(f"go {group}{' retry' if retry else ''}",
@@ -491,7 +499,9 @@ def main():
     failed = sum(1 for _, bad in rows if bad is not None)
     print(f"{len(rows)} rows, {len(rows) - failed} ok, {failed} failed")
     shutil.rmtree(work, ignore_errors=True)
-    sys.exit(1 if failed else 0)
+    if need_hybrid and missed:
+        print(f"--need-hybrid: {missed} clients or rows of {HYBRID} did not run")
+    sys.exit(1 if failed or (need_hybrid and missed) else 0)
 
 
 if __name__ == "__main__":
