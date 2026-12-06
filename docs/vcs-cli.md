@@ -508,7 +508,7 @@ kept for the commands not yet built. **Correction (step 3 of #520):** `conflicts
 (its conflict document, exit 1, with a `conflicts` array), and a merge's gate refusal is `gate-failed`, not
 `merge-gate-failed`, which no command produces. `vcs merge` also refuses `merge-unsupported` (an input its merge does not
 take: a file that is not a program, an import, an extern, a module line that differs, or two files of one directory that declare one
-name) with `path`. **Correction (step 6 of #520):** a directory of several files is merged, not refused; its document says `files`, and, as the single-file merge, `decls` (the records of the merge, `moved` among them). Its views are per file, which can refuse a merge that should be clean (`docs/vcs-merge.md` §6, F6).
+name) with `path`. **Correction (step 6 of #520):** a directory of several files is merged, not refused; its document says `files`, and, as the single-file merge, `decls` (the records of the merge, `moved` among them). **Correction (increment 4):** the values it compares are the whole program's, so a move of a callee and an edit of its caller in another file merge (`docs/vcs-merge.md` §6, F6); a directory that does not check as a whole is refused `merge-unsupported`.
 
 The rows other than the built ones were read from the producers in `compiler/vcs*.cho` and `compiler/clivcs*.cho`, not measured one by one; a row becomes measured when a test reaches its refusal.
 

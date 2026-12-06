@@ -299,6 +299,26 @@ fn set_of[&h, &i, &f, &d](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), dir: &d [by
         }
     }
     buffer.drop(heap, listed);
+    if state == 0 {
+        // The values of the whole program, not of each file on its own (`vcsmultimerge.whole_tagged`).
+        var whole = buffer.empty(heap, 1);
+        var good = false;
+        borrow tagged as &ta in {
+            borrow files as &fb in {
+                let (w, k) = vcsmultimerge.whole_tagged(heap, io, buffer.bytes(ta), buffer.bytes(fb));
+                buffer.drop(heap, whole);
+                whole = w;
+                good = k;
+            }
+        }
+        buffer.drop(heap, tagged);
+        tagged = whole;
+        if !good {
+            state = 3;
+            buffer.drop(heap, spot);
+            spot = buffer.append(heap, buffer.empty(heap, len(dir) + 1), dir);
+        }
+    }
     return (tagged, files, state, spot);
 }
 

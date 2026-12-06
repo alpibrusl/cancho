@@ -265,3 +265,26 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    with `cancho ids` over the whole program, and it holds there; it does not hold for the per-file views the merge takes.
    **Not measured:** a removal inside a directory; a key both edited and moved (the records say both, no transcript has it);
    the order of the records across two files; the determinism of the file order.
+   **Increment 4, whole-program views for a directory (design, recorded before its code).** The fix of the finding above
+   (F6). Measured first: `vcsdecl.view` already gives the driver its text as a `FILE <length>` block (mode 20), and the
+   driver takes several blocks, so the listing of a whole directory is one call, with no change to the compiler. Measured
+   also, with `cancho ids`: the body id of `use_it` over the whole program is the same when only the body of `helper`
+   changes (base and `three`: `06afc4de…` both), so whole-program values do not make a caller change with its callee.
+   - **The values come from the whole program.** `vcsdecl.view_raw` is the view of a run of `FILE` blocks (`view` is it for
+     one block). The view of a directory is `view_raw` over all its files.
+   - **The files come from the per-file pass, as now.** The listing names no file, so each file is still viewed on its
+     own, tagged and merged by key (`set_of`), which finds the file of each key and refuses a name two files declare.
+     Then `vcsdirview.whole` replaces the signature and body of each tagged line with the whole program's line of that
+     key. A key the whole view lacks is refused (`merge-unsupported`).
+   - **The same for the merged files:** `vcsmultimerge.merged_tagged` ends with the same step, so the records compare
+     whole-program values on both sides.
+   - **A directory that does not check as a whole** (its view is not ok) is refused `merge-unsupported` with `path` the
+     directory, where the per-file views took it. That is a narrowing: a base or a variant must be a program.
+   **To measure:** F6 becomes a merge (the edit of `use_it` and the move of `helper` both taken); F3 loses its
+   `body-changed` of `use_it`; the other transcripts stay. `whole` finds each key by a scan of the view, so its cost
+   grows with the square of the declarations; not measured on a large directory.
+   **Built.** `vcsdecl.view_raw`, `vcsdirview.whole`, `vcsmultimerge.raw_of` and `whole_tagged`; `set_of` and
+   `merged_tagged` end with the whole program's values. Measured by `tests/commands/vcs_merge_files.sh`: F6 is merged
+   (`prog.cho` holds `helper` and the edited `use_it`; the records are `moved` `fn helper` and `body-changed` `fn use_it`),
+   and F3 reports `moved` `fn helper` alone. The other merge transcripts are unchanged. **Not measured:** a directory that
+   does not check as a whole (the new refusal); the cost on a large directory.
