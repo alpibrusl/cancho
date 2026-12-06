@@ -246,24 +246,15 @@ pub fn assemble_files[&h, &b, &v, &t, &u](heap: &!h Heap, base_tagged: &b [byte]
     return (out, conflicts, true);
 }
 
-// The NUL at or after `from` in `line`, or the length of `line` when there is none.
-fn nul_at[&l](line: &l [byte], from: int) -> [] int {
-    var e = from;
-    while e < len(line) && line[e] != byte_of(0) {
-        e = e + 1;
-    }
-    return e;
-}
-
 // Field `n` of a tagged line: 0 the key, 1 the signature, 2 the body, 3 the file (the bytes after the last NUL).
 fn field_of[&l](line: &l [byte], n: int) -> [] &l [byte] {
     var at = 0;
     var k = 0;
     while k < n {
-        at = nul_at(line, at) + 1;
+        at = vcsdecl.field_end(line, at) + 1;
         k = k + 1;
     }
-    return line[at..nul_at(line, at)];
+    return line[at..vcsdecl.field_end(line, at)];
 }
 
 // The tagged view of the merged files `files` (a set of `NAME NUL LENGTH NUL TEXT` records): each file's view (`vcsdecl.view`) tagged with its name, the views
