@@ -257,6 +257,45 @@ fn field_of[&l](line: &l [byte], n: int) -> [] &l [byte] {
     return line[at..vcsdecl.field_end(line, at)];
 }
 
+// The file set `files` (records `NAME NUL LENGTH NUL TEXT`) as the driver takes a program: a `FILE <length>` block for each file.
+pub fn raw_of[&h, &f](heap: &!h Heap, files: &f [byte]) -> [heap] buffer.Buffer {
+    var raw = buffer.empty(heap, 256);
+    var at = 0;
+    while at < len(files) {
+        let nn = vcsmerge.next_byte(files, at, 0);
+        let ln = vcsmerge.next_byte(files, nn + 1, 0);
+        let size = vcsassemble.number(files, nn + 1, ln);
+        raw = buffer.append(heap, raw, "FILE ");
+        raw = buffer.push_nat(heap, raw, size);
+        raw = buffer.push(heap, raw, byte_of(10));
+        raw = buffer.append(heap, raw, files[ln + 1..ln + 1 + size]);
+        at = ln + 1 + size;
+    }
+    return raw;
+}
+
+// The tagged view `tagged` of the file set `files` with the values of the whole program (`vcsdirview.whole` over `vcsdecl.view_raw` of all the files). `ok` is
+// false, and the view empty, when the files do not view together.
+pub fn whole_tagged[&h, &i, &t, &f](heap: &!h Heap, io: &!i Io, tagged: &t [byte], files: &f [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    let raw = raw_of(heap, files);
+    var out = buffer.empty(heap, 0);
+    var ok = false;
+    borrow raw as &rb in {
+        let (view, vok) = vcsdecl.view_raw(heap, io, buffer.bytes(rb));
+        if vok {
+            borrow view as &vb in {
+                let (w, k) = vcsdirview.whole(heap, tagged, buffer.bytes(vb));
+                buffer.drop(heap, out);
+                out = w;
+                ok = k;
+            }
+        }
+        buffer.drop(heap, view);
+    }
+    buffer.drop(heap, raw);
+    return (out, ok);
+}
+
 // The tagged view of the merged files `files` (a set of `NAME NUL LENGTH NUL TEXT` records): each file's view (`vcsdecl.view`) tagged with its name, the views
 // merged by key. `ok` is false when a file has no view or two files declare one name; the view is then empty.
 pub fn merged_tagged[&h, &i, &f](heap: &!h Heap, io: &!i Io, files: &f [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
@@ -297,7 +336,15 @@ pub fn merged_tagged[&h, &i, &f](heap: &!h Heap, io: &!i Io, files: &f [byte]) -
         buffer.drop(heap, acc);
         return (buffer.empty(heap, 0), false);
     }
-    return (acc, true);
+    var out = buffer.empty(heap, 1);
+    borrow acc as &ab in {
+        let (w, k) = whole_tagged(heap, io, buffer.bytes(ab), files);
+        buffer.drop(heap, out);
+        out = w;
+        ok = k;
+    }
+    buffer.drop(heap, acc);
+    return (out, ok);
 }
 
 // The declaration records of the change from the tagged view `old` to the tagged view `new` (both sorted by key, each key once), in key order, added to `out`:
@@ -369,20 +416,10 @@ pub fn merge_files[&h, &i, &b, &v, &t, &u](heap: &!h Heap, io: &!i Io, base_tagg
         buffer.drop(heap, files);
         return (buffer.empty(heap, 0), conflicts, 1, 0);
     }
-    var raw = buffer.empty(heap, 256);
+    var raw = buffer.empty(heap, 1);
     borrow files as &fb in {
-        let rb = buffer.bytes(fb);
-        var at = 0;
-        while at < len(rb) {
-            let nn = vcsmerge.next_byte(rb, at, 0);
-            let ln = vcsmerge.next_byte(rb, nn + 1, 0);
-            let size = vcsassemble.number(rb, nn + 1, ln);
-            raw = buffer.append(heap, raw, "FILE ");
-            raw = buffer.push_nat(heap, raw, size);
-            raw = buffer.push(heap, raw, byte_of(10));
-            raw = buffer.append(heap, raw, rb[ln + 1..ln + 1 + size]);
-            at = ln + 1 + size;
-        }
+        buffer.drop(heap, raw);
+        raw = raw_of(heap, buffer.bytes(fb));
     }
     let (passes, rule) = vcsmergegate.check_raw(heap, io, raw);
     if passes {

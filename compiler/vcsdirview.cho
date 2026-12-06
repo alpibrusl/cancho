@@ -78,3 +78,42 @@ pub fn merge_sorted[&h, &a, &b](heap: &!h Heap, left: &a [byte], right: &b [byte
     }
     return (out, true);
 }
+
+// The tagged view `tagged` with the signature and body of each line taken from `view`, the view of the whole program (`vcsdecl.view_raw` over all the files): the
+// line of `view` with that key, and the file of the tagged line. A file viewed on its own gives a call into another file another body id than the whole program
+// does, so the values to compare are the whole program's (`docs/vcs-merge.md` section 6, increment 4). `ok` is false, and the result empty, when `view` lacks a key.
+pub fn whole[&h, &t, &v](heap: &!h Heap, tagged: &t [byte], view: &v [byte]) -> [heap] (buffer.Buffer, bool) {
+    var out = buffer.empty(heap, len(tagged) + 16);
+    var at = 0;
+    var ok = true;
+    while ok && at < len(tagged) {
+        let eol = vcsmerge.next_byte(tagged, at, 10);
+        var last = at;
+        var p = at;
+        while p < eol {
+            if tagged[p] == byte_of(0) {
+                last = p;
+            }
+            p = p + 1;
+        }
+        var found = false;
+        var q = 0;
+        while !found && q < len(view) {
+            let ve = vcsmerge.next_byte(view, q, 10);
+            if bytes.equal(key_at(view, q), key_at(tagged, at)) {
+                found = true;
+                out = buffer.append(heap, out, view[q..ve]);
+                out = buffer.append(heap, out, tagged[last..eol]);
+                out = buffer.push(heap, out, byte_of(10));
+            }
+            q = ve + 1;
+        }
+        ok = found;
+        at = eol + 1;
+    }
+    if !ok {
+        buffer.drop(heap, out);
+        return (buffer.empty(heap, 0), false);
+    }
+    return (out, true);
+}
