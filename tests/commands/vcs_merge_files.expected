@@ -1,5 +1,5 @@
 == F1 a changed helper and an added file
-{"command": "vcs merge", "ok": true, "files": ["extra.cho", "lib.cho", "prog.cho"]}
+{"command": "vcs merge", "ok": true, "files": ["extra.cho", "lib.cho", "prog.cho"], "decls": [{"path":"extra.cho","name":"fn extra","kind":"added"},{"path":"lib.cho","name":"fn helper","kind":"body-changed"}]}
 exit 0
 -- written extra.cho
 fn extra() -> [] int {
@@ -20,7 +20,7 @@ fn use_it() -> [] int {
 {"command": "vcs merge", "ok": false, "refused": {"message": "two variants change one declaration in two ways", "tag": "conflicts-open", "conflicts": ["fn helper"]}}
 exit 1
 == F3 the helper moved into prog.cho
-{"command": "vcs merge", "ok": true, "files": ["prog.cho"]}
+{"command": "vcs merge", "ok": true, "files": ["prog.cho"], "decls": [{"path":"prog.cho","name":"fn helper","kind":"moved"},{"path":"prog.cho","name":"fn use_it","kind":"body-changed"}]}
 exit 0
 -- written prog.cho 
 fn helper() -> [] int {
@@ -44,4 +44,7 @@ exit 1
     "tag": "bad-argument"
   }
 }
+exit 1
+== F6 a move of the callee and an edit of the caller in another file (a false conflict: per-file views)
+{"command": "vcs merge", "ok": false, "refused": {"message": "two variants change one declaration in two ways", "tag": "conflicts-open", "conflicts": ["fn use_it"]}}
 exit 1

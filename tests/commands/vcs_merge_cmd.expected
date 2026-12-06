@@ -43,7 +43,7 @@ exit 1
 }
 exit 1
 == M5 two files, one a comment
-{"command": "vcs merge", "ok": true, "files": ["program.cho"]}
+{"command": "vcs merge", "ok": true, "files": ["program.cho"], "decls": [{"path":"program.cho","name":"fn f","kind":"body-changed"}]}
 exit 0
 == M5 the files written
 program.cho

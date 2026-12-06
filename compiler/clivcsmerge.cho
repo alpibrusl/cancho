@@ -304,7 +304,7 @@ fn set_of[&h, &i, &f, &d](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), dir: &d [by
 
 // The files of `out` named by the file set `files`, written: first all checked (a name that exists is refused, and nothing is written), then each stored. The document
 // says the names written.
-fn write_files[&h, &i, &f, &o, &s](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), out: &o [byte], files: &s [byte]) -> [heap, io_write, fs_read(""), fs_write(""), file_read, file_write] int {
+fn write_files[&h, &i, &f, &o, &s, &d](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), out: &o [byte], files: &s [byte], decls: &d [byte]) -> [heap, io_write, fs_read(""), fs_write(""), file_read, file_write] int {
     var code = 0;
     var at = 0;
     while code == 0 && at < len(files) {
@@ -355,12 +355,30 @@ fn write_files[&h, &i, &f, &o, &s](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), ou
         buffer.drop(heap, said);
         return code;
     }
+    said = buffer.append(heap, said, "], \"decls\": [");
+    said = buffer.append(heap, said, decls);
     let line = buffer.append(heap, said, "]}\n");
     borrow line as &lb in {
         buffer.write(io, lb);
     }
     buffer.drop(heap, line);
     return 0;
+}
+
+// The `decls` of a merge of several files: the records of the change from the base's tagged view `base_tagged` to the tagged view of the merged `files`
+// (`vcsmultimerge.tagged_changes`). Answers the records and whether the merged files have a view (`merged_tagged`); when they do not, the records are empty.
+fn directory_decls[&h, &i, &f, &b](heap: &!h Heap, io: &!i Io, files: &f [byte], base_tagged: &b [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    let (mt, mok) = vcsmultimerge.merged_tagged(heap, io, files);
+    var decls = buffer.empty(heap, 1);
+    if mok {
+        borrow mt as &mb in {
+            let (c, k) = vcsmultimerge.tagged_changes(heap, buffer.empty(heap, 128), true, base_tagged, buffer.bytes(mb));
+            buffer.drop(heap, decls);
+            decls = c;
+        }
+    }
+    buffer.drop(heap, mt);
+    return (decls, mok);
 }
 
 // The merge of several files (see `set_of`), and its output: the files written to OUT (exit 0), the conflicts (exit 1), or a refusal. The base is `base_at`, the
@@ -440,9 +458,26 @@ fn multi_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: 
             }
         }
         if status == 0 {
+            var decls = buffer.empty(heap, 1);
+            var dok = false;
             borrow files as &fb in {
-                code = write_files(heap, io, fs, arg(args, out_at), buffer.bytes(fb));
+                borrow bt as &btb in {
+                    let (d, k) = directory_decls(heap, io, buffer.bytes(fb), buffer.bytes(btb));
+                    buffer.drop(heap, decls);
+                    decls = d;
+                    dok = k;
+                }
             }
+            if dok {
+                borrow files as &fb in {
+                    borrow decls as &db in {
+                        code = write_files(heap, io, fs, arg(args, out_at), buffer.bytes(fb), buffer.bytes(db));
+                    }
+                }
+            } else {
+                code = clivcsout.refused(heap, io, "vcs merge", "the merged files have no declaration view", "merge-unsupported");
+            }
+            buffer.drop(heap, decls);
         } else if status == 1 {
             borrow conflicts as &cf in {
                 code = conflicts_out(heap, io, buffer.bytes(cf));

@@ -22,7 +22,7 @@ import selfhost.vcsrepo;
 import selfhost.vcsscan;
 
 // The end of the NUL-terminated field of `line` that starts at `at`.
-fn field_end[&l](line: &l [byte], at: int) -> [] int {
+pub fn field_end[&l](line: &l [byte], at: int) -> [] int {
     var e = at;
     while e < len(line) && line[e] != byte_of(0) {
         e = e + 1;
