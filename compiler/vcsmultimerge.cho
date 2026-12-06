@@ -21,8 +21,12 @@ module selfhost.vcsmultimerge;
 import std.buffer;
 import std.bytes;
 import selfhost.vcsassemble;
+import selfhost.vcschange;
+import selfhost.vcsdecl;
+import selfhost.vcsdirview;
 import selfhost.vcsmerge;
 import selfhost.vcsmergegate;
+import selfhost.vcsscan;
 
 // The bytes of `line` after its last NUL: the file the tagged line names.
 fn file_field[&l](line: &l [byte]) -> [] &l [byte] {
@@ -240,6 +244,123 @@ pub fn assemble_files[&h, &b, &v, &t, &u](heap: &!h Heap, base_tagged: &b [byte]
         return (buffer.empty(heap, 0), conflicts, false);
     }
     return (out, conflicts, true);
+}
+
+// The NUL at or after `from` in `line`, or the length of `line` when there is none.
+fn nul_at[&l](line: &l [byte], from: int) -> [] int {
+    var e = from;
+    while e < len(line) && line[e] != byte_of(0) {
+        e = e + 1;
+    }
+    return e;
+}
+
+// Field `n` of a tagged line: 0 the key, 1 the signature, 2 the body, 3 the file (the bytes after the last NUL).
+fn field_of[&l](line: &l [byte], n: int) -> [] &l [byte] {
+    var at = 0;
+    var k = 0;
+    while k < n {
+        at = nul_at(line, at) + 1;
+        k = k + 1;
+    }
+    return line[at..nul_at(line, at)];
+}
+
+// The tagged view of the merged files `files` (a set of `NAME NUL LENGTH NUL TEXT` records): each file's view (`vcsdecl.view`) tagged with its name, the views
+// merged by key. `ok` is false when a file has no view or two files declare one name; the view is then empty.
+pub fn merged_tagged[&h, &i, &f](heap: &!h Heap, io: &!i Io, files: &f [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    var acc = buffer.empty(heap, 1);
+    var at = 0;
+    var ok = true;
+    while ok && at < len(files) {
+        let nn = vcsmerge.next_byte(files, at, 0);
+        let ln = vcsmerge.next_byte(files, nn + 1, 0);
+        let size = vcsassemble.number(files, nn + 1, ln);
+        let (view, vok) = vcsdecl.view(heap, io, files[ln + 1..ln + 1 + size]);
+        if !vok {
+            buffer.drop(heap, view);
+            ok = false;
+        } else {
+            var tagged = buffer.empty(heap, 1);
+            borrow view as &vb in {
+                buffer.drop(heap, tagged);
+                tagged = vcsdirview.tag_file(heap, buffer.bytes(vb), files[at..nn]);
+            }
+            buffer.drop(heap, view);
+            var next = buffer.empty(heap, 1);
+            borrow acc as &ab in {
+                borrow tagged as &tb in {
+                    let (m, k) = vcsdirview.merge_sorted(heap, buffer.bytes(ab), buffer.bytes(tb));
+                    buffer.drop(heap, next);
+                    next = m;
+                    ok = k;
+                }
+            }
+            buffer.drop(heap, tagged);
+            buffer.drop(heap, acc);
+            acc = next;
+        }
+        at = ln + 1 + size;
+    }
+    if !ok {
+        buffer.drop(heap, acc);
+        return (buffer.empty(heap, 0), false);
+    }
+    return (acc, true);
+}
+
+// The declaration records of the change from the tagged view `old` to the tagged view `new` (both sorted by key, each key once), in key order, added to `out`:
+// `added` and `removed`, `signature-changed` and `body-changed` (a signature change wins), and `moved` when the file of a key differs. Each record's `path` is the file
+// the key is in after the change, except a removal, whose `path` is the file it had. A key both edited and moved has both records. Answers the list and how many.
+pub fn tagged_changes[&h, &p, &o, &n](heap: &!h Heap, out: buffer.Buffer, first: bool, old: &o [byte], new: &n [byte]) -> [heap] (buffer.Buffer, int) {
+    var b = out;
+    var count = 0;
+    var i = 0;
+    var j = 0;
+    while i < len(old) || j < len(new) {
+        var oe = len(old);
+        var ne = len(new);
+        if i < len(old) {
+            oe = vcsscan.line_end(old, i);
+        }
+        if j < len(new) {
+            ne = vcsscan.line_end(new, j);
+        }
+        var order = 0;
+        if i >= len(old) {
+            order = 1;
+        } else if j >= len(new) {
+            order = 0 - 1;
+        } else {
+            order = bytes.compare(field_of(old[i..oe], 0), field_of(new[j..ne], 0));
+        }
+        if order < 0 {
+            b = vcschange.decl(heap, b, first && count == 0, field_of(old[i..oe], 3), field_of(old[i..oe], 0), "removed");
+            count = count + 1;
+            i = oe + 1;
+        } else if order > 0 {
+            b = vcschange.decl(heap, b, first && count == 0, field_of(new[j..ne], 3), field_of(new[j..ne], 0), "added");
+            count = count + 1;
+            j = ne + 1;
+        } else {
+            let ol = old[i..oe];
+            let nl = new[j..ne];
+            if !bytes.equal(field_of(ol, 1), field_of(nl, 1)) {
+                b = vcschange.decl(heap, b, first && count == 0, field_of(nl, 3), field_of(nl, 0), "signature-changed");
+                count = count + 1;
+            } else if !bytes.equal(field_of(ol, 2), field_of(nl, 2)) {
+                b = vcschange.decl(heap, b, first && count == 0, field_of(nl, 3), field_of(nl, 0), "body-changed");
+                count = count + 1;
+            }
+            if !bytes.equal(field_of(ol, 3), field_of(nl, 3)) {
+                b = vcschange.decl(heap, b, first && count == 0, field_of(nl, 3), field_of(nl, 0), "moved");
+                count = count + 1;
+            }
+            i = oe + 1;
+            j = ne + 1;
+        }
+    }
+    return (b, count);
 }
 
 // The merge of the directory, gated together (see the header).

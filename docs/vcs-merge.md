@@ -221,10 +221,47 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    together (`vcsmergegate.check_raw`, the driver's mode 10 over all of them). `clivcsmerge.cho` lists every `.cho` file of a
    directory (`set_of`), tags it and merges it by key, refuses two files that declare one name (`merge-unsupported`, `path` the
    second file), and takes the single-file path when every directory holds one file, so its transcripts are unchanged. A file
-   with no declaration after the merge is not written; the document lists `files` (not `file`), and the `decls` records are not
-   reported for several files yet (increment 3, with `moved`). Measured: `tests/commands/vcs_merge_files.sh` on
+   with no declaration after the merge is not written; the document lists `files` (not `file`). **Correction (increment 3):** the
+   `decls` are reported for several files too (below); the increment 2 text said they were not. Measured: `tests/commands/vcs_merge_files.sh` on
    `tests/vcs_fixtures/merge_files`: F1 a changed helper and an added file, F2 the helper changed two ways (a conflict on
    `fn helper`), F3 the helper moved into prog.cho (lib.cho not written), F4 a rename that breaks a call in another file
    (`gate-failed`, rule 32: the check across files), F5 an OUT that holds one of the files (refused); and the merge command's
    M5 and M10 (`tests/vcs_fixtures/merge_files/dup`: two files declaring `fn f`, refused). **Not in this increment:** the
    `decls` of a directory, and the `moved` kind (increment 3).
+   **Increment 3, the records of a directory (design, recorded before its code).** The merge of a directory reports its
+   `decls` as the single-file merge does, the records of the change from the base to the merged files:
+   - **The merged view** is built from the output files, not from the decision: each file in `files` is viewed
+     (`vcsdecl.view`), tagged with its name (`vcsdirview.tag_file`), and the tagged views are merged by key
+     (`vcsdirview.merge_sorted`). So the records describe what would be written, placement included.
+   - **Records per key**, in key order, as `decl_changes` gives them, with `path` the file the key is in: `added` (the merged
+     file), `removed` (the base file), `signature-changed` or `body-changed` (the merged file; a signature change wins, as
+     in `decl_changes`), and `moved` when the file differs (the merged file). A key that is both edited and moved reports
+     both its edit and `moved`: both happened, and neither is hidden by the other.
+   - **Why not `decl_changes` as it is:** its body is the rest of the line, which in a tagged view includes the file, so a
+     move would read as a body change with no `moved`. The new function, `vcsmultimerge.tagged_changes`, reads the fields
+     apart. The merged view is `vcsmultimerge.merged_tagged`.
+   - **Document:** `{"command": "vcs merge", "ok": true, "files": [...], "decls": [...]}`, the same `decls` form as the
+     single-file merge.
+   **Not measured in this increment:** a removal inside a directory (no fixture removes a declaration with its file still
+   present); a key both edited and moved (no fixture has it); the order of the records when two files change (the key order
+   is measured on one file only); and the determinism of the file order (see above). Measured by `vcs_merge_files.sh`:
+   F1 (`added` extra.cho, `body-changed` lib.cho) and F3 (`moved` prog.cho).
+   **Built.** `vcsmultimerge.tagged_changes` and `merged_tagged`, and `clivcsmerge.directory_decls`, which reports the records
+   of a merge of several files; the document is `{"command": "vcs merge", "ok": true, "files": [...], "decls": [...]}`.
+   Measured by `tests/commands/vcs_merge_files.sh`: F1 reports `added` extra.cho `fn extra` and `body-changed` lib.cho
+   `fn helper`; F3 reports `moved` prog.cho `fn helper`. The directory transcript M5 of `vcs_merge_cmd` now reports its
+   `decls` too (`body-changed` `fn f`).
+   **Finding, measured (F6): the views are per file, so the merge can refuse a merge that should be clean.** F3 also reports
+   `body-changed` for `fn use_it`, though its text did not change. The cause, measured with `cancho ids`: the body id of a
+   function that calls a function in another file depends on the layout. Over the whole program, `use_it`'s body id is the same
+   in both layouts (`06afc4de…`); a view of `prog.cho` on its own gives it another value, because the call does not resolve in
+   that file (`cancho ids base/prog.cho` alone refuses the call: "not a function in this program"). The merge takes its views per
+   file (`vcsdecl.view`), so the values it compares are per-file values. Consequence, measured as F6: a variant that edits
+   `use_it` (`helper() + 3`) and a variant that moves `helper` into `prog.cho` are refused as a conflict on `fn use_it`
+   (`conflicts-open`), where the merge should take both. It is a refusal, not a silent wrong merge: the gate checks every merged
+   text, and nothing is written. The fix is to compute the views of a directory over the whole program (the identities of
+   `cancho ids` over the set), not per file, and it changes the views of §2 for a directory; it is the next increment and needs
+   its own design before code. **Correction to the increment 2 text above:** "a move is invisible to the views" was measured
+   with `cancho ids` over the whole program, and it holds there; it does not hold for the per-file views the merge takes.
+   **Not measured:** a removal inside a directory; a key both edited and moved (the records say both, no transcript has it);
+   the order of the records across two files; the determinism of the file order.
