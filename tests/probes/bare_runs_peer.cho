@@ -1,0 +1,177 @@
+edition 14;
+
+// bare_runs_peer.cho -- a program for no system that makes its handles not wait and asks who is at the other end (`docs/bare-system.md`,
+// 11j), in a block of its own. It listens on port 7000 and makes the listener not wait; its system answers the first `tcp_accept` with
+// minus 11 (EAGAIN), which is `Accepted::Again`, and then gives it a connection. The program makes the connection not wait, reads its
+// other end (`conn_peer`: 10.0.0.7, port 51234; and 22, EINVAL, into 18 bytes), is told `Received::Again` once, reads "hi", prints it,
+// and ends with 11112: 2 bytes, one `Accepted::Again` (10), one `Received::Again` (100), the peer as given (1,000), and both
+// `*_nonblocking` answered 0 (10,000). tests/commands/freestanding.sh boots it in QEMU as `virt`.
+import probe_peer;
+
+// Is `raw` the other end the system gives: IPv4 10.0.0.7, port 51234 (0xc822) big-endian, the twelve bytes after the address zero?
+fn seen[&w](raw: &w [byte]) -> [] bool {
+    var right = int_of(raw[0]) == 4 && int_of(raw[1]) == 10 && int_of(raw[2]) == 0 && int_of(raw[3]) == 0 && int_of(raw[4]) == 7;
+    var i = 5;
+    while i < 17 {
+        right = right && int_of(raw[i]) == 0;
+        i = i + 1;
+    }
+    return right && int_of(raw[17]) * 256 + int_of(raw[18]) == 51234;
+}
+
+fn program[&i, &p](io: &!i Io, ports: &p Ports("7000")) -> [io_write, net_in("7000"), conn_accept, conn_read] int {
+    var got = 0;
+    var quiet = 0;
+    match tcp_listen(ports, 7000, 4, 0) {
+        Listening::Ok(l) => {
+            var listener = l;
+            borrow mut listener as &!lh in {
+                let a = listener_nonblocking(lh);
+                var tries = 0;
+                var taking = true;
+                while taking && tries < 4 {
+                    tries = tries + 1;
+                    match tcp_accept(lh) {
+                        Accepted::Ok(c) => {
+                            taking = false;
+                            var conn = c;
+                            region r {
+                                let raw = alloc_slice[r](19, byte_of(0));
+                                let short = alloc_slice[r](18, byte_of(0));
+                                let into = alloc_slice[r](8, byte_of(0));
+                                borrow mut conn as &!ch in {
+                                    let b = conn_nonblocking(ch);
+                                    if a == 0 && b == 0 {
+                                        got = got + 10000;
+                                    }
+                                    if conn_peer(ch, raw) == 0 && seen(raw) && conn_peer(ch, short) == 22 {
+                                        got = got + 1000;
+                                    }
+                                    var reads = 0;
+                                    var reading = true;
+                                    while reading && reads < 4 {
+                                        reads = reads + 1;
+                                        match conn_read(ch, into) {
+                                            Received::Data(n) => {
+                                                reading = false;
+                                                got = got + n;
+                                                write_bytes(io, into[0..n]);
+                                                flush_out(io);
+                                            }
+                                            Received::End => {
+                                                reading = false;
+                                                got = 0 - 1;
+                                            }
+                                            Received::Again => {
+                                                got = got + 100;
+                                            }
+                                            Received::Failed(e) => {
+                                                reading = false;
+                                                got = 0 - 10 - e;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            conn_close(conn);
+                        }
+                        Accepted::Again => {
+                            quiet = quiet + 10;
+                        }
+                        Accepted::Failed(e) => {
+                            taking = false;
+                            got = 0 - 200 - e;
+                        }
+                    }
+                }
+            }
+            listener_close(listener);
+        }
+        Listening::Failed(e) => {
+            got = 0 - 300 - e;
+        }
+    }
+    if got < 0 {
+        return got;
+    }
+    return got + quiet;
+}
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    release(cpu);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48400000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            region r {
+                let who = alloc_slice[r](6, 0);
+                mmio_write64(m, 0x48100000, 0);
+                mmio_write64(m, 0x48200000, 0);
+                var turns = 0;
+                var going = true;
+                while going && turns < 20 {
+                    going = false;
+                    var which = 1;
+                    while which <= 1 {
+                        let block = 0x48000000 + which * 1048576;
+                        let before = mmio_read64(m, block);
+                        if before == 0 || before == 4 {
+                            who[0] = which;
+                            who[1] = 0;
+                            if before == 4 {
+                                who[1] = 1;
+                            }
+                            system probe_peer(c, who) runs (m, block, 1048576) as (io: Io, ports: Ports("7000")) in {
+                                return program(io, ports);
+                            }
+                            let state = mmio_read64(m, block);
+                            put(c, ' ');
+                            number(c, which);
+                            put(c, ':');
+                            number(c, state);
+                            if state != 4 {
+                                put(c, '=');
+                                number(c, mmio_read64(m, block + 8));
+                            }
+                            put(c, 10);
+                            going = true;
+                        }
+                        which = which + 1;
+                    }
+                    turns = turns + 1;
+                }
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    return 0;
+}

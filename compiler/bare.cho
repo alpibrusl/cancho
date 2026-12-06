@@ -46,12 +46,13 @@ pub fn needs_system(b: int) -> [] bool {
 // `dir_remove`, `dir_sync`; and what changes a file in place: `open_new`, `open_rw`, `file_pwrite`, `file_truncate`; and the clock: `clock_ms`, `clock_unix_ms`; and a connection out: `tcp_connect`, `conn_read`,
 // `conn_write`, `conn_close`; and waiting: `poller_new`, `poller_add_conn`, `poller_modify`, `poller_remove`, `poller_wait`,
 // `poller_close`; and listening: `tcp_listen`, `tcp_accept`, `poller_add_listener`, `listener_close`; and a connection kept
-// by number: `conn_detach`, `conn_attach` (`bare.ll`: the ticket is the handle).
+// by number: `conn_detach`, `conn_attach` (`bare.ll`: the ticket is the handle); and the other end of a connection, `conn_peer`, and
+// a handle made not to wait, `conn_nonblocking`, `listener_nonblocking` (`docs/bare-system.md` 11j).
 pub fn served(b: int) -> [] bool {
     if b >= 54 && b <= 56 || b == 63 || b == 66 || b >= 141 && b <= 144 || b >= 156 && b <= 159 {
         return true;
     }
-    if b == 61 || b == 64 || b == 69 || b >= 145 && b <= 149 || b == 155 || b == 92 || b == 93 || b == 82 || b == 96 || b == 97 || b == 103 || b == 85 || b >= 87 && b <= 91 || b == 81 || b == 84 || b == 86 || b == 104 || b == 94 || b == 95 || b == 59 || b == 60 || b == 62 || b == 65 {
+    if b == 61 || b == 64 || b == 69 || b >= 145 && b <= 149 || b == 155 || b == 92 || b == 93 || b == 82 || b == 96 || b == 97 || b == 103 || b == 85 || b >= 87 && b <= 91 || b == 81 || b == 84 || b == 86 || b == 104 || b == 94 || b == 95 || b == 59 || b == 60 || b == 62 || b == 65 || b == 98 || b == 100 || b == 102 {
         return true;
     }
     return b >= 0 && b <= 4 || b == 73 || b == 74;

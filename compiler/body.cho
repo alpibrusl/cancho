@@ -687,6 +687,15 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         // listening (11h): a port listened on, and a connection taken from it
         let listen = system_function(st, text, target, "listener");
         let accept = system_function(st, text, target, "take");
+        // the other end of a connection, and a handle made not to wait (11j)
+        let peer = system_function(st, text, target, "peer");
+        let nonblocking = system_function(st, text, target, "nonblocking");
+        if ast.ok(st) && peer >= 0 {
+            system_fits(st, text, peer, lt, lent, 12, from, to);
+        }
+        if ast.ok(st) && nonblocking >= 0 {
+            system_fits(st, text, nonblocking, lt, lent, 1, from, to);
+        }
         if ast.ok(st) && listen >= 0 {
             system_fits(st, text, listen, lt, lent, 111, from, to);
         }
@@ -800,6 +809,8 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
             syscode.system_files(st, 32, accept, pushed);
             syscode.system_files(st, 33, write_at, pushed);
             syscode.system_files(st, 34, cut, pushed);
+            syscode.system_files(st, 35, peer, pushed);
+            syscode.system_files(st, 36, nonblocking, pushed);
             syscode.system_glue(st, 1, out, pushed);
             syscode.system_glue(st, 2, err, pushed);
             syscode.system_glue(st, 3, key, pushed);

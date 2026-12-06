@@ -460,7 +460,8 @@ the other end has closed, or minus why), `send(.., handle: int, data: &[byte])` 
 `@cancho_net_tcp_connect`, `@cancho_net_conn_read` and `@cancho_net_conn_write`, the functions the builtins call on
 every target, and the answers are laid out as the hosted runtime lays out its own (`runtime/net.c`), so `Dialed`,
 `Received` and `Sent` are matched the same way. A connection from a lent system waits: `Received::Again` and
-`Sent::Again` are never answered (`conn_nonblocking` is not served).
+`Sent::Again` are never answered (`conn_nonblocking` is not served). *Corrected with 11j:* they are answered when the
+system answers minus 11 (EAGAIN), which it does only for a connection the program made not to wait.
 
 The host and the port are held to the bound of the `Out` before `dial` is asked, by `@cancho_sys_dial_check` in
 `runtime/bare.ll`, which traps where the hosted runtime traps (`netrt_dial`, `netrt_checked_host`): exactly from edition
@@ -771,6 +772,53 @@ change it gained `fs_write("")` in its own authority.)
 `tests/commands/freestanding.sh` finds both calls answered by the module, and a trap where the module has no function for
 them. In cancho-os, `pages` (its `src/pages.cho`) leaves on a FAT volume in QEMU the same bytes as it leaves on macOS
 and Linux.
+
+## 11j. The other end, and a handle that does not wait, from a lent system
+
+For cancho-os `docs/db.md` (decided 2026-12-06): cancho-db's engine run as a program file (`--program`, [program-target.md](program-target.md)).
+Built for the board with the compiler before this, it stops at three calls a system here does not answer: `listener_nonblocking`
+(`proxy/engine.cho`), `conn_nonblocking` and `conn_peer` (`std.conns`). Nothing else of the engine and its TLS is in the way (read
+from the `; needs-system` lines of a compiler that skipped the refusal).
+
+**Why not "0, and nothing asked".** The first design answered both `*_nonblocking` calls with 0 in `bare.ll`, since a block's
+waits already answer "later" and never block (11f, 11g). That holds for a block, not for a program: an EL0 program asks by
+`svc`, and cancho-os's `take`, asked by a program, makes it wait until a connection comes (its `src/ksys.cho`, `wait_for`). The
+engine calls `tcp_accept` until `Accepted::Again` (`accept_all` in its `src/serve.cho`) and `conn_read` until `Received::Again`.
+With nothing that can answer `Again`, the server stops at its second `tcp_accept` until a second client connects, and its first
+client is never answered. Found by reading both sides, not run.
+
+**What is lent.** Two module functions, operations 35 and 36 of `syscode.system_files` (and so the `svc` numbers of a program):
+
+- `peer` (a connection: 0, or minus why), which answers `conn_peer`. It writes the other end into the bytes given as
+  `runtime/net.c` writes them: 4 or 6, sixteen address bytes (an IPv4 address in the first four), the port big-endian; 19
+  bytes, which `std.addr.decode` reads (`std.conns.peer`). Fewer than 19 bytes of room is refused before the module is asked,
+  22 (EINVAL), as the hosted runtime refuses it. A module without `peer` has a function in its place that traps, as for
+  every other operation (11i).
+- `nonblocking` (a connection or a listener: 0, or minus why), which answers both `conn_nonblocking` and `listener_nonblocking`:
+  a handle is the system's to tell apart, as `close` closes both. A module without it answers 0 and never traps: such a system
+  waits, as every lent system did before this, and the call that asked for no waiting is still answered.
+
+**Not yet, answered.** `take`, `receive` and `send` answering minus 11 (EAGAIN) are now `Accepted::Again`, `Received::Again` and
+`Sent::Again`, as `runtime/net.c` lays out an EAGAIN; any other negative answer is a failure, as before. A system answers it only
+for a handle the program made not to wait. One that never answers minus 11 sees nothing change: 11h's probe, told "later" twice and
+entered again, passes as it did. "Later" and minus 11 are not the same: "later" leaves the block and asks again (11f); minus 11 goes
+to the program, whose own loop is what waits (its `poller_wait`).
+
+**The bound.** None: neither names a resource. `conn_peer` reads what the handle already holds, and a handle made not to wait
+reaches nothing more ([conn-peer.md](conn-peer.md); [native-sockets.md](native-sockets.md)).
+
+**Discharged.** Nothing: all three carry `[]` in their row (`builtins.cho`), so a block has nothing to take out of it for them.
+
+**On a system that keeps the program apart** the two operations are asked by `svc` with 35 and 36, as every other one
+(`syscode.program_functions`, now 6 to 36). The kernel's part (36 marks the handle; `take`, `receive` and `send` answer minus 11 for
+a marked handle with nothing ready instead of waiting; 35 the peer from what its `tcp` table holds) is cancho-os's.
+
+**Shown**: `tests/probes/bare_runs_peer.cho` in QEMU as `virt`, built by LLVM and by the backend of cancho's own: a program makes
+its listener and its connection not wait, takes `Accepted::Again` once (its system answers minus 11 to the first `take`), then the
+connection, reads its other end (10.0.0.7, port 51234) and `Received::Again` before "hi", and ends with what it saw;
+`tests/commands/freestanding.sh` finds a module without `peer` traps at `conn_peer`, and that one without `nonblocking` answers 0.
+cancho-db's server at 08b6785 with its TLS builds for the board with `--program` (`--emit obj`, both heap symbols its only
+undefined ones).
 
 ## 12. The discharge of §6, designed against the checker
 

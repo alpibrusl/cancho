@@ -127,7 +127,7 @@ pub fn program_functions[&s](st: &!s [int]) -> [] int {
     emit.str(st, "define void @cancho_program_start() noreturn {\nentry:\n  %count = call i64 (i64, ...) @cancho_svc(i64 1001)\n  %c = trunc i64 %count to i32\n  %r = call i32 @main(i32 %c, ptr null)\n  %w = sext i32 %r to i64\n  %end = call i64 (i64, ...) @cancho_svc(i64 1000, i64 %w)\n  call void @cancho_trap()\n  unreachable\n}\n");
     st[49] = keep;
     var op = 6;
-    while op <= 34 {
+    while op <= 36 {
         // (15, a listing closed, is asked as `close`, 12; 22, a directory kept, as `sync`, 18: as a lent system's module answers them)
         var asked = op;
         if op == 15 {
@@ -437,6 +437,9 @@ fn system_triple[&s](st: &!s [int]) -> [] int {
 // `close`, as a file is. And listening (11h): 31 `listener` (a port, a backlog, and an address or 0: the listener's handle), 32
 // `take` (a listener: a connection's handle, or "later" when nobody is waiting). A listener is watched by `watch` and closed by `close`.
 // And a file changed where it is (11i): 33 `write_at` (bytes at an offset: how many were taken) and 34 `cut` (a file cut or grown to a length).
+// And a connection's other end and a handle made not to wait (11j): 35 `peer` (a connection, the 19 bytes to write: 0 or minus why) and
+// 36 `nonblocking` (a connection or a listener: 0 or minus why; a module without it answers 0). Minus 11 from `take`, `receive` or
+// `send` is "not yet" (`Again`), as the hosted runtime lays out EAGAIN.
 // Each of the program's functions answers a whole number: a handle or a count, or minus the reason it failed, which is
 // what the runtime's own answer. A path was held to the capability's prefix, and a name to being one component, before
 // the program's function is asked: those are the language's promises, not the system's.
@@ -501,8 +504,18 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "define i64 @cancho_fd_pwrite(i64 %fd, ptr %p, i64 %n, i64 %at) {\nentry:\n");
     } else if op == 34 {
         emit.str(st, "define i64 @cancho_fd_truncate(i64 %fd, i64 %len) {\nentry:\n");
+    } else if op == 35 {
+        emit.str(st, "define i64 @cancho_conn_peer(ptr %conn, ptr %out, i64 %room) {\nentry:\n");
+    } else if op == 36 {
+        emit.str(st, "define i64 @cancho_net_nonblocking(ptr %handle) {\nentry:\n");
     } else {
         emit.str(st, "define i64 @cancho_fd_close(i64 %fd) {\nentry:\n");
+    }
+    if callee < 0 && op == 36 {
+        // a module that has no `nonblocking` waits as it always has: the call is answered, and never traps (11j)
+        emit.str(st, "  ret i64 0\n}\n");
+        st[49] = keep;
+        return 0;
     }
     if callee < 0 {
         emit.str(st, "  call void @cancho_trap()\n  unreachable\n}\n");
@@ -612,20 +625,20 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         system_later(st, "took");
         system_triple(st);
     } else if op == 25 {
-        // what `conn_read` reads: 0 bytes came, 1 the other end closed, 3 a failure (2, not yet, is never answered: a
-        // connection here waits); how many; why. Reading into no room is refused as the runtime refuses it: 22 is EINVAL
+        // what `conn_read` reads: 0 bytes came, 1 the other end closed, 2 not yet (minus 11, EAGAIN, which a system answers
+        // only for a connection made not to wait: 11j), 3 a failure; how many; why. Reading into no room is refused as the runtime refuses it: 22 is EINVAL
         emit.str(st, "  %h = load i64, ptr %conn\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  %nothing = icmp eq i64 %len, 0\n  br i1 %nothing, label %no, label %go\nno:\n  store i64 3, ptr %out\n  store i64 -1, ptr %o1\n  store i64 22, ptr %o2\n  ret void\ngo:\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h, ptr %buf, i64 %len)\n");
         system_later(st, "took");
-        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %end = icmp eq i64 %r, 0\n  %t1 = select i1 %end, i64 1, i64 0\n  %tag = select i1 %bad, i64 3, i64 %t1\n  store i64 %tag, ptr %out\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %again = icmp eq i64 %r, -11\n  %end = icmp eq i64 %r, 0\n  %t1 = select i1 %end, i64 1, i64 0\n  %t2 = select i1 %bad, i64 3, i64 %t1\n  %tag = select i1 %again, i64 2, i64 %t2\n  store i64 %tag, ptr %out\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  store i64 %why, ptr %o2\n  ret void\n}\n");
     } else if op == 26 {
-        // what `conn_write` reads: 0 so many were taken, 2 a failure (1, not yet, is never answered); how many; why
+        // what `conn_write` reads: 0 so many were taken, 1 not yet (minus 11, as for `conn_read`: 11j), 2 a failure; how many; why
         emit.str(st, "  %h = load i64, ptr %conn\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h, ptr %buf, i64 %len)\n");
         system_later(st, "took");
-        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %tag = select i1 %bad, i64 2, i64 0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %again = icmp eq i64 %r, -11\n  %t0 = select i1 %bad, i64 2, i64 0\n  %tag = select i1 %again, i64 1, i64 %t0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
     } else if op == 27 {
         // what `poller_new` reads: whether it failed, the poller's handle, and why
         system_call(st, callee, n, false);
@@ -658,13 +671,28 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         system_later(st, "took");
         system_triple(st);
     } else if op == 32 {
-        // what `tcp_accept` reads: 0 a connection, 2 a failure (1, not yet, is never answered: a program here is entered
-        // again instead, 11h); its handle; why
+        // what `tcp_accept` reads: 0 a connection, 1 not yet (minus 11, EAGAIN, as `runtime/net.c` answers it: a system answers it
+        // only for a listener made not to wait, 11j; one that is to wait is entered again instead, 11h), 2 a failure; its handle; why
         emit.str(st, "  %h = load i64, ptr %listener\n");
         system_call(st, callee, n, true);
         emit.str(st, "i64 %h)\n");
         system_later(st, "took");
-        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %tag = select i1 %bad, i64 2, i64 0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %again = icmp eq i64 %r, -11\n  %t0 = select i1 %bad, i64 2, i64 0\n  %tag = select i1 %again, i64 1, i64 %t0\n  store i64 %tag, ptr %out\n  %o1 = getelementptr inbounds i64, ptr %out, i64 1\n  store i64 %r, ptr %o1\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  %o2 = getelementptr inbounds i64, ptr %out, i64 2\n  store i64 %why, ptr %o2\n  ret void\n}\n");
+    } else if op == 35 {
+        // what `conn_peer` answers, as `runtime/net.c` answers it: 0, the 19 bytes written (4 or 6, sixteen address bytes, the port
+        // big-endian), or the errno; fewer than 19 bytes of room is refused before the system is asked, 22 (EINVAL)
+        emit.str(st, "  %short = icmp slt i64 %room, 19\n  br i1 %short, label %no, label %go\nno:\n  ret i64 22\ngo:\n  %h = load i64, ptr %conn\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %h, ptr %out, i64 %room)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  ret i64 %why\n}\n");
+    } else if op == 36 {
+        // `conn_nonblocking` and `listener_nonblocking`: 0, or the errno
+        emit.str(st, "  %h = load i64, ptr %handle\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "i64 %h)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  ret i64 %why\n}\n");
     } else if op == 9 || op == 17 {
         system_call(st, callee, n, true);
         emit.str(st, "i64 %fd, ptr %p, i64 %n)\n");

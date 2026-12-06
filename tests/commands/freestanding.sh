@@ -492,6 +492,39 @@ for backend in llvm native; do
 done
 end
 
+# The other end, and a handle that does not wait (docs/bare-system.md, 11j): `listener_nonblocking` and `conn_nonblocking` are the module's
+# `nonblocking`, `conn_peer` its `peer`, and minus 11 from `take` and `receive` is `Again`. The system answers "not yet" only to a handle made
+# not to wait, so a program whose calls never reached it fails. Built by LLVM and by the backend of cancho's own, the serial is the same.
+begin a_block_that_runs_asks_the_other_end_and_does_not_wait
+if "$cancho" build tests/probes/bare_runs_peer.cho tests/probes/bare_runs_peer_sys.cho --target aarch64-none-elf --emit ll -o "$work/peer.ll" > "$work/peer.txt" 2>&1; then
+    same "$(calls_undefined "$work/peer.ll")" "cancho_switch " "what the module calls and does not define: only the switch, which is its \`module asm\`"
+    same "$(awk '/^define i64 @cancho_conn_peer\(/ { on = 1 } on && /call i64 @lexs_/ { print "asked"; exit } on && /^}/ { exit }' "$work/peer.ll")" "asked" "the other end is the module's \`peer\`"
+    same "$(awk '/^define i64 @cancho_net_nonblocking\(/ { on = 1 } on && /call i64 @lexs_/ { print "asked"; exit } on && /^}/ { exit }' "$work/peer.ll")" "asked" "and a handle made not to wait its \`nonblocking\`"
+else
+    fail "a program that asks the other end said: $(head -c 300 "$work/peer.txt")"
+fi
+# with a system that has neither, the other end is a trap and a handle made not to wait is answered 0, asking nothing
+sed '/^\/\/ The other end, and a handle that does not wait/,$d' tests/probes/bare_runs_peer_sys.cho > "$work/nopeer_sys.cho"
+if "$cancho" build tests/probes/bare_runs_peer.cho "$work/nopeer_sys.cho" --target aarch64-none-elf --emit ll -o "$work/nopeer.ll" > "$work/nopeer.txt" 2>&1; then
+    same "$(calls_undefined "$work/nopeer.ll")" "cancho_switch " "what the module calls and does not define, when the system has neither: only the switch, which is its \`module asm\`"
+    same "$(awk '/^define i64 @cancho_conn_peer\(/ { on = 1 } on && /call void @cancho_trap\(/ { print "trap"; exit } on && /^}/ { exit }' "$work/nopeer.ll")" "trap" "asking the other end of a system that has no \`peer\` is a trap"
+    same "$(awk '/^define i64 @cancho_net_nonblocking\(/ { on = 1; next } on && /^}/ { exit } on && /@lexs_|@cancho_trap/ { print "asked"; exit } on && /ret i64 0$/ { print "0" }' "$work/nopeer.ll")" "0" "and with no \`nonblocking\` the call is answered 0, asking nothing"
+else
+    fail "with a system that has neither, the build said: $(head -c 300 "$work/nopeer.txt")"
+fi
+for backend in llvm native; do
+    if command -v qemu-system-aarch64 > /dev/null 2>&1 && command -v ld.lld > /dev/null 2>&1 && "$cancho" build tests/probes/bare_runs_peer.cho tests/probes/bare_runs_peer_sys.cho --target aarch64-none-elf --emit obj --backend $backend -o "$work/peer.$backend.o" > "$work/peero.txt" 2>&1; then
+        clang --target=aarch64-none-elf -c tests/native/asm/virt.S -o "$work/peerboot.o" && ld.lld -T tests/probes/bare_runs/virt.ld "$work/peerboot.o" "$work/peer.$backend.o" -o "$work/peer.$backend.elf"
+        rm -f "$work/peer.serial"
+        (qemu-system-aarch64 -M virt -cpu cortex-a72 -m 2G -display none -nic none -serial "file:$work/peer.serial" -kernel "$work/peer.$backend.elf" > /dev/null 2>&1 &
+         pid=$!; n=0; while [ $n -lt 200 ] && ! grep -q '^d' "$work/peer.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+        same "$(tr '\n' '/' < "$work/peer.serial")" "hi 1:2=11112/d/" "what the probe prints on the serial line, built by $backend"
+    else
+        echo "freestanding: no qemu-system-aarch64 or ld.lld here, or the $backend object was not made: the block that asks the other end was not booted" >&2
+    fi
+done
+end
+
 begin an_object_for_no_system_is_an_elf_for_aarch64
 if "$cancho" build tests/probes/freestanding.cho --std --target aarch64-none-elf --emit obj -o "$work/bare.o" > "$work/obj.txt" 2>&1; then
     # The four bytes of the magic, then (at 18) the machine: 183, AArch64, little-endian.
@@ -570,7 +603,7 @@ if "$cancho" build tests/probes/bare_program.cho --target aarch64-none-elf --pro
         cancho_fd_pread:10 cancho_fd_size:11 cancho_fd_close:12 cancho_dir_list:13 cancho_dir_next:14 cancho_dir_stat:16 cancho_fd_write:17 cancho_fd_sync:18 \
         cancho_fd_lock:19 cancho_dir_rename:20 cancho_dir_remove:21 cancho_clock_ms:23 cancho_net_tcp_connect:24 cancho_net_conn_read:25 cancho_net_conn_write:26 \
         cancho_poller_new:27 cancho_poller_ctl:28 cancho_poller_remove:29 cancho_poller_wait:30 cancho_net_tcp_listen:31 cancho_net_tcp_accept:32 \
-        cancho_fd_pwrite:33 cancho_fd_truncate:34; do
+        cancho_fd_pwrite:33 cancho_fd_truncate:34 cancho_conn_peer:35 cancho_net_nonblocking:36; do
         same "$(asked "${pair%%:*}" "$work/program.ll")" "${pair#*:}" "the number ${pair%%:*} asks with"
     done
     same "$(grep -c '@cancho_svc(i64 1001)' "$work/program.ll")" 1 "the entry asks how many arguments there are"
