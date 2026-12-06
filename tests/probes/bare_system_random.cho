@@ -1,0 +1,31 @@
+edition 16;
+
+// bare_system_random.cho -- a program for no system that draws random bytes (`docs/bare-system.md` 11k): `seed` is written as any
+// program is, with a `Clock`. What answers is the module `probe_random`. tests/commands/random.sh builds it for `aarch64-none-elf`.
+import probe_random;
+
+fn seed[&c, &b](clock: &c Clock, into: &!b [byte]) -> [random] int {
+    return random_bytes(clock, into);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(signals);
+    release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio); release(cpu);
+    var status = 0;
+    region r {
+        let at = alloc_slice[r](1, 0);
+        let into = alloc_slice[r](32, byte_of(0));
+        borrow clock as &c in {
+            system probe_random(at) in {
+                status = seed(c, into);
+            }
+        }
+        // asked once, and every byte is the module's
+        if status != 0 || at[0] != 1 || int_of(into[31]) != 32 {
+            status = 0 - 2;
+        }
+    }
+    release(clock);
+    return status;
+}

@@ -441,6 +441,8 @@ A system that does not know the date answers what it decides; cancho-os answers 
 
 Random bytes need nothing here: a program asks for them by opening `/dev/urandom` through an `Fs` that covers it
 (`docs/narrowing-into-several.md`), which a lent system answers with `open` and `read` like any other path.
+*Corrected with 11k:* a system need not have such a path, and cancho-os does not; random bytes are `random_bytes`, under
+the label `random`, operation 37 of a lent system.
 
 The block takes up to twelve lent values (it took eight): cancho-os lends nine since it lends the processor for its
 counter.
@@ -820,6 +822,69 @@ connection, reads its other end (10.0.0.7, port 51234) and `Received::Again` bef
 cancho-db's server at 08b6785 with its TLS builds for the board with `--program` (`--emit obj`, both heap symbols its only
 undefined ones).
 
+## 11k. Random bytes, on every target, and from a lent system
+
+For cancho-os `docs/db.md` §3a (2026-12-06): cancho-db's engine reads 32 bytes of `/dev/urandom` to seed its TLS. §11b said
+that is how a program gets random bytes, through an `Fs`. The owner decided the board will not answer a path with its
+generator: a file that is a generator is Linux's shape, and the board has no such file. So the language gets a call.
+
+**The call.**
+
+```
+random_bytes(clock: &Clock, out: &![byte]) -> int
+```
+
+It fills every byte of `out` from the system's generator and answers 0, or **minus why** (an errno). Nothing is written to
+`out` when it answers less than 0. Edition 16: a name an older file may already declare, so it is absent before 16
+(`tests/reject/random_bytes_is_edition_sixteen.cho`). It adds no type and no `Split` field.
+
+**The bound: 256 bytes.** `out` longer than 256 is refused with minus 22 (EINVAL) before any system is asked, on every target
+the same. 256 is the most one `getentropy` gives (both macOS and Linux refuse more), so on a hosted target a call is one
+call of the system and is never partly answered; and a kernel answers it from its generator's FIFO in a bounded time. A
+program that wants more calls again (a TLS seed is 32 bytes). An empty `out` answers 0 and asks nothing.
+
+**The capability: `Clock`, under a label of its own, `random`.** Neither the time nor random bytes names a resource: holding
+either reaches nothing outside the program, and both only make it less deterministic. A `Clock` is what every program that
+waits already holds, `fork_clock` gives every thread one, and the engine's row has `clock` already. A capability of its own
+would be a new type and a seventeenth `Split` field, so every `main` written for edition 16 would change for a call that
+reaches nothing. What a reader of the authority needs is to see that a program draws random bytes, and that is the label:
+`random_bytes` performs `random`, not `clock`, so a row that draws must name `random`, `cancho authority` lists it, and a
+manifest (cancho-os's `manifest.lend`) lends it or not, apart from the clock. A plain label: it has no argument, since there
+is nothing to narrow.
+
+**Hosted** (`runtime/net.c`, `cancho_random_bytes`, beside `cancho_clock_ms`): one `getentropy(out, n)`, which libSystem has
+since macOS 10.12 and glibc since 2.25, and which reads the system's generator (`getrandom` on Linux). It answers 0 or minus
+the errno. The support is the module's network and clock support, which every program that reads the clock already has.
+
+**From a lent system**: operation 37 of `syscode.system_files`, the module's function
+
+```
+random(.., into: &![byte]) -> int      // 0, or minus why
+```
+
+written into `@cancho_random_bytes(ptr %p, i64 %n)`, the function the builtin calls on every target, behind the same two
+checks (empty: 0, not asked; over 256: minus 22, not asked). A module without `random` has a function in its place that
+traps, as for every other operation. The block discharges `random` when the module has `random` (the table of §12.2 gains
+that row). `bare.served` serves `random_bytes`, and `bare.needs_system` says it needs a system (it is after builtin 188,
+which until now meant "no").
+
+**On a system that keeps the program apart** (`--program`, [program-target.md](program-target.md)) it is `svc 37` with x0 the
+buffer's address and x1 its length (at most 256), and `syscode.program_functions` writes operations 6 to 37. What the kernel
+answers is cancho-os's: from the RNG200, and minus why when the generator has not been started (by `net eth`, on the board).
+Which errno that is is the kernel's to choose; ENODEV (19) says it best, and the program sees it as it is.
+
+**Not done here:** the kernel's side of 37 (cancho-os), and cancho-db's engine moving from `/dev/urandom` to the call (cancho-db).
+A `std` wrapper (a `Random` that fills more than 256 bytes): nothing needs one yet.
+
+**Shown** (`tests/commands/random.sh`, on macOS): `tests/probes/bare_runs_random.cho` built for this machine and run draws 32
+bytes twice, both answered 0 and the two different; no bytes answers 0, 256 answers 0, 257 answers minus 22 with not one of its
+bytes written. Its module has one `getentropy`, after the bound. `cancho authority` of it names `random` and not `clock`, for this
+machine and for `aarch64-none-elf`; its row without `random` is refused (`effect-not-declared`). Built with `--program` for
+`aarch64-none-elf` it is not refused, the object is an ELF, and `@cancho_random_bytes` asks `@cancho_svc(i64 37, ptr %p, i64 %n)`
+after the bound. `tests/probes/bare_system_random.cho` with a module that has `random` asks it and `cancho authority` says it
+performs nothing; with the function renamed, `@cancho_random_bytes` traps and the report says `random`. Not run: on Linux (CI),
+and on a board, whose side is cancho-os's.
+
 ## 12. The discharge of §6, designed against the checker
 
 Built as written here; what was learned building it is marked "(built)". Written before the code, after
@@ -876,6 +941,7 @@ the body still performs it as far as the row goes, and reaching the builtin trap
 | `file_write` | `file_write`, `file_sync`, `file_lock` | `write`, `sync`, `lock` |
 | `dir_write` | `dir_open_new`, `dir_open_append`, `dir_rename`, `dir_rename_new`, `dir_remove`, `dir_sync` | `step`, `rename`, `remove`, `sync` |
 | `clock` | `clock_ms`, `clock_unix_ms` | `clock` (§11b) |
+| `random` | `random_bytes` | `random` (§11k) |
 | `net_out("...")`, whatever its argument | `tcp_connect` | `dial`, `close` (§11c) |
 | `conn_read` | `conn_read` | `receive`, `close` (§11c) |
 | `conn_write` | `conn_write` | `send`, `close` (§11c) |

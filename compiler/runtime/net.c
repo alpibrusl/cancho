@@ -95,6 +95,7 @@ extern int fcntl(int, int, ...);
 extern int getaddrinfo(const char *, const char *, const void *, void **);
 extern void freeaddrinfo(void *);
 extern int clock_gettime(int, void *);
+extern int getentropy(void *, unsigned long);
 extern i64 recvfrom(int, void *, i64, int, void *, void *);
 extern i64 sendto(int, const void *, i64, int, const void *, int);
 extern int getsockname(int, void *, void *);
@@ -792,4 +793,15 @@ i64 cancho_clock_ms(i64 wall) {
   i64 ts[2];
   clock_gettime(wall ? 0 : CLOCK_MONO, ts);
   return ts[0] * 1000 + (unsigned long)ts[1] / 1000000;
+}
+
+/* `random_bytes(clock, out)` (docs/bare-system.md 11k): every byte of `out` from the system's generator, one `getentropy`
+ * (libSystem on macOS, glibc from 2.25 on Linux, which reads `getrandom`). 0, or minus the errno. No bytes is 0 and more
+ * than 256, the most one `getentropy` gives, is minus EINVAL, the system not asked for either, as on every target. */
+i64 cancho_random_bytes(u8 *out, i64 n) {
+  if (n == 0) return 0;
+  if ((unsigned long)n > 256) return -EINVAL;
+  int r = getentropy(out, (unsigned long)n);
+  if (r != 0) return -ERRNO;
+  return 0;
 }

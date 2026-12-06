@@ -28,7 +28,7 @@ ld.lld -T program.ld prog.o -o PROG.ELF                                         
   `system_glue`): a path held to its capability's prefix before anything is asked, the three numbers a directory call answers,
   the argument's buffer. Only the call in the middle changes: where a lent system calls the program's own function, a program
   calls **`@cancho_svc(i64 OP, args...)`**, OP the operation's number in `syscode`'s list (1 `out`, 2 `err`, 3 `in`, 4 `flush`,
-  5 `arg`, 6 `folder` ... 34 `cut`, 35 `peer`, 36 `nonblocking` (the last two added by [`bare-system.md`](bare-system.md) 11j); a listing closed asks as `close`, 12, and a directory kept as `sync`, 18, as a lent system's
+  5 `arg`, 6 `folder` ... 34 `cut`, 35 `peer`, 36 `nonblocking` (the last two added by [`bare-system.md`](bare-system.md) 11j), 37 `random` (11k); a listing closed asks as `close`, 12, and a directory kept as `sync`, 18, as a lent system's
   module answers them). That list is the system call table: the kernel answers OP with the function its `ksys` already has for it,
   given the same arguments, less what was lent. *Corrected while built:* this said N would be the builtin's number; the operation's
   is the one both sides already share, and a call's arguments are then exactly what the kernel's function takes.
@@ -61,7 +61,7 @@ ld.lld -T program.ld prog.o -o PROG.ELF                                         
 ## 4. Tests that can fail (`tests/commands/freestanding.sh`, the last three)
 
 1. **Every operation's number**: `tests/probes/bare_program.cho` built with `--program`; the module defines all it calls; `@cancho_svc`
-   is defined once with its text; each of 34 functions of the runtime (32 until 11j added `peer` and `nonblocking`) asks with its operation's number, written out in the test (not
+   is defined once with its text; each of 34 functions of the runtime (32 until 11j added `peer` and `nonblocking`; `random`, 37, added by 11k, is asked only by a program that draws, so `bare_program.cho` does not list it: `tests/commands/random.sh` holds it to 37) asks with its operation's number, written out in the test (not
    read from the compiler); the entry asks 1001 and ends with 1000; nothing reads `@cancho_sys_on`. A compiler whose stubs ask with
    the number plus one fails it 32 times.
 2. **Both backends**: the program as an object by each, linked by `ld.lld` at 0x400000; `@cancho_svc` disassembled is the same ten

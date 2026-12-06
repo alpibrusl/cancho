@@ -289,6 +289,7 @@ pattern_wrong_arity.cho
 poller_add_child_effect_undeclared.cho
 poller_add_child_is_edition_seven.cho
 ports_other_bound_parameter.cho
+random_bytes_is_edition_sixteen.cho
 rc_clone_from_a_borrow.cho
 rc_declared_val.cho
 read_bytes_is_edition_nine.cho
