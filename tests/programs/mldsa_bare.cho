@@ -1,0 +1,30 @@
+edition 7;
+
+// `docs/mldsa-results.md` section 5: `std.mldsa`'s verification with no system under it. Built for `aarch64-none-elf`
+// by `tests/commands/mldsa.sh`; on a host it exits 0 when a signature of nothing, under a key of zeros, is refused at
+// each level, and a level that is none of the three is refused for what it is.
+import std.mldsa;
+
+fn main(world: World) -> [] int {
+    release(world);
+    var wrong = 0;
+    region r {
+        let work = alloc_slice[r](mldsa.verify_work_len(87), 0);
+        let pk = alloc_slice[r](mldsa.pk_len(87), byte_of(0));
+        let sig = alloc_slice[r](mldsa.sig_len(87), byte_of(0));
+        let msg = alloc_slice[r](0, byte_of(0));
+        if mldsa.verify(44, pk[0..mldsa.pk_len(44)], msg, msg, sig[0..mldsa.sig_len(44)], work) != mldsa.refused_bad_signature() {
+            wrong = wrong + 1;
+        }
+        if mldsa.verify(65, pk[0..mldsa.pk_len(65)], msg, msg, sig[0..mldsa.sig_len(65)], work) != mldsa.refused_bad_signature() {
+            wrong = wrong + 2;
+        }
+        if mldsa.verify(87, pk, msg, msg, sig, work) != mldsa.refused_bad_signature() {
+            wrong = wrong + 4;
+        }
+        if mldsa.verify(66, pk, msg, msg, sig, work) != mldsa.refused_level() {
+            wrong = wrong + 8;
+        }
+    }
+    return wrong;
+}

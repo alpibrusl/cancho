@@ -1,0 +1,314 @@
+edition 7;
+
+// `docs/mldsa.md` section 7: `std.mldsa` driven from standard input, so the vector files, the differential against
+// another implementation and the no-trap test all go through one program.
+//
+// One case per line, fields separated by one space, byte strings in lowercase hex (`-` for an empty one):
+//
+//     V <level> <pk> <msg> <ctx> <sig>    ML-DSA.Verify: `ok`, or the tag of the refusal
+//     I <level> <pk> <mprime> <sig>       ML-DSA.Verify_internal, of a message that is already M'
+//     M <level> <pk> <mu> <sig>           the same, of a mu the caller made
+//     S <level>                           each entry with a work area one word short
+//     H <level> <pk> <msg> <ctx> <sig>    as V, after one hint position is written twice: the last of the first row that
+//                                         has one, moved down with every later position and row end (FIPS 204 algorithm
+//                                         21 refuses positions that do not increase); `full` when the hint has no room
+//     T <level> <count> <pk> <msg> <sig>  `count` verifications of one case, for a measurement: the last answer
+//     N <bytes>                           nothing: what reading a line costs, for a measurement
+//
+// and one line out per case. `dirty` is added when the work area was not all zero after the call. Any argument
+// may be of any length; the level is decimal.
+import std.buffer;
+import std.io;
+import std.mldsa;
+
+fn read_stdin[&h, &i](heap: &!h Heap, io: &!i Io, text: buffer.Buffer) -> [heap, io_read] buffer.Buffer {
+    var out = text;
+    var c = getchar(io);
+    while c >= 0 {
+        out = buffer.push(heap, out, byte_of(c));
+        c = getchar(io);
+    }
+    return out;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+fn field_end[&s](s: &s [byte], at: int) -> [] int {
+    var e = at;
+    while e < len(s) && int_of(s[e]) != 32 && int_of(s[e]) != 10 {
+        e = e + 1;
+    }
+    return e;
+}
+
+// Where field `k` (0 is the operation) of the line at `at` starts.
+fn field[&s](s: &s [byte], at: int, k: int) -> [] int {
+    var f = at;
+    var n = 0;
+    while n < k {
+        f = field_end(s, f) + 1;
+        n = n + 1;
+    }
+    return f;
+}
+
+fn hex_len[&s](s: &s [byte], at: int) -> [] int {
+    let end = field_end(s, at);
+    if end - at == 1 && int_of(s[at]) == 45 {
+        return 0;
+    }
+    return (end - at) / 2;
+}
+
+fn hex_into[&s, &o](s: &s [byte], at: int, o: &!o [byte], n: int) -> [] int {
+    var i = 0;
+    while i < n {
+        o[i] = byte_of(nibble(int_of(s[at + i * 2])) * 16 + nibble(int_of(s[at + i * 2 + 1])));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn decimal[&s](s: &s [byte], at: int) -> [] int {
+    let end = field_end(s, at);
+    var n = 0;
+    var i = at;
+    while i < end {
+        n = n * 10 + int_of(s[i]) - 48;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn put_hex[&h, &d](heap: &!h Heap, into: buffer.Buffer, d: &d [byte]) -> [heap] buffer.Buffer {
+    let digits = "0123456789abcdef";
+    var out = into;
+    var n = 0;
+    while n < len(d) {
+        let b = int_of(d[n]);
+        out = buffer.push(heap, out, digits[b >> 4]);
+        out = buffer.push(heap, out, digits[b & 15]);
+        n = n + 1;
+    }
+    return out;
+}
+
+fn dirty[&w](w: &w [int]) -> [] bool {
+    var i = 0;
+    while i < len(w) {
+        if w[i] != 0 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn put_tag[&h](heap: &!h Heap, into: buffer.Buffer, code: int) -> [heap] buffer.Buffer {
+    return buffer.append(heap, into, mldsa.refusal_tag(code));
+}
+
+// `a`, `b`, `c`, `d`: the four byte arguments of a line, each as long as the input may need.
+fn case[&h, &s, &a, &b, &c, &d, &w](heap: &!h Heap, s: &s [byte], at: int, a: &!a [byte], b: &!b [byte], c: &!c [byte], d: &!d [byte], w: &!w [int], into: buffer.Buffer) -> [heap] buffer.Buffer {
+    var out = into;
+    let op = int_of(s[at]);
+    // What a call leaves is seen against a work area that was not zero before it.
+    var i = 0;
+    while i < len(w) {
+        w[i] = 0x5a5a5a5a;
+        i = i + 1;
+    }
+    let level = decimal(s, field(s, at, 1));
+    if op == 'V' {
+        let n = bytes_of(s, at, 2, a);
+        let m = bytes_of(s, at, 3, b);
+        let x = bytes_of(s, at, 4, c);
+        let g = bytes_of(s, at, 5, d);
+        out = put_tag(heap, out, mldsa.verify(level, a[0..n], b[0..m], c[0..x], d[0..g], w));
+    } else if op == 'I' {
+        let n = bytes_of(s, at, 2, a);
+        let m = bytes_of(s, at, 3, b);
+        let g = bytes_of(s, at, 4, d);
+        out = put_tag(heap, out, mldsa.verify_internal(level, a[0..n], b[0..m], d[0..g], w));
+    } else if op == 'M' {
+        let n = bytes_of(s, at, 2, a);
+        let m = bytes_of(s, at, 3, b);
+        let g = bytes_of(s, at, 4, d);
+        out = put_tag(heap, out, mldsa.verify_mu(level, a[0..n], b[0..m], d[0..g], w));
+    } else if op == 'H' {
+        let n = bytes_of(s, at, 2, a);
+        let m = bytes_of(s, at, 3, b);
+        let x = bytes_of(s, at, 4, c);
+        let g = bytes_of(s, at, 5, d);
+        if repeat_hint(level, d[0..g]) {
+            out = put_tag(heap, out, mldsa.verify(level, a[0..n], b[0..m], c[0..x], d[0..g], w));
+        } else {
+            out = buffer.append(heap, out, "full");
+            i = 0;
+            while i < len(w) {
+                w[i] = 0;
+                i = i + 1;
+            }
+        }
+    } else if op == 'T' {
+        let count = decimal(s, field(s, at, 2));
+        let n = bytes_of(s, at, 3, a);
+        let m = bytes_of(s, at, 4, b);
+        let g = bytes_of(s, at, 5, d);
+        var code = 0;
+        var k = 0;
+        while k < count {
+            code = mldsa.verify(level, a[0..n], b[0..m], c[0..0], d[0..g], w);
+            k = k + 1;
+        }
+        out = put_tag(heap, out, code);
+    } else if op == 'N' {
+        bytes_of(s, at, 1, a);
+        i = 0;
+        while i < len(w) {
+            w[i] = 0;
+            i = i + 1;
+        }
+    } else if op == 'S' {
+        let short = mldsa.verify_work_len(level) - 1;
+        let pk = mldsa.pk_len(level);
+        let sg = mldsa.sig_len(level);
+        out = put_tag(heap, out, mldsa.verify(level, a[0..pk], b[0..0], c[0..0], d[0..sg], w[0..short]));
+        out = buffer.push(heap, out, byte_of(' '));
+        out = put_tag(heap, out, mldsa.verify_internal(level, a[0..pk], b[0..0], d[0..sg], w[0..short]));
+        out = buffer.push(heap, out, byte_of(' '));
+        out = put_tag(heap, out, mldsa.verify_mu(level, a[0..pk], b[0..64], d[0..sg], w[0..short]));
+        i = 0;
+        while i < len(w) {
+            w[i] = 0;
+            i = i + 1;
+        }
+    }
+    if dirty(w) {
+        out = buffer.append(heap, out, " dirty");
+    }
+    return buffer.push(heap, out, byte_of(10));
+}
+
+// The hint of a signature at `level` is its last omega + k bytes: positions, then each row's end. The last position of
+// the first row that has one is written twice, and every later position and row end moves down by one. False when
+// the hint has no room for one more.
+fn repeat_hint[&d](level: int, sig: &!d [byte]) -> [] bool {
+    var om = 75;
+    var k = 8;
+    if level == 44 {
+        om = 80;
+        k = 4;
+    } else if level == 65 {
+        om = 55;
+        k = 6;
+    }
+    let at = len(sig) - om - k;
+    let total = int_of(sig[at + om + k - 1]);
+    if total >= om {
+        return false;
+    }
+    var row = 0;
+    while row < k && int_of(sig[at + om + row]) == 0 {
+        row = row + 1;
+    }
+    if row == k {
+        return false;
+    }
+    let j = int_of(sig[at + om + row]) - 1;
+    var i = total;
+    while i > j + 1 {
+        sig[at + i] = sig[at + i - 1];
+        i = i - 1;
+    }
+    sig[at + j + 1] = sig[at + j];
+    while row < k {
+        sig[at + om + row] = byte_of(int_of(sig[at + om + row]) + 1);
+        row = row + 1;
+    }
+    return true;
+}
+
+// Field `k` of the line at `at`, as bytes at the front of `into`; its length.
+fn bytes_of[&s, &o](s: &s [byte], at: int, k: int, into: &!o [byte]) -> [] int {
+    let from = field(s, at, k);
+    let n = hex_len(s, from);
+    hex_into(s, from, into, n);
+    return n;
+}
+
+fn all[&h, &i, &s, &a, &b, &c, &d, &w](heap: &!h Heap, io: &!i Io, s: &s [byte], a: &!a [byte], b: &!b [byte], c: &!c [byte], d: &!d [byte], w: &!w [int]) -> [heap, io_write] int {
+    var out = buffer.empty(heap, 1 << 16);
+    var at = 0;
+    while at < len(s) {
+        out = case(heap, s, at, a, b, c, d, w, out);
+        while at < len(s) && int_of(s[at]) != 10 {
+            at = at + 1;
+        }
+        at = at + 1;
+    }
+    borrow out as &t in {
+        buffer.write(io, t);
+    }
+    buffer.drop(heap, out);
+    return 0;
+}
+
+fn run[&h, &i](heap: &!h Heap, io: &!i Io) -> [heap, io_read, io_write] int {
+    var text = buffer.empty(heap, 1 << 20);
+    text = read_stdin(heap, io, text);
+    // Each argument's room is the whole input's, so no line is too long for it.
+    var size = 0;
+    borrow text as &t in {
+        size = buffer.size(t);
+    }
+    let a = box_slice(heap, size / 2 + 8192, byte_of(0));
+    let b = box_slice(heap, size / 2 + 8192, byte_of(0));
+    let c = box_slice(heap, size / 2 + 8192, byte_of(0));
+    let d = box_slice(heap, size / 2 + 8192, byte_of(0));
+    let w = box_slice(heap, mldsa.verify_work_len(87), 0);
+    borrow text as &t in {
+        borrow mut a as &!x in {
+            borrow mut b as &!y in {
+                borrow mut c as &!u in {
+                    borrow mut d as &!z in {
+                        borrow mut w as &!v in {
+                            all(heap, io, buffer.bytes(t), contents(x), contents(y), contents(u), contents(z), contents(v));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    unbox_slice(heap, a);
+    unbox_slice(heap, b);
+    unbox_slice(heap, c);
+    unbox_slice(heap, d);
+    unbox_slice(heap, w);
+    buffer.drop(heap, text);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            run(h, i);
+        }
+    }
+    release(heap);
+    release(io);
+    return 0;
+}

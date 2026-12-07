@@ -10,6 +10,8 @@
 > again in §11 when it is a person's). One more: **[arithmetic]**, a number computed here from [read] sizes and not run.
 >
 > *Decided (2026-12-07): the owner took the five proposals of §11 as they stood.*
+>
+> *Slice 1 is built: [`mldsa-results.md`](mldsa-results.md).*
 
 ---
 
@@ -427,7 +429,7 @@ Each is one PR with a row in [`ROADMAP.md`](ROADMAP.md), in this order:
 
 | | Slice | Repository | Asker | Rough size |
 |---|---|---|---|---|
-| 1 | `std.mldsa` verification at the three levels: ACVP sigVer, the differential, the mutants, the no-trap test, the bare build; its time on LLVM and native | cancho | the owner's request of 2026-12-07; every later slice | about 450 lines and vectors |
+| 1 | `std.mldsa` verification at the three levels: ACVP sigVer, the differential, the mutants, the no-trap test, the bare build; its time on LLVM and native. **Built:** [`mldsa-results.md`](mldsa-results.md), with three entries where §6.1 had one and a seventh refusal (`mldsa-mu-length`) | cancho | the owner's request of 2026-12-07; every later slice | 750 lines and vectors |
 | 2 | `packages/x509` and the TLS client: the OIDs, the SPKI, the chain, CertificateVerify, `signature_algorithms(_cert)`, client-certificate verification in the server; the matrix against OpenSSL 3.5/4.x in CI | cancho | a private PKI that issues ML-DSA certificates, or CNSA 2.0 | about 150 lines, the lying server's cases, mutants |
 | 3 | `std.mldsa` key generation and signing, ACVP keyGen and sigGen, then the constant-time audit as its own PR | cancho | slices 4 and 5 | about 350 lines; the audit as `mlkem-audit.md` |
 | 4 | `ssh-mldsa44-ed25519` in cancho-ssh (server and client), then cancho-os: 64-byte host key, packet size, the Pi 4 login timed | cancho-ssh, cancho-os | an OpenSSH 10.6 user with such a key; cancho-os's own host key | about 200 lines |

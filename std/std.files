@@ -26,6 +26,7 @@ hmac.cho
 hkdf.cho
 keccak.cho
 mlkem.cho
+mldsa.cho
 bigmod.cho
 rsa.cho
 p256_kernels.cho

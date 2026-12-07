@@ -1,0 +1,750 @@
+edition 7;
+module std.mldsa;
+
+// `std.mldsa` -- ML-DSA (FIPS 204) verification at the three levels: 44, 65 and 87. `docs/mldsa.md` is the design;
+// `docs/mldsa-results.md` is what was measured. Key generation and signing are slice 3 of the design and are not here.
+//
+// Every function is pure and verifies public data only: the key, the message, the context and the signature. So
+// nothing here is secret, and a branch or an early return on a value is allowed. The arithmetic is written all the
+// same as signing will need it (no `/` and no `%` on a coefficient: reduction uses 2^23 = 2^13 - 1 modulo q), so
+// slice 3 can share it.
+//
+// `work` is `verify_work_len(level)` words:
+//
+//     0..29        the sponge (`std.keccak`)
+//     32 + 256 n   polynomial n: 0..l-1 the signature's z (in the NTT's domain), l the challenge c (the same), l + 1
+//                  a row's sum, l + 2 one matrix entry or one polynomial of t1
+//
+// The matrix is never held: an entry is made, multiplied into the row's sum and written over. Every coefficient is
+// in [0, q).
+import std.bignum;
+import std.bytes;
+import std.keccak;
+
+pub fn ok() -> [] int {
+    return 0;
+}
+
+pub fn refused_level() -> [] int {
+    return -90;
+}
+
+pub fn refused_key_length() -> [] int {
+    return -91;
+}
+
+pub fn refused_signature_length() -> [] int {
+    return -92;
+}
+
+pub fn refused_context_length() -> [] int {
+    return -93;
+}
+
+pub fn refused_work_length() -> [] int {
+    return -94;
+}
+
+pub fn refused_bad_signature() -> [] int {
+    return -95;
+}
+
+pub fn refused_mu_length() -> [] int {
+    return -96;
+}
+
+// The stable name of a refusal code.
+pub fn refusal_tag(code: int) -> [] &static [byte] {
+    if code == 0 {
+        return "ok";
+    }
+    if code == -90 {
+        return "mldsa-level";
+    }
+    if code == -91 {
+        return "mldsa-key-length";
+    }
+    if code == -92 {
+        return "mldsa-signature-length";
+    }
+    if code == -93 {
+        return "mldsa-context-length";
+    }
+    if code == -94 {
+        return "mldsa-work-length";
+    }
+    if code == -95 {
+        return "mldsa-bad-signature";
+    }
+    if code == -96 {
+        return "mldsa-mu-length";
+    }
+    return "unknown";
+}
+
+// ---- The parameters (FIPS 204 section 4, table 1) ----
+
+fn q() -> [] int {
+    return 8380417;
+}
+
+fn known(level: int) -> [] bool {
+    return level == 44 || level == 65 || level == 87;
+}
+
+// k, the rows of the matrix.
+fn rows(level: int) -> [] int {
+    if level == 44 {
+        return 4;
+    }
+    if level == 65 {
+        return 6;
+    }
+    return 8;
+}
+
+// l, its columns.
+fn cols(level: int) -> [] int {
+    if level == 44 {
+        return 4;
+    }
+    if level == 65 {
+        return 5;
+    }
+    return 7;
+}
+
+// tau, the ones of the challenge.
+fn tau(level: int) -> [] int {
+    if level == 44 {
+        return 39;
+    }
+    if level == 65 {
+        return 49;
+    }
+    return 60;
+}
+
+// lambda / 4: the bytes of the commitment hash c~.
+fn ctilde_len(level: int) -> [] int {
+    if level == 44 {
+        return 32;
+    }
+    if level == 65 {
+        return 48;
+    }
+    return 64;
+}
+
+// log2 of gamma1, the range of z; a coefficient of z is written in one bit more.
+fn gamma1_bits(level: int) -> [] int {
+    if level == 44 {
+        return 17;
+    }
+    return 19;
+}
+
+// gamma2: (q - 1) / 88 at 44, (q - 1) / 32 above.
+fn gamma2(level: int) -> [] int {
+    if level == 44 {
+        return 95232;
+    }
+    return 261888;
+}
+
+fn beta(level: int) -> [] int {
+    if level == 44 {
+        return 78;
+    }
+    if level == 65 {
+        return 196;
+    }
+    return 120;
+}
+
+// omega, the most ones a hint may have.
+fn omega(level: int) -> [] int {
+    if level == 44 {
+        return 80;
+    }
+    if level == 65 {
+        return 55;
+    }
+    return 75;
+}
+
+// The bits of a coefficient of w1: (q - 1) / (2 gamma2) - 1 is 43 or 15.
+fn w1_bits(level: int) -> [] int {
+    if level == 44 {
+        return 6;
+    }
+    return 4;
+}
+
+// The bytes of one polynomial of z.
+fn z_bytes(level: int) -> [] int {
+    return 32 * (gamma1_bits(level) + 1);
+}
+
+// 1,312 / 1,952 / 2,592; 0 for a level that is none of the three.
+pub fn pk_len(level: int) -> [] int {
+    if !known(level) {
+        return 0;
+    }
+    return 32 + 320 * rows(level);
+}
+
+// 2,420 / 3,309 / 4,627; 0 for a level that is none of the three.
+pub fn sig_len(level: int) -> [] int {
+    if !known(level) {
+        return 0;
+    }
+    return ctilde_len(level) + cols(level) * z_bytes(level) + omega(level) + rows(level);
+}
+
+pub fn mu_len() -> [] int {
+    return 64;
+}
+
+pub fn max_context() -> [] int {
+    return 255;
+}
+
+// 1,824 / 2,080 / 2,592 words; 0 for a level that is none of the three.
+pub fn verify_work_len(level: int) -> [] int {
+    if !known(level) {
+        return 0;
+    }
+    return 32 + 256 * (cols(level) + 3);
+}
+
+fn poly(n: int) -> [] int {
+    return 32 + 256 * n;
+}
+
+// The bytes, in a region of the call's own, written over before it ends:
+//
+//     0..64       tr = H(pk)
+//     64..128     mu
+//     128..192    c~', the commitment hash made again
+//     192..360    one block of a stream: of a matrix entry, or of the challenge
+//     360..394    rho, then the column and the row of a matrix entry
+//     400..1424   w1, encoded, a row at a time
+fn bytes_len() -> [] int {
+    return 1424;
+}
+
+// ---- Arithmetic modulo q ----
+
+// a - q when a >= q, for a in [0, 2q).
+fn csub(a: int) -> [] int {
+    let r = wrapping_sub(a, q());
+    return wrapping_add(r, q() & value_barrier(r >> 63));
+}
+
+// a mod q for 0 <= a < 2^47, with no division: 2^23 = 2^13 - 1 modulo q, applied three times, leaves a value under
+// 2^23 + 2^18 < 2q.
+fn red(a: int) -> [] int {
+    var r = wrapping_add(wrapping_mul(a >> 23, 8191), a & 8388607);
+    r = wrapping_add(wrapping_mul(r >> 23, 8191), r & 8388607);
+    r = wrapping_add(wrapping_mul(r >> 23, 8191), r & 8388607);
+    return csub(r);
+}
+
+fn fadd(a: int, b: int) -> [] int {
+    return csub(wrapping_add(a, b));
+}
+
+fn fsub(a: int, b: int) -> [] int {
+    return csub(wrapping_sub(wrapping_add(a, q()), b));
+}
+
+fn fmul(a: int, b: int) -> [] int {
+    return red(wrapping_mul(a, b));
+}
+
+// zeta^BitRev8(m) for zeta = 1753: FIPS 204 appendix B. Public constants.
+static zetas: [int] {
+    let z = alloc_slice[static](256, 0);
+    var m = 0;
+    while m < 256 {
+        z[m] = power1753(bitrev8(m));
+        m = m + 1;
+    }
+    return z;
+}
+
+fn bitrev8(m: int) -> [] int {
+    var r = 0;
+    var b = 0;
+    while b < 8 {
+        r = r | (((m >> b) & 1) << (7 - b));
+        b = b + 1;
+    }
+    return r;
+}
+
+fn power1753(e: int) -> [] int {
+    var r = 1;
+    var i = 0;
+    while i < e {
+        r = fmul(r, 1753);
+        i = i + 1;
+    }
+    return r;
+}
+
+// FIPS 204 algorithm 41.
+fn ntt[&w](w: &!w [int], f: int) -> [] int {
+    var m = 0;
+    var n = 128;
+    while n >= 1 {
+        var start = 0;
+        while start < 256 {
+            m = m + 1;
+            let z = zetas[m];
+            var j = start;
+            while j < start + n {
+                let t = fmul(z, w[f + j + n]);
+                w[f + j + n] = fsub(w[f + j], t);
+                w[f + j] = fadd(w[f + j], t);
+                j = j + 1;
+            }
+            start = start + 2 * n;
+        }
+        n = n >> 1;
+    }
+    return 0;
+}
+
+// FIPS 204 algorithm 42; 8347681 is 256^-1 modulo q.
+fn invntt[&w](w: &!w [int], f: int) -> [] int {
+    var m = 256;
+    var n = 1;
+    while n < 256 {
+        var start = 0;
+        while start < 256 {
+            m = m - 1;
+            let z = q() - zetas[m];
+            var j = start;
+            while j < start + n {
+                let t = w[f + j];
+                w[f + j] = fadd(t, w[f + j + n]);
+                w[f + j + n] = fmul(z, fsub(t, w[f + j + n]));
+                j = j + 1;
+            }
+            start = start + 2 * n;
+        }
+        n = n * 2;
+    }
+    var i = 0;
+    while i < 256 {
+        w[f + i] = fmul(w[f + i], 8347681);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// h = h + f * g, coefficient by coefficient (both in the NTT's domain).
+fn mul_add[&w](w: &!w [int], h: int, f: int, g: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[h + i] = fadd(w[h + i], fmul(w[f + i], w[g + i]));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// h = h - f * g.
+fn mul_sub[&w](w: &!w [int], h: int, f: int, g: int) -> [] int {
+    var i = 0;
+    while i < 256 {
+        w[h + i] = fsub(w[h + i], fmul(w[f + i], w[g + i]));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ---- Sampling ----
+
+// FIPS 204 algorithms 30 and 32: entry (row, col) of the matrix into polynomial `f`, from SHAKE128(rho || col ||
+// row). A candidate of q or more is passed over, so the stream is read a block at a time for as long as it takes.
+// `rho` is at b[360..392].
+fn sample_entry[&w, &b](w: &!w [int], f: int, col: int, row: int, b: &!b [byte]) -> [] int {
+    b[392] = byte_of(col);
+    b[393] = byte_of(row);
+    keccak.start_shake128(w[0..29]);
+    keccak.absorb(w[0..29], b[360..394]);
+    var n = 0;
+    while n < 256 {
+        keccak.squeeze(w[0..29], b[192..360]);
+        var p = 192;
+        while p < 360 && n < 256 {
+            let v = int_of(b[p]) | (int_of(b[p + 1]) << 8) | ((int_of(b[p + 2]) & 127) << 16);
+            if v < q() {
+                w[f + n] = v;
+                n = n + 1;
+            }
+            p = p + 3;
+        }
+    }
+    return 0;
+}
+
+// FIPS 204 algorithm 29: the challenge of `ct` (the commitment hash) into polynomial `f`: tau coefficients of 1 or
+// -1, placed by SHAKE256(ct). The bytes of the stream are at b[192..200] (the signs) and b[200] (one position).
+fn sample_in_ball[&w, &c, &b](w: &!w [int], f: int, ct: &c [byte], t: int, b: &!b [byte]) -> [] int {
+    bignum.zero(w[f..f + 256]);
+    keccak.start_shake256(w[0..29]);
+    keccak.absorb(w[0..29], ct);
+    keccak.squeeze(w[0..29], b[192..200]);
+    var i = 256 - t;
+    while i < 256 {
+        keccak.squeeze(w[0..29], b[200..201]);
+        var j = int_of(b[200]);
+        while j > i {
+            keccak.squeeze(w[0..29], b[200..201]);
+            j = int_of(b[200]);
+        }
+        let k = i + t - 256;
+        let sign = (int_of(b[192 + (k >> 3)]) >> (k & 7)) & 1;
+        w[f + i] = w[f + j];
+        if sign == 1 {
+            w[f + j] = q() - 1;
+        } else {
+            w[f + j] = 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ---- Encodings ----
+
+// 256 values of `bits` bits each, little-endian, from `src` at `at`, into polynomial `f`, each shifted left by
+// `shift` (FIPS 204 algorithm 18, and `t1 2^d` in one step when `shift` is d).
+fn unpack[&w, &s](w: &!w [int], f: int, bits: int, shift: int, src: &s [byte], at: int) -> [] int {
+    var acc = 0;
+    var have = 0;
+    var p = at;
+    var i = 0;
+    while i < 256 {
+        while have < bits {
+            acc = acc | (int_of(src[p]) << have);
+            p = p + 1;
+            have = have + 8;
+        }
+        w[f + i] = (acc & ((1 << bits) - 1)) << shift;
+        acc = acc >> bits;
+        have = have - bits;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// w1Encode of FIPS 204 (algorithm 28) for one row: polynomial `f`, each coefficient under 2^bits, into `out` at
+// `at`. Four bits a coefficient is two to a byte; six is four to three bytes.
+fn w1_encode[&w, &o](w: &w [int], f: int, bits: int, out: &!o [byte], at: int) -> [] int {
+    var i = 0;
+    var p = at;
+    if bits == 4 {
+        while i < 256 {
+            out[p] = byte_of(w[f + i] | (w[f + i + 1] << 4));
+            p = p + 1;
+            i = i + 2;
+        }
+        return 0;
+    }
+    while i < 256 {
+        let v = w[f + i] | (w[f + i + 1] << 6) | (w[f + i + 2] << 12) | (w[f + i + 3] << 18);
+        out[p] = byte_of(v & 255);
+        out[p + 1] = byte_of((v >> 8) & 255);
+        out[p + 2] = byte_of((v >> 16) & 255);
+        p = p + 3;
+        i = i + 4;
+    }
+    return 0;
+}
+
+// Column `col` of the signature's z into polynomial `f`, modulo q, and whether every coefficient is under
+// gamma1 - beta in absolute value (FIPS 204 algorithm 27, then the norm of algorithm 8 line 13). The signature is
+// public, so this stops at the first that is not.
+fn z_column[&w, &s](w: &!w [int], f: int, level: int, sig: &s [byte], col: int) -> [] bool {
+    let g1 = 1 << gamma1_bits(level);
+    unpack(w, f, gamma1_bits(level) + 1, 0, sig, ctilde_len(level) + col * z_bytes(level));
+    let bound = g1 - beta(level);
+    var i = 0;
+    while i < 256 {
+        let z = g1 - w[f + i];
+        if z >= bound || z <= 0 - bound {
+            return false;
+        }
+        if z < 0 {
+            w[f + i] = z + q();
+        } else {
+            w[f + i] = z;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// FIPS 204 algorithm 21, as a check only: the hint is `sig[at..at + omega + k]`, and it is well formed when each
+// row's end is not before the last one's and not past omega, the positions within a row are increasing, and the
+// unused places are zero. The rows are read again by `use_hint_row`.
+fn hint_ok[&s](sig: &s [byte], at: int, level: int) -> [] bool {
+    let om = omega(level);
+    var index = 0;
+    var row = 0;
+    while row < rows(level) {
+        let end = int_of(sig[at + om + row]);
+        if end < index || end > om {
+            return false;
+        }
+        let first = index;
+        while index < end {
+            if index > first && int_of(sig[at + index - 1]) >= int_of(sig[at + index]) {
+                return false;
+            }
+            index = index + 1;
+        }
+        row = row + 1;
+    }
+    while index < om {
+        if int_of(sig[at + index]) != 0 {
+            return false;
+        }
+        index = index + 1;
+    }
+    return true;
+}
+
+// FIPS 204 algorithm 36 for a in [0, q), as the round-3 reference computes it: the high bits a1, and the low bits
+// a0 into `low[0]`, centred in (-gamma2, gamma2]; when a - a0 would be q - 1, a1 is 0 and a0 one less. No division.
+fn decompose[&l](a: int, g2: int, low: &!l [int]) -> [] int {
+    var a1 = wrapping_add(a, 127) >> 7;
+    if g2 == 261888 {
+        a1 = (wrapping_add(wrapping_mul(a1, 1025), 1 << 21) >> 22) & 15;
+    } else {
+        a1 = wrapping_add(wrapping_mul(a1, 11275), 1 << 23) >> 24;
+        a1 = a1 ^ (((43 - a1) >> 63) & a1);
+    }
+    var a0 = wrapping_sub(a, wrapping_mul(a1, 2 * g2));
+    a0 = wrapping_sub(a0, ((4190208 - a0) >> 63) & q());
+    low[0] = a0;
+    return a1;
+}
+
+// FIPS 204 algorithm 40: the high bits of `a`, moved by one when the hint says so.
+fn use_hint[&l](a: int, hint: int, g2: int, low: &!l [int]) -> [] int {
+    let a1 = decompose(a, g2, low);
+    if hint == 0 {
+        return a1;
+    }
+    if g2 == 261888 {
+        if low[0] > 0 {
+            return (a1 + 1) & 15;
+        }
+        return (a1 - 1) & 15;
+    }
+    if low[0] > 0 {
+        if a1 == 43 {
+            return 0;
+        }
+        return a1 + 1;
+    }
+    if a1 == 0 {
+        return 43;
+    }
+    return a1 - 1;
+}
+
+// Row `row` of w'_Approx, in polynomial `f` (not in the NTT's domain), made into w1 by its hint and encoded into
+// b[400 + row * (32 * w1_bits)..]. `from` is where the row's hint positions begin in the signature; answers where
+// they end.
+fn use_hint_row[&w, &s, &b](w: &!w [int], f: int, level: int, sig: &s [byte], at: int, row: int, from: int, b: &!b [byte]) -> [] int {
+    let end = int_of(sig[at + omega(level) + row]);
+    let g2 = gamma2(level);
+    var p = from;
+    region r {
+        let low = alloc_slice[r](1, 0);
+        var i = 0;
+        while i < 256 {
+            var h = 0;
+            if p < end && int_of(sig[at + p]) == i {
+                h = 1;
+                p = p + 1;
+            }
+            w[f + i] = use_hint(w[f + i], h, g2, low);
+            i = i + 1;
+        }
+    }
+    w1_encode(w, f, w1_bits(level), b, 400 + row * 32 * w1_bits(level));
+    return end;
+}
+
+// ---- Verification ----
+
+// The checks every entry makes, in this order: the level, the work area, the key, the signature.
+fn lengths[&k, &s, &w](level: int, pk: &k [byte], sig: &s [byte], work: &w [int]) -> [] int {
+    if !known(level) {
+        return refused_level();
+    }
+    if len(work) < verify_work_len(level) {
+        return refused_work_length();
+    }
+    if len(pk) != pk_len(level) {
+        return refused_key_length();
+    }
+    if len(sig) != sig_len(level) {
+        return refused_signature_length();
+    }
+    return 0;
+}
+
+// FIPS 204 algorithm 8 from line 1, with mu already at b[64..128]: 0 when `sig` is a signature of mu under `pk`.
+fn verify_mu_bytes[&k, &s, &w, &b](level: int, pk: &k [byte], sig: &s [byte], w: &!w [int], b: &!b [byte]) -> [] int {
+    let k = rows(level);
+    let l = cols(level);
+    let ct = ctilde_len(level);
+    let hint_at = ct + l * z_bytes(level);
+    // The signature's own form first: the hint, and the norm of z. Both are public and cheap.
+    if !hint_ok(sig, hint_at, level) {
+        return refused_bad_signature();
+    }
+    var col = 0;
+    while col < l {
+        if !z_column(w, poly(col), level, sig, col) {
+            return refused_bad_signature();
+        }
+        ntt(w, poly(col));
+        col = col + 1;
+    }
+    let c = poly(l);
+    let sum = poly(l + 1);
+    let one = poly(l + 2);
+    sample_in_ball(w, c, sig[0..ct], tau(level), b);
+    ntt(w, c);
+    copy_into(b[360..392], pk[0..32]);
+    // w'_Approx = A z - c t1 2^d, a row at a time, and w1 from it and the hint.
+    var from = 0;
+    var row = 0;
+    while row < k {
+        bignum.zero(w[sum..sum + 256]);
+        col = 0;
+        while col < l {
+            sample_entry(w, one, col, row, b);
+            mul_add(w, sum, one, poly(col));
+            col = col + 1;
+        }
+        unpack(w, one, 10, 13, pk, 32 + 320 * row);
+        ntt(w, one);
+        mul_sub(w, sum, c, one);
+        invntt(w, sum);
+        from = use_hint_row(w, sum, level, sig, hint_at, row, from, b);
+        row = row + 1;
+    }
+    // c~' = H(mu || w1Encode(w1), lambda / 4), and it must be c~.
+    keccak.start_shake256(w[0..29]);
+    keccak.absorb(w[0..29], b[64..128]);
+    keccak.absorb(w[0..29], b[400..400 + k * 32 * w1_bits(level)]);
+    keccak.squeeze(w[0..29], b[128..128 + ct]);
+    var diff = 0;
+    var i = 0;
+    while i < ct {
+        diff = diff | (int_of(b[128 + i]) ^ int_of(sig[i]));
+        i = i + 1;
+    }
+    if diff != 0 {
+        return refused_bad_signature();
+    }
+    return 0;
+}
+
+// tr = H(pk, 64) into b[0..64], and the sponge left absorbing tr for mu.
+fn start_mu[&k, &w, &b](pk: &k [byte], w: &!w [int], b: &!b [byte]) -> [] int {
+    keccak.start_shake256(w[0..29]);
+    keccak.absorb(w[0..29], pk);
+    keccak.squeeze(w[0..29], b[0..64]);
+    keccak.start_shake256(w[0..29]);
+    keccak.absorb(w[0..29], b[0..64]);
+    return 0;
+}
+
+// ML-DSA.Verify of FIPS 204 (algorithm 3): 0 when `sig` is a signature of `msg` with the context `ctx` under the
+// public key `pk`, at `level` (44, 65 or 87); otherwise a refusal, `mldsa-bad-signature` for any signature of the
+// right length that does not verify. The context is at most 255 bytes; TLS and SSH pass the empty one. `work` holds
+// `verify_work_len(level)` words and is zero when this returns.
+pub fn verify[&k, &m, &c, &s, &w](level: int, pk: &k [byte], msg: &m [byte], ctx: &c [byte], sig: &s [byte], work: &!w [int]) -> [] int {
+    // A refusal writes over whatever `work` held all the same.
+    let code = lengths(level, pk, sig, work);
+    if code != 0 {
+        bignum.zero(work);
+        return code;
+    }
+    if len(ctx) > max_context() {
+        bignum.zero(work);
+        return refused_context_length();
+    }
+    var answer = 0;
+    region r {
+        let b = alloc_slice[r](bytes_len(), byte_of(0));
+        // mu = H(tr || 0 || |ctx| || ctx || M, 64).
+        start_mu(pk, work, b);
+        b[64] = byte_of(0);
+        b[65] = byte_of(len(ctx));
+        keccak.absorb(work[0..29], b[64..66]);
+        keccak.absorb(work[0..29], ctx);
+        keccak.absorb(work[0..29], msg);
+        keccak.squeeze(work[0..29], b[64..128]);
+        answer = verify_mu_bytes(level, pk, sig, work, b);
+        bytes.zero(b);
+    }
+    bignum.zero(work);
+    return answer;
+}
+
+// ML-DSA.Verify_internal of FIPS 204 (algorithm 8) for a message `mprime` that is already M': no context is
+// added. For the vectors that test that interface; a protocol calls `verify`.
+pub fn verify_internal[&k, &m, &s, &w](level: int, pk: &k [byte], mprime: &m [byte], sig: &s [byte], work: &!w [int]) -> [] int {
+    // A refusal writes over whatever `work` held all the same.
+    let code = lengths(level, pk, sig, work);
+    if code != 0 {
+        bignum.zero(work);
+        return code;
+    }
+    var answer = 0;
+    region r {
+        let b = alloc_slice[r](bytes_len(), byte_of(0));
+        start_mu(pk, work, b);
+        keccak.absorb(work[0..29], mprime);
+        keccak.squeeze(work[0..29], b[64..128]);
+        answer = verify_mu_bytes(level, pk, sig, work, b);
+        bytes.zero(b);
+    }
+    bignum.zero(work);
+    return answer;
+}
+
+// Algorithm 8 for a `mu` (64 bytes) the caller made: FIPS 204's "external mu", for the vectors that test it.
+pub fn verify_mu[&k, &u, &s, &w](level: int, pk: &k [byte], mu: &u [byte], sig: &s [byte], work: &!w [int]) -> [] int {
+    // A refusal writes over whatever `work` held all the same.
+    let code = lengths(level, pk, sig, work);
+    if code != 0 {
+        bignum.zero(work);
+        return code;
+    }
+    if len(mu) != mu_len() {
+        bignum.zero(work);
+        return refused_mu_length();
+    }
+    var answer = 0;
+    region r {
+        let b = alloc_slice[r](bytes_len(), byte_of(0));
+        copy_into(b[64..128], mu);
+        answer = verify_mu_bytes(level, pk, sig, work, b);
+        bytes.zero(b);
+    }
+    bignum.zero(work);
+    return answer;
+}

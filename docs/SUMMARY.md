@@ -127,6 +127,7 @@
 - [`std.mlkem`: ML-KEM-768, built](mlkem-results.md)
 - [`std.mlkem`: the constant-time audit](mlkem-audit.md)
 - [Post-quantum signatures: `std.mldsa` in x509, TLS and SSH](mldsa.md)
+- [`std.mldsa`: ML-DSA verification, built](mldsa-results.md)
 - [`std.p256`: faster P-256](p256-fast.md)
 - [Hardware AES and carry-less multiply](crypto-builtins.md)
 - [Wide multiply and add-with-carry](wide-multiply.md)
