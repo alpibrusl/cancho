@@ -9,7 +9,7 @@
 > not re-read from this session, to be re-read before the code that depends on it), **[choice]** (a decision, listed
 > again in §11 when it is a person's). One more: **[arithmetic]**, a number computed here from [read] sizes and not run.
 >
-> *Not decided: the five proposals of §11 wait for the owner.*
+> *Decided (2026-12-07): the owner took the five proposals of §11 as they stood.*
 
 ---
 
@@ -439,6 +439,8 @@ Slice 2 needs only slice 1, so the TLS client is ready for an ML-DSA PKI before 
 needs only 1 and can run beside 3.
 
 ## 11. Decisions for a person
+
+*All five were decided as proposed, by the owner, on 2026-12-07.*
 
 1. **Pure ML-DSA first, composite in certificates later, composite in TLS not until it has code points** (§4.2,
    proposed); or composite first, as the key exchange chose the hybrid, at the price of having no TLS code point to
