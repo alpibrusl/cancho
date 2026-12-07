@@ -90,6 +90,10 @@ An agent tries, is refused, retries. Git keeps the survivor. An agent-first stor
 (refused with which rule, abandoned, accepted), because they are what a retrospective, a measurement or the next agent needs
 (#904). **[choice]** The intent and outcome of an attempt are kept forever; its tree only within a retention the repository sets.
 
+* **Exists:** `record --attempt TASK` keeps a change at `attempts/TASK/N` without moving the branch, a gate refusal included
+  (`refused`, with rule and path); `log --attempts TASK` lists them (`vcs-cli.md` §20). **Left:** closing an attempt
+  (`abandoned`, `accepted`) and `gc` with the retention.
+
 ### P8. Changes are operations; renderings are derived
 
 A change carries the typed operations for its `.cho` files and anchored edits for other text files (`vcs-cli.md` §3) **[read]**;

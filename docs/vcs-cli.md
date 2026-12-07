@@ -641,3 +641,62 @@ record with a grant and usage together.
 U2 two members only; U3 `twelve`, `1,5`, `1.`, a cost without its table and a table without its cost are `bad-argument`;
 U4 usage without `--intent-prompt` is `bad-argument`; U5 the replay of U1 onto `main` holds the intent and no `usage`;
 U6 a grant and usage are both in the intent. **Not built:** `log` summing usage, as said above.
+
+## 20. Attempts (#904) *(built: `record --attempt` and `log --attempts`)*
+
+`docs/vcs-agent-first.md` P7: an agent tries, is refused, retries; git keeps the survivor. What was tried, and why it was
+not kept, is what a retrospective, a measurement and the next agent on the task need. Today a record the gate refuses
+stores nothing (the always-valid head rule, section 3), so the refusal exists only in the answer the caller read.
+
+**An attempt** is a change recorded by `record --attempt TASK`, kept at the ref **`attempts/TASK/N`** (N = 1, 2, ..
+for that task, the next free number). It is *not on a branch*: the branch HEAD is on does not move, and the change's
+parent is HEAD's change, so every attempt at a task starts from the same base and they compare. `refs/attempts/` is not
+`refs/heads/`: the always-valid head rule is about branches, so an attempt may hold a tree that fails the gate, which is
+the point. TASK is 1 to 64 bytes of letters, digits, `_`, `-` and `.`, not starting with `.`.
+
+**Outcome.** Three, as the issue says:
+
+| outcome | when it is known | where it is kept |
+|---|---|---|
+| `refused` | at `record --attempt`: the gate refused the tree | **in the change**, as the attestation `gate:cancho-check:refused:RULE:PATH` (where a passing record has `gate:cancho-check:ok:N`) |
+| `open` | the gate passed (or `--no-gate`), nothing said since | no outcome yet |
+| `abandoned`, `accepted` | later, by someone | a **write-once** file `refs/attempts/TASK/N.outcome` (*not built in the first slice*) |
+
+A refusal is kept inside the change because the change is immutable and content-addressed: the outcome cannot be lost
+or overwritten, and a crash between storing the attempt and writing a second file cannot leave a refused attempt that
+reads `open`. Outcomes decided later cannot be in a change, so they get their own file, created once and never rewritten.
+
+**`record --attempt TASK`.** It takes the options of `record` (intent, grant, usage, `--time`, `--author`); it needs
+`--intent-prompt` (an attempt with no reason is not worth keeping), and refuses `--expect`, `--dry-run` and `--key`
+(`bad-argument`: no ref is compared, nothing is "dry" about a kept attempt, and an attestation signs a gate result that a
+refused attempt does not have). The gate runs as for `record`, but a refusal does not stop the attempt:
+* the gate passes: the document is `{"attempt": {"change", "number", "ref", "task"}, "command": "record", "ok": true, "outcome": "open"}`, exit 0;
+* the gate refuses: the document is the same `gate-failed` refusal `record` gives (the rule, the path, the sentence; exit 1), **plus** `"attempt": {..}` in
+  `refused`, so a caller that already handles a refused record handles this, and sees that the attempt was kept;
+* nothing differs from HEAD: `nothing-to-record`, nothing stored;
+* two agents take the same number at once: the later is `ref-moved` and runs the command again (compare-and-swap, section 5).
+
+**`log --attempts TASK`** answers `{"attempts": [..], "command": "log", "ok": true, "task": TASK}`, in the order of N; each
+entry has `change`, `number`, `ref`, `time`, `intent` (with grant and usage when it has them), `outcome` and, for a refused attempt, `rule` and `path`.
+An unknown task is an empty list.
+
+**What is kept after `gc`.** The intent and the outcome of an attempt are kept for ever: they are the change object (a
+few hundred bytes) and the ref. Its **tree and blobs** are kept only within a retention the repository sets
+(`attempts.retention`, days; none by default, which keeps everything), after which `gc` may delete the objects only
+the attempt reaches and leave the change, which then says its tree is gone. *`gc` is not built* (section 15 says so), so
+retention is designed here and not buildable: a first `gc` is its own piece of work.
+
+**Size, measured before the code.** A real run: this repository's `compiler/` directory as the working copy (255 files, 7.17 MB),
+recorded once, then ten records that each change one file (a comment appended to ten of the largest `vcs*.cho`, 5 to 39 KB); the
+objects are the same ones an attempt writes, so the measurement is of an attempt's cost. Per record: the **change object is 258 bytes**
+(intent, parent, tree id, one declaration entry; the first, root change is 460 KB because it lists every declaration of the base),
+the **tree object is 24,407 bytes** (a line for each of the 255 paths, whatever the change touched), and the **blobs are the changed
+files**, 5 to 39 KB each. The ref is 65 bytes and its log about 140 bytes a move. So what "kept for ever" costs is about 0.5 KB an
+attempt, and what the retention governs is the **tree, which is 24 KB for every attempt on a tree of this size** (a hundred attempts
+are 2.4 MB of trees) and the blobs, which are only the files the attempt changed. This is why the retention is by objects an attempt
+alone reaches, and why the tree is the part worth dropping first. Two limits of the measurement: one machine and one repository, and
+the ten records changed one file each (an attempt that rewrites many files costs its blobs).
+
+**Built in the first slice:** `record --attempt TASK` (outcomes `open` and `refused`) and `log --attempts TASK`. **Left, as issues:**
+closing an attempt (`abandoned`, `accepted`) and `gc` with its retention. Nothing here moves a branch: promoting an attempt is an
+ordinary `record` or `replay` of its work.

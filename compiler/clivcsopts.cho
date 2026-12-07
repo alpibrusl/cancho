@@ -133,6 +133,9 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                 takes = 7;
             } else if command == 16 && (bytes.equal(key, "--gate") || bytes.equal(key, "--status") || bytes.equal(key, "--command") || bytes.equal(key, "--output-file")) {
                 takes = 7;
+            } else if command == 9 && bytes.equal(key, "--attempt") || command == 1 && bytes.equal(key, "--attempts") {
+                // An attempt of `record` and the attempts `log` lists (#904), read from the words themselves (`opts.named`).
+                takes = 7;
             } else if command == 9 && (bytes.equal(key, "--usage-input") || bytes.equal(key, "--usage-output") || bytes.equal(key, "--usage-calls") || bytes.equal(key, "--usage-cost") || bytes.equal(key, "--usage-prices")) {
                 // The usage of `record` (#897), read from the words themselves (`vcsusage.collect`).
                 takes = 7;
