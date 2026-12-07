@@ -15,6 +15,7 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/jsonwrite.cho \
   compiler/vcsdiff.cho \
   compiler/vcsrepo.cho \
+  compiler/vcsgrant.cho \
   compiler/vcsscan.cho \
   compiler/ast.cho \
   compiler/printing.cho \
