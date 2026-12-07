@@ -201,8 +201,7 @@ fn attest_said[&h, &i, &a, &f, &d, &s, &c, &w, &k](heap: &!h Heap, io: &!i Io, a
         too_long = len(buffer.bytes(mb)) > 4096;
     }
     if trouble != 0 {
-        code = refuse(heap, io, "attest", "cannot read ", opts.value_of(args, file_at, file_off), "", "io-error");
-        code = 3;
+        code = clivcsout.cannot_read(heap, io, "attest", opts.value_of(args, file_at, file_off), trouble);
     } else if too_long {
         code = refuse(heap, io, "attest", "`--command` is at most 4096 bytes", "", "", "bad-argument");
     } else {

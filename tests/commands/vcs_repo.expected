@@ -116,6 +116,7 @@ ok restore . again restores nothing
 ok restore . where a file became a directory: io-error, as the Rust command stops
 ok restore, file became a directory (exit 3)
 ok restore, io-error: the lock is gone
+ok restore, io-error: the refusal carries the errno (#906)
 ok restore a directory
 ok a path outside the one named is left
 ok restore . --from HEAD~1
@@ -285,6 +286,7 @@ ok apply, no argument (exit 1)
 ok apply with two arguments
 ok apply, two arguments (exit 1)
 ok apply, a file that is not there: io-error, exit 3
+ok apply, a file that is not there: the refusal carries errno 2 and the path (#906)
 ok apply, a directory: io-error, exit 3
 ok apply, the root: io-error, exit 3
 ok apply, an empty path: io-error, exit 3
@@ -294,6 +296,7 @@ ok apply, a number as old: bad-argument, exit 1
 ok apply, JSON that stops: bad-argument, exit 1
 ok apply, a trailing comma: bad-argument, exit 1
 ok apply, an edits file that is not there: io-error, exit 3
+ok apply, an edits file that is not there: the refusal carries errno 2 and the path (#906)
 ok apply --dry-run takes the lock, unlike restore and switch: lock-held
 ok a held lock is left
 ok apply from a subdirectory: paths are the current directory's

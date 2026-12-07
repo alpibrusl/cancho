@@ -112,6 +112,9 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
         borrow doc as &db in {
             code = refused_with(heap, io, command, "the store has no such object", "object-missing", "object", buffer.bytes(db));
         }
+    } else if status == 10 {
+        // An input/output failure of the store, with the errno it kept.
+        code = io_refused(heap, io, command, sentence(status), "", errno);
     } else {
         let tag = vcsstatus.tag(status);
         let said = refusal(heap, command, sentence(status), tag);
@@ -120,9 +123,6 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
         }
         buffer.drop(heap, said);
         code = 1;
-        if status == 10 {
-            code = 3;
-        }
     }
     buffer.drop(heap, doc);
     return code;
@@ -145,6 +145,41 @@ pub fn refused_with[&h, &i, &c, &m, &t, &f, &v](heap: &!h Heap, io: &!i Io, comm
     }
     buffer.drop(heap, said);
     return 1;
+}
+
+// An `io-error` refusal with its data (`docs/vcs-cli.md` section 17): `errno`, the OS's number, when it is known (above 0), and `path`, the file, when the failure
+// is of one file (`path` not empty). The exit status of an input/output failure is 3, which it answers.
+pub fn io_refused[&h, &i, &c, &m, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], message: &m [byte], path: &p [byte], errno: int) -> [heap, io_write] int {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    if errno > 0 {
+        b = buffer.push_nat(heap, vcsrepo.member(heap, b, 2, true, "errno"), errno);
+    }
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, errno <= 0, "message"), message);
+    if len(path) > 0 {
+        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    }
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "io-error");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow said as &sb in {
+        buffer.write(io, sb);
+    }
+    buffer.drop(heap, said);
+    return 3;
+}
+
+// The refusal of a file the command cannot read: `cannot read PATH`, as `io_refused` says it.
+pub fn cannot_read[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], path: &p [byte], errno: int) -> [heap, io_write] int {
+    let message = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(path) + 24), "cannot read "), path);
+    var code = 3;
+    borrow message as &mb in {
+        code = io_refused(heap, io, command, buffer.bytes(mb), path, errno);
+    }
+    buffer.drop(heap, message);
+    return code;
 }
 
 pub fn refused[&h, &i, &c, &m, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], message: &m [byte], tag: &t [byte]) -> [heap, io_write] int {
