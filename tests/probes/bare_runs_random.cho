@@ -1,0 +1,82 @@
+edition 16;
+
+// bare_runs_random.cho -- random bytes (`docs/bare-system.md` 11k). Built with `--program` for `aarch64-none-elf`, `random_bytes` is
+// `svc 37`, which a system that keeps the program apart answers (cancho-os, from its generator); built for this machine it is one
+// `getentropy`. It draws 32 bytes twice and says whether both were answered and whether the two differ; then it asks for no bytes, for
+// 256 (the most) and for 257, which is refused before any system is asked. `tests/commands/random.sh` reads what it prints.
+
+// Do the first `n` bytes of `a` and `b` differ anywhere?
+fn differ[&a, &b](a: &a [byte], b: &b [byte], n: int) -> [] bool {
+    var i = 0;
+    while i < n {
+        if int_of(a[i]) != int_of(b[i]) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// What one answer says: 0, minus 22 (too many), or another.
+fn said[&o](io: &!o Io, what: &static [byte], answer: int) -> [io_write] int {
+    write_bytes(io, what);
+    if answer == 0 {
+        write_bytes(io, " 0\n");
+    } else if answer == 0 - 22 {
+        write_bytes(io, " -22\n");
+    } else if answer < 0 {
+        write_bytes(io, " refused\n");
+    } else {
+        write_bytes(io, " positive\n");
+    }
+    return 0;
+}
+
+fn draw[&c, &o](clock: &c Clock, io: &!o Io) -> [random, io_write] int {
+    region r {
+        let a = alloc_slice[r](32, byte_of(0));
+        let b = alloc_slice[r](32, byte_of(0));
+        said(io, "first", random_bytes(clock, a));
+        said(io, "second", random_bytes(clock, b));
+        if differ(a, b, 32) {
+            write_bytes(io, "the two differ\n");
+        } else {
+            write_bytes(io, "the two are the same\n");
+        }
+        let none = alloc_slice[r](0, byte_of(0));
+        said(io, "none", random_bytes(clock, none));
+        let most = alloc_slice[r](256, byte_of(0));
+        said(io, "256", random_bytes(clock, most));
+        let over = alloc_slice[r](257, byte_of(7));
+        said(io, "257", random_bytes(clock, over));
+        // refused before anything was asked: not one byte was written
+        var kept = true;
+        var i = 0;
+        while i < 257 {
+            if int_of(over[i]) != 7 {
+                kept = false;
+            }
+            i = i + 1;
+        }
+        if kept {
+            write_bytes(io, "257 untouched\n");
+        } else {
+            write_bytes(io, "257 written\n");
+        }
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(signals); release(exec);
+    release(tty); release(camera); release(mic); release(speaker); release(mmio); release(cpu);
+    borrow mut io as &!o in {
+        borrow clock as &c in {
+            draw(c, o);
+        }
+    }
+    release(io);
+    release(clock);
+    return 0;
+}

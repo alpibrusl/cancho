@@ -690,6 +690,11 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         // the other end of a connection, and a handle made not to wait (11j)
         let peer = system_function(st, text, target, "peer");
         let nonblocking = system_function(st, text, target, "nonblocking");
+        // random bytes (11k): the bytes to fill
+        let draw = system_function(st, text, target, "random");
+        if ast.ok(st) && draw >= 0 {
+            system_fits(st, text, draw, lt, lent, 2, from, to);
+        }
         if ast.ok(st) && peer >= 0 {
             system_fits(st, text, peer, lt, lent, 12, from, to);
         }
@@ -811,6 +816,7 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
             syscode.system_files(st, 34, cut, pushed);
             syscode.system_files(st, 35, peer, pushed);
             syscode.system_files(st, 36, nonblocking, pushed);
+            syscode.system_files(st, 37, draw, pushed);
             syscode.system_glue(st, 1, out, pushed);
             syscode.system_glue(st, 2, err, pushed);
             syscode.system_glue(st, 3, key, pushed);
@@ -864,6 +870,9 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         }
         if time >= 0 {
             answers = answers + effects.label_bit(st, "clock");
+        }
+        if draw >= 0 {
+            answers = answers + effects.label_bit(st, "random");
         }
         if receive >= 0 && close >= 0 {
             answers = answers + effects.label_bit(st, "conn_read");

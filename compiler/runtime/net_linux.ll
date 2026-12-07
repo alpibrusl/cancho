@@ -2765,6 +2765,60 @@ entry:
 
 declare i32 @clock_gettime(i32, ptr)
 
+; Function Attrs: noinline nounwind
+define i64 @cancho_random_bytes(ptr %out, i64 %n) {
+entry:
+  %retval = alloca i64, align 8
+  %out.addr = alloca ptr, align 8
+  %n.addr = alloca i64, align 8
+  %r = alloca i32, align 4
+  store ptr %out, ptr %out.addr, align 8
+  store i64 %n, ptr %n.addr, align 8
+  %0 = load i64, ptr %n.addr, align 8
+  %cmp = icmp eq i64 %0, 0
+  br i1 %cmp, label %if.then, label %if.end
+
+if.then:                                          ; preds = %entry
+  store i64 0, ptr %retval, align 8
+  br label %return
+
+if.end:                                           ; preds = %entry
+  %1 = load i64, ptr %n.addr, align 8
+  %cmp1 = icmp ugt i64 %1, 256
+  br i1 %cmp1, label %if.then2, label %if.end3
+
+if.then2:                                         ; preds = %if.end
+  store i64 -22, ptr %retval, align 8
+  br label %return
+
+if.end3:                                          ; preds = %if.end
+  %2 = load ptr, ptr %out.addr, align 8
+  %3 = load i64, ptr %n.addr, align 8
+  %call = call i32 @getentropy(ptr %2, i64 %3)
+  store i32 %call, ptr %r, align 4
+  %4 = load i32, ptr %r, align 4
+  %cmp4 = icmp ne i32 %4, 0
+  br i1 %cmp4, label %if.then5, label %if.end7
+
+if.then5:                                         ; preds = %if.end3
+  %call6 = call ptr @cancho_errno_location()
+  %5 = load i32, ptr %call6, align 4
+  %sub = sub i32 0, %5
+  %conv = sext i32 %sub to i64
+  store i64 %conv, ptr %retval, align 8
+  br label %return
+
+if.end7:                                          ; preds = %if.end3
+  store i64 0, ptr %retval, align 8
+  br label %return
+
+return:                                           ; preds = %if.end7, %if.then5, %if.then2, %if.then
+  %6 = load i64, ptr %retval, align 8
+  ret i64 %6
+}
+
+declare i32 @getentropy(ptr, i64)
+
 ; Function Attrs: noreturn
 
 declare i32 @socket(i32, i32, i32)

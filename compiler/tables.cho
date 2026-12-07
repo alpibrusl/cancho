@@ -472,86 +472,86 @@ static prelude_res_bits: [int] {
 }
 
 fn prelude_label_chars() -> [] &static [byte] {
-    return "args child_signal clock conn_accept conn_read conn_write cpu= dir_read dir_symlink dir_write err_write exec= exec_detached exec_under ffi= file_read file_write fs_read= fs_write= heap io_read io_write mmio= net_in= net_out= pipe_read pipe_write poll signals= signals_read tty_open= tty_read tty_write udp_recv udp_senderr_write io_read io_writeffi*dir_read dir_symlink dir_write file_read file_write fs_read* fs_write*heapargsfile_read file_writeconn_accept conn_read conn_write net_in* net_out* poll udp_recv udp_sendconn_acceptconn_read conn_writepollclocksignals* signals_readsignals_readdir_read dir_symlink dir_writedir_readchild_signal exec* exec_detachedchild_signalpipe_read pipe_writeudp_recv udp_sendtty_open* tty_read* tty_write*conn_read conn_write net_out* poll udp_recv udp_sendconn_accept conn_read conn_write net_in* poll udp_recv udp_sendcamera_next* camera_open*mic_open* mic_read*speaker_open* speaker_write*mmio*cpu=";
+    return "args child_signal clock conn_accept conn_read conn_write cpu= dir_read dir_symlink dir_write err_write exec= exec_detached exec_under ffi= file_read file_write fs_read= fs_write= heap io_read io_write mmio= net_in= net_out= pipe_read pipe_write poll random signals= signals_read tty_open= tty_read tty_write udp_recv udp_senderr_write io_read io_writeffi*dir_read dir_symlink dir_write file_read file_write fs_read* fs_write*heapargsfile_read file_writeconn_accept conn_read conn_write net_in* net_out* poll udp_recv udp_sendconn_acceptconn_read conn_writepollclock randomsignals* signals_readsignals_readdir_read dir_symlink dir_writedir_readchild_signal exec* exec_detachedchild_signalpipe_read pipe_writeudp_recv udp_sendtty_open* tty_read* tty_write*conn_read conn_write net_out* poll udp_recv udp_sendconn_accept conn_read conn_write net_in* poll udp_recv udp_sendcamera_next* camera_open*mic_open* mic_read*speaker_open* speaker_write*mmio*cpu=";
 }
 
 static prelude_label_starts: [int] {
     let t = alloc_slice[static](70, 0);
-    t[1] = 318;
-    t[2] = 344;
-    t[3] = 348;
-    t[4] = 418;
-    t[5] = 422;
-    t[6] = 422;
-    t[7] = 426;
-    t[8] = 426;
-    t[9] = 446;
-    t[10] = 446;
-    t[11] = 446;
-    t[12] = 518;
-    t[13] = 518;
-    t[14] = 518;
-    t[15] = 529;
-    t[16] = 549;
-    t[17] = 549;
-    t[18] = 549;
-    t[19] = 549;
-    t[20] = 549;
-    t[21] = 549;
-    t[22] = 553;
-    t[23] = 553;
-    t[24] = 558;
-    t[25] = 558;
-    t[26] = 558;
-    t[27] = 558;
-    t[28] = 579;
-    t[29] = 579;
-    t[30] = 591;
-    t[31] = 591;
-    t[32] = 621;
-    t[33] = 621;
-    t[34] = 629;
-    t[35] = 629;
-    t[36] = 629;
-    t[37] = 629;
-    t[38] = 661;
-    t[39] = 661;
-    t[40] = 673;
-    t[41] = 693;
-    t[42] = 693;
-    t[43] = 693;
-    t[44] = 693;
-    t[45] = 693;
-    t[46] = 693;
-    t[47] = 710;
-    t[48] = 710;
-    t[49] = 710;
-    t[50] = 740;
-    t[51] = 740;
-    t[52] = 740;
-    t[53] = 740;
-    t[54] = 792;
-    t[55] = 855;
-    t[56] = 855;
-    t[57] = 880;
-    t[58] = 880;
-    t[59] = 880;
-    t[60] = 899;
-    t[61] = 899;
-    t[62] = 899;
-    t[63] = 927;
-    t[64] = 927;
-    t[65] = 927;
-    t[66] = 927;
-    t[67] = 932;
-    t[68] = 932;
-    t[69] = 936;
+    t[1] = 325;
+    t[2] = 351;
+    t[3] = 355;
+    t[4] = 425;
+    t[5] = 429;
+    t[6] = 429;
+    t[7] = 433;
+    t[8] = 433;
+    t[9] = 453;
+    t[10] = 453;
+    t[11] = 453;
+    t[12] = 525;
+    t[13] = 525;
+    t[14] = 525;
+    t[15] = 536;
+    t[16] = 556;
+    t[17] = 556;
+    t[18] = 556;
+    t[19] = 556;
+    t[20] = 556;
+    t[21] = 556;
+    t[22] = 560;
+    t[23] = 560;
+    t[24] = 572;
+    t[25] = 572;
+    t[26] = 572;
+    t[27] = 572;
+    t[28] = 593;
+    t[29] = 593;
+    t[30] = 605;
+    t[31] = 605;
+    t[32] = 635;
+    t[33] = 635;
+    t[34] = 643;
+    t[35] = 643;
+    t[36] = 643;
+    t[37] = 643;
+    t[38] = 675;
+    t[39] = 675;
+    t[40] = 687;
+    t[41] = 707;
+    t[42] = 707;
+    t[43] = 707;
+    t[44] = 707;
+    t[45] = 707;
+    t[46] = 707;
+    t[47] = 724;
+    t[48] = 724;
+    t[49] = 724;
+    t[50] = 754;
+    t[51] = 754;
+    t[52] = 754;
+    t[53] = 754;
+    t[54] = 806;
+    t[55] = 869;
+    t[56] = 869;
+    t[57] = 894;
+    t[58] = 894;
+    t[59] = 894;
+    t[60] = 913;
+    t[61] = 913;
+    t[62] = 913;
+    t[63] = 941;
+    t[64] = 941;
+    t[65] = 941;
+    t[66] = 941;
+    t[67] = 946;
+    t[68] = 946;
+    t[69] = 950;
     return t;
 }
 
 static prelude_label_lens: [int] {
     let t = alloc_slice[static](70, 0);
-    t[0] = 318;
+    t[0] = 325;
     t[1] = 26;
     t[2] = 4;
     t[3] = 70;
@@ -562,7 +562,7 @@ static prelude_label_lens: [int] {
     t[14] = 11;
     t[15] = 20;
     t[21] = 4;
-    t[23] = 5;
+    t[23] = 12;
     t[27] = 21;
     t[29] = 12;
     t[31] = 30;
@@ -695,15 +695,15 @@ pub fn prelude_bound(i: int) -> [] int {
 }
 
 pub fn builtin_count() -> [] int {
-    return 198;
+    return 199;
 }
 
 fn builtin_chars() -> [] &static [byte] {
-    return "putcharwrite_byteswrite_errflush_outgetcharread_bytessplitreleasenarrowfork_heapfork_clockcopy_withincopy_intoindex_of_byteload_le64byte_mask64trailing_zerosleading_zerospopcountwrapping_addwrapping_subwrapping_mulvalue_barrierhw_aes_gcmaes_encrypt_blockaes_ctr32ghash_powersghash_updatemul_wideadd_carrysub_borrowgcm_taggcm_tag_diffhw_sha256sha256_blockssha256_block_wordslenbyte_ofint_offloat_oftruncateis_nansqrtbits_offloat_of_bitsf32_offloat_of32bits_of32f32_of_bitssqrt32f32_of_intint_of_f32fs_readfs_writeopen_readfile_readfile_closeopen_appendopen_writeopen_newopen_rwfile_writefile_pwritefile_preadfile_syncfile_truncatefile_sizefs_renamefs_removefile_lockboxunboxcontentsarg_countargbox_sliceunbox_sliceconnectbindlistenaccepttcp_listentcp_connecttcp_connect_starttcp_acceptpoller_newpoller_add_listenerpoller_add_connpoller_modifypoller_removepoller_waitpoller_closeclock_msclock_unix_msconn_detachconn_attachconn_readconn_writeconn_nonblockingconn_nodelayconn_peerconn_connect_statuslistener_nonblockingconn_closelistener_closeudp_connectudp_bindudp_recv_fromudp_send_toudp_recvudp_sendudp_local_portudp_peerudp_nonblockingudp_closeudp_detachudp_attachpoller_add_udptty_opentty_configuretty_readtty_writetty_flush_inputtty_closepoller_add_ttycamera_opencamera_configurecamera_nextcamera_closemic_openmic_configuremic_readmic_closespeaker_openspeaker_configurespeaker_writespeaker_closesignals_watchsignals_pendingpoller_add_signalssignals_closeopen_dirdir_enterdir_open_readdir_closedir_open_newdir_open_appenddir_renamedir_rename_newdir_removedir_rmdirdir_symlinkdir_readlinkdir_mkdirdir_open_new_modedir_syncdir_listdir_nextdir_list_closedir_statdir_modedir_own_modepipe_openexec_spawnexec_spawn_inchild_waitchild_killchild_kill_groupexec_coversfs_coverspipe_readpipe_writepipe_nonblockingpipe_closechild_end_closepoller_add_pipepoller_add_childnull_ptrspawnjointraptcp_listen_onexec_spawn_detachedchild_releasechild_pidexec_spawn_underexec_spawn_detached_underdir_nlinkmmio_read8mmio_read32mmio_read64mmio_write8mmio_write32mmio_write64cpu_readcpu_writecpu_docpu_run_el0";
+    return "putcharwrite_byteswrite_errflush_outgetcharread_bytessplitreleasenarrowfork_heapfork_clockcopy_withincopy_intoindex_of_byteload_le64byte_mask64trailing_zerosleading_zerospopcountwrapping_addwrapping_subwrapping_mulvalue_barrierhw_aes_gcmaes_encrypt_blockaes_ctr32ghash_powersghash_updatemul_wideadd_carrysub_borrowgcm_taggcm_tag_diffhw_sha256sha256_blockssha256_block_wordslenbyte_ofint_offloat_oftruncateis_nansqrtbits_offloat_of_bitsf32_offloat_of32bits_of32f32_of_bitssqrt32f32_of_intint_of_f32fs_readfs_writeopen_readfile_readfile_closeopen_appendopen_writeopen_newopen_rwfile_writefile_pwritefile_preadfile_syncfile_truncatefile_sizefs_renamefs_removefile_lockboxunboxcontentsarg_countargbox_sliceunbox_sliceconnectbindlistenaccepttcp_listentcp_connecttcp_connect_starttcp_acceptpoller_newpoller_add_listenerpoller_add_connpoller_modifypoller_removepoller_waitpoller_closeclock_msclock_unix_msconn_detachconn_attachconn_readconn_writeconn_nonblockingconn_nodelayconn_peerconn_connect_statuslistener_nonblockingconn_closelistener_closeudp_connectudp_bindudp_recv_fromudp_send_toudp_recvudp_sendudp_local_portudp_peerudp_nonblockingudp_closeudp_detachudp_attachpoller_add_udptty_opentty_configuretty_readtty_writetty_flush_inputtty_closepoller_add_ttycamera_opencamera_configurecamera_nextcamera_closemic_openmic_configuremic_readmic_closespeaker_openspeaker_configurespeaker_writespeaker_closesignals_watchsignals_pendingpoller_add_signalssignals_closeopen_dirdir_enterdir_open_readdir_closedir_open_newdir_open_appenddir_renamedir_rename_newdir_removedir_rmdirdir_symlinkdir_readlinkdir_mkdirdir_open_new_modedir_syncdir_listdir_nextdir_list_closedir_statdir_modedir_own_modepipe_openexec_spawnexec_spawn_inchild_waitchild_killchild_kill_groupexec_coversfs_coverspipe_readpipe_writepipe_nonblockingpipe_closechild_end_closepoller_add_pipepoller_add_childnull_ptrspawnjointraptcp_listen_onexec_spawn_detachedchild_releasechild_pidexec_spawn_underexec_spawn_detached_underdir_nlinkmmio_read8mmio_read32mmio_read64mmio_write8mmio_write32mmio_write64cpu_readcpu_writecpu_docpu_run_el0random_bytes";
 }
 
 static builtin_starts: [int] {
-    let t = alloc_slice[static](198, 0);
+    let t = alloc_slice[static](199, 0);
     t[1] = 7;
     t[2] = 18;
     t[3] = 27;
@@ -901,11 +901,12 @@ static builtin_starts: [int] {
     t[195] = 2059;
     t[196] = 2068;
     t[197] = 2074;
+    t[198] = 2085;
     return t;
 }
 
 static builtin_lens: [int] {
-    let t = alloc_slice[static](198, 0);
+    let t = alloc_slice[static](199, 0);
     t[0] = 7;
     t[1] = 11;
     t[2] = 9;
@@ -1104,11 +1105,12 @@ static builtin_lens: [int] {
     t[195] = 9;
     t[196] = 6;
     t[197] = 11;
+    t[198] = 12;
     return t;
 }
 
 static builtin_sinces: [int] {
-    let t = alloc_slice[static](198, 0);
+    let t = alloc_slice[static](199, 0);
     t[0] = 1;
     t[1] = 1;
     t[2] = 1;
@@ -1307,6 +1309,7 @@ static builtin_sinces: [int] {
     t[195] = 14;
     t[196] = 14;
     t[197] = 15;
+    t[198] = 16;
     return t;
 }
 

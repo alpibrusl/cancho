@@ -176,7 +176,7 @@ pub fn arity(which: int) -> [] int {
     if which == 106 || which == 108 {
         return 1;
     }
-    if which == 107 || which == 109 {
+    if which == 107 || which == 109 || which == 160 {
         return 2;
     }
     if which == 110 {
@@ -391,6 +391,9 @@ pub fn function(which: int) -> [] &static [byte] {
     if which == 109 {
         return "cancho_conn_peer";
     }
+    if which == 160 {
+        return "cancho_random_bytes";
+    }
     if which == 110 {
         return "cancho_net_tcp_connect_start";
     }
@@ -507,7 +510,7 @@ pub fn function(which: int) -> [] &static [byte] {
 
 // Does the first argument, a capability or the console, give nothing the call passes on?
 pub fn leading(which: int) -> [] bool {
-    return holds_bound(which) || which == 46 || which == 47 || which == 106 || which == 107 || which == 119;
+    return holds_bound(which) || which == 46 || which == 47 || which == 106 || which == 107 || which == 119 || which == 160;
 }
 
 // The bit of a signal named in the literal a `Signals` capability was narrowed to.

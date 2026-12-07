@@ -196,3 +196,4 @@ cpu_read
 cpu_write
 cpu_do
 cpu_run_el0
+random_bytes

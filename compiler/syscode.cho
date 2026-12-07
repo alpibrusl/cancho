@@ -127,7 +127,7 @@ pub fn program_functions[&s](st: &!s [int]) -> [] int {
     emit.str(st, "define void @cancho_program_start() noreturn {\nentry:\n  %count = call i64 (i64, ...) @cancho_svc(i64 1001)\n  %c = trunc i64 %count to i32\n  %r = call i32 @main(i32 %c, ptr null)\n  %w = sext i32 %r to i64\n  %end = call i64 (i64, ...) @cancho_svc(i64 1000, i64 %w)\n  call void @cancho_trap()\n  unreachable\n}\n");
     st[49] = keep;
     var op = 6;
-    while op <= 36 {
+    while op <= 37 {
         // (15, a listing closed, is asked as `close`, 12; 22, a directory kept, as `sync`, 18: as a lent system's module answers them)
         var asked = op;
         if op == 15 {
@@ -440,6 +440,7 @@ fn system_triple[&s](st: &!s [int]) -> [] int {
 // And a connection's other end and a handle made not to wait (11j): 35 `peer` (a connection, the 19 bytes to write: 0 or minus why) and
 // 36 `nonblocking` (a connection or a listener: 0 or minus why; a module without it answers 0). Minus 11 from `take`, `receive` or
 // `send` is "not yet" (`Again`), as the hosted runtime lays out EAGAIN.
+// And random bytes (11k): 37 `random` (the bytes to fill, 256 at most: 0 or minus why); none is asked for no bytes, and more than 256 is minus 22 unasked.
 // Each of the program's functions answers a whole number: a handle or a count, or minus the reason it failed, which is
 // what the runtime's own answer. A path was held to the capability's prefix, and a name to being one component, before
 // the program's function is asked: those are the language's promises, not the system's.
@@ -508,6 +509,8 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "define i64 @cancho_conn_peer(ptr %conn, ptr %out, i64 %room) {\nentry:\n");
     } else if op == 36 {
         emit.str(st, "define i64 @cancho_net_nonblocking(ptr %handle) {\nentry:\n");
+    } else if op == 37 {
+        emit.str(st, "define i64 @cancho_random_bytes(ptr %p, i64 %n) {\nentry:\n");
     } else {
         emit.str(st, "define i64 @cancho_fd_close(i64 %fd) {\nentry:\n");
     }
@@ -693,6 +696,14 @@ pub fn system_files[&s](st: &!s [int], op: int, callee: int, n: int) -> [] int {
         emit.str(st, "i64 %h)\n");
         system_later(st, "took");
         emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %neg = sub i64 0, %r\n  %why = select i1 %bad, i64 %neg, i64 0\n  ret i64 %why\n}\n");
+    } else if op == 37 {
+        // `random_bytes`, as `runtime/net.c` answers it: 0, every byte written, or minus why; no bytes is 0 and more than 256 minus 22 (EINVAL), the
+        // system not asked for either
+        emit.str(st, "  %empty = icmp eq i64 %n, 0\n  br i1 %empty, label %nothing, label %some\nnothing:\n  ret i64 0\nsome:\n  %far = icmp ugt i64 %n, 256\n  br i1 %far, label %no, label %go\nno:\n  ret i64 -22\ngo:\n");
+        system_call(st, callee, n, true);
+        emit.str(st, "ptr %p, i64 %n)\n");
+        system_later(st, "took");
+        emit.str(st, "  %bad = icmp slt i64 %r, 0\n  %why = select i1 %bad, i64 %r, i64 0\n  ret i64 %why\n}\n");
     } else if op == 9 || op == 17 {
         system_call(st, callee, n, true);
         emit.str(st, "i64 %fd, ptr %p, i64 %n)\n");
