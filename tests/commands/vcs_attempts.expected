@@ -1,0 +1,210 @@
+== A1 an attempt the gate passes
+{
+  "attempt": {"change":"<id>","number":1,"ref":"attempts/fix-one/1","task":"fix-one"},
+  "command": "record",
+  "ok": true,
+  "outcome": "open"
+}
+exit 0
+== A2 an attempt the gate refuses
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "attempt": {"change":"<id>","number":2,"ref":"attempts/fix-one/2","task":"fix-one"},
+    "diagnostics": [
+      {
+        "message": "The name is not in scope, or the thing it is read out of does not have it.",
+        "rule": "unknown-name"
+      }
+    ],
+    "message": "a.cho: unknown-name: The name is not in scope, or the thing it is read out of does not have it.",
+    "path": "a.cho",
+    "rule": "unknown-name",
+    "tag": "gate-failed"
+  }
+}
+exit 1
+== A3 a second passing attempt
+{
+  "attempt": {"change":"<id>","number":3,"ref":"attempts/fix-one/3","task":"fix-one"},
+  "command": "record",
+  "ok": true,
+  "outcome": "open"
+}
+exit 0
+== A4 log --attempts
+{
+  "attempts": [
+    {
+      "change": "<id>",
+      "intent": {
+        "prompt": "A1 an attempt the gate passes",
+        "session": "s1"
+      },
+      "number": 1,
+      "outcome": "open",
+      "ref": "attempts/fix-one/1",
+      "time": 200
+    },
+    {
+      "change": "<id>",
+      "intent": {
+        "prompt": "A2 an attempt the gate refuses",
+        "session": "s1"
+      },
+      "number": 2,
+      "outcome": "refused",
+      "path": "a.cho",
+      "ref": "attempts/fix-one/2",
+      "rule": "unknown-name",
+      "time": 300
+    },
+    {
+      "change": "<id>",
+      "intent": {
+        "prompt": "A3 a second passing attempt",
+        "session": "s1",
+        "usage": {"calls":2}
+      },
+      "number": 3,
+      "outcome": "open",
+      "ref": "attempts/fix-one/3",
+      "time": 400
+    }
+  ],
+  "command": "log",
+  "ok": true,
+  "task": "fix-one"
+}
+exit 0
+== A5 the branch did not move
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "<id>",
+      "intent": {
+        "prompt": "base"
+      },
+      "parents": [],
+      "subject": "base",
+      "time": 100,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== A6 another task
+{
+  "attempt": {"change":"<id>","number":1,"ref":"attempts/other/1","task":"other"},
+  "command": "record",
+  "ok": true,
+  "outcome": "open"
+}
+exit 0
+== A7 an unknown task
+{
+  "attempts": [],
+  "command": "log",
+  "ok": true,
+  "task": "nothing-here"
+}
+exit 0
+== A8 a bad task name
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "an attempt's task is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== A8 no intent
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "an attempt is kept with its reason: pass `--intent-prompt` with `--attempt`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== A8 dry run
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--attempt` records a new ref: it takes no `--dry-run`, `--expect` or `--key`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== A8 expect
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--attempt` records a new ref: it takes no `--dry-run`, `--expect` or `--key`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== A9 nothing differs
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "the working copy has no difference from HEAD: there is nothing to try",
+    "tag": "nothing-to-record"
+  }
+}
+exit 1
+== A9 log --attempts again
+{
+  "attempts": [
+    {
+      "change": "<id>",
+      "intent": {
+        "prompt": "A1 an attempt the gate passes",
+        "session": "s1"
+      },
+      "number": 1,
+      "outcome": "open",
+      "ref": "attempts/fix-one/1",
+      "time": 200
+    },
+    {
+      "change": "<id>",
+      "intent": {
+        "prompt": "A2 an attempt the gate refuses",
+        "session": "s1"
+      },
+      "number": 2,
+      "outcome": "refused",
+      "path": "a.cho",
+      "ref": "attempts/fix-one/2",
+      "rule": "unknown-name",
+      "time": 300
+    },
+    {
+      "change": "<id>",
+      "intent": {
+        "prompt": "A3 a second passing attempt",
+        "session": "s1",
+        "usage": {"calls":2}
+      },
+      "number": 3,
+      "outcome": "open",
+      "ref": "attempts/fix-one/3",
+      "time": 400
+    }
+  ],
+  "command": "log",
+  "ok": true,
+  "task": "fix-one"
+}
+exit 0

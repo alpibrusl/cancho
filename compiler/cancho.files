@@ -145,6 +145,7 @@ threadcode.cho
 types.cho
 vcsapply.cho
 vcsassemble.cho
+vcsattempt.cho
 vcsattest.cho
 vcsblame.cho
 vcschange.cho
