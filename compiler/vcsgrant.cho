@@ -1,0 +1,203 @@
+edition 12;
+module selfhost.vcsgrant;
+
+// vcsgrant.cho -- the path grant of `cancho vcs record` (#894, `docs/vcs-cli.md` section 18): the patterns a record may change, add and delete, the check of
+// a record's differences against them, and the grant as the change's intent stores it.
+//
+//   collect(heap, args) -> (grant, ok): the grant the words of the command give, and whether every pattern is one
+//   refused_at(grant, diffs) -> (at, verb): where the first line of `diffs` the grant does not allow starts and what it does, or -1
+//   json(heap, out, grant) -> out with `{"change":[..],"add":[..],"delete":[..]}`
+//   action(verb) -> `add`, `change` or `delete`
+//
+// A grant is text, one pattern to a line: a verb (`c` change, `a` add, `d` delete), a space, the pattern. An empty grant is no grant: nothing is checked.
+// A pattern is a path relative to the root with at most one `*`, which stands for any run of bytes, `/` included.
+
+import std.buffer;
+import std.bytes;
+import selfhost.jsonwrite;
+import selfhost.vcsmerge;
+import selfhost.vcsrepo;
+
+// Whether `pattern` is one: not empty, not absolute, one line, at most one `*`, no `..` component.
+pub fn valid[&p](pattern: &p [byte]) -> [] bool {
+    if len(pattern) == 0 || pattern[0] == byte_of(47) {
+        return false;
+    }
+    var stars = 0;
+    var start = 0;
+    var k = 0;
+    while k <= len(pattern) {
+        if k == len(pattern) || pattern[k] == byte_of(47) {
+            if bytes.equal(pattern[start..k], "..") {
+                return false;
+            }
+            start = k + 1;
+        } else if pattern[k] == byte_of(42) {
+            stars = stars + 1;
+        } else if pattern[k] == byte_of(10) || pattern[k] == byte_of(0) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return stars <= 1;
+}
+
+// Whether `pattern` matches `path`.
+pub fn matches[&p, &q](pattern: &p [byte], path: &q [byte]) -> [] bool {
+    let star = vcsmerge.next_byte(pattern, 0, 42);
+    if star >= len(pattern) {
+        return bytes.equal(pattern, path);
+    }
+    let tail = len(pattern) - star - 1;
+    if len(path) < star + tail {
+        return false;
+    }
+    return bytes.equal(pattern[0..star], path[0..star]) && bytes.equal(pattern[star + 1..len(pattern)], path[len(path) - tail..len(path)]);
+}
+
+// Whether a pattern of `grant` with the verb `verb` matches `path`.
+fn allowed[&g, &q](grant: &g [byte], verb: byte, path: &q [byte]) -> [] bool {
+    var at = 0;
+    while at + 2 <= len(grant) {
+        let eol = vcsmerge.next_byte(grant, at, 10);
+        if grant[at] == verb && matches(grant[at + 2..eol], path) {
+            return true;
+        }
+        at = eol + 1;
+    }
+    return false;
+}
+
+// The first line of `diffs` (`vcsrecord.merge`: `OLDMODE OLDBLOB NEWMODE NEWBLOB PATH`, a missing side as zeros) that `grant` does not allow: where it starts
+// and its verb, or -1. A line without an old side adds, one without a new side deletes, another changes.
+pub fn refused_at[&g, &d](grant: &g [byte], diffs: &d [byte]) -> [] (int, byte) {
+    var at = 0;
+    while at + 144 <= len(diffs) {
+        let eol = vcsmerge.next_byte(diffs, at, 10);
+        var verb = byte_of(99);
+        if bytes.equal(diffs[at..at + 6], "000000") {
+            verb = byte_of(97);
+        } else if bytes.equal(diffs[at + 72..at + 78], "000000") {
+            verb = byte_of(100);
+        }
+        if !allowed(grant, verb, diffs[at + 144..eol]) {
+            return (at, verb);
+        }
+        at = eol + 1;
+    }
+    return (0 - 1, byte_of(99));
+}
+
+// The path of the line of `diffs` that starts at `at`.
+pub fn path_at[&d](diffs: &d [byte], at: int) -> [] &d [byte] {
+    return diffs[at + 144..vcsmerge.next_byte(diffs, at, 10)];
+}
+
+pub fn action(verb: byte) -> [] &static [byte] {
+    if verb == byte_of(97) {
+        return "add";
+    }
+    if verb == byte_of(100) {
+        return "delete";
+    }
+    return "change";
+}
+
+// `"NAME":[` and the patterns of `grant` with the verb `verb`, then `]`.
+fn listed[&h, &g, &n](heap: &!h Heap, out: buffer.Buffer, grant: &g [byte], verb: byte, name: &n [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, jsonwrite.string(heap, out, name), ":[");
+    var first = true;
+    var at = 0;
+    while at + 2 <= len(grant) {
+        let eol = vcsmerge.next_byte(grant, at, 10);
+        if grant[at] == verb {
+            if !first {
+                b = buffer.push(heap, b, byte_of(44));
+            }
+            b = jsonwrite.string(heap, b, grant[at + 2..eol]);
+            first = false;
+        }
+        at = eol + 1;
+    }
+    return buffer.push(heap, b, byte_of(93));
+}
+
+// The grant as a change's intent stores it.
+pub fn json[&h, &g](heap: &!h Heap, out: buffer.Buffer, grant: &g [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, out, byte_of(123));
+    b = buffer.push(heap, listed(heap, b, grant, byte_of(99), "change"), byte_of(44));
+    b = buffer.push(heap, listed(heap, b, grant, byte_of(97), "add"), byte_of(44));
+    b = listed(heap, b, grant, byte_of(100), "delete");
+    return buffer.push(heap, b, byte_of(125));
+}
+
+// The verb of the option `key`, or 0: `--grant` changes, `--grant-add` adds, `--grant-delete` deletes.
+fn verb_of[&k](key: &k [byte]) -> [] int {
+    if bytes.equal(key, "--grant") {
+        return 99;
+    }
+    if bytes.equal(key, "--grant-add") {
+        return 97;
+    }
+    if bytes.equal(key, "--grant-delete") {
+        return 100;
+    }
+    return 0;
+}
+
+// The grant the words of the command give (`--grant PATTERN` or `--grant=PATTERN`, and the other two, each any number of times, before a `--`), and whether
+// every pattern is one (`valid`).
+pub fn collect[&h, &a](heap: &!h Heap, args: &a Args) -> [heap, args] (buffer.Buffer, bool) {
+    var grant = buffer.empty(heap, 64);
+    var ok = true;
+    var n = 3;
+    while n < arg_count(args) {
+        let word = arg(args, n);
+        if bytes.equal(word, "--") {
+            return (grant, ok);
+        }
+        let eq = vcsmerge.next_byte(word, 0, 61);
+        let verb = verb_of(word[0..eq]);
+        if verb != 0 {
+            var pattern = word[0..0];
+            if eq < len(word) {
+                pattern = word[eq + 1..len(word)];
+            } else if n + 1 < arg_count(args) {
+                n = n + 1;
+                pattern = arg(args, n);
+            }
+            if !valid(pattern) {
+                ok = false;
+            }
+            grant = buffer.push(heap, buffer.push(heap, grant, byte_of(verb)), byte_of(32));
+            grant = buffer.push(heap, buffer.append(heap, grant, pattern), byte_of(10));
+        }
+        n = n + 1;
+    }
+    return (grant, ok);
+}
+
+// The `path-not-granted` refusal of `record`, written to `io`: `packed` is the action, a NUL, the path (`vcsrecord.record_command`, status 62). It answers the
+// exit status, 1.
+pub fn said[&h, &i, &p](heap: &!h Heap, io: &!i Io, packed: &p [byte]) -> [heap, io_write] int {
+    let cut = vcsmerge.next_byte(packed, 0, 0);
+    var path = packed[0..0];
+    if cut < len(packed) {
+        path = packed[cut + 1..len(packed)];
+    }
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "record");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "action"), packed[0..cut]);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "message"), "the grant of this record does not allow this path: record within the grant, or ask for a wider one");
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "path"), path);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "path-not-granted");
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let out = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow out as &ob in {
+        buffer.write(io, ob);
+    }
+    buffer.drop(heap, out);
+    return 1;
+}

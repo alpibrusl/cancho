@@ -133,6 +133,9 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                 takes = 7;
             } else if command == 16 && (bytes.equal(key, "--gate") || bytes.equal(key, "--status") || bytes.equal(key, "--command") || bytes.equal(key, "--output-file")) {
                 takes = 7;
+            } else if command == 9 && (bytes.equal(key, "--grant") || bytes.equal(key, "--grant-add") || bytes.equal(key, "--grant-delete")) {
+                // The grant of `record` (#894), read from the words themselves (`vcsgrant.collect`).
+                takes = 7;
             } else if command == 18 && bytes.equal(key, "--seed-file") {
                 takes = 7;
             } else if command == 19 && (bytes.equal(key, "--onto") || bytes.equal(key, "--expect") || bytes.equal(key, "--author")) {
