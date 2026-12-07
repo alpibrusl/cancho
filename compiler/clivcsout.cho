@@ -254,8 +254,9 @@ pub fn paths_refusal[&h, &c, &m, &p, &t](heap: &!h Heap, command: &c [byte], mes
     return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
 }
 
-// The `gate-failed` refusal of `command` (record, revert, replay, attest): `detail` is the path, a NUL, the rule's tag, a NUL, its sentence.
-pub fn gate_document[&h, &c, &d](heap: &!h Heap, command: &c [byte], detail: &d [byte]) -> [heap] buffer.Buffer {
+// The `gate-failed` refusal of `command` (record, revert, replay, attest): `detail` is the path, a NUL, the rule's tag, a NUL, its sentence. `kept` is the JSON of the attempt
+// the refused record was kept as (#904), as `refused.attempt`, or empty.
+pub fn gate_document_with[&h, &c, &d, &k](heap: &!h Heap, command: &c [byte], detail: &d [byte], kept: &k [byte]) -> [heap] buffer.Buffer {
     let first = bytes.find(detail, "\0");
     let path = detail[0..first];
     let rest = detail[first + 1..len(detail)];
@@ -271,7 +272,12 @@ pub fn gate_document[&h, &c, &d](heap: &!h Heap, command: &c [byte], detail: &d 
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
     b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
     b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
-    b = buffer.push(heap, vcsrepo.member(heap, b, 2, true, "diagnostics"), byte_of(91));
+    var first = true;
+    if len(kept) > 0 {
+        b = buffer.append(heap, vcsrepo.member(heap, b, 2, true, "attempt"), kept);
+        first = false;
+    }
+    b = buffer.push(heap, vcsrepo.member(heap, b, 2, first, "diagnostics"), byte_of(91));
     b = buffer.push(heap, jsonwrite.newline(heap, b, 3), byte_of(123));
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, true, "message"), said);
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 4, false, "rule"), rule);
@@ -286,6 +292,10 @@ pub fn gate_document[&h, &c, &d](heap: &!h Heap, command: &c [byte], detail: &d 
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), "gate-failed");
     b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
     return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+pub fn gate_document[&h, &c, &d](heap: &!h Heap, command: &c [byte], detail: &d [byte]) -> [heap] buffer.Buffer {
+    return gate_document_with(heap, command, detail, "");
 }
 
 // The `file-too-large` refusal of a scan: `detail` is the file's path, its size and the limit, each after a NUL (`vcsscan.too_large`). Without the

@@ -30,6 +30,7 @@ import selfhost.jsonwrite;
 import selfhost.vcsobj;
 import selfhost.vcsrepo;
 import selfhost.vcsapply;
+import selfhost.vcsattempt;
 import selfhost.vcsgrant;
 import selfhost.vcsblame;
 import selfhost.vcsdiffdoc;
@@ -240,6 +241,24 @@ fn log_in[&h, &i, &a, &d, &p, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         if !inside {
             mask = mask + 32;
         }
+    }
+    // `--attempts TASK` (#904): the attempts at a task, not the history of a branch.
+    let (attempts_at, attempts_off) = opts.named(args, "--attempts");
+    if attempts_at >= 0 {
+        buffer.drop(heap, rel);
+        let task = opts.value_of(args, attempts_at, attempts_off);
+        if !vcsattempt.valid_task(task) {
+            return clivcsout.refused(heap, io, "log", "an attempt's task is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`", "bad-argument");
+        }
+        let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+        var shown = 0;
+        borrow mut scratch as &!s in {
+            let answer = vcsattempt.listing(heap, vcs, contents(s), task);
+            let (doc, status, errno) = vcsstore.parts(answer);
+            shown = clivcsout.answered(heap, io, "log", vcsstore.Object { bytes: doc, status: status, errno: errno }, "");
+        }
+        unbox_slice(heap, scratch);
+        return shown;
     }
     let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
     var code = 0;
@@ -774,7 +793,7 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
             positional = true;
         } else if bytes.equal(word, "--") {
             plain_only = true;
-        } else if bytes.find(word, "=") < 0 && (bytes.equal(word, "--output") || bytes.equal(word, "--repo") || bytes.equal(word, "--key") || bytes.equal(word, "--expect") || bytes.equal(word, "--author") || bytes.equal(word, "--time") || bytes.equal(word, "--grant") || len(word) > 8 && bytes.equal(word[0..8], "--usage-") || bytes.equal(word, "--grant-add") || bytes.equal(word, "--grant-delete") || bytes.equal(word, "--intent-prompt") || bytes.equal(word, "--intent-model") || bytes.equal(word, "--intent-session") || bytes.equal(word, "--intent-issue")) {
+        } else if bytes.find(word, "=") < 0 && (bytes.equal(word, "--output") || bytes.equal(word, "--repo") || bytes.equal(word, "--key") || bytes.equal(word, "--expect") || bytes.equal(word, "--author") || bytes.equal(word, "--time") || bytes.equal(word, "--attempt") || bytes.equal(word, "--grant") || len(word) > 8 && bytes.equal(word[0..8], "--usage-") || bytes.equal(word, "--grant-add") || bytes.equal(word, "--grant-delete") || bytes.equal(word, "--intent-prompt") || bytes.equal(word, "--intent-model") || bytes.equal(word, "--intent-session") || bytes.equal(word, "--intent-issue")) {
             n = n + 1;
         }
         if positional {
@@ -897,6 +916,40 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
         }
         return clivcsout.refused(heap, io, "record", "`--usage-input`, `--usage-output` and `--usage-calls` are whole numbers; `--usage-cost` is a number with its table, `--usage-prices NAME`", "bad-argument");
     }
+    // An attempt (#904, `docs/vcs-cli.md` section 20): a task name, its reason, and none of the options that name a ref to compare or a gate to sign.
+    let (task_at, task_off) = opts.named(args, "--attempt");
+    var task = buffer.empty(heap, 0);
+    var task_bad = 0;
+    if task_at >= 0 {
+        task = buffer.append(heap, task, opts.value_of(args, task_at, task_off));
+        let (key_at, key_off) = opts.named(args, "--key");
+        if !vcsattempt.valid_task(opts.value_of(args, task_at, task_off)) {
+            task_bad = 1;
+        } else if !has_intent {
+            task_bad = 2;
+        } else if options.dry || options.expect_at >= 0 || key_at >= 0 {
+            task_bad = 3;
+        }
+    }
+    if task_bad != 0 {
+        buffer.drop(heap, task);
+        buffer.drop(heap, usage);
+        buffer.drop(heap, grant);
+        buffer.drop(heap, author);
+        buffer.drop(heap, prompt);
+        buffer.drop(heap, model);
+        buffer.drop(heap, session);
+        buffer.drop(heap, issue);
+        buffer.drop(heap, expect);
+        buffer.drop(heap, selected);
+        if task_bad == 1 {
+            return clivcsout.refused(heap, io, "record", "an attempt's task is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`", "bad-argument");
+        }
+        if task_bad == 2 {
+            return clivcsout.refused(heap, io, "record", "an attempt is kept with its reason: pass `--intent-prompt` with `--attempt`", "bad-argument");
+        }
+        return clivcsout.refused(heap, io, "record", "`--attempt` records a new ref: it takes no `--dry-run`, `--expect` or `--key`", "bad-argument");
+    }
     let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
     let signing = clivcsmore.signer(heap, io, args, vcs, "record");
     let (seed, signer_status, signer_code) = vcsstore.parts(signing);
@@ -911,54 +964,64 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
                             borrow model as &mb in {
                                 borrow session as &nb in {
                                     borrow issue as &ib in {
-                                        borrow usage as &utb in {
-                                            borrow grant as &gtb in {
-                                                borrow expect as &eb in {
-                                                    let answer = vcsrecord.record_command(heap, io, root, vcs, contents(s), buffer.bytes(sb), buffer.bytes(ab), has_intent, buffer.bytes(pb), buffer.bytes(mb), buffer.bytes(nb), buffer.bytes(ib), buffer.bytes(eb), options.dry, no_gate, bad_time, time, now, buffer.bytes(zb), buffer.bytes(gtb), buffer.bytes(utb));
-                                                    let (doc, status, errno) = vcsstore.parts(answer);
-                                                    if status == 15 {
-                                                        var lock = buffer.append(heap, buffer.empty(heap, len(rootpath) + 24), rootpath);
-                                                        lock = buffer.append(heap, lock, "/.cancho/vcs/lock");
-                                                        borrow doc as &db in {
-                                                            borrow lock as &lb in {
-                                                                code = lock_held(heap, io, "record", buffer.bytes(lb), buffer.bytes(db), now);
+                                        borrow task as &tkb in {
+                                            borrow usage as &utb in {
+                                                borrow grant as &gtb in {
+                                                    borrow expect as &eb in {
+                                                        let answer = vcsrecord.record_command(heap, io, root, vcs, contents(s), buffer.bytes(sb), buffer.bytes(ab), has_intent, buffer.bytes(pb), buffer.bytes(mb), buffer.bytes(nb), buffer.bytes(ib), buffer.bytes(eb), options.dry, no_gate, bad_time, time, now, buffer.bytes(zb), buffer.bytes(gtb), buffer.bytes(utb), buffer.bytes(tkb));
+                                                        let (doc, status, errno) = vcsstore.parts(answer);
+                                                        if status == 15 {
+                                                            var lock = buffer.append(heap, buffer.empty(heap, len(rootpath) + 24), rootpath);
+                                                            lock = buffer.append(heap, lock, "/.cancho/vcs/lock");
+                                                            borrow doc as &db in {
+                                                                borrow lock as &lb in {
+                                                                    code = lock_held(heap, io, "record", buffer.bytes(lb), buffer.bytes(db), now);
+                                                                }
                                                             }
-                                                        }
-                                                        buffer.drop(heap, lock);
-                                                        buffer.drop(heap, doc);
-                                                    } else if status == 51 {
-                                                        borrow doc as &db in {
-                                                            let said = clivcsout.gate_document(heap, "record", buffer.bytes(db));
-                                                            borrow said as &sd in {
-                                                                buffer.write(io, sd);
+                                                            buffer.drop(heap, lock);
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 51 {
+                                                            borrow doc as &db in {
+                                                                let said = clivcsout.gate_document(heap, "record", buffer.bytes(db));
+                                                                borrow said as &sd in {
+                                                                    buffer.write(io, sd);
+                                                                }
+                                                                buffer.drop(heap, said);
                                                             }
-                                                            buffer.drop(heap, said);
+                                                            code = 1;
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 61 {
+                                                            borrow doc as &db in {
+                                                                code = clivcsout.refused_with(heap, io, "record", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change", "ref", buffer.bytes(db));
+                                                            }
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 63 {
+                                                            code = clivcsout.refused(heap, io, "record", "the working copy has no difference from HEAD: there is nothing to try", "nothing-to-record");
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 0 && buffer.size(tkb) > 0 {
+                                                            borrow doc as &db in {
+                                                                code = vcsattempt.said(heap, io, buffer.bytes(db), buffer.bytes(tkb));
+                                                            }
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 62 {
+                                                            borrow doc as &db in {
+                                                                code = vcsgrant.said(heap, io, buffer.bytes(db));
+                                                            }
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 52 {
+                                                            code = clivcsout.refused(heap, io, "record", "`--time` is unix seconds", "bad-argument");
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 50 {
+                                                            code = clivcsout.refused(heap, io, "record", "the repository is empty and so is the working copy", "nothing-to-record");
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 14 {
+                                                            borrow doc as &db in {
+                                                                code = moved_said(heap, io, "record", buffer.bytes(db));
+                                                            }
+                                                            buffer.drop(heap, doc);
+                                                        } else {
+                                                            code = clivcsout.answered(heap, io, "record", vcsstore.Object { bytes: doc, status: status, errno: errno }, buffer.bytes(eb));
                                                         }
-                                                        code = 1;
-                                                        buffer.drop(heap, doc);
-                                                    } else if status == 61 {
-                                                        borrow doc as &db in {
-                                                            code = clivcsout.refused_with(heap, io, "record", "the branch moves only to a change signed by a trusted key: pass `--key NAME`", "unsigned-change", "ref", buffer.bytes(db));
-                                                        }
-                                                        buffer.drop(heap, doc);
-                                                    } else if status == 62 {
-                                                        borrow doc as &db in {
-                                                            code = vcsgrant.said(heap, io, buffer.bytes(db));
-                                                        }
-                                                        buffer.drop(heap, doc);
-                                                    } else if status == 52 {
-                                                        code = clivcsout.refused(heap, io, "record", "`--time` is unix seconds", "bad-argument");
-                                                        buffer.drop(heap, doc);
-                                                    } else if status == 50 {
-                                                        code = clivcsout.refused(heap, io, "record", "the repository is empty and so is the working copy", "nothing-to-record");
-                                                        buffer.drop(heap, doc);
-                                                    } else if status == 14 {
-                                                        borrow doc as &db in {
-                                                            code = moved_said(heap, io, "record", buffer.bytes(db));
-                                                        }
-                                                        buffer.drop(heap, doc);
-                                                    } else {
-                                                        code = clivcsout.answered(heap, io, "record", vcsstore.Object { bytes: doc, status: status, errno: errno }, buffer.bytes(eb));
                                                     }
                                                 }
                                             }
@@ -972,6 +1035,7 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
             }
         }
     }
+    buffer.drop(heap, task);
     buffer.drop(heap, usage);
     buffer.drop(heap, grant);
     buffer.drop(heap, seed);

@@ -1,0 +1,319 @@
+edition 12;
+module selfhost.vcsattempt;
+
+// vcsattempt.cho -- the attempts of `cancho vcs` (#904, `docs/vcs-cli.md` section 20): a change recorded by `record --attempt TASK`, kept at the ref
+// `attempts/TASK/N`, not on a branch.
+//
+//   valid_task(task) -> whether `task` is a task name: 1 to 64 bytes of letters, digits, `_`, `-` and `.`, not starting with `.`
+//   next_ref(heap, vcs, task) -> the ref `attempts/TASK/N` of the next attempt (N one more than the greatest taken), or the listing's status
+//   listing(heap, vcs, scratch, task) -> the document of `log --attempts TASK`
+//
+// An attempt the gate refused says so in its change, as the attestation `gate:cancho-check:refused:RULE:PATH`; an attempt without one is `open`.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsout;
+import selfhost.jsonread;
+import selfhost.jsonwrite;
+import selfhost.vcschange;
+import selfhost.vcsrepo;
+import selfhost.vcsstore;
+
+pub fn valid_task[&t](task: &t [byte]) -> [] bool {
+    if len(task) == 0 || len(task) > 64 || task[0] == byte_of(46) {
+        return false;
+    }
+    var k = 0;
+    while k < len(task) {
+        let c = int_of(task[k]);
+        let word = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122;
+        if !word && c != 95 && c != 45 && c != 46 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The number a ref name ends in (`attempts/T/12` is 12), or 0 when its last component is not a number of at most 9 digits.
+fn number_of[&n](name: &n [byte]) -> [] int {
+    var cut = len(name);
+    while cut > 0 && name[cut - 1] != byte_of(47) {
+        cut = cut - 1;
+    }
+    let digits = name[cut..len(name)];
+    if len(digits) == 0 || len(digits) > 9 {
+        return 0;
+    }
+    var n = 0;
+    var k = 0;
+    while k < len(digits) {
+        let c = int_of(digits[k]);
+        if c < 48 || c > 57 {
+            return 0;
+        }
+        n = n * 10 + c - 48;
+        k = k + 1;
+    }
+    return n;
+}
+
+// The prefix `attempts/TASK` of the refs of a task.
+fn prefix_of[&h, &t](heap: &!h Heap, task: &t [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(task) + 16), "attempts/"), task);
+}
+
+// The greatest number among the lines `NAME ID` of `listed`, 0 when there are none.
+fn greatest[&l](listed: &l [byte]) -> [] int {
+    var best = 0;
+    var at = 0;
+    while at < len(listed) {
+        var eol = at;
+        while eol < len(listed) && listed[eol] != byte_of(10) {
+            eol = eol + 1;
+        }
+        var sp = at;
+        while sp < eol && listed[sp] != byte_of(32) {
+            sp = sp + 1;
+        }
+        let n = number_of(listed[at..sp]);
+        if n > best {
+            best = n;
+        }
+        at = eol + 1;
+    }
+    return best;
+}
+
+// The refs of the task as `list_refs` gives them: lines `NAME ID`.
+fn refs_of[&h, &d, &t](heap: &!h Heap, vcs: &d Dir, task: &t [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    let prefix = prefix_of(heap, task);
+    var text = buffer.empty(heap, 0);
+    var status = 0;
+    var errno = 0;
+    borrow prefix as &pb in {
+        let listed = vcsstore.list_refs(heap, vcs, buffer.bytes(pb));
+        let (t, st, er) = vcsstore.parts(listed);
+        buffer.drop(heap, text);
+        text = t;
+        status = st;
+        errno = er;
+    }
+    buffer.drop(heap, prefix);
+    return vcsstore.Object { bytes: text, status: status, errno: errno };
+}
+
+pub fn next_ref[&h, &d, &t](heap: &!h Heap, vcs: &d Dir, task: &t [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    let listed = refs_of(heap, vcs, task);
+    let (text, status, errno) = vcsstore.parts(listed);
+    if status != 0 {
+        return vcsstore.Object { bytes: text, status: status, errno: errno };
+    }
+    var next = 0;
+    borrow text as &tb in {
+        next = greatest(buffer.bytes(tb)) + 1;
+    }
+    buffer.drop(heap, text);
+    var name = buffer.push(heap, prefix_of(heap, task), byte_of(47));
+    name = buffer.push_nat(heap, name, next);
+    return vcsstore.Object { bytes: name, status: 0, errno: 0 };
+}
+
+// `{"change": ID, "number": N, "ref": REF, "task": TASK}` on one line: what a record that kept an attempt says of it.
+pub fn kept_json[&h, &r, &i, &t](heap: &!h Heap, ref: &r [byte], id: &i [byte], task: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 160), "{\"change\":");
+    b = jsonwrite.string(heap, b, id);
+    b = buffer.append(heap, b, ",\"number\":");
+    b = buffer.push_nat(heap, b, number_of(ref));
+    b = buffer.append(heap, b, ",\"ref\":");
+    b = jsonwrite.string(heap, b, ref);
+    b = buffer.append(heap, b, ",\"task\":");
+    b = jsonwrite.string(heap, b, task);
+    return buffer.push(heap, b, byte_of(125));
+}
+
+// The document of a record that kept an attempt the gate passed (or did not run on).
+pub fn kept_document[&h, &r, &i, &t](heap: &!h Heap, ref: &r [byte], id: &i [byte], task: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    let kept = kept_json(heap, ref, id, task);
+    borrow kept as &kb in {
+        b = buffer.append(heap, vcsrepo.member(heap, b, 1, true, "attempt"), buffer.bytes(kb));
+    }
+    buffer.drop(heap, kept);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "command"), "\"record\"");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "true");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "outcome"), "\"open\"");
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+// What `record --attempt` prints, to `io`, from `packed` (`vcsrecord.record_command`: the ref, a NUL, the change's id, and, when the gate refused, a NUL and
+// the path, a NUL, the rule's tag, a NUL, its sentence): the document of an open attempt, exit 0, or the `gate-failed` refusal with the attempt in it, exit 1.
+pub fn said[&h, &i, &p, &t](heap: &!h Heap, io: &!i Io, packed: &p [byte], task: &t [byte]) -> [heap, io_write] int {
+    let first = bytes.find(packed, "\0");
+    let rest = packed[first + 1..len(packed)];
+    var second = bytes.find(rest, "\0");
+    var refused = true;
+    if second < 0 {
+        second = len(rest);
+        refused = false;
+    }
+    let kept = kept_json(heap, packed[0..first], rest[0..second], task);
+    if refused {
+        borrow kept as &kb in {
+            let doc = clivcsout.gate_document_with(heap, "record", rest[second + 1..len(rest)], buffer.bytes(kb));
+            borrow doc as &db in {
+                buffer.write(io, db);
+            }
+            buffer.drop(heap, doc);
+        }
+    } else {
+        let doc = kept_document(heap, packed[0..first], rest[0..second], task);
+        borrow doc as &db in {
+            buffer.write(io, db);
+        }
+        buffer.drop(heap, doc);
+    }
+    buffer.drop(heap, kept);
+    if refused {
+        return 1;
+    }
+    return 0;
+}
+
+// The id the line of `listed` for the attempt `n` holds, or an empty slice.
+fn id_of[&l](listed: &l [byte], n: int) -> [] &l [byte] {
+    var at = 0;
+    while at < len(listed) {
+        var eol = at;
+        while eol < len(listed) && listed[eol] != byte_of(10) {
+            eol = eol + 1;
+        }
+        var sp = at;
+        while sp < eol && listed[sp] != byte_of(32) {
+            sp = sp + 1;
+        }
+        if number_of(listed[at..sp]) == n && sp + 1 < eol {
+            return listed[sp + 1..eol];
+        }
+        at = eol + 1;
+    }
+    return listed[0..0];
+}
+
+// One attempt of the document: `out` with the object of the change `id`, at the ref `ref`, number `n`.
+fn entry[&h, &d, &s, &i, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], out: buffer.Buffer, first: bool, id: &i [byte], ref: &r [byte], n: int) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int) {
+    let got = vcsstore.get(heap, vcs, scratch, "change", id);
+    let (data, status, errno) = vcsstore.parts(got);
+    var b = out;
+    var code = status;
+    if status == 0 {
+        borrow data as &db in {
+            let src = buffer.bytes(db);
+            let jm = box_slice(heap, jsonread.size_for(src), 0);
+            borrow mut jm as &!w in {
+                let m = contents(w);
+                if vcschange.read(m, src) != 0 {
+                    code = 3;
+                } else {
+                    if !first {
+                        b = buffer.push(heap, b, byte_of(44));
+                    }
+                    b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(123));
+                    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, true, "change"), id);
+                    b = vcsrepo.emit_intent(heap, vcsrepo.member(heap, b, 3, false, "intent"), 3, m, src);
+                    b = vcschange.number(heap, vcsrepo.member(heap, b, 3, false, "number"), n);
+                    // The outcome: refused when the change holds the gate's refusal, else open.
+                    var rule = src[0..0];
+                    var path = src[0..0];
+                    var refused = false;
+                    let count = vcschange.list_count(m, src, "attestations");
+                    var k = 0;
+                    while k < count {
+                        let item = vcschange.list_item(m, src, "attestations", k, "");
+                        if bytes.starts_with(item, "gate:cancho-check:refused:") {
+                            let rest = item[26..len(item)];
+                            var colon = 0;
+                            while colon < len(rest) && rest[colon] != byte_of(58) {
+                                colon = colon + 1;
+                            }
+                            refused = true;
+                            rule = rest[0..colon];
+                            if colon < len(rest) {
+                                path = rest[colon + 1..len(rest)];
+                            }
+                        }
+                        k = k + 1;
+                    }
+                    if refused {
+                        b = buffer.append(heap, vcsrepo.member(heap, b, 3, false, "outcome"), "\"refused\"");
+                        b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "path"), path);
+                    } else {
+                        b = buffer.append(heap, vcsrepo.member(heap, b, 3, false, "outcome"), "\"open\"");
+                    }
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 3, false, "ref"), ref);
+                    if refused {
+                        b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "rule"), rule);
+                    }
+                    b = vcschange.number(heap, vcsrepo.member(heap, b, 3, false, "time"), vcschange.time(m, src));
+                    b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(125));
+                }
+            }
+            unbox_slice(heap, jm);
+        }
+    }
+    buffer.drop(heap, data);
+    return (b, code);
+}
+
+pub fn listing[&h, &d, &s, &t](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], task: &t [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    let listed = refs_of(heap, vcs, task);
+    let (text, status, errno) = vcsstore.parts(listed);
+    if status != 0 {
+        return vcsstore.Object { bytes: text, status: status, errno: errno };
+    }
+    var items = buffer.empty(heap, 0);
+    var rows = 0;
+    var code = 0;
+    borrow text as &tb in {
+        let all = buffer.bytes(tb);
+        let top = greatest(all);
+        var n = 1;
+        while n <= top && code == 0 {
+            let id = id_of(all, n);
+            if len(id) > 0 {
+                var ref = buffer.append(heap, buffer.empty(heap, len(task) + 24), "attempts/");
+                ref = buffer.push(heap, buffer.append(heap, ref, task), byte_of(47));
+                ref = buffer.push_nat(heap, ref, n);
+                borrow ref as &rb in {
+                    let (more, why) = entry(heap, vcs, scratch, items, rows == 0, id, buffer.bytes(rb), n);
+                    items = more;
+                    code = why;
+                }
+                buffer.drop(heap, ref);
+                rows = rows + 1;
+            }
+            n = n + 1;
+        }
+    }
+    buffer.drop(heap, text);
+    var b = vcsrepo.member(heap, buffer.push(heap, buffer.empty(heap, 256), byte_of(123)), 1, true, "attempts");
+    if rows == 0 {
+        b = buffer.append(heap, b, "[]");
+    } else {
+        b = buffer.push(heap, b, byte_of(91));
+        borrow items as &ib in {
+            b = buffer.append(heap, b, buffer.bytes(ib));
+        }
+        b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(93));
+    }
+    buffer.drop(heap, items);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "command"), "\"log\"");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "true");
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "task"), task);
+    b = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    if code != 0 {
+        buffer.drop(heap, b);
+        return vcsrepo.failed(heap, code);
+    }
+    return vcsstore.Object { bytes: b, status: 0, errno: 0 };
+}
