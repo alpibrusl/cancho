@@ -100,7 +100,7 @@ cannot be recorded. Hunk-level recording is not offered; a change is made of who
 |---|---|---|
 | start | `init`, `clone <url\|path>`, `import-git <dir>` | `import-git` reads a git repository's objects **in cancho** (loose objects and packs; zlib and delta decoding are the work), never by running `git`; it makes the whole history, one change per commit, with the commit message as the unattributed intent prompt |
 | see | `status`, `diff [a [b]]`, `show <change>`, `log`, `blame <path\|decl>`, `cat <change> <path>`, `tree <change> [prefix]` (section 16) | `diff` is by declaration for a `.cho` file (added, removed, signature-changed, body-changed, renamed) and by lines for anything else, in one JSON document; `log` filters by `--intent`, `--session`, `--path`, `--decl`, `--issue`; `blame` names the change **and its intent** that last touched a line or a declaration |
-| record | `record [paths] --intent-prompt .. --intent-model .. --intent-session ..` | runs the gate; refuses on failure with the tag; returns the change id |
+| record | `record [paths] --intent-prompt .. --intent-model .. --intent-session ..` | runs the gate; refuses on failure with the tag; returns the change id. `--grant`, `--grant-add`, `--grant-delete` name the paths it may touch (section 18) |
 | undo | `revert <change>`, `restore <paths> [--from <change>]`, `reset-ref <ref> --expect <id> --to <change>` | `revert` records a new change that undoes one; nothing rewrites history, there is no `rebase` (a replay is `replay`, below) |
 | branch | `branch {list,create,delete}`, `switch <ref>`, `tag` | `switch` refuses over uncommitted changes unless `--keep` (carry) or `--discard` |
 | combine | `merge <ref>`, `conflicts`, `resolve <path\|decl> --take {ours,theirs,base} \| --with <file>`, `merge --abort` | section 6 |
@@ -478,6 +478,7 @@ The others, as the store and the commands produce them (`compiler/clivcsout.cho`
 
 | tag | fields today | next step | open gap |
 |---|---|---|---|
+| `path-not-granted` (`record`, section 18) | `action` (`add`, `change` or `delete`), `path` (the first path the grant does not allow) | record within the grant, or ask whoever gave it for a wider one | none |
 | `ref-moved` (branch, switch) | `current`, `expected` (absent for switch), `ref` | as above | none |
 | `ref-moved` (record, revert) | `current` (the change the ref is at, or null), `expected` (the `--expect` change; else the change HEAD was on; or `absent`), `ref` (`heads/NAME`, or `HEAD` when detached) | re-read the ref and retry | none |
 | `dirty-working-copy` (switch, revert) | `paths` | record or restore, or switch with `--keep` or `--discard` | none |
@@ -525,3 +526,74 @@ the exit status (3) stay. `vcs merge`'s write failure keeps its bare refusal: `f
 no test reaches that failure, so it is left for #988. The `chain-broken` row is not open: a problem that is not an
 attestation has no link to name, by design, and `verify` lists it in `problems`. To measure: `tests/commands/vcs_repo.sh`
 reads `errno` and `path` on the `apply` refusals and `errno` on the `restore` one. **Built and measured:** `restore` where a file became a directory carries `errno` (20 on Linux; the test asks only that it is there, since the number is the OS's); `apply` carries `errno` 2 and `path` for an edits file and for an edited file that are not there; `attest` carries `errno` 2 and `path` for an output file that is not there. No row of this section is open.
+
+## 18. Path grants, enforced by `record` (#894) *(built)*
+
+`docs/vcs-agent-first.md` P6: an agent records on a grant, and the store enforces it, not each tool. Today the only
+enforcement is `cancho-code`'s own (`src/change.cho`, `path_tag_in`, read 2026-12-07): a path a builder writes must be
+a `.cho` file under `tests/` or in the repository's sources, else `path-outside`. Any other tool that records would
+have to write that check again.
+
+**The grant.** `record` takes three options, each any number of times, each with a pattern:
+
+| option | what it allows |
+|---|---|
+| `--grant PATTERN` | changing a file that HEAD has (its content or its mode) |
+| `--grant-add PATTERN` | adding a file HEAD does not have |
+| `--grant-delete PATTERN` | deleting a file HEAD has |
+
+The three are separate: `--grant-add` does not allow a change. A pattern is a path relative to the repository's root
+with at most one `*`, which stands for any run of bytes, `/` included. So `src/main.cho` is one file, `src/*` a
+directory and all under it, `src/*.cho` its `.cho` files at any depth. A pattern that is empty, starts with `/`, has two
+`*`, or has a `..` component is refused `bad-argument`. `cancho-code`'s rule for a repository whose sources are `src`
+is `--grant 'src/*.cho' --grant-add 'src/*.cho' --grant 'tests/*.cho' --grant-add 'tests/*.cho'`; "a builder may only
+write existing `src/` files or `tests/`" is the same without the second option.
+
+**The check.** With at least one of the three options, `record` compares every path its change touches (the selected
+paths that differ from HEAD) with the grant, before the gate runs: an added path needs a `--grant-add` pattern that
+matches it, a changed one a `--grant`, a deleted one a `--grant-delete`. The first path, in the tree's order, that has
+none refuses the whole record with **`path-not-granted`**, which carries `path` and `action` (`add`, `change` or
+`delete`); nothing is stored. `--dry-run` checks the same way, so an agent can ask before it records. Without any of
+the options nothing is checked, as before.
+
+**The grant is part of the intent.** A change recorded under a grant stores it:
+`"intent": {..., "grant": {"change": [..], "add": [..], "delete": [..]}}`, the patterns as given, in the order given.
+`show` prints it. A grant therefore needs an intent: the options without `--intent-prompt` are refused
+`bad-argument`. A change without a grant has no `grant` member, so the id of every existing change stays what it is.
+`replay` carries the grant of the change it applies again, as it carries the rest of the intent, and does not check
+it again: the paths are the same and the grant was checked when the change was made. `revert` records no grant.
+
+**What this does not do, said plainly.**
+
+* The grant is given by whoever runs `record`. It protects against an agent whose *output* is recorded by a tool (the
+  builder case: the model writes files, `cancho-code` runs `record`), not against a caller that leaves the options
+  out. A branch that refuses a record without a grant, or grants stored per session by a person's key, needs the
+  signatures of #895 and is left to it.
+* A pattern has one `*`; there is no "all but". `cancho-code` also limits the bytes of a path (letters, digits,
+  `_ - . /`) and refuses hidden components; the first is its own choice and stays its own, the second `record`
+  already does for `.cancho` and `.git` only.
+* `export-git` does not write the grant into the commit; the trailers stay as they are.
+
+**To measure.** A record inside its grant (stored, and `show` prints the grant); an added file with only `--grant`
+(`path-not-granted`, `add`); a changed file outside the patterns (`change`); a deletion without `--grant-delete`
+(`delete`); a bad pattern and a grant without an intent (`bad-argument`); `--dry-run` refusing the same way; a replay
+that carries the grant. Then `cancho-code`'s refusals: its tests name the paths it refuses `path-outside`, and the
+same paths must be refused here under the grant above.
+
+**Built (#894).** `compiler/vcsgrant.cho` (the patterns, the check, the grant's JSON, the refusal), the grant threaded
+through `vcsrecord.record_command` and `changed` into the intent (`vcschange.intent_granted`), `show` and `record`'s
+own document printing it (`vcsrepo.emit_intent`), `replay` carrying it (`vcschange.intent_grant`). Measured by
+`tests/commands/vcs_grant.sh`, every case of "To measure" above: G1 a change within the grant is recorded and `show`
+prints `"grant": {"change":["src/*.cho","tests/*.cho"],"add":["tests/*.cho"],"delete":[]}`; G2 a new file under `src/`
+is `path-not-granted`, `add`; G3 a changed `README.md`, `change`; G4 a deleted file, `delete`; G5 a pattern with two
+`*` and one with `..`, and G6 a grant without an intent, `bad-argument`; G7 `--dry-run` refuses as G3; G8 a new test
+file and a changed one are recorded; G9 the replayed change holds the same grant; G10 a record without a grant checks
+nothing. **`cancho-code`'s verdicts:** its `scripts/test-repo-patch.sh` holds 20 paths that its `path_tag_in` answers
+`ok` or `path-outside` for, over two areas (`src` and `tests`; a project's `lib/plot tools/plot one/file.cho` and
+`tests`). Each, as a new file recorded under the grant that says that area, gets the same verdict: the 9 `ok` are
+allowed and the 11 `path-outside` are `path-not-granted` (C1 and C2 of the same script). **Not measured, and not
+done:** `cancho-code` does not record through `cancho vcs` today (it writes files into its own checkout and no call
+of `vcs record` is in its sources), so "it drops its own check" is a change in that repository, which this one cannot
+make; what is measured is that the check it would drop is the one `record` now makes. Its 10 other verdicts
+(`path-dotdot`, `path-chars`, `path-component`, `path-git`, `path-absolute`) are about the form of a path, not the
+area, and stay its own. The grant's JSON is written on one line inside the indented documents.

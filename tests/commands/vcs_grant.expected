@@ -1,0 +1,308 @@
+== G1 a change within the grant
+{
+  "branch": "work",
+  "change": "<id>",
+  "command": "record",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn twice",
+      "path": "src/lib.cho"
+    }
+  ],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [
+      "src/lib.cho"
+    ],
+    "ran": true
+  },
+  "intent": {
+    "grant": {"change":["src/*.cho","tests/*.cho"],"add":["tests/*.cho"],"delete":[]},
+    "prompt": "G1 a change within the grant",
+    "session": "s1"
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "recorded": true,
+  "touched": [
+    "src/lib.cho"
+  ],
+  "tree": "<id>",
+  "unchanged": false
+}
+exit 0
+== G1 show
+{
+  "attestations": [
+    "gate:cancho-check:ok:1"
+  ],
+  "author": "Ada <ada@example.com>",
+  "change": "<id>",
+  "command": "show",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn twice",
+      "path": "src/lib.cho"
+    }
+  ],
+  "edits": [],
+  "files": [
+    {
+      "path": "src/lib.cho",
+      "state": "modified"
+    }
+  ],
+  "intent": {
+    "grant": {"change":["src/*.cho","tests/*.cho"],"add":["tests/*.cho"],"delete":[]},
+    "prompt": "G1 a change within the grant",
+    "session": "s1"
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "subject": "G1 a change within the grant",
+  "time": 200,
+  "tree": "<id>",
+  "tz": "+0000"
+}
+exit 0
+== G2 a new file under src
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "action": "add",
+    "message": "the grant of this record does not allow this path: record within the grant, or ask for a wider one",
+    "path": "src/extra.cho",
+    "tag": "path-not-granted"
+  }
+}
+exit 1
+== G3 a change outside the patterns
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "action": "change",
+    "message": "the grant of this record does not allow this path: record within the grant, or ask for a wider one",
+    "path": "README.md",
+    "tag": "path-not-granted"
+  }
+}
+exit 1
+== G4 a deletion
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "action": "delete",
+    "message": "the grant of this record does not allow this path: record within the grant, or ask for a wider one",
+    "path": "src/main.cho",
+    "tag": "path-not-granted"
+  }
+}
+exit 1
+== G5 a pattern with two stars
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "a grant's pattern is a path relative to the root with at most one `*` and no `..`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G5 a pattern with ..
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "a grant's pattern is a path relative to the root with at most one `*` and no `..`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G6 a grant without an intent
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "a grant is stored in the intent: pass `--intent-prompt` with `--grant`, `--grant-add` or `--grant-delete`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G7 a dry run outside the grant
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "action": "change",
+    "message": "the grant of this record does not allow this path: record within the grant, or ask for a wider one",
+    "path": "README.md",
+    "tag": "path-not-granted"
+  }
+}
+exit 1
+== G8 a new test file and a changed one
+{
+  "branch": "work",
+  "change": "<id>",
+  "command": "record",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn checks",
+      "path": "tests/lib_test.cho"
+    },
+    {
+      "kind": "added",
+      "name": "fn more",
+      "path": "tests/more_test.cho"
+    }
+  ],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [
+      "tests/lib_test.cho",
+      "tests/more_test.cho"
+    ],
+    "ran": true
+  },
+  "intent": {
+    "grant": {"change":["src/*.cho","tests/*.cho"],"add":["tests/*.cho"],"delete":[]},
+    "prompt": "G8 a new test file and a changed one",
+    "session": "s1"
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "recorded": true,
+  "touched": [
+    "tests/lib_test.cho",
+    "tests/more_test.cho"
+  ],
+  "tree": "<id>",
+  "unchanged": false
+}
+exit 0
+== G9 replay onto main
+{
+  "change": "<id>",
+  "command": "replay",
+  "dry_run": false,
+  "ok": true,
+  "onto": "main",
+  "replayed": "<id>",
+  "result": "moved",
+  "touched": [
+    "tests/lib_test.cho",
+    "tests/more_test.cho"
+  ],
+  "unchanged": false
+}
+exit 0
+== G9 show
+{
+  "attestations": [
+    "gate:cancho-check:ok:2"
+  ],
+  "author": "Ada <ada@example.com>",
+  "change": "<id>",
+  "command": "show",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn checks",
+      "path": "tests/lib_test.cho"
+    },
+    {
+      "kind": "added",
+      "name": "fn more",
+      "path": "tests/more_test.cho"
+    }
+  ],
+  "edits": [],
+  "files": [
+    {
+      "path": "tests/lib_test.cho",
+      "state": "modified"
+    },
+    {
+      "path": "tests/more_test.cho",
+      "state": "added"
+    }
+  ],
+  "intent": {
+    "grant": {"change":["src/*.cho","tests/*.cho"],"add":["tests/*.cho"],"delete":[]},
+    "prompt": "G8 a new test file and a changed one",
+    "session": "s1"
+  },
+  "ok": true,
+  "origin": "<id>",
+  "parents": [
+    "<id>"
+  ],
+  "subject": "G8 a new test file and a changed one",
+  "time": 400,
+  "tree": "<id>",
+  "tz": "+0000"
+}
+exit 0
+== G10 no grant
+{
+  "branch": "work",
+  "change": "<id>",
+  "command": "record",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "no grant"
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "recorded": true,
+  "touched": [
+    "README.md"
+  ],
+  "tree": "<id>",
+  "unchanged": false
+}
+exit 0
+== C1 the area src and tests
+src/a.cho: cancho-code ok, record ok
+tests/a_test.cho: cancho-code ok, record ok
+src/sub/dir/a.cho: cancho-code ok, record ok
+lib/a.cho: cancho-code path-outside, record path-not-granted
+README.md: cancho-code path-outside, record path-not-granted
+src/a.txt: cancho-code path-outside, record path-not-granted
+== C2 the area of a project: lib/plot, tools/plot, one/file.cho and tests
+lib/plot/a.cho: cancho-code ok, record ok
+lib/plot/sub/a.cho: cancho-code ok, record ok
+tools/plot/main.cho: cancho-code ok, record ok
+tests/a_test.cho: cancho-code ok, record ok
+one/file.cho: cancho-code ok, record ok
+src/a.cho: cancho-code path-outside, record path-not-granted
+lib/a.cho: cancho-code path-outside, record path-not-granted
+lib/plotter/a.cho: cancho-code path-outside, record path-not-granted
+lib/plot.cho: cancho-code path-outside, record path-not-granted
+one/file.cho/x.cho: cancho-code path-outside, record path-not-granted
+one/other.cho: cancho-code path-outside, record path-not-granted
+generated/x.cho: cancho-code path-outside, record path-not-granted
+lib/plot/a.txt: cancho-code path-outside, record path-not-granted
+lib/plot: cancho-code path-outside, record path-not-granted
