@@ -609,10 +609,10 @@ fn derive[&h, &i, &r, &d, &s, &q](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs:
 // ---- the change and its document ---------------------------------------------------------------------------------------------
 
 // The change object's bytes.
-fn change_bytes[&h, &t, &p, &a, &r, &m, &n, &u, &x, &y, &z, &gr](heap: &!h Heap, tree_id: &t [byte], parent: &p [byte], author: &a [byte], time: int, has_intent: bool, prompt: &r [byte], model: &m [byte], session: &n [byte], issue: &u [byte], decls: &x [byte], ndecls: int, edits: &y [byte], nedits: int, gate_count: int, gated: bool, prompt_raw: bool, origin: &z [byte], grant: &gr [byte]) -> [heap] buffer.Buffer {
+fn change_bytes[&h, &t, &p, &a, &r, &m, &n, &u, &x, &y, &z, &gr, &us](heap: &!h Heap, tree_id: &t [byte], parent: &p [byte], author: &a [byte], time: int, has_intent: bool, prompt: &r [byte], model: &m [byte], session: &n [byte], issue: &u [byte], decls: &x [byte], ndecls: int, edits: &y [byte], nedits: int, gate_count: int, gated: bool, prompt_raw: bool, origin: &z [byte], grant: &gr [byte], usage: &us [byte]) -> [heap] buffer.Buffer {
     var c = vcschange.open(heap, buffer.empty(heap, 512), tree_id, parent, author, time, "+0000");
     if has_intent {
-        c = vcschange.intent_granted(heap, c, prompt, model, session, issue, grant, prompt_raw);
+        c = vcschange.intent_granted(heap, c, prompt, model, session, issue, grant, usage, prompt_raw);
     }
     if ndecls > 0 {
         c = vcschange.decls_open(heap, c);
@@ -935,8 +935,8 @@ fn store[&h, &r, &d, &s, &t, &q, &c, &i, &b, &e, &x, &y, &g, &z](heap: &!h Heap,
 }
 
 // The rest of `record` once the new tree differs from HEAD's: the gate, the declarations and edits, the change, and (unless `dry`) the storing. `how` is 0 for `record` (the answer is its document), 1 for `revert`, 2 for a `replay` onto the branch HEAD is on
-// and 3 for one onto another branch (the answer is the change's id); `origin` is the change a replay applies again, else empty. `grant` is the JSON of the grant the intent stores (#894), else empty.
-pub fn changed[&h, &i, &r, &d, &s, &t, &p, &q, &e, &b, &a, &m, &n, &u, &w, &x, &z, &o, &gr](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], touched: &p [byte], diffs: &q [byte], head_id: &e [byte], has_branch: bool, branch: &b [byte], author: &a [byte], has_intent: bool, prompt: &m [byte], model: &n [byte], session: &u [byte], issue: &w [byte], expect: &x [byte], dry: bool, no_gate: bool, bad_time: bool, how: int, prompt_raw: bool, time: int, now: int, seed: &z [byte], origin: &o [byte], grant: &gr [byte]) -> [heap, io_write, dir_read, dir_write, file_read, file_write] vcsstore.Object {
+// and 3 for one onto another branch (the answer is the change's id); `origin` is the change a replay applies again, else empty. `grant` is the JSON of the grant the intent stores (#894), else empty. `usage` is the JSON of the usage it stores (#897), else empty.
+pub fn changed[&h, &i, &r, &d, &s, &t, &p, &q, &e, &b, &a, &m, &n, &u, &w, &x, &z, &o, &gr, &us](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], touched: &p [byte], diffs: &q [byte], head_id: &e [byte], has_branch: bool, branch: &b [byte], author: &a [byte], has_intent: bool, prompt: &m [byte], model: &n [byte], session: &u [byte], issue: &w [byte], expect: &x [byte], dry: bool, no_gate: bool, bad_time: bool, how: int, prompt_raw: bool, time: int, now: int, seed: &z [byte], origin: &o [byte], grant: &gr [byte], usage: &us [byte]) -> [heap, io_write, dir_read, dir_write, file_read, file_write] vcsstore.Object {
     var note = "record";
     if how == 1 {
         note = "revert";
@@ -984,7 +984,7 @@ pub fn changed[&h, &i, &r, &d, &s, &t, &p, &q, &e, &b, &a, &m, &n, &u, &w, &x, &
         borrow decls as &db in {
             borrow edits as &eb in {
                 buffer.drop(heap, cbytes);
-                cbytes = change_bytes(heap, buffer.bytes(tb), head_id, author, time, has_intent, prompt, model, session, issue, buffer.bytes(db), ndecls, buffer.bytes(eb), nedits, count, !no_gate, prompt_raw, origin, grant);
+                cbytes = change_bytes(heap, buffer.bytes(tb), head_id, author, time, has_intent, prompt, model, session, issue, buffer.bytes(db), ndecls, buffer.bytes(eb), nedits, count, !no_gate, prompt_raw, origin, grant, usage);
             }
         }
     }
@@ -1054,7 +1054,7 @@ pub fn changed[&h, &i, &r, &d, &s, &t, &p, &q, &e, &b, &a, &m, &n, &u, &w, &x, &
 }
 
 // `record`: see the header. `time` is the change's own time; `now` the Unix time in seconds, for the lock's stamp and the ref's log.
-pub fn record_command[&h, &i, &r, &d, &s, &x, &a, &p, &m, &n, &u, &e, &z, &gr](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], selected: &x [byte], author: &a [byte], has_intent: bool, prompt: &p [byte], model: &m [byte], session: &n [byte], issue: &u [byte], expect: &e [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte], grant: &gr [byte]) -> [heap, io_write, dir_read, dir_write, file_read, file_write] vcsstore.Object {
+pub fn record_command[&h, &i, &r, &d, &s, &x, &a, &p, &m, &n, &u, &e, &z, &gr, &us](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], selected: &x [byte], author: &a [byte], has_intent: bool, prompt: &p [byte], model: &m [byte], session: &n [byte], issue: &u [byte], expect: &e [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte], grant: &gr [byte], usage: &us [byte]) -> [heap, io_write, dir_read, dir_write, file_read, file_write] vcsstore.Object {
     let head = vcsstatus.head_info(heap, vcs);
     let (branch, has_branch, head_id, hstatus) = vcsstatus.head_parts(head);
     var head_tree = buffer.empty(heap, 0);
@@ -1128,7 +1128,7 @@ pub fn record_command[&h, &i, &r, &d, &s, &x, &a, &p, &m, &n, &u, &e, &z, &gr](h
                         borrow touched as &pb in {
                             borrow diffs as &qb in {
                                 borrow grant_json as &gj in {
-                                    answer = changed(heap, io, root, vcs, scratch, buffer.bytes(tb), buffer.bytes(pb), buffer.bytes(qb), buffer.bytes(ib), has_branch, buffer.bytes(bb), author, has_intent, prompt, model, session, issue, expect, dry, no_gate, bad_time, 0, false, time, now, seed, "", buffer.bytes(gj));
+                                    answer = changed(heap, io, root, vcs, scratch, buffer.bytes(tb), buffer.bytes(pb), buffer.bytes(qb), buffer.bytes(ib), has_branch, buffer.bytes(bb), author, has_intent, prompt, model, session, issue, expect, dry, no_gate, bad_time, 0, false, time, now, seed, "", buffer.bytes(gj), usage);
                                 }
                             }
                         }

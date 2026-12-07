@@ -313,7 +313,7 @@ fn undone[&h, &i, &r, &d, &s, &t, &a, &b, &c, &e, &f, &g, &p, &k, &m, &n, &u, &x
                 borrow t2 as &tb in {
                     borrow diffs as &fb in {
                         borrow words as &wb in {
-                            let stored = vcsrecord.changed(heap, io, root, vcs, scratch, buffer.bytes(nb), buffer.bytes(tb), buffer.bytes(fb), head_id, has_branch, branch, author, true, buffer.bytes(wb), model, session, issue, expect, dry, no_gate, bad_time, 1, !has_user_intent, time, now, seed, "", "");
+                            let stored = vcsrecord.changed(heap, io, root, vcs, scratch, buffer.bytes(nb), buffer.bytes(tb), buffer.bytes(fb), head_id, has_branch, branch, author, true, buffer.bytes(wb), model, session, issue, expect, dry, no_gate, bad_time, 1, !has_user_intent, time, now, seed, "", "", "");
                             let (cid, ss, se) = vcsstore.parts(stored);
                             let (old, os, oe) = vcsstore.parts(answer);
                             buffer.drop(heap, old);

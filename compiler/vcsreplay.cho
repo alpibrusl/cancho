@@ -653,7 +653,7 @@ fn replayed[&h, &i, &r, &d, &s, &j, &x, &t, &a, &b, &c, &e, &g, &p, &u, &z](heap
                             borrow model as &mb in {
                                 borrow session as &eb in {
                                     borrow issue as &ib in {
-                                        let stored = vcsrecord.changed(heap, io, root, vcs, scratch, buffer.bytes(nb), buffer.bytes(pb), buffer.bytes(fb), onto_id, true, onto, buffer.bytes(wb), vcschange.has_intent(jm, src), vcschange.intent_part(jm, src, "prompt"), buffer.bytes(mb), buffer.bytes(eb), buffer.bytes(ib), expect, dry, no_gate, bad_time, how, true, time, now, seed, target, vcschange.intent_grant(jm, src));
+                                        let stored = vcsrecord.changed(heap, io, root, vcs, scratch, buffer.bytes(nb), buffer.bytes(pb), buffer.bytes(fb), onto_id, true, onto, buffer.bytes(wb), vcschange.has_intent(jm, src), vcschange.intent_part(jm, src, "prompt"), buffer.bytes(mb), buffer.bytes(eb), buffer.bytes(ib), expect, dry, no_gate, bad_time, how, true, time, now, seed, target, vcschange.intent_object(jm, src, "grant"), "");
                                         let (cid, ss, se) = vcsstore.parts(stored);
                                         if ss != 0 {
                                             answer = vcsstore.Object { bytes: cid, status: ss, errno: se };
