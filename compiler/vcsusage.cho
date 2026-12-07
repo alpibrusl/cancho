@@ -1,0 +1,119 @@
+edition 12;
+module selfhost.vcsusage;
+
+// vcsusage.cho -- the usage of `cancho vcs record` (#897, `docs/vcs-cli.md` section 19): what a change cost, as its intent stores it.
+//
+//   collect(heap, args) -> (usage, ok): the usage the words of the command give, as JSON (`{"input_tokens":N,..}`), empty when none is given; `ok` is
+//   false when a value is not of its form, or a cost comes without its price table or the reverse
+//
+// The options are `--usage-input`, `--usage-output`, `--usage-calls` (whole numbers of at most 18 digits), `--usage-cost` (digits, and at most one `.` with
+// digits on both sides, at most 32 bytes; stored as text, as written) and `--usage-prices` (the name of the price table). Each is read once: the last one given.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.jsonwrite;
+
+// Whether `text` is a whole number of at most 18 digits.
+fn whole[&t](text: &t [byte]) -> [] bool {
+    if len(text) == 0 || len(text) > 18 {
+        return false;
+    }
+    var k = 0;
+    while k < len(text) {
+        if int_of(text[k]) < 48 || int_of(text[k]) > 57 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Whether `text` is a cost: digits, and at most one `.` with a digit before and after it.
+fn cost[&t](text: &t [byte]) -> [] bool {
+    if len(text) == 0 || len(text) > 32 {
+        return false;
+    }
+    var dots = 0;
+    var k = 0;
+    while k < len(text) {
+        if text[k] == byte_of(46) {
+            dots = dots + 1;
+            if k == 0 || k + 1 == len(text) {
+                return false;
+            }
+        } else if int_of(text[k]) < 48 || int_of(text[k]) > 57 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return dots <= 1;
+}
+
+// `out` with the member `name` whose value is the number `text`, a comma before it unless it is the first.
+fn number[&h, &n, &t](heap: &!h Heap, out: buffer.Buffer, first: bool, name: &n [byte], text: &t [byte]) -> [heap] buffer.Buffer {
+    var b = out;
+    if !first {
+        b = buffer.push(heap, b, byte_of(44));
+    }
+    b = buffer.push(heap, jsonwrite.string(heap, b, name), byte_of(58));
+    // No leading zeros in a JSON number: `007` is written `7`.
+    var from = 0;
+    while from + 1 < len(text) && text[from] == byte_of(48) {
+        from = from + 1;
+    }
+    return buffer.append(heap, b, text[from..len(text)]);
+}
+
+pub fn collect[&h, &a](heap: &!h Heap, args: &a Args) -> [heap, args] (buffer.Buffer, bool) {
+    var b = buffer.push(heap, buffer.empty(heap, 96), byte_of(123));
+    var ok = true;
+    var first = true;
+    var k = 0;
+    while k < 3 {
+        var key = "--usage-input";
+        var name = "input_tokens";
+        if k == 1 {
+            key = "--usage-output";
+            name = "output_tokens";
+        }
+        if k == 2 {
+            key = "--usage-calls";
+            name = "calls";
+        }
+        let (at, off) = opts.named(args, key);
+        if at >= 0 {
+            let value = opts.value_of(args, at, off);
+            if !whole(value) {
+                ok = false;
+            } else {
+                b = number(heap, b, first, name, value);
+                first = false;
+            }
+        }
+        k = k + 1;
+    }
+    let (cost_at, cost_off) = opts.named(args, "--usage-cost");
+    let (prices_at, prices_off) = opts.named(args, "--usage-prices");
+    if cost_at >= 0 != prices_at >= 0 {
+        ok = false;
+    } else if cost_at >= 0 {
+        let value = opts.value_of(args, cost_at, cost_off);
+        let table = opts.value_of(args, prices_at, prices_off);
+        if !cost(value) || len(table) == 0 {
+            ok = false;
+        } else {
+            if !first {
+                b = buffer.push(heap, b, byte_of(44));
+            }
+            b = jsonwrite.string(heap, buffer.append(heap, b, "\"cost\":"), value);
+            b = jsonwrite.string(heap, buffer.append(heap, b, ",\"prices\":"), table);
+            first = false;
+        }
+    }
+    if first {
+        buffer.drop(heap, b);
+        return (buffer.empty(heap, 0), ok);
+    }
+    return (buffer.push(heap, b, byte_of(125)), ok);
+}

@@ -58,7 +58,9 @@ written it, and what did it cost".
 * **Exists:** the intent; it is never rewritten.
 * **Exists too (#894):** the grant: `record --grant ..` refuses a path outside it (`path-not-granted`) and stores it in the intent
   (`vcs-cli.md` §18). It is given by whoever runs `record`; a grant a person signs is #895.
-* **Missing:** the usage (#897), and a budget the store enforces (#907).
+* **Exists too (#897):** the usage: `record --usage-input N ..` stores tokens, calls, the caller's cost and the name of its price
+  table in the intent (`vcs-cli.md` §19); `log` does not sum it yet.
+* **Missing:** a budget the store enforces (#907).
 
 ### P4. Done is proven, not declared
 

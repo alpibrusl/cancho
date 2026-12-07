@@ -93,8 +93,8 @@ pub fn intent_escaped[&h, &p, &m, &s, &i](heap: &!h Heap, out: buffer.Buffer, pr
 }
 
 // As `intent` (`escaped` false) or `intent_escaped`, with the grant the change was recorded under (#894, `docs/vcs-cli.md` section 18): `grant` is its JSON
-// (`vcsgrant.json`, or what a change already holds), not written when empty.
-pub fn intent_granted[&h, &p, &m, &s, &i, &g](heap: &!h Heap, out: buffer.Buffer, prompt: &p [byte], model: &m [byte], session: &s [byte], issue: &i [byte], grant: &g [byte], escaped: bool) -> [heap] buffer.Buffer {
+// (`vcsgrant.json`, or what a change already holds) and `usage` the JSON of what it cost (#897, section 19; `vcsusage.collect`), each not written when empty.
+pub fn intent_granted[&h, &p, &m, &s, &i, &g, &u](heap: &!h Heap, out: buffer.Buffer, prompt: &p [byte], model: &m [byte], session: &s [byte], issue: &i [byte], grant: &g [byte], usage: &u [byte], escaped: bool) -> [heap] buffer.Buffer {
     var b = buffer.append(heap, out, ",\"intent\":{\"prompt\":");
     if escaped {
         b = buffer.push(heap, buffer.append(heap, buffer.push(heap, b, byte_of(34)), prompt), byte_of(34));
@@ -106,6 +106,9 @@ pub fn intent_granted[&h, &p, &m, &s, &i, &g](heap: &!h Heap, out: buffer.Buffer
     b = optional(heap, b, "issue", issue);
     if len(grant) > 0 {
         b = buffer.append(heap, buffer.append(heap, b, ",\"grant\":"), grant);
+    }
+    if len(usage) > 0 {
+        b = buffer.append(heap, buffer.append(heap, b, ",\"usage\":"), usage);
     }
     return buffer.push(heap, b, byte_of(125));
 }
@@ -452,9 +455,9 @@ pub fn has_part[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [
     return is_text(jm, field(jm, src, field(jm, src, jm[1], "intent"), name));
 }
 
-// The grant of the intent as the change holds it (an object's JSON), empty when it has none.
-pub fn intent_grant[&j, &x](jm: &!j [int], src: &x [byte]) -> [] &x [byte] {
-    let id = field(jm, src, field(jm, src, jm[1], "intent"), "grant");
+// The member `name` of the intent that is an object (`grant`, `usage`), as the change holds it (its JSON), empty when it has none.
+pub fn intent_object[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] &x [byte] {
+    let id = field(jm, src, field(jm, src, jm[1], "intent"), name);
     if id < 0 || jsonread.kind(jm, id) != jsonread.k_object() {
         return src[0..0];
     }
