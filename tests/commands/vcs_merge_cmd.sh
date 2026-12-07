@@ -1,7 +1,7 @@
 # vcs_merge_cmd.sh -- `cancho vcs merge --base DIR VARIANT... -o OUT` (#520, docs/vcs-merge.md section 6, slice 3, step 3) on the directories of
 # tests/vcs_fixtures/merge_cmd, each holding one program file, program.cho: base (the gate's base), five (f changed to 5), uses (h calls f), bool (f and g changed to
 # bool), imports (base with an import), two (base and a second file). M1 merges five and uses into OUT and writes it; M2 conflicts on f; M3 is refused gate-failed (rule 3);
-# M4 is refused merge-unsupported (an import); M5 merges a directory of two
+# M4 takes the import of the standard library (#986); M5 merges a directory of two
 # files (extra.cho holds only a comment, which is not written); M6 is refused bad-argument (OUT is not a directory); M7 is
 # refused bad-argument (OUT already holds the file); M8 is refused bad-argument (no variant); M9 merges five and remove (a removal of g and h), and its document lists the
 # declaration records (`decls`). $1 is the compiler, $2 a scratch directory; run from the root of the
@@ -30,7 +30,9 @@ cat "$out/program.cho"
 scenario "M7 OUT already holds the file" --base $fx/base -o "$out" $fx/five $fx/uses
 scenario "M2 conflicts" --base $fx/base -o "$out" $fx/five $fx/bool
 scenario "M3 gate-failed" --base $fx/base -o "$out" $fx/bool $fx/uses
-scenario "M4 an import" --base $fx/base -o "$out" $fx/imports
+mkdir -p "$scratch/out4"
+scenario "M4 an import of the standard library" --base $fx/base -o "$scratch/out4" $fx/imports
+cat "$scratch/out4/program.cho"
 mkdir -p "$scratch/out5"
 scenario "M5 two files, one a comment" --base $fx/two -o "$scratch/out5" $fx/five
 echo "== M5 the files written"

@@ -168,6 +168,7 @@ vcsrestore.cho
 vcsrevert.cho
 vcsscan.cho
 vcsstatus.cho
+vcsstd.cho
 vcsstore.cho
 vcsswitch.cho
 vcsunlock.cho

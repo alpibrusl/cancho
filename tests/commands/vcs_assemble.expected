@@ -18,8 +18,18 @@ B f changed two ways
 fn f
 --- ok 1
 C an import in the variant that changes g
+import std.io;
+
+fn f() -> [] int {
+    return 1;
+}
+
+fn g() -> [] int {
+    return 5;
+}
+
 --- conflicts
---- ok 0
+--- ok 1
 D a variant with another module line
 --- conflicts
 --- ok 0

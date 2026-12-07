@@ -22,6 +22,7 @@ import selfhost.ast;
 import selfhost.kinds;
 import selfhost.coderoom;
 import selfhost.vcsmerge;
+import selfhost.vcsstd;
 
 // The end of the piece of `s` that starts at `from`: its byte 1, or the length of `s`.
 pub fn piece_end[&s](s: &s [byte], from: int) -> [] int {
@@ -40,7 +41,8 @@ pub fn number[&s](s: &s [byte], from: int, to: int) -> [] int {
 }
 
 // The declarations of `text` (functions, structs and enums, statics), one line each: `KIND NUL NAME NUL START NUL END` and a newline, the span of the declaration from its first
-// token to its end. `ok` is false when the text does not parse, has an import (`st[12]`), or has a declaration that is none of those kinds (an `extern`).
+// token to its end. `ok` is false when the text does not parse, or has a declaration that is none of those kinds (an `extern`). An import is not a declaration here:
+// it is part of the header (`merge_headers`).
 fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool) {
     var out = buffer.empty(heap, 64);
     var ok = true;
@@ -50,7 +52,7 @@ fn spans[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buffer, bool
         let st = contents(b);
         coderoom.layout_emit(st, tokens, 1);
         ast.set_file(st, 0, 0, len(text));
-        if ast.parse(st, text) != 0 || st[12] != 0 {
+        if ast.parse(st, text) != 0 {
             ok = false;
         } else {
             var id = st[15];
@@ -134,17 +136,165 @@ pub fn header_of[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] (buffer.Buff
     return (buffer.append(heap, buffer.empty(heap, end), text[0..end]), true);
 }
 
-// Whether the header of `text` is the header `base`.
-pub fn same_header[&h, &b, &x](heap: &!h Heap, base: &b [byte], text: &x [byte]) -> [heap] bool {
-    let (hd, ok) = header_of(heap, text);
-    var same = false;
-    if ok {
-        borrow hd as &hb in {
-            same = bytes.equal(buffer.bytes(hb), base);
+// Whether a line of `hdr` is `line`.
+fn has_line[&d, &l](hdr: &d [byte], line: &l [byte]) -> [] bool {
+    var at = 0;
+    while at < len(hdr) {
+        let eol = vcsmerge.next_byte(hdr, at, 10);
+        if bytes.equal(hdr[at..eol], line) {
+            return true;
+        }
+        at = eol + 1;
+    }
+    return false;
+}
+
+// Where the next line of `hdr` at or after `from` that is neither blank nor an import starts, or the length of `hdr`.
+fn next_rest[&d](hdr: &d [byte], from: int) -> [] int {
+    var at = from;
+    while at < len(hdr) {
+        let eol = vcsmerge.next_byte(hdr, at, 10);
+        if vcsstd.line_kind(hdr[at..eol]) == 3 {
+            return at;
+        }
+        at = eol + 1;
+    }
+    return len(hdr);
+}
+
+// Whether the headers `a` and `b` are the same, their imports and blank lines aside.
+fn rest_same[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+    var i = next_rest(a, 0);
+    var j = next_rest(b, 0);
+    while i < len(a) && j < len(b) {
+        let ei = vcsmerge.next_byte(a, i, 10);
+        let ej = vcsmerge.next_byte(b, j, 10);
+        if !bytes.equal(a[i..ei], b[j..ej]) {
+            return false;
+        }
+        i = next_rest(a, ei + 1);
+        j = next_rest(b, ej + 1);
+    }
+    return i >= len(a) && j >= len(b);
+}
+
+// Whether `hdr` has an import that is not of the standard library.
+fn foreign_import[&d](hdr: &d [byte]) -> [] bool {
+    var at = 0;
+    while at < len(hdr) {
+        let eol = vcsmerge.next_byte(hdr, at, 10);
+        if vcsstd.line_kind(hdr[at..eol]) == 2 {
+            return true;
+        }
+        at = eol + 1;
+    }
+    return false;
+}
+
+// Whether every header of `others` (each followed by byte 1) has the line `line`.
+fn all_have[&o, &l](others: &o [byte], line: &l [byte]) -> [] bool {
+    var at = 0;
+    while at < len(others) {
+        let pe = piece_end(others, at);
+        if !has_line(others[at..pe], line) {
+            return false;
+        }
+        at = pe + 1;
+    }
+    return true;
+}
+
+// The imports of the headers `others` that `first` does not have, one to a line, each once, in the order they are met.
+fn added_imports[&h, &f, &o](heap: &!h Heap, first: &f [byte], others: &o [byte]) -> [heap] buffer.Buffer {
+    var added = buffer.empty(heap, 64);
+    var at = 0;
+    while at < len(others) {
+        let pe = piece_end(others, at);
+        var la = at;
+        while la < pe {
+            let eol = vcsmerge.next_byte(others[0..pe], la, 10);
+            let line = others[la..eol];
+            if vcsstd.line_kind(line) == 1 && !has_line(first, line) {
+                var known = false;
+                borrow added as &ab in {
+                    known = has_line(buffer.bytes(ab), line);
+                }
+                if !known {
+                    added = buffer.push(heap, buffer.append(heap, added, line), byte_of(10));
+                }
+            }
+            la = eol + 1;
+        }
+        at = pe + 1;
+    }
+    return added;
+}
+
+// The header of the merged file (`docs/vcs-merge.md` section 6, step 7): `first` is the header of the base (of the first source, for a file the base lacks) and
+// `others` the headers of the other sources, each followed by byte 1. The lines that are not imports must be the same in all, blank lines aside. The imports are
+// merged as a set of lines: one of `first` stays unless a source dropped it, and one a source adds is added, once, after the last import of `first` (at the end of
+// the header when it has none). `ok` is false when the headers differ in another line, or one has an import that is not of the standard library.
+pub fn merge_headers[&h, &f, &o](heap: &!h Heap, first: &f [byte], others: &o [byte]) -> [heap] (buffer.Buffer, bool) {
+    var ok = !foreign_import(first);
+    var at = 0;
+    while ok && at < len(others) {
+        let pe = piece_end(others, at);
+        ok = !foreign_import(others[at..pe]) && rest_same(first, others[at..pe]);
+        at = pe + 1;
+    }
+    if !ok {
+        return (buffer.empty(heap, 0), false);
+    }
+    // Where the last import of `first` starts, or -1.
+    var last = 0 - 1;
+    at = 0;
+    while at < len(first) {
+        let eol = vcsmerge.next_byte(first, at, 10);
+        if vcsstd.line_kind(first[at..eol]) == 1 {
+            last = at;
+        }
+        at = eol + 1;
+    }
+    let added = added_imports(heap, first, others);
+    var out = buffer.empty(heap, len(first) + 64);
+    at = 0;
+    // Whether the blank line that follows goes too: the one after a dropped import that would open the header or follow another blank line.
+    var skip_blank = false;
+    while at < len(first) {
+        let eol = vcsmerge.next_byte(first, at, 10);
+        let line = first[at..eol];
+        let kind = vcsstd.line_kind(line);
+        if kind == 1 && !all_have(others, line) {
+            borrow out as &ob in {
+                let so = buffer.bytes(ob);
+                skip_blank = len(so) == 0 || len(so) > 1 && so[len(so) - 2] == byte_of(10);
+            }
+        } else if kind == 0 && skip_blank {
+            skip_blank = false;
+        } else {
+            skip_blank = false;
+            out = buffer.append(heap, out, line);
+            if eol < len(first) {
+                out = buffer.push(heap, out, byte_of(10));
+            }
+        }
+        if at == last {
+            borrow added as &ab in {
+                out = buffer.append(heap, out, buffer.bytes(ab));
+            }
+        }
+        at = eol + 1;
+    }
+    if last < 0 {
+        borrow added as &ab in {
+            if len(buffer.bytes(ab)) > 0 {
+                out = buffer.append(heap, out, buffer.bytes(ab));
+                out = buffer.push(heap, out, byte_of(10));
+            }
         }
     }
-    buffer.drop(heap, hd);
-    return same;
+    buffer.drop(heap, added);
+    return (out, true);
 }
 
 // Whether the view `view` has the key `key` with exactly the value `value` (the bytes from its NUL on, as `vcsmerge.lookup` gives them).
@@ -201,19 +351,34 @@ pub fn assemble[&h, &b, &v, &t, &u](heap: &!h Heap, base_view: &b [byte], varian
         buffer.drop(heap, merged);
         return (buffer.empty(heap, 0), conflicts, true);
     }
-    // The header of the base is the header of the program; each variant's header must be the same, or nothing is written.
-    let (bh, bok) = header_of(heap, base_text);
+    // The header of the program is the base's, its imports merged with the variants' (`merge_headers`); a header that differs otherwise writes nothing.
+    let (b0, bok) = header_of(heap, base_text);
     var headers_ok = bok;
-    borrow bh as &hb in {
-        var va = 0;
-        while headers_ok && va < len(variant_texts) {
-            let te = piece_end(variant_texts, va);
-            if !same_header(heap, buffer.bytes(hb), variant_texts[va..te]) {
-                headers_ok = false;
+    var others = buffer.empty(heap, 64);
+    var va = 0;
+    while headers_ok && va < len(variant_texts) {
+        let te = piece_end(variant_texts, va);
+        let (vh, vok) = header_of(heap, variant_texts[va..te]);
+        headers_ok = vok;
+        borrow vh as &vb in {
+            others = buffer.push(heap, buffer.append(heap, others, buffer.bytes(vb)), byte_of(1));
+        }
+        buffer.drop(heap, vh);
+        va = te + 1;
+    }
+    var bh = buffer.empty(heap, 0);
+    if headers_ok {
+        borrow b0 as &b0b in {
+            borrow others as &ob in {
+                let (mh, mok) = merge_headers(heap, buffer.bytes(b0b), buffer.bytes(ob));
+                buffer.drop(heap, bh);
+                bh = mh;
+                headers_ok = mok;
             }
-            va = te + 1;
         }
     }
+    buffer.drop(heap, b0);
+    buffer.drop(heap, others);
     if !headers_ok {
         buffer.drop(heap, bh);
         buffer.drop(heap, merged);

@@ -20,6 +20,7 @@ import selfhost.jsonwrite;
 import selfhost.vcsdiff;
 import selfhost.vcsrepo;
 import selfhost.vcsscan;
+import selfhost.vcsstd;
 
 // The end of the NUL-terminated field of `line` that starts at `at`.
 pub fn field_end[&l](line: &l [byte], at: int) -> [] int {
@@ -58,9 +59,26 @@ fn keyed[&h, &r](heap: &!h Heap, raw: &r [byte]) -> [heap] buffer.Buffer {
     return out;
 }
 
-// The declaration view of the program `raw`, a run of `FILE <length>` blocks as the driver takes them (one for each file): the sorted keyed lines and true, or
-// nothing and false when the program does not parse (or has a number whose bits are not worked out). The ids are those of the whole program.
-pub fn view_raw[&h, &i, &r](heap: &!h Heap, io: &!i Io, raw: &r [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+// The lines of the raw listing `raw` whose module is not the library's (`vcsstd.is_library`): the declarations of the program itself.
+fn own_lines[&h, &r](heap: &!h Heap, raw: &r [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    var at = 0;
+    while at < len(raw) {
+        let end = vcsscan.line_end(raw, at);
+        let line = raw[at..end];
+        let ke = field_end(line, 0);
+        let me = field_end(line, ke + 1);
+        if ke >= len(line) || !vcsstd.is_library(line[ke + 1..me]) {
+            out = buffer.append(heap, out, line);
+            out = buffer.push(heap, out, byte_of(10));
+        }
+        at = end + 1;
+    }
+    return out;
+}
+
+// The view of the program `raw` as the driver lists it (mode 20); with `own`, without the library's declarations.
+fn listed[&h, &i, &r](heap: &!h Heap, io: &!i Io, raw: &r [byte], own: bool) -> [heap, io_write] (buffer.Buffer, bool) {
     var lines = buffer.empty(heap, 0);
     var ok = false;
     let built = driver.run_many(heap, io, raw, 20, 0);
@@ -68,29 +86,81 @@ pub fn view_raw[&h, &i, &r](heap: &!h Heap, io: &!i Io, raw: &r [byte]) -> [heap
     buffer.drop(heap, more);
     if status == 0 {
         ok = true;
+        var mine = buffer.empty(heap, 0);
         borrow ir as &ib in {
-            let k = keyed(heap, buffer.bytes(ib));
+            buffer.drop(heap, mine);
+            if own {
+                mine = own_lines(heap, buffer.bytes(ib));
+            } else {
+                mine = buffer.append(heap, buffer.empty(heap, len(buffer.bytes(ib)) + 1), buffer.bytes(ib));
+            }
+        }
+        borrow mine as &mb in {
+            let k = keyed(heap, buffer.bytes(mb));
             borrow k as &kb in {
                 buffer.drop(heap, lines);
                 lines = vcsapply.unique(heap, buffer.bytes(kb));
             }
             buffer.drop(heap, k);
         }
+        buffer.drop(heap, mine);
     }
     buffer.drop(heap, ir);
     return (lines, ok);
 }
 
-// The declaration view of `text`, one file on its own (`view_raw` of its block).
-pub fn view[&h, &i, &x](heap: &!h Heap, io: &!i Io, text: &x [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+// The declaration view of the program `raw`, a run of `FILE <length>` blocks as the driver takes them (one for each file): the sorted keyed lines and true, or
+// nothing and false when the program does not parse (or has a number whose bits are not worked out). The ids are those of the whole program.
+pub fn view_raw[&h, &i, &r](heap: &!h Heap, io: &!i Io, raw: &r [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    return listed(heap, io, raw, false);
+}
+
+// `view_raw` of a program that may import the standard library: listed with the library's files when it says `import` (`vcsstd.with_library`), and without the
+// library's declarations in the view (`docs/vcs-merge.md` section 6, step 7).
+pub fn view_raw_lib[&h, &i, &r](heap: &!h Heap, io: &!i Io, raw: &r [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    let full = vcsstd.with_library(heap, buffer.append(heap, buffer.empty(heap, len(raw) + 16), raw));
+    var lines = buffer.empty(heap, 0);
+    var ok = false;
+    borrow full as &fb in {
+        let (l, k) = listed(heap, io, buffer.bytes(fb), true);
+        buffer.drop(heap, lines);
+        lines = l;
+        ok = k;
+    }
+    buffer.drop(heap, full);
+    return (lines, ok);
+}
+
+// The file `text` as the driver takes it: its `FILE <length>` block.
+fn one_block[&h, &x](heap: &!h Heap, text: &x [byte]) -> [heap] buffer.Buffer {
     var raw = buffer.append(heap, buffer.empty(heap, len(text) + 24), "FILE ");
     raw = buffer.push_nat(heap, raw, len(text));
     raw = buffer.push(heap, raw, byte_of(10));
-    raw = buffer.append(heap, raw, text);
+    return buffer.append(heap, raw, text);
+}
+
+// The declaration view of `text`, one file on its own (`view_raw` of its block).
+pub fn view[&h, &i, &x](heap: &!h Heap, io: &!i Io, text: &x [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    let raw = one_block(heap, text);
     var lines = buffer.empty(heap, 0);
     var ok = false;
     borrow raw as &rb in {
         let (l, k) = view_raw(heap, io, buffer.bytes(rb));
+        buffer.drop(heap, lines);
+        lines = l;
+        ok = k;
+    }
+    buffer.drop(heap, raw);
+    return (lines, ok);
+}
+
+// `view` of a file that may import the standard library (`view_raw_lib` of its block).
+pub fn view_lib[&h, &i, &x](heap: &!h Heap, io: &!i Io, text: &x [byte]) -> [heap, io_write] (buffer.Buffer, bool) {
+    let raw = one_block(heap, text);
+    var lines = buffer.empty(heap, 0);
+    var ok = false;
+    borrow raw as &rb in {
+        let (l, k) = view_raw_lib(heap, io, buffer.bytes(rb));
         buffer.drop(heap, lines);
         lines = l;
         ok = k;

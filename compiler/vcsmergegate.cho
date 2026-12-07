@@ -13,6 +13,7 @@ module selfhost.vcsmergegate;
 import std.buffer;
 import selfhost.driver;
 import selfhost.vcsassemble;
+import selfhost.vcsstd;
 
 // Whether the program `text` checks as `cancho check` says (driver mode 10), and the rule of its first refusal (0 when it checks).
 // Whether the program `text` checks as `cancho check` says (driver mode 10), and the rule of its first refusal (0 when it checks).
@@ -28,7 +29,9 @@ fn checks[&h, &i, &x](heap: &!h Heap, io: &!i Io, text: &x [byte]) -> [heap, io_
 pub fn check_raw[&h, &i](heap: &!h Heap, io: &!i Io, raw: buffer.Buffer) -> [heap, io_write] (bool, int) {
     var passes = false;
     var refused = 0;
-    borrow raw as &rb in {
+    // With the standard library beside it when the program imports it, as `vcs record` checks (`vcsstd.with_library`).
+    let full = vcsstd.with_library(heap, raw);
+    borrow full as &rb in {
         let built = driver.run_many(heap, io, buffer.bytes(rb), 10, 0);
         let driver.Built { ir, status, rule, from, to, more } = built;
         buffer.drop(heap, more);
@@ -36,7 +39,7 @@ pub fn check_raw[&h, &i](heap: &!h Heap, io: &!i Io, raw: buffer.Buffer) -> [hea
         passes = status == 0;
         refused = rule;
     }
-    buffer.drop(heap, raw);
+    buffer.drop(heap, full);
     return (passes, refused);
 }
 

@@ -6,8 +6,8 @@ module selfhost.clivcsmerge;
 //
 //   exit 0: the merged file is written to OUT under its name, and `{"command": "vcs merge", "ok": true, "file": ...}` is printed.
 //   exit 1: nothing is written. A refusal: `bad-argument` (a usage error, or OUT is not an existing directory, or OUT already holds the file), `merge-unsupported`
-//           (a directory that does not hold exactly one file, a variant of another name, or an input the assembly does not take: an import, a type or static, or
-//           a module line that differs), `gate-failed` (the merged text does not check: `rule` is the rule of its first refusal). Or conflicts: tag
+//           (a directory that does not hold exactly one file, a variant of another name, or an input the assembly does not take: an import that is not of the standard library, a type or static, or
+//           a header line that differs), `gate-failed` (the merged text does not check: `rule` is the rule of its first refusal). Or conflicts: tag
 //           `conflicts-open`, with `conflicts`, the declaration keys that two variants change in two ways.
 //   exit 3: the merged file cannot be written (tag `io-error`).
 
@@ -91,7 +91,7 @@ fn load[&h, &i, &f, &p](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), path: &p [byt
     var view = buffer.empty(heap, 1);
     var ok = false;
     borrow bytes as &tb in {
-        let (made, good) = vcsdecl.view(heap, io, buffer.bytes(tb));
+        let (made, good) = vcsdecl.view_lib(heap, io, buffer.bytes(tb));
         buffer.drop(heap, view);
         view = made;
         ok = good;
@@ -159,7 +159,7 @@ fn gate_out[&h, &i, &n](heap: &!h Heap, io: &!i Io, name: &n [byte], rule: int) 
 fn write_merged[&h, &i, &f, &o, &n, &m, &v](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), out: &o [byte], name: &n [byte], merged: &m [byte], base_view: &v [byte]) -> [heap, io_write, fs_read(""), fs_write(""), file_read, file_write] int {
     var full = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(out) + len(name) + 2), out), "/");
     full = buffer.append(heap, full, name);
-    let (merged_view, view_ok) = vcsdecl.view(heap, io, merged);
+    let (merged_view, view_ok) = vcsdecl.view_lib(heap, io, merged);
     if !view_ok {
         buffer.drop(heap, merged_view);
         buffer.drop(heap, full);
@@ -503,7 +503,7 @@ fn multi_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: 
                 code = conflicts_out(heap, io, buffer.bytes(cf));
             }
         } else if status == 2 {
-            code = clivcsout.refused_with(heap, io, "vcs merge", "the merge does not take these files (an import, a type or static, or a module line that differs)", "merge-unsupported", "path", arg(args, base_at));
+            code = clivcsout.refused_with(heap, io, "vcs merge", "the merge does not take these files (an import that is not of the standard library, a type or static, or a header line that differs)", "merge-unsupported", "path", arg(args, base_at));
         } else {
             code = gate_out(heap, io, arg(args, base_at), rule);
         }
@@ -665,7 +665,7 @@ pub fn command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f
                 code = conflicts_out(heap, io, buffer.bytes(cf));
             }
         } else if status == 2 {
-            code = clivcsout.refused_with(heap, io, "vcs merge", "the merge does not take this program (an import, a type or static, or a module line that differs)", "merge-unsupported", "path", buffer.bytes(nb));
+            code = clivcsout.refused_with(heap, io, "vcs merge", "the merge does not take this program (an import that is not of the standard library, a type or static, or a header line that differs)", "merge-unsupported", "path", buffer.bytes(nb));
         } else {
             code = gate_out(heap, io, buffer.bytes(nb), rule);
         }

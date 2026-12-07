@@ -99,7 +99,7 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    that function from `fn` to its closing brace (`nstart`..`nend`, the span measured by the probe). A conflict writes
    nothing and returns the conflicts. The header is the base's text before the first declaration (its `module` line); a
    variant whose header differs is refused. Measured by `tests/commands/vcs_assemble.sh` on hand-written views (A: a change
-   and an addition taken, B: a conflict, C: an import in the changed variant refused, D: another module line refused), and
+   and an addition taken, B: a conflict, C: an import in the changed variant refused (taken since step 7, #986), D: another module line refused), and
    by `tests/commands/vcs_assemble_real.sh` on real views: `vcsdecl.view` of `tests/vcs_fixtures/assemble/real/base.cho`
    and `variant.cho` (`tests/accept/wrapping_arithmetic.cho` with one constant changed). The merge takes the variant's
    `highest` and keeps every other function byte-identical to the base, and the result passes `cancho check`. This is the
@@ -121,7 +121,8 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    (`with_std`); the merge gate checks the merged text alone, so a merged program that calls the standard library would be
    refused. **Correction (step 3):** the assembly refuses every `import`, so a program that uses the library names it in an
    import and is refused at status 2 before the gate runs; the gate never checks a program that needs the library. The gap
-   is closed by that refusal, not by adding the library to the gate. (Done later: types and statics, step 5; the op
+   is closed by that refusal, not by adding the library to the gate. **Correction (step 7, #986):** imports of the standard
+   library are taken and the gate checks with the library; see step 7 below. (Done later: types and statics, step 5; the op
    records, step 4.)
    **Step 3, the command (design, recorded before its code):** `cancho vcs merge --base DIR VARIANT... -o OUT`, in
    `compiler/clivcsmerge.cho`, routed from `compiler/cli.cho`. First increment:
@@ -136,13 +137,14 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    - Status 1: nothing written; a refusal document with tag `conflicts-open` and a `conflicts` array of keys (`fn NAME`),
      exit 1.
    - Status 2: nothing written; refused `merge-unsupported` with `path` (the name), exit 1. This is the assembly's refusal:
-     an import, a type or static, or a module line that differs.
+     an import, a type or static, or a module line that differs. (Since step 7: an import that is not of the standard
+     library; a library import is merged.)
    - Status 3: nothing written; refused `gate-failed` with `path` (the name) and `rule`, exit 1.
    - A write failure exits 3 (`io-error`). A missing `--base` or `-o`, or no variant, is refused `bad-argument`; so is an
      OUT that already holds a file of that name, which is never overwritten.
    Measured by `tests/commands/vcs_merge_cmd.sh` on the binary built from these sources (`scripts/build-standalone.sh --seed`),
    with the scratch directory named SCRATCH in its transcript: M1 merged (the file is written, and it is the merged text),
-   M2 conflicts (the array names `fn f`), M3 gate-failed (rule 3), M4 an import refused `merge-unsupported`, M5 (corrected by
+   M2 conflicts (the array names `fn f`), M3 gate-failed (rule 3), M4 an import refused `merge-unsupported` (since step 7 it is merged, and M4 shows the import written), M5 (corrected by
    step 6: a directory of two files is merged, the comment-only file is not written, and the test now names it so), M6 an OUT that is not a directory refused, M7 an OUT that already holds the file refused, M8 no
    variant refused. **Not measured:** the exit 3 write failure. The conflict and gate documents are written on one line,
    while the refusals of `clivcsout` are indented: the two shapes differ, and no reader depends on either yet. (Done later:
@@ -154,7 +156,7 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    of `static limit: [int] {...}` is the line `fn limit`, as identity names it, so the assembly matches a static under `fn` (a
    function and a static cannot share a name in one program, so the key stays unambiguous). An earlier attempt keyed statics
    `static`, and every merge with a static was refused for it. `extern` declarations (foreign functions) stay refused, with
-   imports, module lines that differ, and non-root names: `merge-unsupported`.
+   imports (library imports are taken since step 7), module lines that differ, and non-root names: `merge-unsupported`.
    The gate (`vcsmergegate.merge`) checks the merged program, so a merge that breaks a use of a changed type is refused
    `gate-failed`, not written. Measured by `tests/commands/vcs_merge_types.sh` with `cancho vcs merge` on
    `tests/vcs_fixtures/merge_types`: T1 a changed static and an added struct are merged and check; T2 two variants change
@@ -288,3 +290,44 @@ Taken on the owner's word, 2026-12-01 ("follow your recommendation"), with the d
    (`prog.cho` holds `helper` and the edited `use_it`; the records are `moved` `fn helper` and `body-changed` `fn use_it`),
    and F3 reports `moved` `fn helper` alone. The other merge transcripts are unchanged. **Not measured:** a directory that
    does not check as a whole (the new refusal); the cost on a large directory.
+   **Step 7, imports of the standard library merged as a set (#986; design, recorded before its code).** Until this step
+   every file with an `import` was refused, so no program that uses the library could be merged. Measured first, with
+   `cancho ids`: a program that imports `std.bytes` does not list on its own ("the name is not in scope", on the
+   import), and lists with the library (`--std`), in 0.33 s; the listing then holds the library's declarations too
+   (2,520 lines), its functions under their module (`std.bytes`, ...). `vcs record` already checks with the embedded
+   library added (`vcsrecord`, `with_std`).
+   - **The library is added when a program says `import`.** `vcsstd.with_library` adds the embedded library's files as
+     `FILE` blocks to a program whose text holds the word `import` (read as a word, not parsed: a comment that says it
+     costs time, 0.33 s, and nothing else). The views of the merge (`vcsdecl.view_lib`, `view_raw_lib`) and its gate
+     (`vcsmergegate.check_raw`) use it. The view drops the lines of a module `std` or `std.*`, so it holds the
+     program's declarations alone. `vcsdecl.view` is unchanged: the other commands keep their behaviour.
+   - **Only library imports are taken.** An import of another module (not `std.NAME`) stays refused
+     `merge-unsupported`: a program of several modules has keys the assembly does not write (`fn MODULE.NAME`), and
+     that is not this step.
+   - **The header is merged, imports as a set.** A header is the text before the first declaration. Its lines are
+     import lines (a line whose first word is `import`) and the rest. The rest, blank lines aside, must be the same
+     in the base and every variant, as the whole header had to be. The imports are merged three ways, as a set of
+     lines: an import of the base stays unless a variant dropped it; an import a variant adds is added (once, when
+     two add it). The merged header is the base's header (the first source's, for a file the base lacks) without
+     the dropped imports, with the added ones after its last import line (at its end when it has none), in the order
+     the variants give them. One import a line is assumed, which `cancho fmt` writes.
+   - **An import nobody uses is not removed, and a dropped one that is still used is caught by the gate**, which
+     checks the merged files with the library.
+   **To measure:** two variants that each add a different import and a function that uses it (merged, both imports,
+   checked); a variant that drops an import another still uses (`gate-failed`); an import of a module that is not the
+   library (refused); the M4 transcript of `vcs_merge_cmd`, which was the refusal of an import.
+   **Built (#986).** `vcsstd.cho` (`says_import`, `line_kind`, `with_library`), `vcsdecl.view_lib` and `view_raw_lib`,
+   `vcsassemble.merge_headers` (it replaces `same_header`), and the library added in `vcsmergegate.check_raw`. Measured
+   by `tests/commands/vcs_merge_imports.sh`: I1, a base without imports and two variants that add `import std.bytes;`
+   and `import std.crc;`, each with a function that uses it, is merged with both imports and both functions, 0.38 s
+   (the library is listed for each view); I2, an import dropped by one variant with its only user while another adds
+   a second user, is `gate-failed`, rule 14, and nothing is written; I3, `import other.thing;`, is
+   `merge-unsupported`; I4, a directory of two files where each variant adds an import to another file, is merged,
+   0.52 s; I5, an import dropped with its only user, is merged without the import, 0.07 s. M4 of `vcs_merge_cmd` and
+   case C of `vcs_assemble` now merge and show the import written. Two things found while building, both decided
+   here: an import added to a header that has none is followed by one blank line; and the blank line after a dropped
+   import goes with it when it would open the file or follow another blank line. **Not measured:** an import with
+   `as`, which is a line like any other to the header merge and whose uses the gate checks, but no fixture has one;
+   two variants that add the same library module under two different lines (`import std.io;` and
+   `import std.io as console;`), which the merge writes both of and the gate then judges; and a program of the
+   compiler's own size, where the cost of listing the library for each view is the same 0.3 s but was not timed.
