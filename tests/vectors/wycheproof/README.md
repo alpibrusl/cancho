@@ -41,7 +41,13 @@ Apache License 2.0 in `LICENSE` beside them.
 | `mlkem_768_test.json` | 201 | `tests/commands/mlkem.sh` (`docs/mlkem-results.md` §2) |
 | `mlkem_768_encaps_test.json` | 265 | `tests/commands/mlkem.sh` |
 | `mlkem_768_keygen_seed_test.json` | 100 | `tests/commands/mlkem.sh` |
+| `mldsa_44_verify_test.json.gz` | 180 | `tests/commands/mldsa.sh` (`docs/mldsa-results.md` §2) |
+| `mldsa_65_verify_test.json.gz` | 210 | `tests/commands/mldsa.sh` |
+| `mldsa_87_verify_test.json.gz` | 241 | `tests/commands/mldsa.sh` |
 
 The three ML-KEM files were copied on 2026-12-04 from commit `c0cfeee0`. `mlkem_768_semi_expanded_decaps_test.json`
 (9 cases) is not here: it gives the standard's 2,400-byte decapsulation key, and `std.mlkem` takes a key as its
 seed only.
+
+The three ML-DSA verify files were copied on 2026-12-07 from the same commit and compressed with gzip (`gzip -dc`
+gives the file unchanged). The sign files wait for signing (`docs/mldsa.md`, slice 3).
