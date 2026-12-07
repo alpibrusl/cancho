@@ -112,7 +112,7 @@ cannot be recorded. Hunk-level recording is not offered; a change is made of who
 Not offered, on purpose, and said so: staging area and `add -p`, interactive rebase, stash (a branch and
 `switch --keep` do it), submodules, hooks (the gate is the hook), `reflog` (refs have an append-only
 `refs/<name>.log` instead, one line per move, so a lost head is recoverable), worktrees (a second working copy
-is a second `clone` of a local path, which is cheap because objects are content-addressed and hard-linked).
+is a second `clone` of a local path: objects are immutable and hard-linked, the refs are copied; measured in section 21).
 
 ## 5. Concurrency and failure *(designed)*
 
@@ -700,3 +700,71 @@ the ten records changed one file each (an attempt that rewrites many files costs
 **Built in the first slice:** `record --attempt TASK` (outcomes `open` and `refused`) and `log --attempts TASK`. **Left, as issues:**
 closing an attempt (`abandoned`, `accepted`) and `gc` with its retention. Nothing here moves a branch: promoting an attempt is an
 ordinary `record` or `replay` of its work.
+
+## 21. Many isolated working copies (#905) *(measured)*
+
+§4 says a second working copy "is a second `clone` of a local path, which is cheap because objects are content-addressed and hard-linked".
+`clone` is not built, so that is a design, not a fact. An agent-first store has many writers at once (tens of agents, each on its own
+attempt, §20), so the claim is measured here before anything is built on it.
+
+**What is measured.** Three ways to make an isolated copy of a repository with the commands that exist today, at N = 1, 10 and 100 copies of
+one base (`compiler/` and `docs/` of this repository, one root change): **full** (`cp -a`: the working files and the store are copied),
+**linked** (`cp -al`: every file is a hard link; objects are immutable and the tool writes a file by a temporary and a rename, so a write in
+one copy does not reach the others, which is itself checked) and **store-linked** (`cp -al` of `.cancho/vcs` alone, then `restore` writes the
+working files: the working files are owned by the copy, the objects are shared).
+
+**The pass rule, fixed before the run.** A way passes at N = 100 if all of these hold:
+
+1. making one copy takes under 1 second;
+2. the disk one copy adds is under 10% of the base's (working files and store, by `du`, hard links counted once);
+3. `record` of a one-file change from a copy takes at most twice the same `record` in the base;
+4. dropping a copy (`rm -rf`) takes under 1 second;
+5. a write in one copy changes nothing in the base or in another copy (the base `verify` and a byte comparison).
+
+If no way passes, a lighter workspace is designed in `docs/` before any code (a view of a tree that materialises only the files an agent
+opens or writes). A way that fails only rule 2 says what it costs per copy, so the choice is made on the number.
+
+### Measured
+
+Base: `compiler/` and `docs/` of this repository, 629 files, 14.8 MB of working files and 15.4 MB of store (one root change; 34.2 MB on disk
+by blocks). Run in this session's container with the compiler built from this branch. Not measured: `cancho-forge`
+(not in this session's repositories); this repository stands in, and the numbers are those of 629 files, not of a large repository.
+One run per cell, so the times are about +-20%.
+
+| way, N = 100 | make one | disk added per copy | `record` one file (base: 1.3 s) | drop one | isolated |
+|---|---|---|---|---|---|
+| full (`cp -a`) | 0.08 s | 30.2 MB (100%) | 1.7 s | 0.30 s | yes |
+| linked (`cp -al`, refs private) | 0.07 s | 0.8 MB (2.3%, directories only) | 1.4 s | 0.05 s | yes, with the hazard below |
+| store-linked (`cp -al` of the store, then `restore .`) | 0.49 s | 14.8 MB (49%) | 1.6 s | 0.11 s | yes |
+
+At N = 1 and N = 10 the per-copy numbers are the same within the noise (full 0.05 and 0.09 s; linked 0.04 and 0.08 s; store-linked 0.48
+and 0.56 s per copy), so cost is linear in N and nothing is shared that slows with N. **Rule 2 is the only one that is not met by every way:
+`full` and `store-linked` fail it (100% and 49%); `linked` passes all five.**
+
+**Two things the first run got wrong, kept because they decide the design.**
+
+1. `cp -al` of the whole store shared the **ref logs**. `record` appends to `refs/heads/main.log` in place, so ten records from the copies
+   put ten lines into the base's log (it went from 1 line to 10). The heads did not move and `verify` stayed ok, so this is a history leak
+   and not corruption, but rule 5 failed. With `refs/` copied instead of linked (the table above) the base's log is byte-identical after
+   100 copies recorded from (checked with `cksum`).
+2. A linked working file is one inode in every copy. The tool writes a file by a temporary and a rename, so its writes stay in the copy
+   (the base stayed `clean` at N = 100). **An in-place writer does not:** a shell `>>` in one copy changed the file in the base and in
+   every other copy. An agent with its own editor is such a writer unless it saves by rename.
+
+**What it decides.** Objects are immutable and are always safe to share by hard link (that part of §4 is true). A working copy that shares
+its working files is 2.3% of the repository but is only isolated against writers that rename; one that owns them is 49% (the working files
+themselves, which no sharing of the store can reduce). So the design is:
+
+* `clone PATH` (when it is built) links `objects/`, **copies** `refs/`, `HEAD` and `format`, and by default writes the working files
+  (`store-linked`: 0.5 s and the size of the working files per copy, safe for every writer);
+* `clone --share-files` links the working files too (`linked`: 0.07 s, 2.3%) for a writer that is known to save by rename (the tool
+  itself, or an agent whose editor does);
+* a lighter workspace (a view that materialises only the files an agent opens or writes) is **not** designed here: the rule is met by
+  `linked`, and the failure of the safe way is a measured size, not an unbounded one. It stays an option if a repository's working files
+  grow past what 100 private copies can pay.
+
+**Also measured, and not what the issue asked:** the root `record` of these 629 files took **461 s** (the gate and the declarations of every
+`.cho` file), while a one-file `record` takes 1.3 s. A new repository from a large tree is the slow case, not a copy of one.
+
+**Left, as issues:** `clone PATH` with `--share-files` (not built: the table is of `cp` and `restore`, the commands that exist), and the
+root `record` time.
