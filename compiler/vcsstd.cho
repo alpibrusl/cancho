@@ -1,0 +1,97 @@
+edition 12;
+module selfhost.vcsstd;
+
+// vcsstd.cho -- the standard library for the structural merge (#986, `docs/vcs-merge.md` section 6, step 7): a program that imports the library is listed and
+// checked with the library's files beside it, as `vcs record` checks it, and its views hold its own declarations alone.
+//
+//   line_kind(line) -> 0 a blank line, 1 an import of the library (`import std.NAME`), 2 another import, 3 anything else
+//   says_import(text) -> whether a line of `text` is an import
+//   with_library(heap, raw) -> raw: the program `raw` (a run of `FILE <length>` blocks) with the embedded library's files added when it says `import`
+//   is_library(module) -> whether a module's name is the library's (`std` or `std.NAME`)
+//
+// An import is read as a line whose first word is `import`, not parsed: a line of a comment or of a string that begins so adds the library to the listing,
+// which costs its time and changes no result.
+
+import std.buffer;
+import std.bytes;
+import selfhost.stdorder;
+import selfhost.stdsource;
+import selfhost.vcsmerge;
+
+// The index of the first byte of `line` from `from` that is not a space or a tab.
+fn after_blanks[&l](line: &l [byte], from: int) -> [] int {
+    var p = from;
+    while p < len(line) && (line[p] == byte_of(32) || line[p] == byte_of(9)) {
+        p = p + 1;
+    }
+    return p;
+}
+
+// What the line `line` (without its newline) is, as the header of this file says.
+pub fn line_kind[&l](line: &l [byte]) -> [] int {
+    let p = after_blanks(line, 0);
+    if p == len(line) || line[p] == byte_of(13) {
+        return 0;
+    }
+    if p + 7 <= len(line) && bytes.equal(line[p..p + 6], "import") && (line[p + 6] == byte_of(32) || line[p + 6] == byte_of(9)) {
+        let q = after_blanks(line, p + 6);
+        if q + 4 <= len(line) && bytes.equal(line[q..q + 4], "std.") {
+            return 1;
+        }
+        return 2;
+    }
+    return 3;
+}
+
+// Whether a line of `text` is an import.
+pub fn says_import[&t](text: &t [byte]) -> [] bool {
+    var at = 0;
+    while at < len(text) {
+        let eol = vcsmerge.next_byte(text, at, 10);
+        let kind = line_kind(text[at..eol]);
+        if kind == 1 || kind == 2 {
+            return true;
+        }
+        at = eol + 1;
+    }
+    return false;
+}
+
+// Whether `name` names a module of the library.
+pub fn is_library[&m](name: &m [byte]) -> [] bool {
+    if bytes.equal(name, "std") {
+        return true;
+    }
+    return len(name) > 4 && bytes.equal(name[0..4], "std.");
+}
+
+// `raw` with the library's files added, each a `FILE <length>` block, when `raw` says `import`; else `raw` as it is.
+pub fn with_library[&h](heap: &!h Heap, raw: buffer.Buffer) -> [heap] buffer.Buffer {
+    var need = false;
+    borrow raw as &rb in {
+        need = says_import(buffer.bytes(rb));
+    }
+    if !need {
+        return raw;
+    }
+    var out = raw;
+    let order = stdorder.names(heap, buffer.empty(heap, 600));
+    borrow order as &ob in {
+        let names = buffer.bytes(ob);
+        var k = 0;
+        while k < len(names) {
+            let e = vcsmerge.next_byte(names, k, 0);
+            let text = stdsource.find(heap, names[k..e]);
+            borrow text as &sb in {
+                out = buffer.append(heap, out, "FILE ");
+                out = buffer.push_nat(heap, out, len(buffer.bytes(sb)));
+                out = buffer.push(heap, out, byte_of(10));
+                out = buffer.append(heap, out, buffer.bytes(sb));
+            }
+            buffer.drop(heap, text);
+            k = e + 1;
+        }
+    }
+    buffer.drop(heap, order);
+    return out;
+}

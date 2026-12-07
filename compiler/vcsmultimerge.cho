@@ -93,42 +93,53 @@ pub fn add_record[&h, &n, &x](heap: &!h Heap, out: buffer.Buffer, name: &n [byte
     return buffer.append(heap, acc, text);
 }
 
-// The header of the file `name`: the header of its first source (the base's, else the first variant's that has it). `ok` is false when two sources disagree.
+// The header of the file `name`: the header of its first source (the base's, else the first variant's that has it), its imports merged with those of the
+// other sources that have the file (`vcsassemble.merge_headers`). `ok` is false when a source does not parse, or two disagree in a line that is not an import.
 fn file_header[&h, &b, &v, &n](heap: &!h Heap, base_files: &b [byte], variant_files: &v [byte], name: &n [byte]) -> [heap] (buffer.Buffer, bool) {
-    var hdr = buffer.empty(heap, 1);
+    var first = buffer.empty(heap, 1);
+    var others = buffer.empty(heap, 64);
     var have = false;
     var ok = true;
     if has_record(base_files, name) {
         let (h0, good) = vcsassemble.header_of(heap, record_text(base_files, name));
-        buffer.drop(heap, hdr);
-        hdr = h0;
+        buffer.drop(heap, first);
+        first = h0;
         have = true;
         ok = good;
     }
     var fa = 0;
-    while fa < len(variant_files) {
+    while ok && fa < len(variant_files) {
         let fe = vcsassemble.piece_end(variant_files, fa);
         let piece = variant_files[fa..fe];
         if has_record(piece, name) {
-            let text = record_text(piece, name);
+            let (h1, good) = vcsassemble.header_of(heap, record_text(piece, name));
+            ok = good;
             if have {
-                var same = false;
-                borrow hdr as &hb in {
-                    same = vcsassemble.same_header(heap, buffer.bytes(hb), text);
+                borrow h1 as &hb in {
+                    others = buffer.push(heap, buffer.append(heap, others, buffer.bytes(hb)), byte_of(1));
                 }
-                if !same {
-                    ok = false;
-                }
+                buffer.drop(heap, h1);
             } else {
-                let (h1, good) = vcsassemble.header_of(heap, text);
-                buffer.drop(heap, hdr);
-                hdr = h1;
+                buffer.drop(heap, first);
+                first = h1;
                 have = true;
-                ok = good;
             }
         }
         fa = fe + 1;
     }
+    var hdr = buffer.empty(heap, 1);
+    if ok {
+        borrow first as &fb in {
+            borrow others as &ob in {
+                let (m, good) = vcsassemble.merge_headers(heap, buffer.bytes(fb), buffer.bytes(ob));
+                buffer.drop(heap, hdr);
+                hdr = m;
+                ok = good;
+            }
+        }
+    }
+    buffer.drop(heap, first);
+    buffer.drop(heap, others);
     return (hdr, ok);
 }
 
@@ -281,7 +292,7 @@ pub fn whole_tagged[&h, &i, &t, &f](heap: &!h Heap, io: &!i Io, tagged: &t [byte
     var out = buffer.empty(heap, 0);
     var ok = false;
     borrow raw as &rb in {
-        let (view, vok) = vcsdecl.view_raw(heap, io, buffer.bytes(rb));
+        let (view, vok) = vcsdecl.view_raw_lib(heap, io, buffer.bytes(rb));
         if vok {
             borrow view as &vb in {
                 let (w, k) = vcsdirview.whole(heap, tagged, buffer.bytes(vb));
@@ -306,7 +317,7 @@ pub fn merged_tagged[&h, &i, &f](heap: &!h Heap, io: &!i Io, files: &f [byte]) -
         let nn = vcsmerge.next_byte(files, at, 0);
         let ln = vcsmerge.next_byte(files, nn + 1, 0);
         let size = vcsassemble.number(files, nn + 1, ln);
-        let (view, vok) = vcsdecl.view(heap, io, files[ln + 1..ln + 1 + size]);
+        let (view, vok) = vcsdecl.view_lib(heap, io, files[ln + 1..ln + 1 + size]);
         if !vok {
             buffer.drop(heap, view);
             ok = false;

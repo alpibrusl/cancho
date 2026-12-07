@@ -1,0 +1,65 @@
+== I1 two variants, each adding an import and a function that uses it
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/o1/program.cho", "decls": [{"path":"program.cho","name":"fn digit","kind":"added"},{"path":"program.cho","name":"fn sum","kind":"added"}]}
+exit 0
+import std.bytes;
+import std.crc;
+
+fn digit(c: int) -> [] bool {
+    return bytes.is_digit(c);
+}
+
+fn f() -> [] int {
+    return 1;
+}
+
+fn sum[&b](data: &b [byte]) -> [] int {
+    return crc.crc32_of(data);
+}
+
+== I2 an import dropped by one variant and still used by another
+{"command": "vcs merge", "ok": false, "refused": {"message": "the merged program does not check", "tag": "gate-failed", "path": "program.cho", "rule": 14}}
+exit 1
+-- written 
+== I3 an import that is not of the standard library
+{
+  "command": "vcs merge",
+  "ok": false,
+  "refused": {
+    "message": "the merge does not take this program (an import that is not of the standard library, a type or static, or a header line that differs)",
+    "path": "program.cho",
+    "tag": "merge-unsupported"
+  }
+}
+exit 1
+== I4 a directory, an import added to each file
+{"command": "vcs merge", "ok": true, "files": ["lib.cho", "prog.cho"], "decls": [{"path":"lib.cho","name":"fn digit","kind":"added"},{"path":"prog.cho","name":"fn sum","kind":"added"}]}
+exit 0
+-- written lib.cho
+import std.bytes;
+
+fn digit(c: int) -> [] bool {
+    return bytes.is_digit(c);
+}
+
+fn f() -> [] int {
+    return 1;
+}
+
+-- written prog.cho
+import std.crc;
+
+fn g() -> [] int {
+    return 2;
+}
+
+fn sum[&b](data: &b [byte]) -> [] int {
+    return crc.crc32_of(data);
+}
+
+== I5 an import dropped with its only user
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/o5/program.cho", "decls": [{"path":"program.cho","name":"fn digit","kind":"removed"}]}
+exit 0
+fn f() -> [] int {
+    return 1;
+}
+

@@ -31,17 +31,23 @@ exit 1
 == M3 gate-failed
 {"command": "vcs merge", "ok": false, "refused": {"message": "the merged program does not check", "tag": "gate-failed", "path": "program.cho", "rule": 3}}
 exit 1
-== M4 an import
-{
-  "command": "vcs merge",
-  "ok": false,
-  "refused": {
-    "message": "the merge does not take this program (an import, a type or static, or a module line that differs)",
-    "path": "program.cho",
-    "tag": "merge-unsupported"
-  }
+== M4 an import of the standard library
+{"command": "vcs merge", "ok": true, "file": "SCRATCH/out4/program.cho", "decls": []}
+exit 0
+import std.bytes;
+
+fn f() -> [] int {
+    return 1;
 }
-exit 1
+
+fn g() -> [] int {
+    return f() + 1;
+}
+
+fn h() -> [] int {
+    return 2;
+}
+
 == M5 two files, one a comment
 {"command": "vcs merge", "ok": true, "files": ["program.cho"], "decls": [{"path":"program.cho","name":"fn f","kind":"body-changed"}]}
 exit 0

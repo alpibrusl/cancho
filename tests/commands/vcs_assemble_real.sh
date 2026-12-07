@@ -6,6 +6,7 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/vcsdecl.cho \
   compiler/clibase.cho \
   compiler/vcsassemble.cho \
+  compiler/vcsstd.cho \
   compiler/vcsmerge.cho \
   compiler/driver.cho \
   compiler/vcsapply.cho \

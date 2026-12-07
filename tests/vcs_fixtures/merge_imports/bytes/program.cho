@@ -1,0 +1,9 @@
+import std.bytes;
+
+fn f() -> [] int {
+    return 1;
+}
+
+fn digit(c: int) -> [] bool {
+    return bytes.is_digit(c);
+}

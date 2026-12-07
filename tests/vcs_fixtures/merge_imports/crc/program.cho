@@ -1,0 +1,9 @@
+import std.crc;
+
+fn f() -> [] int {
+    return 1;
+}
+
+fn sum[&b](data: &b [byte]) -> [] int {
+    return crc.crc32_of(data);
+}
