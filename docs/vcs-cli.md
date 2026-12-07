@@ -100,7 +100,7 @@ cannot be recorded. Hunk-level recording is not offered; a change is made of who
 |---|---|---|
 | start | `init`, `clone <url\|path>`, `import-git <dir>` | `import-git` reads a git repository's objects **in cancho** (loose objects and packs; zlib and delta decoding are the work), never by running `git`; it makes the whole history, one change per commit, with the commit message as the unattributed intent prompt |
 | see | `status`, `diff [a [b]]`, `show <change>`, `log`, `blame <path\|decl>`, `cat <change> <path>`, `tree <change> [prefix]` (section 16) | `diff` is by declaration for a `.cho` file (added, removed, signature-changed, body-changed, renamed) and by lines for anything else, in one JSON document; `log` filters by `--intent`, `--session`, `--path`, `--decl`, `--issue`; `blame` names the change **and its intent** that last touched a line or a declaration |
-| record | `record [paths] --intent-prompt .. --intent-model .. --intent-session ..` | runs the gate; refuses on failure with the tag; returns the change id. `--grant`, `--grant-add`, `--grant-delete` name the paths it may touch (section 18) |
+| record | `record [paths] --intent-prompt .. --intent-model .. --intent-session ..` | runs the gate; refuses on failure with the tag; returns the change id. `--grant`, `--grant-add`, `--grant-delete` name the paths it may touch (section 18); `--usage-input`, `--usage-output`, `--usage-calls`, `--usage-cost` with `--usage-prices` record what it cost (section 19) |
 | undo | `revert <change>`, `restore <paths> [--from <change>]`, `reset-ref <ref> --expect <id> --to <change>` | `revert` records a new change that undoes one; nothing rewrites history, there is no `rebase` (a replay is `replay`, below) |
 | branch | `branch {list,create,delete}`, `switch <ref>`, `tag` | `switch` refuses over uncommitted changes unless `--keep` (carry) or `--discard` |
 | combine | `merge <ref>`, `conflicts`, `resolve <path\|decl> --take {ours,theirs,base} \| --with <file>`, `merge --abort` | section 6 |
@@ -597,3 +597,47 @@ of `vcs record` is in its sources), so "it drops its own check" is a change in t
 make; what is measured is that the check it would drop is the one `record` now makes. Its 10 other verdicts
 (`path-dotdot`, `path-chars`, `path-component`, `path-git`, `path-absolute`) are about the form of a path, not the
 area, and stay its own. The grant's JSON is written on one line inside the indented documents.
+
+## 19. Usage in a change's intent (#897) *(built)*
+
+`docs/vcs-agent-first.md` P3: a change says what it cost. Today the intent has `{prompt, model, session, issue?}` and,
+since section 18, the grant; what the change cost lives in the caller's own journal, if anywhere.
+
+**The options.** `record` takes five, each at most once:
+
+| option | value | stored as |
+|---|---|---|
+| `--usage-input N` | input tokens, a whole number | `"input_tokens": N` |
+| `--usage-output N` | output tokens, a whole number | `"output_tokens": N` |
+| `--usage-calls N` | model calls, a whole number | `"calls": N` |
+| `--usage-cost D` | the cost as the caller computed it: digits, and at most one `.` with digits on both sides | `"cost": "D"` |
+| `--usage-prices NAME` | the name of the price table the cost was computed with | `"prices": "NAME"` |
+
+The intent then has `"usage": {..}` with the members given, in that order. The numbers are JSON numbers; the cost is
+**text**, kept as written: the store has no floating point in a change and does not round a caller's money, and the
+unit is the price table's. A whole number has at most 18 digits; a cost at most 32 bytes.
+
+**Refusals**, all `bad-argument`, before anything is read: a value that is not of its form; `--usage-cost` without
+`--usage-prices` or the reverse (a cost without its table cannot be compared with another); any of the five without
+`--intent-prompt` (the usage is part of the intent, as the grant is).
+
+**Written once.** The usage is part of the change's bytes, so of its id: it is never rewritten. `show` prints it, and
+`record`'s own document does. A change without usage has no `usage` member, so no existing id moves. **`replay` does
+not carry it**: the work was paid for once, by the change the replay names in `origin`; a copy that carried the
+usage would count it twice in any sum. (It does carry the grant, section 18.) `revert` records none.
+
+**Not in this step:** `log` summing usage by branch, session or issue. The issue names it as what the field makes
+possible, and its done-line is `record`, `show` and a pinned test. Summing a cost that is text in a table's unit needs
+a decision (sum only within one table; decimal addition on text) that belongs with the budget of #907.
+
+**To measure.** A record with all five (the JSON pinned, `show` printing it); with only the token counts; each bad
+form; a cost without its table; usage without an intent; a replay of a change with usage, which must have none; and a
+record with a grant and usage together.
+
+**Built (#897).** `compiler/vcsusage.cho` (the five options and their forms), `vcschange.intent_granted` writing the
+`usage` member after the grant, `vcschange.intent_object` reading an object member of the intent back (it replaces
+`intent_grant`), `show` and `record`'s document printing it on one line as they print the grant. Measured by
+`tests/commands/vcs_usage.sh`: U1 all five are stored and shown, `"usage": {"input_tokens":1200,"output_tokens":340,"calls":3,"cost":"0.0412","prices":"table-2026-12"}`;
+U2 two members only; U3 `twelve`, `1,5`, `1.`, a cost without its table and a table without its cost are `bad-argument`;
+U4 usage without `--intent-prompt` is `bad-argument`; U5 the replay of U1 onto `main` holds the intent and no `usage`;
+U6 a grant and usage are both in the intent. **Not built:** `log` summing usage, as said above.

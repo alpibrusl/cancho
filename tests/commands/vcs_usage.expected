@@ -1,0 +1,256 @@
+== U1 all five
+{
+  "branch": "work",
+  "change": "<id>",
+  "command": "record",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn one",
+      "path": "a.cho"
+    }
+  ],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [
+      "a.cho"
+    ],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "U1 all five",
+    "usage": {"input_tokens":1200,"output_tokens":340,"calls":3,"cost":"0.0412","prices":"table-2026-12"}
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "recorded": true,
+  "touched": [
+    "a.cho"
+  ],
+  "tree": "<id>",
+  "unchanged": false
+}
+exit 0
+== U1 show
+{
+  "attestations": [
+    "gate:cancho-check:ok:1"
+  ],
+  "author": "Ada <ada@example.com>",
+  "change": "<id>",
+  "command": "show",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn one",
+      "path": "a.cho"
+    }
+  ],
+  "edits": [],
+  "files": [
+    {
+      "path": "a.cho",
+      "state": "modified"
+    }
+  ],
+  "intent": {
+    "prompt": "U1 all five",
+    "usage": {"input_tokens":1200,"output_tokens":340,"calls":3,"cost":"0.0412","prices":"table-2026-12"}
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "subject": "U1 all five",
+  "time": 200,
+  "tree": "<id>",
+  "tz": "+0000"
+}
+exit 0
+== U5 replay onto main
+{
+  "change": "<id>",
+  "command": "replay",
+  "dry_run": false,
+  "ok": true,
+  "onto": "main",
+  "replayed": "<id>",
+  "result": "exact",
+  "touched": [
+    "a.cho"
+  ],
+  "unchanged": false
+}
+exit 0
+== U5 show main
+{
+  "attestations": [
+    "gate:cancho-check:ok:1"
+  ],
+  "author": "Ada <ada@example.com>",
+  "change": "<id>",
+  "command": "show",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn one",
+      "path": "a.cho"
+    }
+  ],
+  "edits": [],
+  "files": [
+    {
+      "path": "a.cho",
+      "state": "modified"
+    }
+  ],
+  "intent": {
+    "prompt": "U1 all five"
+  },
+  "ok": true,
+  "origin": "<id>",
+  "parents": [
+    "<id>"
+  ],
+  "subject": "U1 all five",
+  "time": 250,
+  "tree": "<id>",
+  "tz": "+0000"
+}
+exit 0
+== U2 the token counts only
+{
+  "branch": "work",
+  "change": "<id>",
+  "command": "record",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn one",
+      "path": "a.cho"
+    }
+  ],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [
+      "a.cho"
+    ],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "U2 the token counts only",
+    "usage": {"input_tokens":7,"output_tokens":0}
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "recorded": true,
+  "touched": [
+    "a.cho"
+  ],
+  "tree": "<id>",
+  "unchanged": false
+}
+exit 0
+== U3 not a number
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--usage-input`, `--usage-output` and `--usage-calls` are whole numbers; `--usage-cost` is a number with its table, `--usage-prices NAME`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== U3 a cost with a comma
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--usage-input`, `--usage-output` and `--usage-calls` are whole numbers; `--usage-cost` is a number with its table, `--usage-prices NAME`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== U3 a cost without its table
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--usage-input`, `--usage-output` and `--usage-calls` are whole numbers; `--usage-cost` is a number with its table, `--usage-prices NAME`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== U3 a table without its cost
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--usage-input`, `--usage-output` and `--usage-calls` are whole numbers; `--usage-cost` is a number with its table, `--usage-prices NAME`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== U3 a cost ending in a point
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "`--usage-input`, `--usage-output` and `--usage-calls` are whole numbers; `--usage-cost` is a number with its table, `--usage-prices NAME`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== U4 usage without an intent
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "the usage is stored in the intent: pass `--intent-prompt` with `--usage-*`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== U6 a grant and usage
+{
+  "branch": "work",
+  "change": "<id>",
+  "command": "record",
+  "decls": [
+    {
+      "kind": "body-changed",
+      "name": "fn one",
+      "path": "a.cho"
+    }
+  ],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [
+      "a.cho"
+    ],
+    "ran": true
+  },
+  "intent": {
+    "grant": {"change":["a.cho"],"add":[],"delete":[]},
+    "prompt": "U6 a grant and usage",
+    "usage": {"calls":2}
+  },
+  "ok": true,
+  "parents": [
+    "<id>"
+  ],
+  "recorded": true,
+  "touched": [
+    "a.cho"
+  ],
+  "tree": "<id>",
+  "unchanged": false
+}
+exit 0
