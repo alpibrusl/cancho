@@ -36,7 +36,6 @@ clivcsrepo.cho
 coderoom.cho
 codes.cho
 commandtree.cho
-compiler/vcsclaim.cho
 consteval.cho
 cryptocode.cho
 diagnose.cho
@@ -150,6 +149,7 @@ vcsattempt.cho
 vcsattest.cho
 vcsblame.cho
 vcschange.cho
+vcsclaim.cho
 vcsdecl.cho
 vcsdiff.cho
 vcsdiffdoc.cho
