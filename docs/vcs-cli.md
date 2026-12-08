@@ -831,3 +831,123 @@ files, and `status` reports the difference until it does. Materialising is left,
 cheap "has this object" in the store, so a push reads and rehashes each object it finds there, which is linear in the history and is the first thing V4's
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
+
+## 24. A branch gate that runs a command (#899) *(designed; nothing built)*
+
+Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
+commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
+company with no CI service does not have. This section is what it takes for a branch of the store to say it.
+
+**What exists, read 2026-12-08.** `clivcsrepo.command` already receives `exec: &Exec("")` (`cli.cho`), so the vcs
+commands hold the capability to start a program though none uses it (section 10 says "never starts another program";
+that sentence is what this section changes, and §10 is to be corrected when slice 1 lands). `cliprog.run_capture_in`
+starts a program with **exactly** the environment it is given (`docs/processes.md` §4.3: nothing inherited, `LD_*` traps),
+captures output, and `process.capture_both` ends a child at a deadline or an output bound (`Ran::TimedOut`, `TooMuch`).
+`exec_spawn_in` starts the child in a `Dir` (§4.10). An attestation (section 11) already records `gate`, `command`,
+`status`, `output` (a blob) and `compiler`, and the chain is verified by `verify`.
+`cliprog.run_capture_in` fixes the deadline at 86,400,000 ms and does not take a directory; slice 1 adds a variant that
+does, and does not duplicate the body.
+
+**Measured** *(2026-12-08, Linux x86-64, this checkout; the compiler of the branch)*: the gate's `files` stage takes
+0.78 s wall; CI shows `tests/commands/vcs_share.sh` at 4 s and the whole gate at about 18 minutes. So a gate whose
+command is a few seconds can run at `record`, and one that is minutes cannot: both are cases, section 8 R2.
+
+### 24.1 Where the command is declared
+
+In the store, never in the tree: `.cancho/vcs/gates/BRANCH`, a small file of lines `KEY VALUE`:
+
+```
+name    tests
+command /usr/local/bin/cancho\0test\0          # argv, \0-separated, no shell
+timeout 600                                     # seconds, at most 86400
+output  1048576                                 # most bytes kept, at most 67108864
+mode    record|merge                            # when it runs, 24.3
+env     NAME=value                              # repeated; nothing else is passed
+```
+
+*Why not the tree.* A change that edits the file that decides whether the change may land gates itself: the agent
+this is written for would edit its own gate. The store is outside any change, and the commands that write it
+(`gate set|show|clear BRANCH`) are not in the `record` path of an agent whose store handle is a grant (section 18 and
+`docs/vcs-agent-first.md` P6): the same limit as `keys/required`, which section 11 states plainly and this section
+repeats: **whoever can write `.cancho/vcs` can remove a gate.** A policy in the tree of the *parent* change (a change is
+gated by the policy its parent carried, so no change controls its own gate) is the stronger form; it is named here and not
+built.
+
+The command is an **argv with an absolute program path**, never a line for a shell: the program is the first entry, no
+`PATH` is searched, nothing is expanded. `exec_spawn_under`'s bound is the program's directory when the deployment sets one;
+without it the bound is `Exec("")` and the authority report says so.
+
+### 24.2 How its authority is bounded, and what is not
+
+The child gets: the working directory `scratch/gate-N/` holding the change's tree, written fresh for the run (never the
+working copy, so an uncommitted file cannot make a failing change pass and a gate that writes files cannot dirty it);
+exactly the declared `env` (an empty environment by default); no standard input; its output kept up to `output` bytes
+(over it: `TooMuch`, the run is killed); a deadline `timeout` (over it: `TimedOut`, killed). A run that leads a process
+group is killed as a group (`child_kill_group`, §4.12). The directory is removed after the run, whatever the result.
+
+**What this does not bound.** The child runs with the operating-system authority of the process that started it:
+network, other files, other users' processes. The standard library has no sandbox and this section does not invent one.
+A deployment that needs one declares it **as the command** (`bwrap ... cancho test`, a container runner, a different user
+through `sudo -u`): the gate is "run this argv", and an isolating wrapper is an argv. What the store guarantees is the
+shape of the run (which tree, which argv, which environment, how long, how much output) and that it was recorded, not
+what the program could have done.
+
+### 24.3 When it runs
+
+* `mode record`: `record` (and `revert`) writes the change, runs the gate in a scratch copy of the new tree, stores the
+  attestation, and only then moves the ref. This is the order section 11 uses for signatures, so a kill between the two
+  leaves an attestation of a change no ref names: garbage, not a wrong head.
+* `mode merge`: `record` does not run it; the ref moves to a change **only if** its chain holds a passing attestation of
+  that gate, and `merge` (and `push`, `pull` when the receiving ref is gated) runs it on the result when missing. This is
+  R2's asynchronous form: an agent records on `attempts/…` (no gate, §20), `gate run REV` runs it where it is cheap to
+  wait, and the move onto `main` is the check.
+* `gate run [REV] [--branch B] [--force]` runs it by hand and records it; `--force` ignores the cache (24.4).
+
+A gated ref is checked at the **move**: the single point every command goes through is `vcsstore.update_ref`, but
+that function knows refs, not gates, so slice 1 adds the check to the commands that move a branch (`record`, `revert`,
+`merge`, `switch --create`, `branch`, `push`, `pull`, `reset-ref`) and the test that exercises each; a command not in
+that list that moves a branch is a hole, and the list is written down for that reason.
+
+### 24.4 What is cached
+
+The key is **(tree id, gate name, command, `env`, compiler)**. An attestation whose change has the same tree, whose
+record has the same command and compiler and `status` 0 and whose gate is the same name satisfies a gate without
+running it: a `revert` that returns to a tree already attested, or a merge whose result equals one side. The index is
+`gates/cache/KEY`, one line naming the attestation; it is **derived** (the attestations are the truth, as in section 3: a
+cache that disagrees is deleted, not trusted). Only passes are served; a failure is run again. A gate that passes once and
+fails the next time (a flaky test) is cached as a pass; `--force` and the key's `compiler` field are the only ways out, and
+this is said here and not hidden: the store records what ran, it does not decide that the command is deterministic.
+
+### 24.5 What a refusal carries
+
+All three also record an attestation, so that "this change failed this gate" is a fact in the store (section 11):
+
+| tag | when | fields | attestation `status` |
+|---|---|---|---|
+| `gate-run-failed` | the command exited non-zero or by a signal | `gate`, `status`, `output` (blob id), `tail` (last 20 lines, at most 2,048 bytes) | the exit status, or 128 plus the signal |
+| `gate-run-timeout` | the deadline passed | `gate`, `timeout`, `output` | 124 |
+| `gate-unavailable` | the program could not be started or the scratch tree not written | `gate`, `path` | 127 |
+| `gate-not-attested` | a gated ref would move to a change with no passing record of the gate | `gate`, `change`, `ref` | none written |
+
+`gate-failed` stays the tag of the built-in check. A gate with `TooMuch` is `gate-run-failed` with `status` 125 and
+`output` holding what was kept; it is not a pass. No tag is a panic, and each is reached by a case in the transcript test
+of slice 1.
+
+### 24.6 Slices, and what each measures
+
+1. `gate set|show|clear`, `gate run`, `mode record`, the move check on `record` and `revert`; tags 24.5; the order of
+   store, attest, move under a kill (the test of §11's pattern); the declared command not in the tree (a change that
+   adds `gates/BRANCH` to its own tree does nothing: the test). **Measured:** the overhead of the run over the command
+   (scratch tree write and spawn) on this repository's tree, and a deadline that kills a command that sleeps.
+2. `mode merge`, the move check on the other commands of 24.3's list, the cache; **measured:** a repeated gate costs a
+   read, not a run.
+3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).
+
+### 24.7 What this does not do
+
+* It does not make the test suite deterministic or the gate trustworthy: it records that a command was run on a tree and
+  what it said. A reader who does not trust the store's keys runs the gate (section 11, last bullet).
+* It does not sandbox the command (24.2).
+* It does not run on `import-git`, on `mirror`, or on a change that a ref already names.
+* It does not make `--no-gate` safe: on a gated branch `--no-gate` is refused `ref-protected`, as section 3 says of a
+  protected ref.
