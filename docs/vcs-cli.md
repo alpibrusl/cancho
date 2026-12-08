@@ -279,7 +279,7 @@ Not yet built (V2 onward): `conflicts-open`, `merge-gate-failed`, `rename-edit`,
   file is bytes and lines.
 * It does not offer history rewriting. A mistake is a `revert` or a `reset-ref` (logged), not a lost change.
 * It does not run on its own authority: like every cancho program it is checked for the effects it uses, and
-  the CLI performs file and (V3 onward) network effects only, never starts another program.
+  the CLI performs file and (V3 onward) network effects only, never starts another program. *Corrected 2026-12-08:* `gate run` (section 24) starts the program a branch's gate declares, under the `Exec` the command line already held; it is the only command that does, and the one place the CLI's report shows `exec`.
 * V1 is built; R1 did not show its scope to be wrong. Not built, said plainly: `merge`, `conflicts`, `resolve`,
   `tag`, `reset-ref`, `gc`, remotes, `clone` (`keys`, signatures and attestation chains are built: section 11; `replay`: section 12),
   `.cho` body-level diff, hunk-level recording, format-aware merge layers, compression. `switch` and `restore`
@@ -832,7 +832,7 @@ cheap "has this object" in the store, so a push reads and rehashes each object i
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
 
-## 24. A branch gate that runs a command (#899) *(designed; nothing built)*
+## 24. A branch gate that runs a command (#899) *(slice 1a built: `gate set|show|clear|run`; `record` does not run it yet)*
 
 Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
 commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
@@ -876,6 +876,12 @@ built.
 The command is an **argv with an absolute program path**, never a line for a shell: the program is the first entry, no
 `PATH` is searched, nothing is expanded. `exec_spawn_under`'s bound is the program's directory when the deployment sets one;
 without it the bound is `Exec("")` and the authority report says so.
+
+**As built (slice 1a).** The file is `.cancho/vcs/gates/BRANCH`, one `KEY VALUE` per line, written by `gate set BRANCH --exec PATH [--arg A].. [--env NAME=VALUE].. [--timeout SECONDS] [--output-limit BYTES] [--name GATE]`
+(replacing the file) and read back by `gate show BRANCH`; `gate clear BRANCH` removes it. The keys are `name`, `exec` (an absolute path, checked at `set`), `arg` (once per
+argument), `env` (once per variable), `timeout` (1 to 86,400 seconds, default 600), `output` (1 to 67,108,864 bytes, default 1,048,576) and `mode record`. A branch with a gate has
+a name of letters, digits, `_`, `-` and `.`: no `/`, so a gate is one file. An `env` named `LD_*` or `DYLD_*` is refused `bad-argument` at `set` (the loader would run code the
+declaration did not name, `docs/processes.md` §4.3), and no value holds a newline. `mode merge` is not accepted yet.
 
 ### 24.2 How its authority is bounded, and what is not
 
@@ -935,10 +941,17 @@ of slice 1.
 
 ### 24.6 Slices, and what each measures
 
-1. `gate set|show|clear`, `gate run`, `mode record`, the move check on `record` and `revert`; tags 24.5; the order of
-   store, attest, move under a kill (the test of §11's pattern); the declared command not in the tree (a change that
-   adds `gates/BRANCH` to its own tree does nothing: the test). **Measured:** the overhead of the run over the command
-   (scratch tree write and spawn) on this repository's tree, and a deadline that kills a command that sleeps.
+1a. **Built:** `gate set|show|clear` and `gate run BRANCH [--change REV]` (the declared program on the tree of a change, in a directory of its own that is removed after, the result
+   stored as an attestation of the change whether it passed or not), the tags `gate-run-failed`, `gate-run-timeout`, `gate-unavailable`, `gate-not-declared`; `tests/commands/vcs_gate.sh`.
+   **Measured** *(2026-12-08, Linux x86-64, a tree of 122 files)*: `gate run` of `/bin/true` takes 10 ms wall end to end (the tree written, the program started and waited for,
+   the output and the attestation stored; the program itself 1 to 2 ms); a program that sleeps 30 s under `--timeout 1` is ended after 1.017 s; the scratch directory is empty after
+   every run, a pass, a failure, a deadline, an output bound and a program that is not there (`verify` is sound after them). The environment is exactly the declared one: with
+   `A=1` declared, `HOME` and a variable set in the caller's environment are not there. **Findings:** a program that is `/bin/sh` sees the `PATH` that shell supplies when it
+   has none, so "the environment is empty" is true of the process and not of what a shell makes of it; the transcript tests `HOME` and an exported variable instead. `--key` (a
+   signed attestation of a gate) is not built here.
+1b. *Not built:* `mode record`: `record` and `revert` run the gate and the ref moves only after it passes (the order store, attest, move, tested under a kill as section 11's
+   pattern is), `--no-gate` refused `ref-protected` on a gated branch, `replay` onto a gated branch refused until it can run the gate. The gate's file being outside the tree is by
+   construction (`.cancho` is never recorded), not a test. **To measure:** the cost of `record` with a gate over `record` without.
 2. `mode merge`, the move check on the other commands of 24.3's list, the cache; **measured:** a repeated gate costs a
    read, not a run.
 3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).

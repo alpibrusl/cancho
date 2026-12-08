@@ -47,7 +47,8 @@ printf 'two\n' > a/f.txt
 
 vin a "G4 declare a failing program" gate set main --exec /bin/sh --arg -c --arg 'echo out; echo nope >&2; exit 3' --name tests
 vin a "G4 fails" gate run main
-vin a "G4 the attestation is a fact" attestations main
+echo "== G4 the attestations are facts: the gate and the status of each, the last first"
+(cd a && "$cancho" vcs attestations main --output json | grep -E '"(gate|status)"')
 
 vin a "G5 declare a slow program" gate set main --exec /bin/sleep --arg 30 --name slow --timeout 1
 start=$(date +%s)
@@ -55,23 +56,23 @@ vin a "G5 deadline" gate run main
 end=$(date +%s)
 if [ $((end - start)) -le 5 ]; then echo "deadline held: yes"; else echo "deadline held: no ($((end - start)) s)"; fi
 
-vin a "G6 declare a noisy program" gate set main --exec /bin/sh --arg -c --arg 'head -c 100000 /dev/zero' --name noisy --output-limit 1000
+vin a "G6 declare a noisy program" gate set main --exec /bin/sh --arg -c --arg 'yes line | head -n 100000' --name noisy --output-limit 1000
 vin a "G6 output bound" gate run main
 
 vin a "G7 declare a program that is not there" gate set main --exec /nonexistent/program --name missing
 vin a "G7 unavailable" gate run main
 
-vin a "G8 declare" gate set main --exec /bin/sh --arg -c --arg 'echo "A=$A HOME=${HOME-unset} PATH=${PATH-unset} dir=$(basename "$(pwd)" | cut -c1-5) files=$(ls | tr "\n" " ")"; exit 1' --name env --env A=1
-vin a "G8 environment and directory" gate run main
+vin a "G8 declare" gate set main --exec /bin/sh --arg -c --arg 'echo "A=$A HOME=${HOME-unset} LEAK=${CANCHO_TEST_LEAK-unset} dir=$(basename "$(pwd)" | cut -c1-5) files=$(ls | tr "\n" " ")"; exit 1' --name env --env A=1
+CANCHO_TEST_LEAK=1 vin a "G8 environment and directory" gate run main
 
 vin a "G9 run of the first change" gate run main --change "$BASE"
 if [ -d a/.cancho/vcs/scratch ] && [ -n "$(ls a/.cancho/vcs/scratch)" ]; then echo "G10 scratch: left over"; else echo "G10 scratch: empty"; fi
 vin a "G10 verify" verify
 
+vin a "G11 unknown change" gate run main --change 0000
 vin a "G11 clear" gate clear main
 vin a "G11 clear again" gate clear main
 vin a "G11 show without a gate" gate show main
 vin a "G11 run without a gate" gate run main
 vin a "G11 branch with a slash" gate show a/b
 vin a "G11 unknown verb" gate frob main
-vin a "G11 unknown change" gate run main --change 0000
