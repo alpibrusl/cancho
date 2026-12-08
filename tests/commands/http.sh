@@ -53,6 +53,14 @@ misuse rest-not-last route 'r = route.add(heap, r, "GET", "/a/*r/b", 1);'
 misuse negative-id route 'r = route.add(heap, r, "GET", "/a", 0 - 1);'
 misuse empty-method route 'r = route.add(heap, r, "", "/a", 1);'
 misuse duplicate-static route 'r = route.add(heap, r, "GET", "/a", 1); r = route.add(heap, r, "GET", "/a", 2);'
+# A `{name}` in a segment (docs/http.md section 5 rule 8): one `{`, a non-empty name and one `}`, or the pattern is refused.
+misuse brace-unclosed route 'r = route.add(heap, r, "GET", "/a/{x", 1);'
+misuse brace-unopened route 'r = route.add(heap, r, "GET", "/a/x}", 1);'
+misuse brace-empty-name route 'r = route.add(heap, r, "GET", "/a/{}", 1);'
+misuse brace-two-params route 'r = route.add(heap, r, "GET", "/a/{x}-{y}", 1);'
+misuse brace-nested route 'r = route.add(heap, r, "GET", "/a/{x{y}", 1);'
+misuse brace-closed-twice route 'r = route.add(heap, r, "GET", "/a/{x}}", 1);'
+misuse brace-unclosed-before-a-param route 'r = route.add(heap, r, "GET", "/a/{x/:y", 1);'
 misuse header-injection http 'out = http.respond_head(heap, out, 200, "text/plain\r\nSet-Cookie: x=1", 0, true);'
 misuse status-out-of-range http 'out = http.respond_head(heap, out, 42, "text/plain", 0, true);'
 misuse no-content-200 http 'out = http.respond_no_content(heap, out, 200, true, "");'
@@ -67,11 +75,11 @@ misuse extra-ends-in-a-bare-carriage-return http 'out = http.respond_head_with(h
 misuse no-content-extra-ends-in-a-bare-line-feed http 'out = http.respond_no_content(heap, out, 204, true, "X: a\n");'
 misuse extra-a-blank-line http 'out = http.respond_head_with(heap, out, 200, "text/plain", 0, true, "X: a\r\n\r\nbody");'
 # The count of programs built and ended by a signal: a misuse dropped from this list cannot go quietly.
-same "$misused" 22 "the misuses that were built and trapped"
+same "$misused" 29 "the misuses that were built and trapped"
 end
 
 begin the_router_agrees_with_a_reference_matcher
-# The script (14 random routes, 4,000 queries, the methods listed for 1,200 paths) is made by tests/programs/route_reference.awk, which also holds every line the driver
+# The script (14 random routes and five fixed ones that ask rule 2, 4,000 queries, the methods listed for 1,200 paths) is made by tests/programs/route_reference.awk, which also holds every line the driver
 # printed to a matcher written from the rules in docs/http.md section 5. Three seeds: 12,000 queries.
 build_exe route_driver tests/programs/route_driver.cho || exit 1
 for seed in 37006 12345 777; do
