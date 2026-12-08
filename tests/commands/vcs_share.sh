@@ -18,7 +18,7 @@ vin() {
   shift 2
   echo "== $label"
   (cd "$dir" && "$cancho" vcs "$@" --output json > ../out.txt 2>&1; echo "exit $?" >> ../out.txt)
-  sed "s#$PWD#<scratch>#g" out.txt
+  sed 's#"lock": ".*/vcs_share/#"lock": "<scratch>/#' out.txt
 }
 q() { dir=$1; shift; (cd "$dir" && "$cancho" vcs "$@" --output json > ../quiet.txt 2>&1) || { echo "failed: $dir $*"; cat quiet.txt; }; }
 head_of() { (cd "$1" && "$cancho" vcs log --limit 1 --output json | sed -n 's/.*"change": "\([0-9a-f]\{64\}\)".*/\1/p' | head -1); }
