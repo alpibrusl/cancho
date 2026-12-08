@@ -77,8 +77,9 @@ when its predicate holds at the head, not when someone closes it (#896); a perso
 * **Exists:** compare-and-swap refs; `replay` of a change onto a new base by its operations (#818, closed).
   `claim take|renew|release|show|list`: leases on a name, taken by the ref's compare-and-swap, local to one store (`vcs-cli.md`
   section 22); across stores a claim needs the remote's compare-and-swap.
-* **Missing:** merge by declaration (#520); a remote, without which
-  the many writers share one machine (#893); `clone PATH` (many working copies: measured, `vcs-cli.md` section 21; linked objects and
+  `push PATH BRANCH` and `pull PATH BRANCH` between two stores (a path remote: objects copied by content address, the branch moved by compare-and-swap,
+  fast-forward only; of two pushers to one ref exactly one wins; `vcs-cli.md` section 23).
+* **Missing:** the HTTP remote (#893's second slice), for writers on other machines; `clone PATH` (many working copies: measured, `vcs-cli.md` section 21; linked objects and
   private refs make 100 copies cost 2.3% each with working files shared, 49% with them owned).
 
 ### P6. Authority is explicit and as small as the task
