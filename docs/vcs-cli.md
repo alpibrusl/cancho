@@ -769,7 +769,7 @@ themselves, which no sharing of the store can reduce). So the design is:
 **Left, as issues:** `clone PATH` with `--share-files` (not built: the table is of `cp` and `restore`, the commands that exist), and the
 root `record` time.
 
-## 22. Claims (#900) *(designed; the first slice, `claim take|renew|release|show|list`, follows this section)*
+## 22. Claims (#900) *(built: `claim take|renew|release|show|list`)*
 
 Refs already move only by compare-and-swap (`--expect`), so two agents cannot both win a race on a branch. They can still spend money building
 the same issue and find out at the end. A **claim** is a lease on a name: who holds it, since when, until when. It is for agents to read
@@ -790,7 +790,7 @@ change points at it; `verify` checks `heads`, `tags` and `remotes` only, so a cl
 | `claim list` | every claim, by name, each with `live` | |
 
 Each answers JSON, exit 0 (`{"action": A, "claim": {holder, live, name, note, since, until}, "command": "claim", "ok": true}`; `list` gives
-`"claims": [...]`). `--time T` pins now, as for `record`. `--ttl` is 1 to 2,592,000 (30 days). A holder is 1 to 128 bytes without a space or a control
+`"claims": [...]`). `release` answers the claim as it was (its `live` is what it was at the release). `--time T` pins now, as for `record`. `--ttl` is 1 to 2,592,000 (30 days). A holder is 1 to 128 bytes without a space or a control
 character; a note is at most 256 bytes without a newline.
 
 **Taking is the ref's compare-and-swap.** `take` reads the ref, and writes the new claim with `expect_absent` (it was not there) or `expect_id`
@@ -799,4 +799,4 @@ store and answers `claim-held` after reading who won. Nothing is held in a lock 
 simply expires: that is the lease.
 
 **Across remotes** a claim needs the remote's compare-and-swap (`push --expect`), so it is the first thing #893 (a remote) has to carry; this
-slice is local. **Left:** `claims` in `log` and `status`, a claim on a branch that `record` warns about (it never refuses), and the remote.
+slice is local. **Built in the first slice:** the five actions, local to one store (`vcs_claims`). **Left, as issues:** `claims` in `log` and `status`, a claim on a branch that `record` warns about (it never refuses), and the remote.

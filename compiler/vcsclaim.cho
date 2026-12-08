@@ -16,7 +16,6 @@ import selfhost.clivcsout;
 import selfhost.jsonwrite;
 import selfhost.vcsattempt;
 import selfhost.vcsobj;
-import selfhost.vcsrecord;
 import selfhost.vcsrepo;
 import selfhost.vcsstore;
 
@@ -400,9 +399,9 @@ pub fn claim_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, v
     var now = clock_unix_ms(clock) / 1000;
     let (time_at, time_off) = opts.named(args, "--time");
     if time_at >= 0 {
-        let (valid, t) = vcsrecord.time_of(opts.value_of(args, time_at, time_off));
-        if !valid {
-            return clivcsout.refused(heap, io, "claim", "`--time` is a number of seconds", "bad-argument");
+        let t = nat_of(opts.value_of(args, time_at, time_off));
+        if t < 0 {
+            return clivcsout.refused(heap, io, "claim", "`--time` is a number of seconds, not negative", "bad-argument");
         }
         now = t;
     }
