@@ -951,3 +951,133 @@ of slice 1.
 * It does not run on `import-git`, on `mirror`, or on a change that a ref already names.
 * It does not make `--no-gate` safe: on a gated branch `--no-gate` is refused `ref-protected`, as section 3 says of a
   protected ref.
+
+## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(designed; nothing built)*
+
+A pull request is where a change, the request it answers, a review and a person's decision meet. Forge writes that as
+`pr.md` plus journal records and asks GitHub to open the PR (`forge company pr`); if the store is the source of record,
+the proposal is an object in it, and "main moved because a person approved" is a signature, not a click in a service
+(`docs/vcs-agent-first.md` P4, P6).
+
+**Measured** *(2026-12-08, `gh api` over the last 38 merged PRs of this repository, which is one author and its agents)*:
+24 of the 38 had more than one commit, and 4 had a comment of any kind. So the common case is a change that is
+**updated after it was opened**, and a person's words are rare; two consequences are designed in below: a decision names
+the exact head it decided (24.3), and a proposal's review is optional, its decision is not. This is one repository and
+does not say how a company of agents behaves (alpibrusl/cancho-forge#153 would).
+
+**What exists, read 2026-12-08.** An attestation is an object of its own kind in a chain beside the thing it speaks of:
+`refs/attest/CHANGE` holds the last link, each link names the one before, moved by compare-and-swap, one line of JSON in a
+fixed order, signed by Ed25519 over the bytes up to the key, read back only if byte for byte what the writer writes
+(section 11). `keys/trusted` and `keys/required` are files of the store. `merge`, `replay` and the gate exist
+(sections 6, 12). A branch is protected from deletion only when checked out (`ref-protected`, `clivcsrepo.cho`); there is no
+way yet to say "this branch moves only through a decision".
+
+### 25.1 The object: a chain of records, not a document that is edited
+
+A proposal is **a chain of immutable records** under the ref `proposals/ID`, built as the attestation chain is (a new
+object kind `proposal`; `verify` walks it with the same checks). `ID` is the id of the first record, so a proposal is named
+by what opened it. A record is one line of JSON in a fixed order; `previous` names the one before; `key` and `signature`
+are present on a decision and optional on the others:
+
+```
+{"proposal":ID,"kind":K,...fields of K...,"previous":P,"time":N[,"key":PUB,"signature":SIG]}
+```
+
+| kind | fields | meaning |
+|---|---|---|
+| `open` | `target` (`heads/main`), `base` (the target's head when opened), `head` (a change), `request` (blob id) | the change asked to land and what it answers. `request` is the text the person or the issue gave; when the head's intent has one, `request` is that intent's prompt, copied once so the proposal does not depend on a change staying readable |
+| `update` | `head`, `retry_of` (the head it replaces) | the head moved: a retry or a revision. All earlier decisions stop applying (25.3). The two heads are both in the chain, which is "the two, when there is a retry" |
+| `review` | `items` (blob id), `count`, `blocking` | review items, a blob of one JSON line per item: `{"path":P,"decl":D,"severity":"blocking\|note","text":T}` (`decl` and `path` optional). Anyone, agent or person, may add one; a `review` does not decide |
+| `decision` | `decision` (`accepted`, `refused` or `changes-requested`), `head`, `base`, `seen`, `reason` (blob id, optional) | a decision about **one head**, signed (25.3) |
+
+The gate results are **not copied**: they are the head change's attestation chain (section 11, #899). A decision records
+`seen`, the id of that chain's last link when it was made, so the decision covers exactly the evidence the decider saw; an
+attestation added afterwards does not retroactively approve or condemn.
+
+Two writers appending at once: the ref moves by compare-and-swap, one is retried on the other's link, as for attestations.
+A proposal is never rewritten and never deleted by a command; `gc` keeps what a proposal ref names.
+
+### 25.2 Commands
+
+| command | what it does |
+|---|---|
+| `proposal open --target BRANCH --head REV [--request-file F]` | writes `open`; base is the target's head now |
+| `proposal update ID --head REV` | writes `update` (refused `proposal-closed` after a merge or a refusal) |
+| `proposal review ID --items-file F` | writes `review` |
+| `proposal body ID --decision D` | prints the exact bytes a decision of `D` would sign, and their id (25.4) |
+| `proposal decide ID --decision D (--key NAME \| --public KEY --signature SIG) [--reason-file F]` | writes `decision` |
+| `proposal show ID`, `proposal list [--target B] [--open]` | the proposal's state, derived from the chain: head, base, review counts, the last decision per key, evidence, `mergeable` and, when not, the tag that says why |
+| `proposal merge ID` | moves the target to the head by compare-and-swap (25.5) |
+
+`show` prints, for an agent, what to do next as it does for every refusal (section 17): `"next":"decide"|"update"|"replay"|"merge"`.
+
+### 25.3 A decision is a signature over one head
+
+The signed bytes are the record up to and including the key, closed with `}`, as for an attestation: so the signature
+covers `proposal`, `decision`, `head`, `base`, `seen`, `target`, `previous` and `time`. A decision is therefore about the
+exact tree that would land (a head) on the exact base it was read against, with the evidence it saw. An `update` makes every
+decision before it **stale**: `proposal merge` considers only decisions after the last `update`, and `show` lists the earlier
+ones as `stale`. This is the answer to the 24 of 38: a head that changed is a head nobody approved.
+
+**Who may decide.** `.cancho/vcs/approvers/BRANCH` lists public keys (a file of the store, as `keys/required`). A branch
+with such a file is *gated by proposals*: `record`, `revert`, `merge`, `push`, `pull` and `reset-ref` onto it are refused
+**`proposal-required`**, naming the command that would do it (`proposal merge`). The two limits of `keys/required` apply and
+are said again: whoever can write `.cancho/vcs` can empty the file, and the file is not in the tree; a policy carried by a
+signed parent change is the stronger form, not built (the same as 24.1). The approver is not any trusted key:
+`keys/trusted` says whose attestations a reader believes, `approvers/BRANCH` says who may let the branch move, and an agent
+key that signs attestations is not on it unless a person put it there.
+
+**No self-approval.** A decision whose key is also the key of the proposal's `open` or `update` record, or of an attestation
+of the head, is refused `self-approval` when the branch's file says `distinct` (a line `distinct` in it); by default a
+branch may be one person's. The refusal carries the key and the record it duplicates.
+
+### 25.4 The signer need not be here
+
+P6 says the store never asks for a secret. A person's phone (alpibrusl/cancho-forge#149's buttons) holds the key and the
+store does not. `proposal body ID --decision accepted` prints the bytes to sign and their id; the phone signs them;
+`proposal decide ... --public KEY --signature SIG` stores the record after `std.ed25519` verifies it, refusing
+`signature-invalid` otherwise. The bytes depend on `time`, so `body` takes `--time N` and `decide` the same value; a body
+whose proposal moved in between (a new link, an update) is refused `ref-moved` with the current link, and the phone asks
+again. With `--key NAME` the store signs with a key file it holds (section 11), for a person at a terminal.
+
+### 25.5 Merging
+
+`proposal merge ID` moves `target` from `base` to `head` by compare-and-swap (`vcsstore.update_ref`, expected = the base
+of the decision), and only if all hold; the first that does not is the refusal:
+
+1. The last `decision` after the last `update` is `accepted`, its `head` is the proposal's head, and its key is in
+   `approvers/BRANCH`: else **`proposal-not-accepted`** (or `approver-not-accepted`).
+2. No `review` item with `severity: blocking` is newer than that decision: else `review-open`, naming the items.
+3. The head passes the target's gate with a record in its chain (#899, section 24); until that is built, the built-in
+   gate.
+4. The target is still at `base`: else **`proposal-base-moved`**, carrying the target's head. A head that descends from the
+   target's new head is fast-forwarded only if a decision names *that* base; otherwise the remedy is `replay HEAD --onto
+   TARGET` (section 12) or `merge`, then `proposal update`, then a new decision. **A merge never invents a tree nobody
+   decided**: that is the reason a base that moved needs a new signature. (Whether a person may sign "accepted for any
+   base my merge resolves cleanly" is left out on purpose: it would sign a tree it has not seen.)
+5. `--expect` is the target's head the caller read; `ref-moved` as everywhere else.
+
+The merge writes no new change: the target moves **to the head** (a fast-forward of the proposal's own change), so the
+history says what was decided. `show` after a merge says `merged` and the change id; the chain is closed.
+
+### 25.6 What the store does not do here
+
+* It does not say that the person who signed is who they claim. A key is a key (section 11).
+* It does not enforce review: `review` is optional, and a decision with no review is allowed. A branch that needs one says it
+  by listing a reviewer key in a `reviewers/BRANCH` file, **not built here** (slice 3).
+* It does not replace GitHub: `export-git` and `mirror` render the result; a proposal page is a rendering of `show`
+  (P8), and nothing here opens a PR.
+* A key lost or taken: removing it from `approvers/BRANCH` stops new decisions; a decision already made is a fact in the
+  chain and stays valid for what it signed. A revoke list is not built.
+
+### 25.7 Slices, and what each measures
+
+1. The record kind, `open`, `update`, `show`, `list`, `verify` of a proposal chain, `proposal body`/`decide`, no
+   enforcement yet. **Measured:** a decision is under 700 bytes; `decide` and `show` of a 10-record proposal under 50 ms
+   (the figures of section 11 for attestations were 600 bytes and under 20 ms; this is to be measured, not inferred).
+2. `approvers/BRANCH`, `proposal merge`, `proposal-required` on the commands of 24.3's list (the same list; one test per
+   command), stale decisions, `self-approval`. **Measured:** a race of two merges of one proposal, as `push` was (5 rounds).
+3. `reviewers/BRANCH`, review items by declaration (`decl`), a rendered proposal page for `export-git`.
+
+Refusal tags, none built: `proposal-required`, `proposal-not-found`, `proposal-closed`, `proposal-not-accepted`,
+`approver-not-accepted`, `review-open`, `proposal-base-moved`, `self-approval`, `signature-invalid`.
