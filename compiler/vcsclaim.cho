@@ -19,7 +19,8 @@ import selfhost.vcsobj;
 import selfhost.vcsrepo;
 import selfhost.vcsstore;
 
-fn nat_of[&t](text: &t [byte]) -> [] int {
+// A plain non-negative number of at most 12 digits, or -1 (also read by `vcsgate.cho`).
+pub fn nat_of[&t](text: &t [byte]) -> [] int {
     if len(text) == 0 || len(text) > 12 {
         return 0 - 1;
     }
