@@ -800,3 +800,34 @@ simply expires: that is the lease.
 
 **Across remotes** a claim needs the remote's compare-and-swap (`push --expect`), so it is the first thing #893 (a remote) has to carry; this
 slice is local. **Built in the first slice:** the five actions, local to one store (`vcs_claims`). **Left, as issues:** `claims` in `log` and `status`, a claim on a branch that `record` warns about (it never refuses), and the remote.
+
+## 23. A path remote: `push` and `pull` (#893, V3's first slice) *(built)*
+
+§7 designs two remotes between cancho stores: a **path** (V3) and **HTTP** (V4). Without either a company's repository lives on one machine
+and GitHub is the only other copy. This section is the path remote: `push PATH BRANCH` and `pull PATH BRANCH`, where PATH is the root of another
+repository (a directory with `.cancho/vcs`). HTTP is a second slice, measured on the same tests. `export-git` stays the one-way GitHub mirror.
+
+**What moves.** A branch is a change id; a change names a tree (one flat object: mode, blob id, path per line) and its parents, so the closure
+of a change is its ancestors, their trees and the blobs the trees name. Objects are content-addressed and immutable, so copying one is
+`get` from one store and `put` into the other (`put` leaves a name already there alone). **Order is the crash safety:** for each change the
+blobs first, then the tree, then the change, and the branch ref last. A change present in a store therefore has its whole closure there, and an
+interrupted push leaves extra objects and an unmoved ref, which `verify` accepts. Nothing is locked across the two stores.
+
+| command | what it does | refuses with |
+|---|---|---|
+| `push PATH BRANCH [--expect ID]` | copies the objects PATH lacks, then moves `heads/BRANCH` of PATH to the local branch's change by compare-and-swap | `remote-unreachable`; `unknown-branch` (no such local branch); `ref-moved` (the remote branch is not `--expect`'s id, or moved while the push ran; carries `current`); `remote-diverged` (the remote branch is not an ancestor of the local one) |
+| `pull PATH BRANCH` | copies the objects the local store lacks, then moves the local `heads/BRANCH` to PATH's by compare-and-swap, creating it if absent | `remote-unreachable`; `unknown-branch` (PATH has none); `remote-diverged` (the local branch is not an ancestor of PATH's) |
+
+Both are **fast-forward only**: a push or pull that would drop a change is refused, never merged (`merge` is separate) and never forced. `--expect ID`
+says what the pusher believes the remote branch is (`absent` for none): the CAS then holds the caller's view, not just the store's, so an agent that
+read the remote an hour ago cannot overwrite what was pushed since. Without it the push expects what it read a moment earlier, which still makes a
+race between two pushers safe: **exactly one wins, the other gets `ref-moved`, and nothing is overwritten silently.** Both answer
+`{"branch", "command", "from", "ok", "remote", "to", "copied": {"blobs", "changes", "trees"}}`; `--time T` pins the time of the ref log line, as for `record`.
+
+**`pull` moves the ref, not the files.** When BRANCH is the checked-out branch the answer says `"working_copy": "stale"`; `restore .` brings the
+files, and `status` reports the difference until it does. Materialising is left, so `pull` never touches a working copy that holds edits.
+
+**Built and measured (`vcs_share`):** the race (two pushers to one ref at the same time, five rounds: exactly one wins each time, the other is refused with `ref-moved`, and the remote's branch is the winner's change), an interrupted push (a locked ref: the objects are copied, the ref does not move, `verify` is ok with the lock reported, and the next push copies nothing and moves the ref), and the cost of a push as the history grows (objects read on the receiving side to find what it lacks; there is no
+cheap "has this object" in the store, so a push reads and rehashes each object it finds there, which is linear in the history and is the first thing V4's
+"here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
+chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.

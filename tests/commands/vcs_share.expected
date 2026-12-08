@@ -1,0 +1,337 @@
+== S1 push to an empty repository
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"blobs":1,"changes":1,"trees":1},
+  "from": null,
+  "ok": true,
+  "remote": "../b",
+  "to": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+}
+exit 0
+== S1 verify the remote
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 1,
+    "change": 1,
+    "tree": 1
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== S2 push again
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"blobs":0,"changes":0,"trees":0},
+  "from": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "ok": true,
+  "remote": "../b",
+  "to": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+}
+exit 0
+== S3 push with a wrong --expect
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "current": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+    "expected": "0000000000000000000000000000000000000000000000000000000000000000",
+    "message": "`heads/main` is at d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f, not where it was expected",
+    "ref": "heads/main",
+    "tag": "ref-moved"
+  }
+}
+exit 1
+== S3 push with the right --expect
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"blobs":1,"changes":1,"trees":1},
+  "from": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "ok": true,
+  "remote": "../b",
+  "to": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70"
+}
+exit 0
+== S3 log of the remote
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "intent": {
+        "prompt": "second"
+      },
+      "parents": [
+        "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+      ],
+      "subject": "second",
+      "time": 200,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "intent": {
+        "prompt": "base"
+      },
+      "parents": [],
+      "subject": "base",
+      "time": 100,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== S3 verify the remote
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 2,
+    "change": 2,
+    "tree": 2
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== S4 push to a remote that has diverged
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the destination branch has changes the source lacks: a move is a fast-forward only",
+    "current": "9d83a792aa06b80f9780e2ba6affe3f2aa2b706e3b6916d8dae841648755b68d",
+    "tag": "remote-diverged"
+  }
+}
+exit 1
+== S5 pull into a new repository
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"blobs":3,"changes":3,"trees":3},
+  "from": null,
+  "ok": true,
+  "remote": "../a",
+  "to": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
+  "working_copy": "stale"
+}
+exit 0
+== S5 status before restore
+{
+  "branch": "main",
+  "changes": [
+    {
+      "path": "f.txt",
+      "state": "deleted"
+    }
+  ],
+  "clean": false,
+  "command": "status",
+  "head": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
+  "ok": true
+}
+exit 0
+== S5 status after restore
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
+  "ok": true
+}
+exit 0
+== S5 pull again
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"blobs":0,"changes":0,"trees":0},
+  "from": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
+  "ok": true,
+  "remote": "../a",
+  "to": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42"
+}
+exit 0
+== S5 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 3,
+    "change": 3,
+    "tree": 3
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== S6 no such repository
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the path is not a directory that can be read",
+    "path": "../nowhere",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== S6 not a cancho repository
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the path is not a cancho repository",
+    "path": "../plain",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== S6 no such local branch
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "there is no such branch to take the change from",
+    "branch": "feature",
+    "tag": "unknown-branch"
+  }
+}
+exit 1
+== S6 no such remote branch
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "there is no such branch to take the change from",
+    "branch": "feature",
+    "tag": "unknown-branch"
+  }
+}
+exit 1
+== S6 bad branch name
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "that is not a branch name",
+    "name": "bad name",
+    "tag": "bad-ref-name"
+  }
+}
+exit 1
+== S6 missing branch
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "`push` and `pull` take the remote's path and a branch",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 pull takes no --expect
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "`--expect` is the id the remote branch is at, or `absent`, and only `push` takes it",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 bad --expect
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "`--expect` is the id the remote branch is at, or `absent`, and only `push` takes it",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S7 push while the remote ref is locked
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "current": null,
+    "expected": "absent",
+    "message": "`heads/main` is at nothing, not where it was expected",
+    "ref": "heads/main",
+    "tag": "ref-moved"
+  }
+}
+exit 1
+== S7 verify (objects copied, ref not moved)
+{
+  "command": "verify",
+  "locks": [
+    {
+      "age_seconds": null,
+      "lock": "<scratch>/e/.cancho/vcs/refs/heads/main.lock",
+      "pid": null
+    }
+  ],
+  "objects": {
+    "blob": 4,
+    "change": 4,
+    "tree": 4
+  },
+  "ok": true,
+  "refs": 0,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== S7 the push goes through
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"blobs":0,"changes":0,"trees":0},
+  "from": null,
+  "ok": true,
+  "remote": "../e",
+  "to": "e97637f3d74f4cda1bb39a2e54830ca74f5f6dad747350c980e762033100d937"
+}
+exit 0
+== S7 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 4,
+    "change": 4,
+    "tree": 4
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+round 1: winners=1 refused=1 remote_is_a_pusher=yes
+round 1 verify sound=1
+round 2: winners=1 refused=1 remote_is_a_pusher=yes
+round 2 verify sound=1
+round 3: winners=1 refused=1 remote_is_a_pusher=yes
+round 3 verify sound=1
+round 4: winners=1 refused=1 remote_is_a_pusher=yes
+round 4 verify sound=1
+round 5: winners=1 refused=1 remote_is_a_pusher=yes
+round 5 verify sound=1

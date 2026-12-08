@@ -309,7 +309,8 @@ fn change_meta[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
     return Meta { parents: parents, time: time, status: code };
 }
 
-fn contains[&s, &i](ids: &s [byte], id: &i [byte]) -> [] bool {
+// Whether `id` is one of the ids (64 bytes each) of `ids`.
+pub fn contains[&s, &i](ids: &s [byte], id: &i [byte]) -> [] bool {
     var k = 0;
     while k + 64 <= len(ids) {
         if bytes.equal(ids[k..k + 64], id) {
