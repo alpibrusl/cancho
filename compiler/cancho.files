@@ -170,6 +170,7 @@ vcsrepo.cho
 vcsrestore.cho
 vcsrevert.cho
 vcsscan.cho
+vcsshare.cho
 vcsstatus.cho
 vcsstd.cho
 vcsstore.cho

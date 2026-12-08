@@ -145,6 +145,9 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
             } else if command == 22 && (bytes.equal(key, "--holder") || bytes.equal(key, "--ttl") || bytes.equal(key, "--note") || bytes.equal(key, "--time")) {
                 // The claims (#900), read from the words themselves (`opts.named`).
                 takes = 7;
+            } else if command == 23 && (bytes.equal(key, "--expect") || bytes.equal(key, "--time")) {
+                // The path remote's (#893), read from the words themselves (`opts.named`).
+                takes = 7;
             } else if command == 22 && bytes.equal(key, "--force") {
                 takes = 6;
             } else if command == 18 && bytes.equal(key, "--seed-file") {
