@@ -190,13 +190,13 @@ fn act[&h, &i, &d, &s, &n, &o, &t](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scra
             var current = buffer.empty(heap, 0);
             borrow body as &bb in {
                 if !absent {
-                    live = nat_of(line_at(bb, 2)) > now;
-                    mine = bytes.equal(line_at(bb, 0), holder);
-                    let was = nat_of(line_at(bb, 1));
+                    live = nat_of(line_at(buffer.bytes(bb), 2)) > now;
+                    mine = bytes.equal(line_at(buffer.bytes(bb), 0), holder);
+                    let was = nat_of(line_at(buffer.bytes(bb), 1));
                     if was >= 0 {
                         since = was;
                     }
-                    current = buffer.append(heap, current, line_at(bb, 0));
+                    current = buffer.append(heap, current, line_at(buffer.bytes(bb), 0));
                 }
             }
             if absent && what != 1 {
@@ -207,7 +207,7 @@ fn act[&h, &i, &d, &s, &n, &o, &t](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scra
                 buffer.drop(heap, m);
             } else if what == 4 {
                 borrow body as &bb in {
-                    let st = state_json(heap, name, bb, now);
+                    let st = state_json(heap, name, buffer.bytes(bb), now);
                     borrow st as &sb in {
                         code = said_one(heap, io, "show", buffer.bytes(sb));
                     }
@@ -236,7 +236,7 @@ fn act[&h, &i, &d, &s, &n, &o, &t](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scra
                         code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ds, errno: de }, "");
                     } else {
                         borrow body as &bb in {
-                            let st = state_json(heap, name, bb, now);
+                            let st = state_json(heap, name, buffer.bytes(bb), now);
                             borrow st as &sb in {
                                 code = said_one(heap, io, "release", buffer.bytes(sb));
                             }
@@ -330,7 +330,7 @@ fn list[&h, &i, &d, &s](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [i
                     code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: gs, errno: ge }, "");
                 } else {
                     borrow body as &bb in {
-                        let st = state_json(heap, line[7..sp], bb, now);
+                        let st = state_json(heap, line[7..sp], buffer.bytes(bb), now);
                         if count == 0 {
                             out = buffer.push(heap, out, byte_of(91));
                         } else {
@@ -402,16 +402,16 @@ pub fn claim_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, v
         }
         now = t;
     }
-    var name = "";
+    var name = arg(args, 0)[0..0];
     if what != 5 {
         name = arg(args, options.name_at);
         if !vcsattempt.valid_task(name) {
             return clivcsout.refused(heap, io, "claim", "a claim's name is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`", "bad-argument");
         }
     }
-    var holder = "";
+    var holder = arg(args, 0)[0..0];
     var ttl = 0;
-    var note = "";
+    var note = arg(args, 0)[0..0];
     if what == 1 || what == 2 || what == 3 {
         let (holder_at, holder_off) = opts.named(args, "--holder");
         if holder_at < 0 || !valid_holder(opts.value_of(args, holder_at, holder_off)) {
