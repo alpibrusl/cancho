@@ -1,0 +1,256 @@
+== C1 take a free claim
+{
+  "action": "take",
+  "claim": {"holder":"agent-a","live":true,"name":"issue-900","note":"building","since":1000,"until":1600},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C2 another holder is refused
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "claim `issue-900` is held by agent-a",
+    "holder": "agent-a",
+    "tag": "claim-held"
+  }
+}
+exit 1
+== C3 the holder takes it again
+{
+  "action": "take",
+  "claim": {"holder":"agent-a","live":true,"name":"issue-900","note":"","since":1000,"until":1800},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C4 renew
+{
+  "action": "renew",
+  "claim": {"holder":"agent-a","live":true,"name":"issue-900","note":"","since":1000,"until":2200},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C5 renew by another holder
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "claim `issue-900` is held by agent-a, not by the holder named",
+    "holder": "agent-a",
+    "tag": "claim-not-held"
+  }
+}
+exit 1
+== C6 an expired claim is free
+{
+  "action": "take",
+  "claim": {"holder":"agent-b","live":true,"name":"issue-900","note":"","since":3000,"until":3100},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C7 --force takes a live claim
+{
+  "action": "take",
+  "claim": {"holder":"agent-a","live":true,"name":"issue-900","note":"","since":3050,"until":3150},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C8 show
+{
+  "action": "show",
+  "claim": {"holder":"agent-a","live":true,"name":"issue-900","note":"","since":3050,"until":3150},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C8 show an absent claim
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "there is no claim `nothing`",
+    "tag": "claim-not-held"
+  }
+}
+exit 1
+== C9 list (other has expired)
+{
+  "claims": [
+    {"holder":"agent-a","live":true,"name":"issue-900","note":"","since":3050,"until":3150},
+    {"holder":"agent-c","live":false,"name":"other","note":"","since":3000,"until":3060}
+  ],
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C10 release by another holder
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "claim `issue-900` is held by agent-a",
+    "holder": "agent-a",
+    "tag": "claim-held"
+  }
+}
+exit 1
+== C10 release by the holder
+{
+  "action": "release",
+  "claim": {"holder":"agent-a","live":true,"name":"issue-900","note":"","since":3050,"until":3150},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C10 release of an absent claim
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "there is no claim `issue-900`",
+    "tag": "claim-not-held"
+  }
+}
+exit 1
+== C10 release --force
+{
+  "action": "release",
+  "claim": {"holder":"agent-c","live":false,"name":"other","note":"","since":3000,"until":3060},
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C11 no action
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "`claim` needs an action: take, renew, release, show or list",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 unknown action
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "an action of `claim` is take, renew, release, show or list",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 bad name
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "a claim's name is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 no holder
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "`--holder` names the holder: 1 to 128 bytes, no space",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 bad ttl
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "`--ttl` is a number of seconds, 1 to 2592000",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 ttl too long
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "`--ttl` is a number of seconds, 1 to 2592000",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 note with a newline
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "`--note` is at most 256 bytes and one line",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 list with a name
+{
+  "command": "claim",
+  "ok": false,
+  "refused": {
+    "message": "`claim list` takes no name; the other actions take one",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C11 list when empty
+{
+  "claims": [],
+  "command": "claim",
+  "ok": true
+}
+exit 0
+== C12 record is not stopped by a claim
+{
+  "branch": "main",
+  "change": "8a75fa12ba1364d735288ac373981b3fe13df4e4cfc09aa0e724e68833206b5a",
+  "command": "record",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "second"
+  },
+  "ok": true,
+  "parents": [
+    "ae9f45975c4cdf8f9841dc4196675ea546ad9ced5c9cf3598b2b94b0abc1e4cb"
+  ],
+  "recorded": true,
+  "touched": [
+    "a.txt"
+  ],
+  "tree": "a84dd8f765d0bdd4b02555824ba90d57fa8f1b7f5eceee1c77e27d1cad664849",
+  "unchanged": false
+}
+exit 0
+== C12 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 9,
+    "change": 2,
+    "tree": 2
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0

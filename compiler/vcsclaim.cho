@@ -1,0 +1,454 @@
+edition 12;
+module selfhost.vcsclaim;
+
+// vcsclaim.cho -- the claims of `cancho vcs` (#900, `docs/vcs-cli.md` section 22): a lease on a name, the ref `claims/NAME`, which holds the id of a blob of four
+// lines: the holder, `since`, `until` (seconds since the epoch) and a note. Taking one is the ref's compare-and-swap, so two agents taking at once cannot both win;
+// a claim whose `until` is not after now is free; a claim never blocks a person (`--force`, and no other command looks at a claim).
+//
+//   claim_in(heap, io, args, vcs, options, clock) -> the exit status of `claim take|renew|release|show|list`
+//
+// The answers are the refusals `claim-held` (with the holder) and `claim-not-held`, and the document of the claim; `list` gives every claim, by name.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonwrite;
+import selfhost.vcsattempt;
+import selfhost.vcsobj;
+import selfhost.vcsrepo;
+import selfhost.vcsstore;
+
+fn nat_of[&t](text: &t [byte]) -> [] int {
+    if len(text) == 0 || len(text) > 12 {
+        return 0 - 1;
+    }
+    var n = 0;
+    var k = 0;
+    while k < len(text) {
+        let c = int_of(text[k]);
+        if c < 48 || c > 57 {
+            return 0 - 1;
+        }
+        n = n * 10 + (c - 48);
+        k = k + 1;
+    }
+    return n;
+}
+
+// The line `which` (from 0) of `text`, without its newline; empty when there is no such line.
+fn line_at[&t](text: &t [byte], which: int) -> [] &t [byte] {
+    var at = 0;
+    var seen = 0;
+    while seen < which {
+        let nl = bytes.find(text[at..len(text)], "\n");
+        if nl < 0 {
+            return text[len(text)..len(text)];
+        }
+        at = at + nl + 1;
+        seen = seen + 1;
+    }
+    let end = bytes.find(text[at..len(text)], "\n");
+    if end < 0 {
+        return text[at..len(text)];
+    }
+    return text[at..at + end];
+}
+
+// A holder: 1 to 128 bytes, no space, no control character.
+fn valid_holder[&t](holder: &t [byte]) -> [] bool {
+    if len(holder) == 0 || len(holder) > 128 {
+        return false;
+    }
+    var k = 0;
+    while k < len(holder) {
+        let c = int_of(holder[k]);
+        if c <= 32 || c == 127 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// A note: at most 256 bytes, no newline.
+fn valid_note[&t](note: &t [byte]) -> [] bool {
+    return len(note) <= 256 && bytes.find(note, "\n") < 0;
+}
+
+fn body_of[&h, &o, &n](heap: &!h Heap, holder: &o [byte], since: int, until: int, note: &n [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 96), holder);
+    b = buffer.push(heap, b, byte_of(10));
+    b = buffer.push_nat(heap, b, since);
+    b = buffer.push(heap, b, byte_of(10));
+    b = buffer.push_nat(heap, b, until);
+    b = buffer.push(heap, b, byte_of(10));
+    return buffer.append(heap, b, note);
+}
+
+// `{"holder": H, "live": B, "name": N, "note": T, "since": S, "until": U}` on one line.
+fn state_json[&h, &n, &b](heap: &!h Heap, name: &n [byte], body: &b [byte], now: int) -> [heap] buffer.Buffer {
+    var since = nat_of(line_at(body, 1));
+    var until = nat_of(line_at(body, 2));
+    if since < 0 {
+        since = 0;
+    }
+    if until < 0 {
+        until = 0;
+    }
+    var out = buffer.append(heap, buffer.empty(heap, 192), "{\"holder\":");
+    out = jsonwrite.string(heap, out, line_at(body, 0));
+    out = buffer.append(heap, out, ",\"live\":");
+    if until > now {
+        out = buffer.append(heap, out, "true");
+    } else {
+        out = buffer.append(heap, out, "false");
+    }
+    out = buffer.append(heap, out, ",\"name\":");
+    out = jsonwrite.string(heap, out, name);
+    out = buffer.append(heap, out, ",\"note\":");
+    out = jsonwrite.string(heap, out, line_at(body, 3));
+    out = buffer.append(heap, out, ",\"since\":");
+    out = buffer.push_nat(heap, out, since);
+    out = buffer.append(heap, out, ",\"until\":");
+    out = buffer.push_nat(heap, out, until);
+    return buffer.push(heap, out, byte_of(125));
+}
+
+// The document of one claim: `{"action": A, "claim": STATE, "command": "claim", "ok": true}`, said, exit 0.
+fn said_one[&h, &i, &a, &s](heap: &!h Heap, io: &!i Io, action: &a [byte], state: &s [byte]) -> [heap, io_write] int {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "action"), action);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "claim"), state);
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "command"), "\"claim\"");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "true");
+    let doc = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow doc as &db in {
+        buffer.write(io, db);
+    }
+    buffer.drop(heap, doc);
+    return 0;
+}
+
+// A refusal of `claim` with `message` and `tag`, naming the holder when there is one.
+fn refuse[&h, &i, &m, &t, &o](heap: &!h Heap, io: &!i Io, message: &m [byte], tag: &t [byte], holder: &o [byte]) -> [heap, io_write] int {
+    if len(holder) > 0 {
+        return clivcsout.refused_with(heap, io, "claim", message, tag, "holder", holder);
+    }
+    return clivcsout.refused(heap, io, "claim", message, tag);
+}
+
+// `before`, `a`, `middle`, `b` and `after` joined: the message of a refusal.
+fn say[&h, &a, &b](heap: &!h Heap, before: &static [byte], a: &a [byte], middle: &static [byte], b: &b [byte], after: &static [byte]) -> [heap] buffer.Buffer {
+    var m = buffer.append(heap, buffer.empty(heap, 96), before);
+    m = buffer.append(heap, m, a);
+    m = buffer.append(heap, m, middle);
+    m = buffer.append(heap, m, b);
+    return buffer.append(heap, m, after);
+}
+
+fn ref_of[&h, &n](heap: &!h Heap, name: &n [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(name) + 8), "claims/"), name);
+}
+
+// The claim at `ref`: its blob id and its text, with the status 0, or 2 when there is none, or the store's status and errno.
+fn load[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], ref: &r [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer, int, int) {
+    let found = vcsstore.read_ref(heap, vcs, ref);
+    let (id, status, errno) = vcsstore.parts(found);
+    if status != 0 {
+        buffer.drop(heap, id);
+        return (buffer.empty(heap, 0), buffer.empty(heap, 0), status, errno);
+    }
+    var body = buffer.empty(heap, 0);
+    var st = 0;
+    var er = 0;
+    borrow id as &ib in {
+        let got = vcsstore.get(heap, vcs, scratch, "blob", buffer.bytes(ib));
+        let (text, gs, ge) = vcsstore.parts(got);
+        buffer.drop(heap, body);
+        body = text;
+        st = gs;
+        er = ge;
+    }
+    return (id, body, st, er);
+}
+
+// `take` (1), `renew` (2), `release` (3) or `show` (4) of the claim `name`.
+fn act[&h, &i, &d, &s, &n, &o, &t](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], what: int, name: &n [byte], holder: &o [byte], ttl: int, note: &t [byte], now: int, force: bool) -> [heap, io_write, dir_read, dir_write, file_read, file_write] int {
+    let ref = ref_of(heap, name);
+    var code = 0;
+    borrow ref as &rb in {
+        let (id, body, status, errno) = load(heap, vcs, scratch, buffer.bytes(rb));
+        if status != 0 && status != 2 {
+            code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
+        } else {
+            let absent = status == 2;
+            var live = false;
+            var mine = false;
+            var since = now;
+            var current = buffer.empty(heap, 0);
+            borrow body as &bb in {
+                if !absent {
+                    live = nat_of(line_at(buffer.bytes(bb), 2)) > now;
+                    mine = bytes.equal(line_at(buffer.bytes(bb), 0), holder);
+                    let was = nat_of(line_at(buffer.bytes(bb), 1));
+                    if was >= 0 {
+                        since = was;
+                    }
+                    current = buffer.append(heap, current, line_at(buffer.bytes(bb), 0));
+                }
+            }
+            if absent && what != 1 {
+                let m = say(heap, "there is no claim `", name, "`", "", "");
+                borrow m as &mb in {
+                    code = refuse(heap, io, buffer.bytes(mb), "claim-not-held", "");
+                }
+                buffer.drop(heap, m);
+            } else if what == 4 {
+                borrow body as &bb in {
+                    let st = state_json(heap, name, buffer.bytes(bb), now);
+                    borrow st as &sb in {
+                        code = said_one(heap, io, "show", buffer.bytes(sb));
+                    }
+                    buffer.drop(heap, st);
+                }
+            } else if !absent && live && !mine && what == 1 && !force || !absent && !mine && what == 3 && !force {
+                borrow current as &cu in {
+                    let m = say(heap, "claim `", name, "` is held by ", buffer.bytes(cu), "");
+                    borrow m as &mb in {
+                        code = refuse(heap, io, buffer.bytes(mb), "claim-held", buffer.bytes(cu));
+                    }
+                    buffer.drop(heap, m);
+                }
+            } else if !absent && !mine && what == 2 {
+                borrow current as &cu in {
+                    let m = say(heap, "claim `", name, "` is held by ", buffer.bytes(cu), ", not by the holder named");
+                    borrow m as &mb in {
+                        code = refuse(heap, io, buffer.bytes(mb), "claim-not-held", buffer.bytes(cu));
+                    }
+                    buffer.drop(heap, m);
+                }
+            } else if what == 3 {
+                borrow id as &ib in {
+                    let gone = vcsstore.delete_ref(heap, vcs, buffer.bytes(rb), vcsstore.expect_id(), buffer.bytes(ib), now);
+                    let (none, ds, de) = vcsstore.parts(gone);
+                    buffer.drop(heap, none);
+                    if ds == 14 || ds == 15 {
+                        code = refuse(heap, io, "the claim changed while it was being released", "claim-held", "");
+                    } else if ds != 0 {
+                        code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ds, errno: de }, "");
+                    } else {
+                        borrow body as &bb in {
+                            let st = state_json(heap, name, buffer.bytes(bb), now);
+                            borrow st as &sb in {
+                                code = said_one(heap, io, "release", buffer.bytes(sb));
+                            }
+                            buffer.drop(heap, st);
+                        }
+                    }
+                }
+            } else {
+                // `take` of a free claim or the holder's own, and `renew` of the holder's: write the new claim by the compare-and-swap.
+                var begun = now;
+                if !absent && mine {
+                    begun = since;
+                }
+                let fresh = body_of(heap, holder, begun, now + ttl, note);
+                var line = "claim take";
+                if what == 2 {
+                    line = "claim renew";
+                }
+                borrow fresh as &fb in {
+                    let put = vcsstore.put(heap, vcs, scratch, "blob", buffer.bytes(fb), now);
+                    let (blob, ps, pe) = vcsstore.parts(put);
+                    if ps != 0 {
+                        code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: blob, status: ps, errno: pe }, "");
+                    } else {
+                        borrow blob as &bl in {
+                            borrow id as &ib in {
+                                var expect = vcsstore.expect_id();
+                                if absent {
+                                    expect = vcsstore.expect_absent();
+                                }
+                                let moved = vcsstore.update_ref(heap, vcs, buffer.bytes(rb), expect, buffer.bytes(ib), buffer.bytes(bl), line, now);
+                                let (none, us, ue) = vcsstore.parts(moved);
+                                buffer.drop(heap, none);
+                                if us == 14 || us == 15 {
+                                    code = refuse(heap, io, "another holder took the claim at the same time", "claim-held", "");
+                                } else if us != 0 {
+                                    code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: us, errno: ue }, "");
+                                } else {
+                                    let st = state_json(heap, name, buffer.bytes(fb), now);
+                                    borrow st as &sb in {
+                                        if what == 1 {
+                                            code = said_one(heap, io, "take", buffer.bytes(sb));
+                                        } else {
+                                            code = said_one(heap, io, "renew", buffer.bytes(sb));
+                                        }
+                                    }
+                                    buffer.drop(heap, st);
+                                }
+                            }
+                        }
+                        buffer.drop(heap, blob);
+                    }
+                }
+                buffer.drop(heap, fresh);
+            }
+            buffer.drop(heap, current);
+        }
+        buffer.drop(heap, id);
+        buffer.drop(heap, body);
+    }
+    buffer.drop(heap, ref);
+    return code;
+}
+
+// `claim list`: every claim, by name.
+fn list[&h, &i, &d, &s](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], now: int) -> [heap, io_write, dir_read, dir_write, file_read] int {
+    let listed = vcsstore.list_refs(heap, vcs, "claims");
+    let (text, status, errno) = vcsstore.parts(listed);
+    if status != 0 {
+        buffer.drop(heap, text);
+        return clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
+    }
+    var out = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    out = vcsrepo.member(heap, out, 1, true, "claims");
+    var count = 0;
+    var code = 0;
+    borrow text as &tb in {
+        let lines = buffer.bytes(tb);
+        var at = 0;
+        while at < len(lines) && code == 0 {
+            var eol = at;
+            while eol < len(lines) && lines[eol] != byte_of(10) {
+                eol = eol + 1;
+            }
+            let line = lines[at..eol];
+            let sp = bytes.find(line, " ");
+            if sp > 7 {
+                let got = vcsstore.get(heap, vcs, scratch, "blob", line[sp + 1..len(line)]);
+                let (body, gs, ge) = vcsstore.parts(got);
+                if gs != 0 {
+                    code = clivcsout.answered(heap, io, "claim", vcsstore.Object { bytes: buffer.empty(heap, 0), status: gs, errno: ge }, "");
+                } else {
+                    borrow body as &bb in {
+                        let st = state_json(heap, line[7..sp], buffer.bytes(bb), now);
+                        if count == 0 {
+                            out = buffer.push(heap, out, byte_of(91));
+                        } else {
+                            out = buffer.push(heap, out, byte_of(44));
+                        }
+                        out = jsonwrite.newline(heap, out, 2);
+                        borrow st as &sb in {
+                            out = buffer.append(heap, out, buffer.bytes(sb));
+                        }
+                        buffer.drop(heap, st);
+                    }
+                    count = count + 1;
+                }
+                buffer.drop(heap, body);
+            }
+            at = eol + 1;
+        }
+    }
+    buffer.drop(heap, text);
+    if code != 0 {
+        buffer.drop(heap, out);
+        return code;
+    }
+    if count == 0 {
+        out = buffer.append(heap, out, "[]");
+    } else {
+        out = buffer.push(heap, jsonwrite.newline(heap, out, 1), byte_of(93));
+    }
+    out = buffer.append(heap, vcsrepo.member(heap, out, 1, false, "command"), "\"claim\"");
+    out = buffer.append(heap, vcsrepo.member(heap, out, 1, false, "ok"), "true");
+    let doc = buffer.append(heap, jsonwrite.newline(heap, out, 0), "}\n");
+    borrow doc as &db in {
+        buffer.write(io, db);
+    }
+    buffer.drop(heap, doc);
+    return 0;
+}
+
+// `claim take|renew|release|show NAME` and `claim list`, in the store `vcs`.
+pub fn claim_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
+    if options.positionals == 0 {
+        return clivcsout.refused(heap, io, "claim", "`claim` needs an action: take, renew, release, show or list", "bad-argument");
+    }
+    let action = arg(args, options.rev_at);
+    var what = 0;
+    if bytes.equal(action, "take") {
+        what = 1;
+    } else if bytes.equal(action, "renew") {
+        what = 2;
+    } else if bytes.equal(action, "release") {
+        what = 3;
+    } else if bytes.equal(action, "show") {
+        what = 4;
+    } else if bytes.equal(action, "list") {
+        what = 5;
+    }
+    if what == 0 {
+        return clivcsout.refused(heap, io, "claim", "an action of `claim` is take, renew, release, show or list", "bad-argument");
+    }
+    if what == 5 && options.positionals != 1 || what != 5 && options.positionals != 2 {
+        return clivcsout.refused(heap, io, "claim", "`claim list` takes no name; the other actions take one", "bad-argument");
+    }
+    var now = clock_unix_ms(clock) / 1000;
+    let (time_at, time_off) = opts.named(args, "--time");
+    if time_at >= 0 {
+        let t = nat_of(opts.value_of(args, time_at, time_off));
+        if t < 0 {
+            return clivcsout.refused(heap, io, "claim", "`--time` is a number of seconds, not negative", "bad-argument");
+        }
+        now = t;
+    }
+    var name = arg(args, 0)[0..0];
+    if what != 5 {
+        name = arg(args, options.name_at);
+        if !vcsattempt.valid_task(name) {
+            return clivcsout.refused(heap, io, "claim", "a claim's name is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`", "bad-argument");
+        }
+    }
+    var holder = opts.value_of(args, 0, 0)[0..0];
+    var ttl = 0;
+    var note = opts.value_of(args, 0, 0)[0..0];
+    if what == 1 || what == 2 || what == 3 {
+        let (holder_at, holder_off) = opts.named(args, "--holder");
+        if holder_at < 0 || !valid_holder(opts.value_of(args, holder_at, holder_off)) {
+            return clivcsout.refused(heap, io, "claim", "`--holder` names the holder: 1 to 128 bytes, no space", "bad-argument");
+        }
+        holder = opts.value_of(args, holder_at, holder_off);
+    }
+    if what == 1 || what == 2 {
+        let (ttl_at, ttl_off) = opts.named(args, "--ttl");
+        if ttl_at >= 0 {
+            ttl = nat_of(opts.value_of(args, ttl_at, ttl_off));
+        }
+        if ttl < 1 || ttl > 2592000 {
+            return clivcsout.refused(heap, io, "claim", "`--ttl` is a number of seconds, 1 to 2592000", "bad-argument");
+        }
+        let (note_at, note_off) = opts.named(args, "--note");
+        if note_at >= 0 {
+            note = opts.value_of(args, note_at, note_off);
+        }
+        if !valid_note(note) {
+            return clivcsout.refused(heap, io, "claim", "`--note` is at most 256 bytes and one line", "bad-argument");
+        }
+    }
+    let force = clivcsout.flagged(args, "--force");
+    var code = 0;
+    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+    borrow mut scratch as &!sw in {
+        let s = contents(sw);
+        if what == 5 {
+            code = list(heap, io, vcs, s, now);
+        } else {
+            code = act(heap, io, vcs, s, what, name, holder, ttl, note, now, force);
+        }
+    }
+    unbox_slice(heap, scratch);
+    return code;
+}

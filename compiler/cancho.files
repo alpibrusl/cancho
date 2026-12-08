@@ -149,6 +149,7 @@ vcsattempt.cho
 vcsattest.cho
 vcsblame.cho
 vcschange.cho
+vcsclaim.cho
 vcsdecl.cho
 vcsdiff.cho
 vcsdiffdoc.cho
