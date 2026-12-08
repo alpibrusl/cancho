@@ -36,6 +36,7 @@ clivcsrepo.cho
 coderoom.cho
 codes.cho
 commandtree.cho
+compiler/vcsclaim.cho
 consteval.cho
 cryptocode.cho
 diagnose.cho
