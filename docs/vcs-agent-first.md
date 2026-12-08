@@ -75,7 +75,9 @@ when its predicate holds at the head, not when someone closes it (#896); a perso
 ### P5. Many writers is the normal case
 
 * **Exists:** compare-and-swap refs; `replay` of a change onto a new base by its operations (#818, closed).
-* **Missing:** merge by declaration (#520); claims, so two agents do not pay to build the same thing (#900); a remote, without which
+  `claim take|renew|release|show|list`: leases on a name, taken by the ref's compare-and-swap, local to one store (`vcs-cli.md`
+  section 22); across stores a claim needs the remote's compare-and-swap.
+* **Missing:** merge by declaration (#520); a remote, without which
   the many writers share one machine (#893); `clone PATH` (many working copies: measured, `vcs-cli.md` section 21; linked objects and
   private refs make 100 copies cost 2.3% each with working files shared, 49% with them owned).
 
