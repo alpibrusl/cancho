@@ -768,3 +768,35 @@ themselves, which no sharing of the store can reduce). So the design is:
 
 **Left, as issues:** `clone PATH` with `--share-files` (not built: the table is of `cp` and `restore`, the commands that exist), and the
 root `record` time.
+
+## 22. Claims (#900) *(designed; the first slice, `claim take|renew|release|show|list`, follows this section)*
+
+Refs already move only by compare-and-swap (`--expect`), so two agents cannot both win a race on a branch. They can still spend money building
+the same issue and find out at the end. A **claim** is a lease on a name: who holds it, since when, until when. It is for agents to read
+before they start, and **it never blocks a person**: no command but `claim` looks at a claim (`record`, `switch`, `replay` ignore them), and
+a person takes one over with `--force`.
+
+**Shape.** A claim is the ref `claims/NAME` (NAME is 1 to 64 bytes of `[A-Za-z0-9_.-]`, not starting with `.`; `issue-900`, `branch-main`).
+The ref holds the id of a blob of four lines: the holder, `since`, `until` (seconds since the epoch) and a note (one line, may be empty). The
+ref's log records each move (`claim take`, `claim renew`, `claim release`), so who held what is history. A claim is not on a branch and no
+change points at it; `verify` checks `heads`, `tags` and `remotes` only, so a claim does not need it to pass.
+
+| command | what it does | refuses with |
+|---|---|---|
+| `claim take NAME --holder H --ttl SECONDS [--note T] [--force]` | the claim is free (absent, or `until` is not after now) or already H's: it becomes H's until now + ttl; a live claim of another holder is refused, unless `--force` | `claim-held` (with `holder`, `until`) |
+| `claim renew NAME --holder H --ttl SECONDS` | H's claim, live or expired and not yet taken, now ends at now + ttl; `since` is kept | `claim-not-held` when it is absent or another holder's |
+| `claim release NAME --holder H [--force]` | the ref is deleted | `claim-not-held` when it is absent; `claim-held` when it is another's, unless `--force` |
+| `claim show NAME` | the claim, with `live` (`until` is after now) | `claim-not-held` when it is absent |
+| `claim list` | every claim, by name, each with `live` | |
+
+Each answers JSON, exit 0 (`{"action": A, "claim": {holder, live, name, note, since, until}, "command": "claim", "ok": true}`; `list` gives
+`"claims": [...]`). `--time T` pins now, as for `record`. `--ttl` is 1 to 2,592,000 (30 days). A holder is 1 to 128 bytes without a space or a control
+character; a note is at most 256 bytes without a newline.
+
+**Taking is the ref's compare-and-swap.** `take` reads the ref, and writes the new claim with `expect_absent` (it was not there) or `expect_id`
+(it was the claim just read, expired or the holder's own). Two agents taking at once: one write wins, the other gets `ref-moved` from the
+store and answers `claim-held` after reading who won. Nothing is held in a lock past the call, so a crashed agent holds nothing and its claim
+simply expires: that is the lease.
+
+**Across remotes** a claim needs the remote's compare-and-swap (`push --expect`), so it is the first thing #893 (a remote) has to carry; this
+slice is local. **Left:** `claims` in `log` and `status`, a claim on a branch that `record` warns about (it never refuses), and the remote.
