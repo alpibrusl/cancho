@@ -214,17 +214,21 @@ fn act[&h, &i, &d, &s, &n, &o, &t](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scra
                     buffer.drop(heap, st);
                 }
             } else if !absent && live && !mine && what == 1 && !force || !absent && !mine && what == 3 && !force {
-                let m = say(heap, "claim `", name, "` is held by ", buffer.bytes(current), "");
-                borrow m as &mb in {
-                    code = refuse(heap, io, buffer.bytes(mb), "claim-held", buffer.bytes(current));
+                borrow current as &cu in {
+                    let m = say(heap, "claim `", name, "` is held by ", buffer.bytes(cu), "");
+                    borrow m as &mb in {
+                        code = refuse(heap, io, buffer.bytes(mb), "claim-held", buffer.bytes(cu));
+                    }
+                    buffer.drop(heap, m);
                 }
-                buffer.drop(heap, m);
             } else if !absent && !mine && what == 2 {
-                let m = say(heap, "claim `", name, "` is held by ", buffer.bytes(current), ", not by the holder named");
-                borrow m as &mb in {
-                    code = refuse(heap, io, buffer.bytes(mb), "claim-not-held", buffer.bytes(current));
+                borrow current as &cu in {
+                    let m = say(heap, "claim `", name, "` is held by ", buffer.bytes(cu), ", not by the holder named");
+                    borrow m as &mb in {
+                        code = refuse(heap, io, buffer.bytes(mb), "claim-not-held", buffer.bytes(cu));
+                    }
+                    buffer.drop(heap, m);
                 }
-                buffer.drop(heap, m);
             } else if what == 3 {
                 borrow id as &ib in {
                     let gone = vcsstore.delete_ref(heap, vcs, buffer.bytes(rb), vcsstore.expect_id(), buffer.bytes(ib), now);
@@ -409,9 +413,9 @@ pub fn claim_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, v
             return clivcsout.refused(heap, io, "claim", "a claim's name is 1 to 64 letters, digits, `_`, `-` or `.`, and does not start with `.`", "bad-argument");
         }
     }
-    var holder = arg(args, 0)[0..0];
+    var holder = opts.value_of(args, 0, 0)[0..0];
     var ttl = 0;
-    var note = arg(args, 0)[0..0];
+    var note = opts.value_of(args, 0, 0)[0..0];
     if what == 1 || what == 2 || what == 3 {
         let (holder_at, holder_off) = opts.named(args, "--holder");
         if holder_at < 0 || !valid_holder(opts.value_of(args, holder_at, holder_off)) {
