@@ -142,6 +142,11 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
             } else if command == 9 && (bytes.equal(key, "--grant") || bytes.equal(key, "--grant-add") || bytes.equal(key, "--grant-delete")) {
                 // The grant of `record` (#894), read from the words themselves (`vcsgrant.collect`).
                 takes = 7;
+            } else if command == 22 && (bytes.equal(key, "--holder") || bytes.equal(key, "--ttl") || bytes.equal(key, "--note") || bytes.equal(key, "--time")) {
+                // The claims (#900), read from the words themselves (`opts.named`).
+                takes = 7;
+            } else if command == 22 && bytes.equal(key, "--force") {
+                takes = 6;
             } else if command == 18 && bytes.equal(key, "--seed-file") {
                 takes = 7;
             } else if command == 19 && (bytes.equal(key, "--onto") || bytes.equal(key, "--expect") || bytes.equal(key, "--author")) {
