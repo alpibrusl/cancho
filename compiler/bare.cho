@@ -59,11 +59,37 @@ pub fn served(b: int) -> [] bool {
     return b >= 0 && b <= 4 || b == 73 || b == 74;
 }
 
-// The call at `from..to` is of builtin `b`: on the bare target (3), and if it needs a system, the line that says so is written.
+// The call at `from..to` is of builtin `b`: on a bare target (3 or 4), and if it needs a system, the line that says so is written. On x86-64
+// with no system (4) a float builtin (39 `float_of` to 51 `int_of_f32`) is refused the same way (`docs/x86-bare.md` 2.5).
 pub fn note[&s](st: &!s [int], b: int, from: int, to: int) -> [] int {
-    if st[61] != 3 || !needs_system(b) {
+    if !emit.bare(st) {
         return 0;
     }
+    if st[61] == 4 && b >= 39 && b <= 51 {
+        return note_float(st, from, to);
+    }
+    if !needs_system(b) {
+        return 0;
+    }
+    return line(st, from, to, b);
+}
+
+// What a line says in the place of a builtin's number when it is a float that is refused, and not a call: no lent system serves it.
+fn float_mark() -> [] int {
+    return 1000;
+}
+
+// A float at `from..to` (a literal, an operation, a builtin of floats) in code for x86-64 with no system (target 4), where generated code keeps
+// nothing in an `xmm` register and a float operation would be a call of compiler-rt's soft-float functions, which nothing there defines
+// (`docs/x86-bare.md` 2.5): the line `bare.refuse` refuses if the function is reached. On every other target nothing.
+pub fn note_float[&s](st: &!s [int], from: int, to: int) -> [] int {
+    if st[61] != 4 || !emit.on(st) {
+        return 0;
+    }
+    return line(st, from, to, float_mark());
+}
+
+fn line[&s](st: &!s [int], from: int, to: int, b: int) -> [] int {
     emit.str(st, "; needs-system ");
     emit.int(st, from);
     emit.str(st, " ");

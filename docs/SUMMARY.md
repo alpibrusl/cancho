@@ -168,6 +168,7 @@
 - [The memory of the machine, by address: `Mmio`](mmio.md)
 - [A capability's literal is part of its type](capability-literals.md)
 - [The processor's own registers: `Cpu`](cpu.md)
+- [x86-64 with no system, and `cpu_id`](x86-bare.md)
 - [A function passed as a value is held to the type it is passed for](function-signatures.md)
 - [Every emitted check, priced](emitted-checks.md)
 - [Whether cancho can run on a GPU](gpu.md)

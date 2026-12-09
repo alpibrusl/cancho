@@ -51,12 +51,12 @@ fn usage_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
 fn usage_1[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
     var b = out;
     b = buffer.append(heap, b, "    --output json   `check` and `authority` as data rather than prose\n");
-    b = buffer.append(heap, b, "    --backend llvm|native  the backend that generates code: `llvm` (the default, docs/llvm-backend.md) or `native`, cancho's own, with no clang and no LLVM, for AArch64 on Linux, on macOS and with no system and for x86-64 on Linux; what it does not build it refuses by `unsupported-by-backend` (docs/native-backend.md).\n");
+    b = buffer.append(heap, b, "    --backend llvm|native  the backend that generates code: `llvm` (the default, docs/llvm-backend.md) or `native`, cancho's own, with no clang and no LLVM, for AArch64 on Linux, on macOS and with no system and for x86-64 on Linux and with no system; what it does not build it refuses by `unsupported-by-backend` (docs/native-backend.md).\n");
     b = buffer.append(heap, b, "                    A program it cannot compile is refused with an ordinary located error, not a crash.\n");
     b = buffer.append(heap, b, "    --no-registers  (with `--backend native`) keep every value in memory, as before values were put in registers: to tell whether a program that runs wrongly does so because of them (docs/native-backend.md section 17)\n");
     b = buffer.append(heap, b, "    --progress      (of `build`) a line on the standard output every 64 functions written; what is built is the same bytes\n");
     b = buffer.append(heap, b, "    --target <triple>\n");
-    b = buffer.append(heap, b, "                    the triple of the machine this binary runs on, or `aarch64-none-elf` (`build --emit obj|ll`\n                    and `check`: a program with no system under it, docs/freestanding.md); `build`, `check` and `run`\n");
+    b = buffer.append(heap, b, "                    the triple of the machine this binary runs on, `aarch64-none-elf` or `x86_64-none-elf` (`build --emit obj|ll`\n                    and `check`: a program with no system under it, docs/freestanding.md, docs/x86-bare.md); `build`, `check` and `run`\n");
     b = buffer.append(heap, b, "                    refuse any other triple. `authority --target`\n");
     b = buffer.append(heap, b, "                    also takes `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasi` or `wasm32-wasip1-threads`\n");
     b = buffer.append(heap, b, "                    and reports the WASI imports a module for it may make (docs/wasm.md).\n");

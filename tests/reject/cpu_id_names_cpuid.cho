@@ -1,0 +1,16 @@
+//~ ERROR `rdtsc` is not what `cpu_id` asks: `cpuid`
+//~ RULE capability-misused
+// `docs/x86-bare.md` 3: the second argument is the literal `"cpuid"`, the one instruction `cpu_id` performs; it is what the row says.
+edition 17;
+
+fn ask[&c, &r](cpu: &c Cpu, out: &!r [int]) -> [cpu("rdtsc")] int {
+    return cpu_id(cpu, "rdtsc", 0, 0, out);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio);
+    release(cpu);
+    return 0;
+}

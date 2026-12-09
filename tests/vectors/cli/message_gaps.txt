@@ -63,6 +63,8 @@ constant_trap_on_a_dead_branch.cho
 consume_in_loop.cho
 contents_escapes_its_borrow.cho
 copy_into_is_edition_five.cho
+cpu_id_is_edition_seventeen.cho
+cpu_id_names_cpuid.cho
 cpu_instruction_unknown.cho
 cpu_is_edition_fourteen.cho
 cpu_name_is_a_literal.cho

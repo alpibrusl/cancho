@@ -544,3 +544,69 @@ pub fn cpu_run[&s](st: &!s [int], bare: bool) -> [] int {
     done(st, 5);
     return result;
 }
+
+// `cpu_id(cpu, "cpuid", leaf, subleaf, out)` (`docs/x86-bare.md` 3), the arguments pushed: the capability, the literal (two operands, unused), the leaf, the
+// subleaf, and the slice of the answers (its pointer and its length). A slice of fewer than four words, or a leaf or a subleaf outside 0 to 2^32 - 1 (the instruction
+// reads 32 bits, and nothing is cut off silently), is a trap; then the one `cpuid`, written as the hosted runtime of x86-64 writes it for its ciphers (so the native
+// backend's `x64gen.cpuid` lowers it), and its four answers, `eax`, `ebx`, `ecx`, `edx`, widened into `out[0]` to `out[3]`. Where the machine is not x86-64 with no
+// system (`x86` false) there is no such instruction to reach, and it traps.
+pub fn cpu_id[&s](st: &!s [int], x86: bool) -> [] int {
+    if !x86 {
+        stop(st);
+    } else {
+        let short = emit.start(st);
+        emit.str(st, "icmp ult i64 ");
+        emit.last_operand(st, 7, 6);
+        emit.str(st, ", 4\n");
+        emit.trap_if(st, short);
+        var k = 3;
+        while k <= 4 {
+            let wide = emit.start(st);
+            emit.str(st, "icmp ugt i64 ");
+            emit.last_operand(st, 7, k);
+            emit.str(st, ", 4294967295\n");
+            emit.trap_if(st, wide);
+            k = k + 1;
+        }
+        let leaf = emit.start(st);
+        emit.str(st, "trunc i64 ");
+        emit.last_operand(st, 7, 3);
+        emit.str(st, " to i32\n");
+        let sub = emit.start(st);
+        emit.str(st, "trunc i64 ");
+        emit.last_operand(st, 7, 4);
+        emit.str(st, " to i32\n");
+        let regs = emit.start(st);
+        emit.str(st, "call { i32, i32, i32, i32 } asm sideeffect \"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx}\"(i32 ");
+        emit.temp(st, leaf);
+        emit.str(st, ", i32 ");
+        emit.temp(st, sub);
+        emit.str(st, ")\n");
+        var i = 0;
+        while i < 4 {
+            let part = emit.start(st);
+            emit.str(st, "extractvalue { i32, i32, i32, i32 } ");
+            emit.temp(st, regs);
+            emit.str(st, ", ");
+            emit.nat(st, i);
+            emit.str(st, "\n");
+            let word = emit.start(st);
+            emit.str(st, "zext i32 ");
+            emit.temp(st, part);
+            emit.str(st, " to i64\n");
+            let at = emit.start(st);
+            emit.str(st, "getelementptr i64, ptr ");
+            emit.last_operand(st, 7, 5);
+            emit.str(st, ", i64 ");
+            emit.nat(st, i);
+            emit.str(st, "\n  store i64 ");
+            emit.temp(st, word);
+            emit.str(st, ", ptr ");
+            emit.temp(st, at);
+            emit.str(st, "\n");
+            i = i + 1;
+        }
+    }
+    done(st, 7);
+    return 0;
+}

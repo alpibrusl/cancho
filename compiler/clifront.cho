@@ -84,10 +84,12 @@ pub fn front_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, 
             }
             if bytes.equal(arg(args, n), "aarch64-none-elf") {
                 host = 3;
+            } else if bytes.equal(arg(args, n), "x86_64-none-elf") {
+                host = 4;
             } else {
                 wasi = authwasi.variant_of(arg(args, n));
                 if wasi == 0 {
-                    return clibase.usage_error(heap, io, "`--target` of `authority` takes aarch64-none-elf, wasm32-wasip1, wasm32-wasip2, wasm32-wasi or wasm32-wasip1-threads in this command line");
+                    return clibase.usage_error(heap, io, "`--target` of `authority` takes aarch64-none-elf, x86_64-none-elf, wasm32-wasip1, wasm32-wasip2, wasm32-wasi or wasm32-wasip1-threads in this command line");
                 }
             }
         } else if bytes.equal(word, "--std") {
@@ -99,6 +101,8 @@ pub fn front_command[&h, &i, &a, &f](heap: &!h Heap, io: &!i Io, args: &a Args, 
             }
             if bytes.equal(arg(args, n), "aarch64-none-elf") {
                 host = 3;
+            } else if bytes.equal(arg(args, n), "x86_64-none-elf") {
+                host = 4;
             } else {
                 return clibase.not_in_this_build(heap, io, "--target", arg(args, n));
             }

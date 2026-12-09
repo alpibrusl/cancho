@@ -28,6 +28,12 @@ pub fn on[&s](st: &!s [int]) -> [] bool {
     return st[40] != 0;
 }
 
+// Is there no system under the program? Target 3 (`aarch64-none-elf`, `docs/freestanding.md`) or 4 (`x86_64-none-elf`, `docs/x86-bare.md`).
+// What is AArch64's alone there (the trap's instruction, the names of `cpu_read`) still asks for 3.
+pub fn bare[&s](st: &s [int]) -> [] bool {
+    return st[61] == 3 || st[61] == 4;
+}
+
 // Write to buffer `target`.
 // Has a buffer of the code been written past its end? Each holds `coderoom.room_of` bytes, and a byte
 // past the end of one is in the next, so an answer of the code is no good once this is true.
@@ -1854,7 +1860,7 @@ pub fn header_end[&s](st: &!s [int]) -> [] int {
     st[42] = 0;
     st[52] = 0;
     aim(st, 1);
-    if st[61] == 3 {
+    if bare(st) {
         // Where there is no system, every function first asks whether the stack it runs on has room (`@cancho_stack_check` of
         // `runtime/bare.ll`, docs/bare-system.md 11e), with either backend (docs/native-backend.md section 19).
         str(st, "  call void @cancho_stack_check()\n");

@@ -567,7 +567,7 @@ fn system_stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] 
         ex.skip(st, from, to);
         return 0;
     }
-    let bare = emit.on(st) && st[61] == 3;
+    let bare = emit.on(st) && emit.bare(st);
     if bare && syscode.system_seen(st) {
         // one system in a program, so far
         ex.skip(st, from, to);

@@ -11,6 +11,7 @@ import selfhost.emit;
 import selfhost.fold;
 import selfhost.atoms;
 import selfhost.ex;
+import selfhost.bare;
 
 // `l op r` with both sides evaluated (`op` as the parser numbers it; `short_reg` is the register of a finished `&&` or `||`, or -1). The sides are the
 // expressions `lhs_id` and `rhs_id`, which places the refusals.
@@ -76,6 +77,10 @@ pub fn finish_binary[&s, &x](st: &!s [int], text: &x [byte], op: int, l: ex.Ex, 
         return ex.in_reg(5, short_reg);
     }
     if emit.on(st) {
+        if operand == 3 || operand == 4 {
+            // (an operation on floats, refused where there is no `xmm`: `docs/x86-bare.md` 2.5)
+            bare.note_float(st, from, to);
+        }
         return ex.in_reg(result, atoms.binary_code(st, op, operand, l, r));
     }
     return ex.plain(result);

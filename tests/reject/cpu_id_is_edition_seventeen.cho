@@ -1,0 +1,16 @@
+//~ ERROR `cpu_id` is not a function in this program
+//~ RULE not-a-function
+// `docs/x86-bare.md` 3: the processor's identity on x86-64 is absent before edition 17; an edition-16 file has `Cpu` and may declare the name for itself.
+edition 16;
+
+fn ask[&c, &r](cpu: &c Cpu, out: &!r [int]) -> [] int {
+    return cpu_id(cpu, "cpuid", 0, 0, out);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio);
+    release(cpu);
+    return 0;
+}
