@@ -24,6 +24,7 @@ import selfhost.jsonwrite;
 import selfhost.vcsattest;
 import selfhost.vcschange;
 import selfhost.vcsclaim;
+import selfhost.vcsgate;
 import selfhost.vcsobj;
 import selfhost.vcsrepo;
 import selfhost.vcsstore;
@@ -461,6 +462,21 @@ pub fn next_step[&l](lines: &l [byte], f: Facts) -> [] &static [byte] {
     return "merge";
 }
 
+// Whether the target of the proposal that `lines` describe is at its head already (and was not at the base it was opened on): the proposal was merged.
+pub fn at_head[&h, &d, &l](heap: &!h Heap, vcs: &d Dir, lines: &l [byte], f: Facts) -> [heap, dir_read, dir_write, file_read] bool {
+    let opened = line_at(lines, f.open_at);
+    let tip = vcsstore.read_ref(heap, vcs, word(opened, 2));
+    let (id, status, errno) = vcsstore.parts(tip);
+    var merged = false;
+    if status == 0 {
+        borrow id as &ib in {
+            merged = bytes.equal(buffer.bytes(ib), word(line_at(lines, f.head_at), 4)) && !bytes.equal(buffer.bytes(ib), word(opened, 3));
+        }
+    }
+    buffer.drop(heap, id);
+    return merged;
+}
+
 // ---- storing a record --------------------------------------------------------------------------------------------------------
 
 // The record `record` stored and the ref of its proposal moved to it, from `previous` (empty for the first record of a proposal, whose ref is named by the record's own id). `owner` is the proposal's id, empty for an
@@ -684,8 +700,8 @@ fn open_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
 // `proposal update ID --head REV`: the head moved, so every decision before this stops applying.
 fn update_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], id: &p [byte], lines: &l [byte], time: int, now: int) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
     let f = facts(lines);
-    if f.closed {
-        return clivcsout.refused_with(heap, io, "proposal", "a refused proposal takes no update: open a new one", "proposal-closed", "id", id);
+    if f.closed || at_head(heap, vcs, lines, f) {
+        return clivcsout.refused_with(heap, io, "proposal", "a refused or merged proposal takes no update: open a new one", "proposal-closed", "id", id);
     }
     let (hat, hoff) = opts.named(args, "--head");
     if hat < 0 {
@@ -775,8 +791,8 @@ fn decision_ok[&t](text: &t [byte]) -> [] bool {
 // (--key NAME | --public KEY --signature SIG) [--reason TEXT] [--time N]` stores the decision.
 fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], id: &p [byte], lines: &l [byte], time: int, now: int, sign: bool) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
     let f = facts(lines);
-    if f.closed {
-        return clivcsout.refused_with(heap, io, "proposal", "a refused proposal takes no decision", "proposal-closed", "id", id);
+    if f.closed || at_head(heap, vcs, lines, f) {
+        return clivcsout.refused_with(heap, io, "proposal", "a refused or merged proposal takes no decision", "proposal-closed", "id", id);
     }
     let (dat, doff) = opts.named(args, "--decision");
     if dat < 0 || !decision_ok(opts.value_of(args, dat, doff)) {
@@ -864,14 +880,27 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
                 buffer.drop(heap, record);
             } else {
                 var state = 0;
-                borrow record as &cb in {
-                    let jm = box_slice(heap, jsonread.size_for(buffer.bytes(cb)), 0);
-                    borrow mut jm as &!w in {
-                        state = read(heap, contents(w), buffer.bytes(cb));
+                var selfsigned = false;
+                let rules = vcsstore.approvers_text(heap, vcs, word(line_at(lines, f.open_at), 2)[6..len(word(line_at(lines, f.open_at), 2))]);
+                borrow rules as &ruleb in {
+                    borrow record as &cb in {
+                        let jm = box_slice(heap, jsonread.size_for(buffer.bytes(cb)), 0);
+                        borrow mut jm as &!w in {
+                            let m = contents(w);
+                            state = read(heap, m, buffer.bytes(cb));
+                            if state == 1 && vcsattest.listed(buffer.bytes(ruleb), "distinct") {
+                                let (passed, mine) = vcsattest.examined(heap, vcs, scratch, word(line_at(lines, f.head_at), 4), "", vcsattest.part(m, buffer.bytes(cb), "key"));
+                                selfsigned = mine;
+                            }
+                        }
+                        unbox_slice(heap, jm);
                     }
-                    unbox_slice(heap, jm);
                 }
-                if state == 3 {
+                buffer.drop(heap, rules);
+                if selfsigned {
+                    code = clivcsout.refused(heap, io, "proposal", "this branch asks for a second signer: the key has signed an attestation of the head", "self-approval");
+                    buffer.drop(heap, record);
+                } else if state == 3 {
                     code = clivcsout.refused(heap, io, "proposal", "the signature is not the key's over the bytes `proposal body` gives", "signature-invalid");
                     buffer.drop(heap, record);
                 } else if state != 1 {
@@ -895,6 +924,241 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
         }
     }
     buffer.drop(heap, reason);
+    return code;
+}
+
+// `proposal require BRANCH [--approver KEY] [--distinct] [--clear]`: the approvers of a branch (a file of the store, as `keys/required` is). A branch with one is moved only by `proposal merge`; `--distinct` asks that the key
+// that approves has signed no attestation of the head; `--clear` removes the file. Without any of them it shows what there is.
+fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, branch: &b [byte]) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    if !vcsgate.plain_name(branch) {
+        return clivcsout.refused_with(heap, io, "proposal", "a branch with approvers has a name of letters, digits, `_`, `-` and `.`", "bad-ref-name", "name", branch);
+    }
+    var tip_ok = false;
+    var full = buffer.append(heap, buffer.empty(heap, 80), "heads/");
+    full = buffer.append(heap, full, branch);
+    borrow full as &fb in {
+        let tip = vcsstore.read_ref(heap, vcs, buffer.bytes(fb));
+        let (tid, ts, te) = vcsstore.parts(tip);
+        tip_ok = ts == 0;
+        buffer.drop(heap, tid);
+    }
+    buffer.drop(heap, full);
+    if !tip_ok {
+        return clivcsout.refused_with(heap, io, "proposal", "the branch is not there, or has no change yet", "bad-revision", "name", branch);
+    }
+    let (aat, aoff) = opts.named(args, "--approver");
+    if aat >= 0 && !vcsattest.is_hex(opts.value_of(args, aat, aoff), 64) {
+        return clivcsout.refused(heap, io, "proposal", "`--approver` is a public key: 64 digits", "bad-argument");
+    }
+    var text = vcsstore.approvers_text(heap, vcs, branch);
+    var errno = 0;
+    var changed = false;
+    if clivcsout.flagged(args, "--clear") {
+        match vcsstore.walk(vcs, "approvers", false) {
+            DirOpened::Ok(g0) => {
+                var gd = g0;
+                borrow gd as &gr in {
+                    dir_remove(gr, branch);
+                }
+                dir_close(gd);
+            }
+            DirOpened::Failed(e) => {
+            }
+        }
+        buffer.drop(heap, text);
+        text = buffer.empty(heap, 0);
+    } else {
+        if aat >= 0 {
+            var present = false;
+            borrow text as &tb in {
+                present = vcsattest.listed(buffer.bytes(tb), opts.value_of(args, aat, aoff));
+            }
+            if !present {
+                text = buffer.push(heap, buffer.append(heap, text, opts.value_of(args, aat, aoff)), byte_of(10));
+                changed = true;
+            }
+        }
+        if clivcsout.flagged(args, "--distinct") {
+            var present = false;
+            borrow text as &tb in {
+                present = vcsattest.listed(buffer.bytes(tb), "distinct");
+            }
+            if !present {
+                text = buffer.append(heap, text, "distinct\n");
+                changed = true;
+            }
+        }
+        if changed {
+            match vcsstore.walk(vcs, "approvers", true) {
+                DirOpened::Ok(g0) => {
+                    var gd = g0;
+                    borrow gd as &gr in {
+                        borrow text as &tb in {
+                            errno = vcsstore.put_whole(heap, gr, branch, buffer.bytes(tb));
+                        }
+                    }
+                    dir_close(gd);
+                }
+                DirOpened::Failed(e) => {
+                    errno = e;
+                    if errno == 0 {
+                        errno = 1;
+                    }
+                }
+            }
+        }
+    }
+    var code = 0;
+    if errno != 0 {
+        code = clivcsout.io_refused(heap, io, "proposal", "the approvers could not be written", "", errno);
+    } else {
+        var doc = doc_start(heap, "require");
+        doc = vcsrepo.member(heap, doc, 1, false, "approvers");
+        var any = false;
+        var distinct = false;
+        borrow text as &tb in {
+            let lines = buffer.bytes(tb);
+            var at = 0;
+            while at < len(lines) {
+                let line = line_at(lines, at);
+                if bytes.equal(line, "distinct") {
+                    distinct = true;
+                } else if len(line) > 0 {
+                    if any {
+                        doc = buffer.push(heap, doc, byte_of(44));
+                    } else {
+                        doc = buffer.push(heap, doc, byte_of(91));
+                    }
+                    any = true;
+                    doc = vcsrepo.quoted(heap, jsonwrite.newline(heap, doc, 2), line);
+                }
+                at = at + len(line) + 1;
+            }
+        }
+        if any {
+            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
+        } else {
+            doc = buffer.append(heap, doc, "[]");
+        }
+        doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "branch"), branch);
+        if distinct {
+            doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "distinct"), "true");
+        } else {
+            doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "distinct"), "false");
+        }
+        code = emit(heap, io, doc);
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// `proposal merge ID [--expect REV]`: the target moves from the base to the head, by compare-and-swap, if the newest decision of an approver says `accepted`, the target's gate has passed on the head, the key did not sign the head
+// when the branch asks for a second signer, and the target is still at the base. It writes no change: the history says what was decided.
+fn merge_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], id: &p [byte], lines: &l [byte], now: int) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    let f = facts(lines);
+    var code = 0 - 1;
+    if f.closed {
+        code = clivcsout.refused_with(heap, io, "proposal", "a refused proposal is not merged", "proposal-closed", "id", id);
+    }
+    if code < 0 && at_head(heap, vcs, lines, f) {
+        code = clivcsout.refused_with(heap, io, "proposal", "the proposal is merged already", "proposal-closed", "id", id);
+    }
+    let opened = line_at(lines, f.open_at);
+    let target = word(opened, 2);
+    let base = word(opened, 3);
+    let head = word(line_at(lines, f.head_at), 4);
+    let branch = target[6..len(target)];
+    var decision = lines[0..0];
+    var key = lines[0..0];
+    var dec_at = 0 - 1;
+    var distinct = false;
+    let approvers = vcsstore.approvers_text(heap, vcs, branch);
+    borrow approvers as &ab in {
+        let list = buffer.bytes(ab);
+        distinct = vcsattest.listed(list, "distinct");
+        if code < 0 && len(list) == 0 {
+            code = clivcsout.refused_with(heap, io, "proposal", "the target branch has no approvers: `proposal require BRANCH --approver KEY`", "approver-not-accepted", "target", target);
+        }
+        var at = 0;
+        while code < 0 && dec_at < 0 && at < len(lines) {
+            let line = line_at(lines, at);
+            if !bytes.equal(word(line, 1), "decision") {
+                at = len(lines);
+            } else {
+                if vcsattest.listed(list, undashed(word(line, 7))) {
+                    dec_at = at;
+                    decision = word(line, 2);
+                    key = word(line, 7);
+                }
+                at = at + len(line) + 1;
+            }
+        }
+    }
+    buffer.drop(heap, approvers);
+    if code < 0 && dec_at < 0 {
+        code = clivcsout.refused_with(heap, io, "proposal", "no approver has decided on this head: `proposal decide`", "proposal-not-accepted", "id", id);
+    }
+    if code < 0 && !bytes.equal(decision, "accepted") {
+        code = clivcsout.refused_with(heap, io, "proposal", "the newest decision of an approver is not an acceptance", "proposal-not-accepted", "decision", decision);
+    }
+    if code < 0 {
+        let declared = vcsgate.declared(heap, vcs, branch);
+        borrow declared as &gb in {
+            let (passed, signed) = vcsattest.examined(heap, vcs, scratch, head, vcsgate.gate_name(buffer.bytes(gb)), key);
+            if len(buffer.bytes(gb)) > 0 && !passed {
+                code = clivcsout.refused_with(heap, io, "proposal", "the target's gate has no passing attestation of the head: run it with `gate run`", "gate-not-passed", "gate", vcsgate.gate_name(buffer.bytes(gb)));
+            } else if distinct && signed {
+                code = clivcsout.refused(heap, io, "proposal", "this branch asks for a second signer: the key has signed an attestation of the head", "self-approval");
+            }
+        }
+        buffer.drop(heap, declared);
+    }
+    if code < 0 {
+        let tip = vcsstore.read_ref(heap, vcs, target);
+        let (tid, ts, te) = vcsstore.parts(tip);
+        var held = ts == 0;
+        borrow tid as &tb in {
+            if held && !bytes.equal(buffer.bytes(tb), base) {
+                held = false;
+            }
+            let (eat, eoff) = opts.named(args, "--expect");
+            if held && eat >= 0 && !bytes.starts_with(buffer.bytes(tb), opts.value_of(args, eat, eoff)) {
+                code = clivcsout.refused_with(heap, io, "proposal", "the target is not at the change that was read", "ref-moved", "current", buffer.bytes(tb));
+            } else if !held {
+                code = clivcsout.refused_with(heap, io, "proposal", "the target has moved since the proposal was opened: replay the head onto it, update the proposal and decide again", "proposal-base-moved", "current", buffer.bytes(tb));
+            }
+        }
+        buffer.drop(heap, tid);
+    }
+    if code < 0 {
+        let walked = vcsrepo.history(heap, vcs, scratch, head);
+        let (ids, hs, he) = vcsstore.parts(walked);
+        borrow ids as &ib in {
+            if hs != 0 {
+                code = clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: buffer.empty(heap, 0), status: hs, errno: he }, "");
+            } else if !vcsrepo.contains(buffer.bytes(ib), base) {
+                code = clivcsout.refused_with(heap, io, "proposal", "the head does not descend from the base it was opened on: a merge moves the target forward only", "proposal-not-fast-forward", "base", base);
+            }
+        }
+        buffer.drop(heap, ids);
+    }
+    if code < 0 {
+        let moved = vcsstore.update_ref_approved(heap, vcs, target, vcsstore.expect_id(), base, head, "proposal merge", now);
+        let (current, ms, me) = vcsstore.parts(moved);
+        if ms == 14 {
+            code = clivcsout.refused_with(heap, io, "proposal", "the target has moved since the proposal was opened: replay the head onto it, update the proposal and decide again", "proposal-base-moved", "current", "");
+        } else if ms != 0 {
+            code = clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ms, errno: me }, "");
+        } else {
+            var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "merge"), 1, false, "base"), base);
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "branch"), branch);
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "head"), head);
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "working_copy"), "not updated");
+            code = emit(heap, io, doc);
+        }
+        buffer.drop(heap, current);
+    }
     return code;
 }
 
@@ -923,8 +1187,9 @@ fn decision_entry[&h, &l](heap: &!h Heap, out: buffer.Buffer, first: bool, line:
 }
 
 // `proposal show ID`: what the chain says, newest decision first, with what to do next.
-fn show_on[&h, &i, &p, &l](heap: &!h Heap, io: &!i Io, id: &p [byte], count: int, lines: &l [byte]) -> [heap, io_write] int {
+fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [byte], count: int, lines: &l [byte]) -> [heap, io_write, dir_read, dir_write, file_read] int {
     let f = facts(lines);
+    let merged = at_head(heap, vcs, lines, f);
     let opened = line_at(lines, f.open_at);
     var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "show"), 1, false, "base"), word(opened, 3));
     doc = vcsrepo.member(heap, doc, 1, false, "decisions");
@@ -951,10 +1216,16 @@ fn show_on[&h, &i, &p, &l](heap: &!h Heap, io: &!i Io, id: &p [byte], count: int
     }
     doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "head"), word(line_at(lines, f.head_at), 4));
     doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
-    doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "next"), next_step(lines, f));
+    if merged {
+        doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "next"), "\"none\"");
+    } else {
+        doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "next"), next_step(lines, f));
+    }
     doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "records"), count);
     doc = nullable(heap, vcsrepo.member(heap, doc, 1, false, "request"), undashed(word(opened, 5)));
-    if f.closed {
+    if merged {
+        doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"merged\"");
+    } else if f.closed {
         doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"closed\"");
     } else {
         doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"open\"");
@@ -1015,7 +1286,8 @@ fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
                             if wanted && !bytes.equal(word(opened, 2), buffer.bytes(tb)) {
                                 shown = false;
                             }
-                            if only_open && f.closed {
+                            let merged = at_head(heap, vcs, rows, f);
+                            if only_open && (f.closed || merged) {
                                 shown = false;
                             }
                             if shown {
@@ -1028,7 +1300,9 @@ fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
                                 doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(123));
                                 doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, true, "head"), word(line_at(rows, f.head_at), 4));
                                 doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, false, "id"), id);
-                                if f.closed {
+                                if merged {
+                                    doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"merged\"");
+                                } else if f.closed {
                                     doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"closed\"");
                                 } else {
                                     doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"open\"");
@@ -1058,7 +1332,7 @@ fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
 // `proposal open|update|body|decide|show|list ...`, in the repository whose store is `vcs`.
 pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
     if options.positionals == 0 {
-        return clivcsout.refused(heap, io, "proposal", "`proposal` takes open, update, body, decide, show or list", "bad-argument");
+        return clivcsout.refused(heap, io, "proposal", "`proposal` takes open, update, body, decide, show, list, require or merge", "bad-argument");
     }
     let verb = arg(args, options.rev_at);
     var what = 0;
@@ -1074,12 +1348,16 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
         what = 5;
     } else if bytes.equal(verb, "list") {
         what = 6;
+    } else if bytes.equal(verb, "require") {
+        what = 7;
+    } else if bytes.equal(verb, "merge") {
+        what = 8;
     }
     if what == 0 {
-        return clivcsout.refused(heap, io, "proposal", "an action of `proposal` is open, update, body, decide, show or list", "bad-argument");
+        return clivcsout.refused(heap, io, "proposal", "an action of `proposal` is open, update, body, decide, show, list, require or merge", "bad-argument");
     }
     if (what == 1 || what == 6) && options.positionals != 1 || what != 1 && what != 6 && options.positionals != 2 {
-        return clivcsout.refused(heap, io, "proposal", "`proposal open` and `proposal list` take no id; the other actions take the id of a proposal", "bad-argument");
+        return clivcsout.refused(heap, io, "proposal", "`proposal open` and `proposal list` take no id, `proposal require` takes a branch; the other actions take the id of a proposal", "bad-argument");
     }
     let now = clock_unix_ms(clock) / 1000;
     var time = now;
@@ -1091,7 +1369,7 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
         }
     }
     var id = opts.value_of(args, 0, 0)[0..0];
-    if what != 1 && what != 6 {
+    if what != 1 && what != 6 && what != 7 {
         id = arg(args, options.name_at);
         if !vcsobj.is_id(id) {
             return clivcsout.refused(heap, io, "proposal", "a proposal is named by the 64 digits of its id", "bad-argument");
@@ -1105,6 +1383,8 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
             code = open_in(heap, io, args, vcs, sc, time, now);
         } else if what == 6 {
             code = list_in(heap, io, args, vcs, sc);
+        } else if what == 7 {
+            code = require_on(heap, io, args, vcs, arg(args, options.name_at));
         } else {
             let Loaded { lines, count, broken } = load(heap, vcs, sc, id);
             borrow lines as &lb in {
@@ -1114,8 +1394,10 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
                         code = 0;
                         if what == 2 {
                             code = update_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), time, now);
+                        } else if what == 8 {
+                            code = merge_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), now);
                         } else if what == 5 {
-                            code = show_on(heap, io, id, count, buffer.bytes(lb));
+                            code = show_on(heap, io, vcs, id, count, buffer.bytes(lb));
                         } else {
                             code = decide_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), time, now, what == 4);
                         }
