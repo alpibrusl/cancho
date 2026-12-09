@@ -84,4 +84,4 @@ file=$(cd a && find .cancho/vcs -type f -path '*proposal*' ! -path '*refs*' | he
 chmod u+w "a/$file"
 printf 'x' >> "a/$file"
 echo "== P9 verify after a record is changed"
-(cd a && "$cancho" vcs verify --output json | grep -E '"(tag|ok)"' | sort | uniq -c)
+(cd a && "$cancho" vcs verify --output json | grep -E '"(tag|ok)"' | sort -u)

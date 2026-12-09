@@ -483,6 +483,6 @@ exit 1
   "ok": true,
   "sound": true,
 == P9 verify after a record is changed
-      1         "tag": "chain-broken"
-      1     "tag": "chain-broken"
-      1   "ok": false,
+        "tag": "chain-broken"
+    "tag": "chain-broken"
+  "ok": false,
