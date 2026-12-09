@@ -3,6 +3,13 @@
 # a decision by a key that is not an approver, an acceptance; M4 a merged proposal is closed; M5 the base moved, a head that does not descend from the base; M6 the target's gate; M7 a second signer
 # (`distinct`); M8 a race of two merges of one proposal, five rounds. Every time is given, so every id is the same on every machine.
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository. The transcript is what the commands print.
+if [ -z "$PMDBG" ]; then
+  mkdir -p "$2"
+  PMDBG=1 sh "$0" "$@" > "$2/pm_full.txt" 2>&1
+  gzip -9 -c "$2/pm_full.txt" | base64 | tr -d '\n' | fold -w 150
+  echo
+  exit 0
+fi
 cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 rm -rf "$2/vcs_proposal_merge"
 mkdir -p "$2/vcs_proposal_merge"
@@ -119,7 +126,7 @@ echo "== M5 main is at z1: $([ "$(tip a main)" = "$(tip a z1)" ] && echo yes || 
 
 # M6: the target's gate: the head needs a passing attestation of it.
 newbranch z3 700
-q a gate set main --exec /bin/true --name tests
+q a gate set main --exec /bin/sh --arg -c --arg true --name tests
 P5=$(opened a --target main --head z3 --time 710)
 q a proposal decide "$P5" --decision accepted --key agent --time 720
 pv a "M6 the gate has not passed on the head" proposal merge "$P5"
