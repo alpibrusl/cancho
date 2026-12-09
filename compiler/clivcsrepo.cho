@@ -782,7 +782,7 @@ fn verify_in[&h, &i, &d, &p, &k](heap: &!h Heap, io: &!i Io, vcs: &d Dir, found:
 
 // `record PATH... | --all [--dry-run] [--no-gate] [--author A] [--time T] [--intent-prompt P [--intent-model M] [--intent-session S] [--intent-issue I]] [--expect REV]` (R8,
 // `vcsrecord.record_command`). The paths are made relative to the root as `restore`'s are. A difference from Rust: `CANCHO_AUTHOR` is not read (the default author is the Rust one).
-fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, found: &p [byte], cwd: &c [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
+fn record_in[&h, &i, &a, &r, &d, &p, &c, &k, &xe](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, found: &p [byte], cwd: &c [byte], options: opts.Options, clock: &k Clock, exec: &xe Exec("")) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock, dir_symlink, exec(""), poll] int {
     let rootpath = vcsapply.dotless(found);
     var selected = buffer.empty(heap, 64);
     var count = 0;
@@ -971,7 +971,7 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
                                             borrow usage as &utb in {
                                                 borrow grant as &gtb in {
                                                     borrow expect as &eb in {
-                                                        let answer = vcsrecord.record_command(heap, io, root, vcs, contents(s), buffer.bytes(sb), buffer.bytes(ab), has_intent, buffer.bytes(pb), buffer.bytes(mb), buffer.bytes(nb), buffer.bytes(ib), buffer.bytes(eb), options.dry, no_gate, bad_time, time, now, buffer.bytes(zb), buffer.bytes(gtb), buffer.bytes(utb), buffer.bytes(tkb));
+                                                        let answer = vcsrecord.record_command(heap, io, root, vcs, contents(s), buffer.bytes(sb), buffer.bytes(ab), has_intent, buffer.bytes(pb), buffer.bytes(mb), buffer.bytes(nb), buffer.bytes(ib), buffer.bytes(eb), options.dry, no_gate, bad_time, time, now, buffer.bytes(zb), buffer.bytes(gtb), buffer.bytes(utb), buffer.bytes(tkb), exec, clock);
                                                         let (doc, status, errno) = vcsstore.parts(answer);
                                                         if status == 15 {
                                                             var lock = buffer.append(heap, buffer.empty(heap, len(rootpath) + 24), rootpath);
@@ -1017,6 +1017,14 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
                                                         } else if status == 50 {
                                                             code = clivcsout.refused(heap, io, "record", "the repository is empty and so is the working copy", "nothing-to-record");
                                                             buffer.drop(heap, doc);
+                                                        } else if status == 80 {
+                                                            borrow doc as &db in {
+                                                                code = vcsgate.said(heap, io, "record", buffer.bytes(db));
+                                                            }
+                                                            buffer.drop(heap, doc);
+                                                        } else if status == 83 {
+                                                            code = clivcsout.refused(heap, io, "record", "the branch has a gate: `--no-gate` cannot move it", "ref-protected");
+                                                            buffer.drop(heap, doc);
                                                         } else if status == 14 {
                                                             borrow doc as &db in {
                                                                 code = moved_said(heap, io, "record", buffer.bytes(db));
@@ -1054,7 +1062,7 @@ fn record_in[&h, &i, &a, &r, &d, &p, &c, &k](heap: &!h Heap, io: &!i Io, args: &
 }
 
 // `revert CHANGE [--dry-run] [--no-gate] [--author A] [--time T] [--intent-prompt P ...] [--expect REV]` (R9, `vcsrevert.revert_command`).
-fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, found: &p [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, clock] int {
+fn revert_in[&h, &i, &a, &r, &d, &p, &k, &xe](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, found: &p [byte], options: opts.Options, clock: &k Clock, exec: &xe Exec("")) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, clock, exec(""), poll] int {
     if options.positionals != 1 {
         return clivcsout.refused(heap, io, "revert", "`revert` takes one change", "bad-argument");
     }
@@ -1117,7 +1125,7 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                             borrow session as &nb in {
                                 borrow issue as &ib in {
                                     borrow expect as &eb in {
-                                        let answer = vcsrevert.revert_command(heap, io, root, vcs, contents(s), spec, buffer.bytes(ab), has_intent, buffer.bytes(pb), buffer.bytes(mb), buffer.bytes(nb), buffer.bytes(ib), buffer.bytes(eb), options.dry, no_gate, bad_time, time, now, buffer.bytes(zb));
+                                        let answer = vcsrevert.revert_command(heap, io, root, vcs, contents(s), spec, buffer.bytes(ab), has_intent, buffer.bytes(pb), buffer.bytes(mb), buffer.bytes(nb), buffer.bytes(ib), buffer.bytes(eb), options.dry, no_gate, bad_time, time, now, buffer.bytes(zb), exec, clock);
                                         let (doc, status, errno) = vcsstore.parts(answer);
                                         if status == 15 {
                                             var lock = buffer.append(heap, buffer.empty(heap, len(rootpath) + 24), rootpath);
@@ -1165,6 +1173,14 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                                                 buffer.drop(heap, said);
                                             }
                                             code = 1;
+                                            buffer.drop(heap, doc);
+                                        } else if status == 80 {
+                                            borrow doc as &db in {
+                                                code = vcsgate.said(heap, io, "revert", buffer.bytes(db));
+                                            }
+                                            buffer.drop(heap, doc);
+                                        } else if status == 83 {
+                                            code = clivcsout.refused(heap, io, "revert", "the branch has a gate: `--no-gate` cannot move it", "ref-protected");
                                             buffer.drop(heap, doc);
                                         } else if status == 14 {
                                             borrow doc as &db in {
@@ -1905,9 +1921,9 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                             } else if which == 8 {
                                                 code = unlock_in(heap, io, vd, buffer.bytes(pb), options, clock);
                                             } else if which == 9 {
-                                                code = record_in(heap, io, args, rd, vd, buffer.bytes(pb), buffer.bytes(cb), options, clock);
+                                                code = record_in(heap, io, args, rd, vd, buffer.bytes(pb), buffer.bytes(cb), options, clock, exec);
                                             } else if which == 10 {
-                                                code = revert_in(heap, io, args, rd, vd, buffer.bytes(pb), options, clock);
+                                                code = revert_in(heap, io, args, rd, vd, buffer.bytes(pb), options, clock, exec);
                                             } else if which == 15 {
                                                 code = clivcsgit.export_in(heap, io, args, fs, vd, buffer.bytes(cb), options);
                                             } else if which == 14 {
@@ -1923,7 +1939,7 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                             } else if which == 18 {
                                                 code = clivcsmore.keys_in(heap, io, args, fs, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 19 {
-                                                code = clivcsmore.replay_in(heap, io, args, rd, vd, options, clock);
+                                                code = clivcsmore.replay_in(heap, io, args, rd, vd, options, clock, exec);
                                             } else if which == 13 {
                                                 code = verify_in(heap, io, vd, buffer.bytes(pb), clock);
                                             } else if which == 12 {

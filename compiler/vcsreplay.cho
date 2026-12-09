@@ -608,7 +608,7 @@ fn dirty_paths[&h, &r, &s, &t](heap: &!h Heap, root: &r Dir, scratch: &!s [int],
 
 // The change `target` (its bytes `src`, read into `jm`; its tree `target_tree` and its parent's `parent_tree`) replayed on the branch `onto`, which is at `onto_id` with the tree `ours`. `at_head` says
 // the branch is the one HEAD is on.
-fn replayed[&h, &i, &r, &d, &s, &j, &x, &t, &a, &b, &c, &e, &g, &p, &u, &z](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], jm: &!j [int], src: &x [byte], target: &t [byte], parent_tree: &a [byte], target_tree: &b [byte], ours: &c [byte], onto_id: &e [byte], onto: &g [byte], at_head: bool, author: &p [byte], expect: &u [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte]) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write] vcsstore.Object {
+fn replayed[&h, &i, &r, &d, &s, &j, &x, &t, &a, &b, &c, &e, &g, &p, &u, &z, &xe, &ce](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], jm: &!j [int], src: &x [byte], target: &t [byte], parent_tree: &a [byte], target_tree: &b [byte], ours: &c [byte], onto_id: &e [byte], onto: &g [byte], at_head: bool, author: &p [byte], expect: &u [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte], exec: &xe Exec(""), clock: &ce Clock) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] vcsstore.Object {
     let moved = replay_tree(heap, io, vcs, scratch, jm, src, parent_tree, target_tree, ours, now);
     let Moved { sets, drops, status, errno } = moved;
     if status != 0 {
@@ -653,7 +653,7 @@ fn replayed[&h, &i, &r, &d, &s, &j, &x, &t, &a, &b, &c, &e, &g, &p, &u, &z](heap
                             borrow model as &mb in {
                                 borrow session as &eb in {
                                     borrow issue as &ib in {
-                                        let stored = vcsrecord.changed(heap, io, root, vcs, scratch, buffer.bytes(nb), buffer.bytes(pb), buffer.bytes(fb), onto_id, true, onto, buffer.bytes(wb), vcschange.has_intent(jm, src), vcschange.intent_part(jm, src, "prompt"), buffer.bytes(mb), buffer.bytes(eb), buffer.bytes(ib), expect, dry, no_gate, bad_time, how, true, time, now, seed, target, vcschange.intent_object(jm, src, "grant"), "");
+                                        let stored = vcsrecord.changed(heap, io, root, vcs, scratch, buffer.bytes(nb), buffer.bytes(pb), buffer.bytes(fb), onto_id, true, onto, buffer.bytes(wb), vcschange.has_intent(jm, src), vcschange.intent_part(jm, src, "prompt"), buffer.bytes(mb), buffer.bytes(eb), buffer.bytes(ib), expect, dry, no_gate, bad_time, how, true, time, now, seed, target, vcschange.intent_object(jm, src, "grant"), "", exec, clock);
                                         let (cid, ss, se) = vcsstore.parts(stored);
                                         if ss != 0 {
                                             answer = vcsstore.Object { bytes: cid, status: ss, errno: se };
@@ -697,7 +697,7 @@ fn replayed[&h, &i, &r, &d, &s, &j, &x, &t, &a, &b, &c, &e, &g, &p, &u, &z](heap
 }
 
 // The trees read and the working copy checked, then `replayed`: `data` is the bytes of the change `target`.
-fn prepared[&h, &i, &r, &d, &s, &x, &t, &g, &p, &u, &z](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], data: &x [byte], target: &t [byte], onto: &g [byte], author: &p [byte], expect: &u [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte]) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write] vcsstore.Object {
+fn prepared[&h, &i, &r, &d, &s, &x, &t, &g, &p, &u, &z, &xe, &ce](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], data: &x [byte], target: &t [byte], onto: &g [byte], author: &p [byte], expect: &u [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte], exec: &xe Exec(""), clock: &ce Clock) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] vcsstore.Object {
     var refname = buffer.append(heap, buffer.append(heap, buffer.empty(heap, len(onto) + 8), "heads/"), onto);
     var onto_id = buffer.empty(heap, 64);
     var code = 0;
@@ -785,7 +785,7 @@ fn prepared[&h, &i, &r, &d, &s, &x, &t, &g, &p, &u, &z](heap: &!h Heap, io: &!i 
                         borrow target_tree as &tt in {
                             borrow ours as &ob in {
                                 borrow onto_id as &ib in {
-                                    answer = replayed(heap, io, root, vcs, scratch, m, data, target, buffer.bytes(pt), buffer.bytes(tt), buffer.bytes(ob), buffer.bytes(ib), onto, at_head, author, expect, dry, no_gate, bad_time, time, now, seed);
+                                    answer = replayed(heap, io, root, vcs, scratch, m, data, target, buffer.bytes(pt), buffer.bytes(tt), buffer.bytes(ob), buffer.bytes(ib), onto, at_head, author, expect, dry, no_gate, bad_time, time, now, seed, exec, clock);
                                 }
                             }
                         }
@@ -803,7 +803,7 @@ fn prepared[&h, &i, &r, &d, &s, &x, &t, &g, &p, &u, &z](heap: &!h Heap, io: &!i 
 }
 
 // `replay`: see the header. `author` is empty for the author of the change replayed.
-pub fn replay_command[&h, &i, &r, &d, &s, &p, &g, &a, &u, &z](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], spec: &p [byte], onto: &g [byte], author: &a [byte], expect: &u [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte]) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write] vcsstore.Object {
+pub fn replay_command[&h, &i, &r, &d, &s, &p, &g, &a, &u, &z, &xe, &ce](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], spec: &p [byte], onto: &g [byte], author: &a [byte], expect: &u [byte], dry: bool, no_gate: bool, bad_time: bool, time: int, now: int, seed: &z [byte], exec: &xe Exec(""), clock: &ce Clock) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] vcsstore.Object {
     let resolved = vcsrepo.resolve(heap, vcs, scratch, spec);
     let (target, rs, re) = vcsstore.parts(resolved);
     if rs != 0 {
@@ -820,7 +820,7 @@ pub fn replay_command[&h, &i, &r, &d, &s, &p, &g, &a, &u, &z](heap: &!h Heap, io
             answer = vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), buffer.bytes(tb)), gs, ge);
         } else {
             borrow data as &db in {
-                answer = prepared(heap, io, root, vcs, scratch, buffer.bytes(db), buffer.bytes(tb), onto, author, expect, dry, no_gate, bad_time, time, now, seed);
+                answer = prepared(heap, io, root, vcs, scratch, buffer.bytes(db), buffer.bytes(tb), onto, author, expect, dry, no_gate, bad_time, time, now, seed, exec, clock);
             }
         }
         buffer.drop(heap, data);

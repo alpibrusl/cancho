@@ -5,11 +5,13 @@ module selfhost.vcsgate;
 // `gate run BRANCH [--change REV]`.
 //
 //   gate_in(heap, io, args, vcs, options, exec, clock) -> the exit status of the command at argument 2 (`set`, `show`, `clear` or `run`), `vcs` being the store
+//   declared(heap, vcs, branch) -> the text of a branch's gate, empty when it has none; run_core(...) -> the gate run on a change, its attestation stored (what `record` and `revert` call);
+//   refusal_packed and said carry its refusal to the command that printed it
 //
 // The gate of a branch is declared in the store (`.cancho/vcs/gates/BRANCH`), never in the tree, so a change cannot edit the gate that judges it. `run` writes the change's tree into a
 // directory of its own (`.cancho/vcs/scratch/gate-...`), starts the declared program there with exactly the declared environment, keeps its output up to a bound, ends it at a deadline,
 // removes the directory, and records the result as an attestation of the change (`vcsattest.add`, gate named as declared): a pass, or a failure, is a fact about the change. It does not
-// sandbox the program (docs section 24.2), and `record` does not run it yet (slice 1b).
+// sandbox the program (docs section 24.2). `record`, `revert` and `replay` run it before a branch that has one moves (`vcsrecord.store`), and refuse `--no-gate` on such a branch (`ref-protected`).
 //
 // Refusals: `gate-not-declared`, `gate-run-failed` (the program ended with a status that is not 0, by a signal, or past its output bound), `gate-run-timeout`, `gate-unavailable` (the
 // program could not be started, or the tree could not be written), `bad-argument`, `bad-ref-name` and the store's own.
@@ -416,7 +418,7 @@ fn tail_of[&t](text: &t [byte]) -> [] &t [byte] {
 }
 
 // The refusal of a gate that did not pass: the tag of how it ended, the gate, the change, the status, the output's blob and its tail.
-fn failed_in[&h, &i, &g, &c, &o, &t](heap: &!h Heap, io: &!i Io, kind: int, gate: &g [byte], change: &c [byte], status: int, output: &o [byte], tail: &t [byte]) -> [heap, io_write] int {
+fn failed_in[&h, &i, &m, &g, &c, &o, &t](heap: &!h Heap, io: &!i Io, command: &m [byte], kind: int, gate: &g [byte], change: &c [byte], status: int, output: &o [byte], tail: &t [byte]) -> [heap, io_write] int {
     var tag = "gate-run-failed";
     var message = "the gate's program did not end with status 0: see `tail`, and `output` holds all of it";
     if kind == 2 {
@@ -429,7 +431,7 @@ fn failed_in[&h, &i, &g, &c, &o, &t](heap: &!h Heap, io: &!i Io, kind: int, gate
         message = "the gate's program wrote more than its output bound and was ended";
     }
     var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
-    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "gate");
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), command);
     b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
     b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
@@ -493,20 +495,21 @@ fn run_in[&h, &i, &a, &d, &x, &c, &b, &t](heap: &!h Heap, io: &!i Io, args: &a A
     return code;
 }
 
-// The gate `text` of `branch` run on the change `change`, with its attestation and its answer.
-fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, branch: &b [byte], text: &t [byte], change: &g [byte], now: int) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
+// The gate `text` run on the change `change`, its result stored as an attestation of the change: how the program ended (`ended`; 5 when the declaration is not one this version wrote, 6 when
+// the change has no tree here), its status, the milliseconds it took, the blob that holds its output, the attestation, and the tail of its output.
+pub fn run_core[&h, &d, &s, &x, &c, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, text: &t [byte], change: &g [byte], now: int) -> [heap, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] (int, int, int, buffer.Buffer, buffer.Buffer, buffer.Buffer) {
     let gate = value_in(text, "name");
     let program = value_in(text, "exec");
-    var timeout = vcsclaim.nat_of(value_in(text, "timeout"));
-    var limit = vcsclaim.nat_of(value_in(text, "output"));
-    if timeout < 1 || limit < 1 {
-        return clivcsout.refused(heap, io, "gate", "the declared gate is not one this version wrote: declare it again with `gate set`", "bad-argument");
+    let timeout = vcsclaim.nat_of(value_in(text, "timeout"));
+    let limit = vcsclaim.nat_of(value_in(text, "output"));
+    if timeout < 1 || limit < 1 || len(program) == 0 {
+        return (5, 0, 0, buffer.empty(heap, 0), buffer.empty(heap, 0), buffer.empty(heap, 0));
     }
     let tree_got = vcsrestore.tree_of(heap, vcs, scratch, change);
     let (tree, ts, te) = vcsstore.parts(tree_got);
     if ts != 0 {
         buffer.drop(heap, tree);
-        return clivcsout.refused_with(heap, io, "gate", "that change has no tree in this store", "bad-revision", "revision", change);
+        return (6, 0, 0, buffer.empty(heap, 0), buffer.empty(heap, 0), buffer.empty(heap, 0));
     }
     var name = buffer.append(heap, buffer.empty(heap, 96), "scratch/gate-");
     name = buffer.push_nat(heap, buffer.push(heap, buffer.append(heap, name, change[0..12]), byte_of(45)), now);
@@ -561,31 +564,99 @@ fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vc
     buffer.drop(heap, argv);
     buffer.drop(heap, env);
     var shown = buffer.append(heap, buffer.empty(heap, 128), program);
-    var code = 0;
+    let words = values_of(heap, text, "arg", false);
+    borrow words as &wb in {
+        var at = 0;
+        while at < len(buffer.bytes(wb)) {
+            let end = at + bytes.find(buffer.bytes(wb)[at..len(buffer.bytes(wb))], "\n");
+            shown = buffer.append(heap, buffer.push(heap, shown, byte_of(32)), buffer.bytes(wb)[at..end]);
+            at = end + 1;
+        }
+    }
+    buffer.drop(heap, words);
+    var out_id = buffer.empty(heap, 0);
+    var att_id = buffer.empty(heap, 0);
+    var tail = buffer.empty(heap, 0);
+    var lost = false;
     borrow output as &ob in {
-        var out_id = buffer.empty(heap, 0);
+        tail = buffer.append(heap, tail, tail_of(buffer.bytes(ob)));
         let put = vcsstore.put(heap, vcs, scratch, "blob", buffer.bytes(ob), now);
         let (pid, ps, pe) = vcsstore.parts(put);
         buffer.drop(heap, out_id);
         out_id = pid;
-        buffer.drop(heap, shown);
-        shown = buffer.append(heap, buffer.empty(heap, 128), program);
-        let words = values_of(heap, text, "arg", false);
-        borrow words as &wb in {
-            var at = 0;
-            while at < len(buffer.bytes(wb)) {
-                let end = at + bytes.find(buffer.bytes(wb)[at..len(buffer.bytes(wb))], "\n");
-                shown = buffer.append(heap, buffer.push(heap, shown, byte_of(32)), buffer.bytes(wb)[at..end]);
-                at = end + 1;
-            }
+        if ps != 0 {
+            lost = true;
         }
-        buffer.drop(heap, words);
         borrow shown as &sb in {
             borrow out_id as &ib in {
                 let signed = vcsattest.add(heap, vcs, scratch, change, gate, buffer.bytes(sb), status, buffer.bytes(ib), now, "", now);
                 let (aid, as0, ae0) = vcsstore.parts(signed);
-                if ps != 0 || as0 != 0 {
-                    code = clivcsout.io_refused(heap, io, "gate", "the result could not be stored", "", pe + ae0);
+                buffer.drop(heap, att_id);
+                att_id = aid;
+                if as0 != 0 {
+                    lost = true;
+                }
+            }
+        }
+    }
+    buffer.drop(heap, shown);
+    buffer.drop(heap, output);
+    if lost {
+        kind = 7;
+    }
+    return (kind, status, started, out_id, att_id, tail);
+}
+
+// The refusal of a gate that did not pass, packed for a command that moves a branch to print (`said`): the kind, the gate, the change, the status, the output's blob and the tail, each
+// followed by a NUL.
+pub fn refusal_packed[&h, &g, &c, &o, &t](heap: &!h Heap, kind: int, gate: &g [byte], change: &c [byte], status: int, output: &o [byte], tail: &t [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.push(heap, buffer.push_nat(heap, buffer.empty(heap, 256), kind), byte_of(0));
+    out = buffer.push(heap, buffer.append(heap, out, gate), byte_of(0));
+    out = buffer.push(heap, buffer.append(heap, out, change), byte_of(0));
+    out = buffer.push(heap, buffer.push_nat(heap, out, status), byte_of(0));
+    out = buffer.push(heap, buffer.append(heap, out, output), byte_of(0));
+    return buffer.append(heap, out, tail);
+}
+
+// The gate text of a branch's declaration: its name.
+pub fn gate_name[&t](text: &t [byte]) -> [] &t [byte] {
+    return value_in(text, "name");
+}
+
+// What `packed` (`refusal_packed`) says, printed for `command`: the exit status, 1.
+pub fn said[&h, &i, &m, &p](heap: &!h Heap, io: &!i Io, command: &m [byte], packed: &p [byte]) -> [heap, io_write] int {
+    var at = 0;
+    var cut = bytes.find(packed, "\0");
+    let kind = vcsclaim.nat_of(packed[0..cut]);
+    at = cut + 1;
+    cut = at + bytes.find(packed[at..len(packed)], "\0");
+    let gate = packed[at..cut];
+    at = cut + 1;
+    cut = at + bytes.find(packed[at..len(packed)], "\0");
+    let change = packed[at..cut];
+    at = cut + 1;
+    cut = at + bytes.find(packed[at..len(packed)], "\0");
+    let status = vcsclaim.nat_of(packed[at..cut]);
+    at = cut + 1;
+    cut = at + bytes.find(packed[at..len(packed)], "\0");
+    let output = packed[at..cut];
+    return failed_in(heap, io, command, kind, gate, change, status, output, packed[cut + 1..len(packed)]);
+}
+
+// The gate `text` of `branch` run on the change `change` and its answer, for `gate run`.
+fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, branch: &b [byte], text: &t [byte], change: &g [byte], now: int) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
+    let (kind, status, started, out_id, att_id, tail) = run_core(heap, vcs, scratch, exec, clock, text, change, now);
+    var code = 0;
+    let gate = value_in(text, "name");
+    borrow out_id as &ib in {
+        borrow att_id as &ab in {
+            borrow tail as &tb in {
+                if kind == 5 {
+                    code = clivcsout.refused(heap, io, "gate", "the declared gate is not one this version wrote: declare it again with `gate set`", "bad-argument");
+                } else if kind == 6 {
+                    code = clivcsout.refused_with(heap, io, "gate", "that change has no tree in this store", "bad-revision", "revision", change);
+                } else if kind == 7 {
+                    code = clivcsout.io_refused(heap, io, "gate", "the result could not be stored", "", 0);
                 } else if kind == 0 && status == 0 {
                     var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
                     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "gate");
@@ -595,9 +666,7 @@ fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vc
                     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "gate"), gate);
                     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "change"), change);
                     b = buffer.push_nat(heap, vcsrepo.member(heap, b, 1, false, "status"), status);
-                    borrow aid as &ab in {
-                        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "attestation"), buffer.bytes(ab));
-                    }
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "attestation"), buffer.bytes(ab));
                     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "output"), buffer.bytes(ib));
                     b = buffer.push_nat(heap, vcsrepo.member(heap, b, 1, false, "milliseconds"), started);
                     let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
@@ -606,15 +675,14 @@ fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vc
                     }
                     buffer.drop(heap, said);
                 } else {
-                    code = failed_in(heap, io, kind, gate, change, status, buffer.bytes(ib), tail_of(buffer.bytes(ob)));
+                    code = failed_in(heap, io, "gate", kind, gate, change, status, buffer.bytes(ib), buffer.bytes(tb));
                 }
-                buffer.drop(heap, aid);
             }
         }
-        buffer.drop(heap, out_id);
     }
-    buffer.drop(heap, shown);
-    buffer.drop(heap, output);
+    buffer.drop(heap, out_id);
+    buffer.drop(heap, att_id);
+    buffer.drop(heap, tail);
     return code;
 }
 

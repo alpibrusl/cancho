@@ -19,6 +19,7 @@ import selfhost.clivcsout;
 import selfhost.cliproject;
 import selfhost.jsonwrite;
 import selfhost.vcsattest;
+import selfhost.vcsgate;
 import selfhost.vcsobj;
 import selfhost.vcsrecord;
 import selfhost.vcsreplay;
@@ -598,7 +599,7 @@ pub fn keys_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a 
 // ---- replay ------------------------------------------------------------------------------------------------------------------
 
 // `replay CHANGE --onto BRANCH [--expect REV] [--author A] [--time T] [--key NAME] [--no-gate] [--dry-run]` (`vcsreplay.replay_command`, `docs/vcs-cli.md` section 12).
-pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, clock] int {
+pub fn replay_in[&h, &i, &a, &r, &d, &k, &xe](heap: &!h Heap, io: &!i Io, args: &a Args, root: &r Dir, vcs: &d Dir, options: opts.Options, clock: &k Clock, exec: &xe Exec("")) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, clock, exec(""), poll] int {
     let (onto_at, onto_off) = opts.named(args, "--onto");
     if options.positionals != 1 || onto_at < 0 {
         return clivcsout.refused(heap, io, "replay", "`replay` takes one change and `--onto BRANCH`", "bad-argument");
@@ -627,7 +628,7 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
             borrow author as &ab in {
                 borrow expect as &eb in {
                     borrow seed as &kb in {
-                        let answer = vcsreplay.replay_command(heap, io, root, vcs, contents(sw), spec, onto, buffer.bytes(ab), buffer.bytes(eb), options.dry, no_gate, !valid, time, now, buffer.bytes(kb));
+                        let answer = vcsreplay.replay_command(heap, io, root, vcs, contents(sw), spec, onto, buffer.bytes(ab), buffer.bytes(eb), options.dry, no_gate, !valid, time, now, buffer.bytes(kb), exec, clock);
                         let (doc, status, errno) = vcsstore.parts(answer);
                         if status == 51 {
                             borrow doc as &db in {
@@ -659,6 +660,14 @@ pub fn replay_in[&h, &i, &a, &r, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Ar
                             buffer.drop(heap, doc);
                         } else if status == 70 {
                             code = clivcsout.refused(heap, io, "replay", "only a change with exactly one parent can be replayed", "replay-unsupported");
+                            buffer.drop(heap, doc);
+                        } else if status == 80 {
+                            borrow doc as &db in {
+                                code = vcsgate.said(heap, io, "replay", buffer.bytes(db));
+                            }
+                            buffer.drop(heap, doc);
+                        } else if status == 83 {
+                            code = clivcsout.refused(heap, io, "replay", "the branch has a gate: `--no-gate` cannot move it", "ref-protected");
                             buffer.drop(heap, doc);
                         } else if status == 14 {
                             borrow doc as &db in {
