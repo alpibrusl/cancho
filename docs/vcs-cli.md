@@ -832,7 +832,7 @@ cheap "has this object" in the store, so a push reads and rehashes each object i
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
 
-## 24. A branch gate that runs a command (#899) *(slice 1a built: `gate set|show|clear|run`; `record` does not run it yet)*
+## 24. A branch gate that runs a command (#899) *(slices 1a and 1b built: `gate set|show|clear|run`, and `record`, `revert` and `replay` run the gate before the branch moves)*
 
 Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
 commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
@@ -949,9 +949,15 @@ of slice 1.
    `A=1` declared, `HOME` and a variable set in the caller's environment are not there. **Findings:** a program that is `/bin/sh` sees the `PATH` that shell supplies when it
    has none, so "the environment is empty" is true of the process and not of what a shell makes of it; the transcript tests `HOME` and an exported variable instead. `--key` (a
    signed attestation of a gate) is not built here.
-1b. *Not built:* `mode record`: `record` and `revert` run the gate and the ref moves only after it passes (the order store, attest, move, tested under a kill as section 11's
-   pattern is), `--no-gate` refused `ref-protected` on a gated branch, `replay` onto a gated branch refused until it can run the gate. The gate's file being outside the tree is by
-   construction (`.cancho` is never recorded), not a test. **To measure:** the cost of `record` with a gate over `record` without.
+1b. **Built:** `record`, `revert` and `replay` onto a branch with a declared gate run it inside the same store step as the ref move: the change and its attestations are stored, the gate
+   runs on the tree of the new change, and only if it passes is the ref moved (store, attest, move: the order of section 11). A failure ends as the refusal `gate-run-failed`
+   (or `-timeout`, `-unavailable`) carrying the gate, the change, the status, the output id and the tail; the branch is unmoved, the change and its failing attestation stay stored,
+   and `verify` is sound. `--no-gate` on a gated branch is refused `ref-protected` and moves nothing. An attempt (`record --attempt`) and a branch without a gate are not gated.
+   The gate's file being outside the tree is by construction (`.cancho` is never recorded), not a test. Transcript: G12 to G18 of `tests/commands/vcs_gate.sh`, including a gate
+   that is `kill -9 $PPID` (the recorder dies mid-gate: the branch is unmoved, `verify` reports the lock, `unlock` removes it, and the next `record` works).
+   **Measured** *(2026-12-09, Linux x86-64, a tree of 122 files, one file changed, five runs each)*: `record` without a gate 6 to 7 ms; with a gate of `/bin/true` 18 to 23 ms. A gate
+   costs about 12 to 16 ms over the record: writing the tree out and starting the program, as in 1a; the program's own time is added to that. **Not done:** `replay` has no
+   transcript of its own for a gated branch (it shares the `store` step with `record` and `revert`, which have).
 2. `mode merge`, the move check on the other commands of 24.3's list, the cache; **measured:** a repeated gate costs a
    read, not a run.
 3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).

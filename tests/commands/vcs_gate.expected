@@ -381,3 +381,210 @@ exit 1
   }
 }
 exit 1
+== G12 record that fails the gate
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "tests",
+    "change": "9d9ff537303ec639c90db4de97e3eeac7c04882f44d03cc5d2d125044552a759",
+    "status": 1,
+    "output": "953cf33a1d91a0c4f258950a9da2b99480e1e7e67c2217806d63b5d0b72dfb8f",
+    "tail": "",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+G12 branch unmoved: yes
+== G12 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 1,
+    "blob": 3,
+    "change": 2,
+    "tree": 2
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== G13 --no-gate on a gated branch
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "the branch has a gate: `--no-gate` cannot move it",
+    "tag": "ref-protected"
+  }
+}
+exit 1
+G13 branch unmoved: yes
+== G14 record that passes the gate
+{
+  "branch": "main",
+  "change": "4346f85950b96407fbd7818428a0baf751f4182ac841e0b881469d4a6cd85ba7",
+  "command": "record",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "good"
+  },
+  "ok": true,
+  "parents": [
+    "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "69053b39a4811517aaa1256d3ab81ffa88a960bbf6886270cfa0dbe99f7361a1",
+  "unchanged": false
+}
+exit 0
+G14 branch moved: yes
+== G14 the attestation of the change is a fact
+      "gate": "tests",
+      "status": 0,
+== G15 an attempt is not gated
+{
+  "attempt": {"change":"8179ee0cf88c9bfb03154c5fb215ccb10e6cbbbbf8556fbd4b42c57c0918aa06","number":1,"ref":"attempts/t1/1","task":"t1"},
+  "command": "record",
+  "ok": true,
+  "outcome": "open"
+}
+exit 0
+== G16 revert that fails the gate
+{
+  "command": "revert",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "tests",
+    "change": "024e88d6fc933d0cc0a69cc523d9f462368367d3860e5563ff822c552ef70b5b",
+    "status": 1,
+    "output": "953cf33a1d91a0c4f258950a9da2b99480e1e7e67c2217806d63b5d0b72dfb8f",
+    "tail": "",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+G16 branch unmoved: yes
+== G17 another branch is not gated
+{
+  "branch": "side",
+  "change": "d42f96438a7ba7b84085024fc9b32cebb7326f2857577310aeb3792786a936da",
+  "command": "record",
+  "decls": [],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "side"
+  },
+  "ok": true,
+  "parents": [
+    "4346f85950b96407fbd7818428a0baf751f4182ac841e0b881469d4a6cd85ba7"
+  ],
+  "recorded": true,
+  "touched": [
+    "h.txt"
+  ],
+  "tree": "23a02d50b6e53c75a83358eeaa0111279509795839bdbce1cc4ff1277ce06ee4",
+  "unchanged": false
+}
+exit 0
+== G18 record under a gate that kills the recorder
+killed: yes
+G18 branch unmoved: yes
+== G18 verify reports the lock
+{
+  "command": "verify",
+  "locks": [
+    {
+      "age_seconds": <n>,
+      "lock": "<root>/.cancho/vcs/lock",
+      "pid": 0
+    }
+  ],
+  "objects": {
+    "attestation": 3,
+    "blob": 5,
+    "change": 7,
+    "tree": 5
+  },
+  "ok": true,
+  "refs": 2,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== G18 unlock
+{
+  "command": "unlock",
+  "dry_run": false,
+  "ok": true,
+  "removed": [
+    {
+      "age_seconds": <n>,
+      "lock": "<root>/.cancho/vcs/lock",
+      "pid": 0
+    }
+  ]
+}
+exit 0
+== G18 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 3,
+    "blob": 5,
+    "change": 7,
+    "tree": 5
+  },
+  "ok": true,
+  "refs": 2,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== G18 record works again
+{
+  "branch": "main",
+  "change": "3c3173159f2ed2faa5700fd556a69c8bb25445b62eba1d436bcbe64902554d0e",
+  "command": "record",
+  "decls": [],
+  "dry_run": false,
+  "edits": 0,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "again"
+  },
+  "ok": true,
+  "parents": [
+    "4346f85950b96407fbd7818428a0baf751f4182ac841e0b881469d4a6cd85ba7"
+  ],
+  "recorded": true,
+  "touched": [
+    "g.txt"
+  ],
+  "tree": "7ddf044ec36e061693e5b2944436fdd7110d391c5fd01cdde0d689ac5d6cdd3f",
+  "unchanged": false
+}
+exit 0
