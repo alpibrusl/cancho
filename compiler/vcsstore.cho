@@ -585,11 +585,21 @@ fn suffixed[&h, &l](heap: &!h Heap, leaf: &l [byte], suffix: &static [byte]) -> 
 
 // The approvers of the branch `branch` (`.cancho/vcs/approvers/BRANCH`: public keys, one to a line, and the line `distinct`), empty when it has none. A branch whose name has a `/` has none: its file would not be one.
 pub fn approvers_text[&h, &d, &b](heap: &!h Heap, vcs: &d Dir, branch: &b [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    return rules_text(heap, vcs, "approvers", branch);
+}
+
+// The reviewers of the branch `branch` (`.cancho/vcs/reviewers/BRANCH`: public keys, one to a line), empty when it has none: a branch that has some is merged only after a signed review of one of them (`vcsproposal.cho`).
+pub fn reviewers_text[&h, &d, &b](heap: &!h Heap, vcs: &d Dir, branch: &b [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    return rules_text(heap, vcs, "reviewers", branch);
+}
+
+// The text of `.cancho/vcs/KIND/BRANCH`, empty when there is none.
+fn rules_text[&h, &d, &k, &b](heap: &!h Heap, vcs: &d Dir, kind: &k [byte], branch: &b [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
     var out = buffer.empty(heap, 0);
     if len(branch) == 0 || len(branch) > 64 || bytes.find(branch, "/") >= 0 || branch[0] == byte_of(46) {
         return out;
     }
-    match walk(vcs, "approvers", false) {
+    match walk(vcs, kind, false) {
         DirOpened::Ok(a0) => {
             var ad = a0;
             borrow ad as &ar in {

@@ -1,0 +1,421 @@
+== R1 no text
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`proposal review` takes `--text TEXT`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R1 a severity that is none
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`--severity` is blocking or note",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R1 a note
+{
+  "action": "review",
+  "command": "proposal",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "1f703eb3a0f400dea1bacc143dd5f45d832d2a610129247e14172b2f0966865b",
+  "severity": "note",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== R1 the sealed review of a key that is not there
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "there is no such key in this repository",
+    "tag": "key-not-found"
+  }
+}
+exit 1
+== R1 a signed note
+{
+  "action": "review",
+  "command": "proposal",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "5a1f12471b79de8c97338c92a49be2d93dbd709b330d478ab87a651276a04fae",
+  "severity": "note",
+  "signed": true,
+  "ok": true
+}
+exit 0
+== R1 show
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "blocking": 0,
+  "decisions": [],
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "next": "decide",
+  "records": 3,
+  "request": null,
+  "reviews": [
+    {
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "5a1f12471b79de8c97338c92a49be2d93dbd709b330d478ab87a651276a04fae",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "severity": "note",
+      "stale": false,
+      "text": "8ea30634959a3275c2be21370bbc1786404cb30826557fc9259c24d3c5c174f8",
+      "time": 313
+    },
+    {
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "1f703eb3a0f400dea1bacc143dd5f45d832d2a610129247e14172b2f0966865b",
+      "key": null,
+      "severity": "note",
+      "stale": false,
+      "text": "36aa2019e535fcf474bad4c18e7a1fcd3eb895d14340a91efcaf1b6afb16322d",
+      "time": 311
+    }
+  ],
+  "state": "open",
+  "target": "heads/main",
+  "updates": 0,
+  "ok": true
+}
+exit 0
+== R2 accepted
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "8b8fc41a88937dc556093d728aa6d1394c9273b00577c412a5a0e45609072ba0",
+  "ok": true
+}
+exit 0
+== R2 a blocking item, with a path and a declaration
+{
+  "action": "review",
+  "command": "proposal",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "a57d30bf93167295673e6be5040e816ac34f923b4200737bb06f048804480ab4",
+  "severity": "blocking",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== R2 merge
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a review item that blocks is newer than the decision: an approver decides again after it",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "review-open"
+  }
+}
+exit 1
+== R2 next
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "blocking": 1,
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "8b8fc41a88937dc556093d728aa6d1394c9273b00577c412a5a0e45609072ba0",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 320
+    }
+  ],
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "next": "decide",
+  "records": 5,
+  "request": null,
+  "reviews": [
+    {
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "a57d30bf93167295673e6be5040e816ac34f923b4200737bb06f048804480ab4",
+      "key": null,
+      "severity": "blocking",
+      "stale": false,
+      "text": "457ce952748cfb84b62380cf1e6c99061544630baf2c191bb8933c1cb72dc8c8",
+      "time": 330
+    },
+    {
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "5a1f12471b79de8c97338c92a49be2d93dbd709b330d478ab87a651276a04fae",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "severity": "note",
+      "stale": false,
+      "text": "8ea30634959a3275c2be21370bbc1786404cb30826557fc9259c24d3c5c174f8",
+      "time": 313
+    },
+    {
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "1f703eb3a0f400dea1bacc143dd5f45d832d2a610129247e14172b2f0966865b",
+      "key": null,
+      "severity": "note",
+      "stale": false,
+      "text": "36aa2019e535fcf474bad4c18e7a1fcd3eb895d14340a91efcaf1b6afb16322d",
+      "time": 311
+    }
+  ],
+  "state": "open",
+  "target": "heads/main",
+  "updates": 0,
+  "ok": true
+}
+exit 0
+== R2 decide again after it
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "b027a03fdff39d9a03eaa0688105049fcd4c3d6817d27f20f054880df629eb57",
+  "ok": true
+}
+exit 0
+== R2 blocking now: 0
+== R3 not a key
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`--reviewer` is a public key: 64 digits",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R3 a reviewer
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [
+    "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "branch": "main",
+  "distinct": false,
+  "reviewers": [
+    "74f85cda34d1c27c4621484731e91579c3d9c6cfc0d94b281aa11e9162058aa9"
+  ],
+  "ok": true
+}
+exit 0
+== R3 merge: no review of a reviewer yet
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "this branch asks for a review signed by one of its reviewers: `proposal review`",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "review-required"
+  }
+}
+exit 1
+== R3 a review of a key that is not a reviewer
+{
+  "action": "review",
+  "command": "proposal",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "99c184a43a2d220dd7a3b82562ae952adc1167d5f1fd2fc53c85d22fd76c0544",
+  "severity": "note",
+  "signed": true,
+  "ok": true
+}
+exit 0
+== R3 merge: still none
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "this branch asks for a review signed by one of its reviewers: `proposal review`",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "review-required"
+  }
+}
+exit 1
+== R3 an unsigned review
+{
+  "action": "review",
+  "command": "proposal",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "6cad2146722172fabd5e0fb46e1c6d08659db2338d2d2e58fb45cc4606c84f2b",
+  "severity": "note",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== R3 merge: still none
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "this branch asks for a review signed by one of its reviewers: `proposal review`",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "review-required"
+  }
+}
+exit 1
+== R3 a signed review of a reviewer
+{
+  "action": "review",
+  "command": "proposal",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "e7de4f0da0bad91ce74c5abc3459f843e4ec8333bbd52616d350409bf477f163",
+  "severity": "note",
+  "signed": true,
+  "ok": true
+}
+exit 0
+== R3 merge
+{
+  "action": "merge",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "branch": "main",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "working_copy": "not updated",
+  "ok": true
+}
+exit 0
+== R3 a review of a merged proposal
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a refused or merged proposal takes no review",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "proposal-closed"
+  }
+}
+exit 1
+== R3 main is at work: yes
+== R4 show after the update
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "blocking": 0,
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "12150ab40c2a9041ad3563e88edcaee40e333b590275792bee3a678a30bab109",
+      "id": "9b8172015f04b6426645ae4fb03827416d5697a52ec2a35aa2309829be19203e",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": true,
+      "time": 420
+    }
+  ],
+  "head": "c456753ae7d22417068766778280f1bed29da436526e96ae19c08dc93a4bf5af",
+  "id": "7c9b713b1bbea87aabf3e66943c1ef06970f9636b70985ccb404c643db867652",
+  "next": "decide",
+  "records": 4,
+  "request": null,
+  "reviews": [
+    {
+      "head": "12150ab40c2a9041ad3563e88edcaee40e333b590275792bee3a678a30bab109",
+      "id": "272f581e9e7e7ae833e31556e2e423c9ff87af9cfdfb0e632529e32a6760a738",
+      "key": "74f85cda34d1c27c4621484731e91579c3d9c6cfc0d94b281aa11e9162058aa9",
+      "severity": "note",
+      "stale": true,
+      "text": "b55b8a5e1ccfa4d3a6469933439289aa3bb9f213bced05b7040ca1478793d3b6",
+      "time": 410
+    }
+  ],
+  "state": "open",
+  "target": "heads/t",
+  "updates": 1,
+  "ok": true
+}
+exit 0
+== R4 merge: the review was of the old head
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "this branch asks for a review signed by one of its reviewers: `proposal review`",
+    "id": "7c9b713b1bbea87aabf3e66943c1ef06970f9636b70985ccb404c643db867652",
+    "tag": "review-required"
+  }
+}
+exit 1
+== R4 merge
+{
+  "action": "merge",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "branch": "t",
+  "head": "c456753ae7d22417068766778280f1bed29da436526e96ae19c08dc93a4bf5af",
+  "id": "7c9b713b1bbea87aabf3e66943c1ef06970f9636b70985ccb404c643db867652",
+  "working_copy": "not updated",
+  "ok": true
+}
+exit 0
+== R4 the reviewers
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [
+    "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "branch": "t",
+  "distinct": false,
+  "reviewers": [
+    "74f85cda34d1c27c4621484731e91579c3d9c6cfc0d94b281aa11e9162058aa9"
+  ],
+  "ok": true
+}
+exit 0
+== R4 clear
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [],
+  "branch": "t",
+  "distinct": false,
+  "reviewers": [],
+  "ok": true
+}
+exit 0
+== R4 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 11,
+    "change": 4,
+    "proposal": 15,
+    "tree": 4
+  },
+  "ok": true,
+  "refs": 5,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
