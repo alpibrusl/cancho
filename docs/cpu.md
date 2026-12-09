@@ -52,7 +52,8 @@ fn uptime[&c](cpu: &c Cpu) -> [cpu("cntfrq_el0"), cpu("cntvct_el0")] int {
   back.)*
 - **A write is followed by `isb`**, so that it holds for the next statement. A sequence that wants several writes and one barrier
   pays for the others; the kernel has one such sequence, of four writes, run once.
-- **On any target but a bare AArch64 the access traps**, and none of the assembly is in the module. `Split` has the field on every
+- **On any target but a bare AArch64 the access traps**, and none of the assembly is in the module. *(A fifth builtin, `cpu_id`, is x86-64's `cpuid`, and the
+  other way round: it traps on any target but x86-64 with no system, [`x86-bare.md`](x86-bare.md) section 3.)* `Split` has the field on every
   target, because its shape belongs to the edition; a hosted program releases it.
 
 ## 4. The row is exact
@@ -211,7 +212,8 @@ two lists (`tests/commands/freestanding.sh` holds them as bytes, and compares th
   controller: 171 names. A register that is real and not listed (pointer authentication keys, SVE, the debug breakpoints, anything
   after ARMv8.0) is refused like one that does not exist, and is added by a line in `compiler/bare.cho`; a test builds a read or a
   write of every name listed, so a name clang does not have cannot be added.
-- **One architecture.** The names are AArch64's. Another target gets the trap until it has its own instructions.
+- **One architecture.** The names are AArch64's. Another target gets the trap until it has its own instructions. *(x86-64 with no system has one since,
+  `cpu_id`, [`x86-bare.md`](x86-bare.md) section 3; `rdtsc`, `cr3` and the model-specific registers are its later pieces.)*
 - **Nothing proves a value is a sane one.** `cpu_write(cpu, "sctlr_el1", 0)` is the MMU off, and the row says exactly that it may.
 - **Not every instruction.** `cpu_do` knows three. The system-instruction forms of cache maintenance and the other `tlbi` variants
   are not here; no program has asked. *(Corrected: exception return was in this list. It is built as `cpu_run_el0`, section 7,

@@ -32,7 +32,8 @@ cancho build kernel.cho --target aarch64-none-elf --emit ll  -o kernel.ll  # the
 cancho build program.cho --emit ll                                         # the module for this machine: `--emit ll` is not tied to the target
 ```
 
-- **`--target aarch64-none-elf`** is target 3 of the driver (0 Linux on x86-64, 1 Darwin, 2 Linux on aarch64). It is accepted by
+- **`--target aarch64-none-elf`** is target 3 of the driver (0 Linux on x86-64, 1 Darwin, 2 Linux on aarch64). *(Target 4, `x86_64-none-elf`, is the
+  same on x86-64, with no red zone, no vector register and so no floating point: [`x86-bare.md`](x86-bare.md).)* It is accepted by
   `build` and `check`; `run` refuses it, as it refuses any triple that is not the machine's, since there is nothing to run it on.
 - **It makes an object or a module, never an executable.** Where the image is loaded, what comes first in it and where the heap is
   are the program's decisions, written in its link script. `build` without `--emit obj` or `--emit ll` is a usage error (status 2)

@@ -68,7 +68,7 @@ fn other_libraries[&a](args: &a Args) -> [args] bool {
 // What `--link own` cannot honour for a program of `target` (as `cliprog.program_command`'s host: 1 macOS, 3 no system), refused by `unsupported-by-backend`
 // with the reason: 1, which has been said; or 0.
 pub fn refused[&h, &i, &a, &p](heap: &!h Heap, io: &!i Io, args: &a Args, target: int, path: &p [byte]) -> [heap, err_write, args] int {
-    if target == 3 {
+    if target == 3 || target == 4 {
         return clibase.refuse_backend_saying(heap, io, path, "`--link own` writes a program for Linux, which its dynamic loader starts: a program for no system is placed by `--layout` (docs/native-backend.md section 16)");
     }
     if target == 1 {

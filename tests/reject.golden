@@ -67,6 +67,8 @@ constant_trap_on_a_dead_branch.cho	constant-traps	23:21	this divides by zero; th
 consume_in_loop.cho	linear-value-unconsumed	17:5	`f` is consumed inside this loop; the next iteration would use it again
 contents_escapes_its_borrow.cho	reference-escapes-region	25:16	this returns a reference into `r`, which is a `borrow` block in this function; a reference may not outlive its region
 copy_into_is_edition_five.cho	not-a-function	21:13	`copy_into` is not a function in this program
+cpu_id_is_edition_seventeen.cho	not-a-function	7:12	`cpu_id` is not a function in this program
+cpu_id_names_cpuid.cho	capability-misused	7:24	`rdtsc` is not what `cpu_id` asks: `cpuid`
 cpu_instruction_unknown.cho	capability-misused	7:24	`eret` is not an instruction `cpu_do` performs: `wfi`, `isb` or `tlbi_vmalle1`
 cpu_is_edition_fourteen.cho	unknown-name	6:19	unknown type `Cpu`
 cpu_name_is_a_literal.cho	capability-misused	7:26	the register of `cpu_read` is written as a string literal: it is part of the instruction
@@ -411,7 +413,7 @@ ungrounded_effect_label.cho	effect-declared-not-performed	11:1	`weird` declares 
 uninferable_type_argument.cho	ambiguous-type	12:13	cannot tell what `T` is in this call to `make`; it is not determined by the arguments
 unique_borrow_of_frozen.cho	borrow-conflict	15:9	`c` is already borrowed by an enclosing `borrow`, so it cannot be borrowed uniquely here
 unknown_character.cho	unexpected-character	13:14	unexpected character `@`
-unknown_edition.cho	unknown-edition	23:1	unknown edition 17; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16
+unknown_edition.cho	unknown-edition	23:1	unknown edition 18; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17
 unknown_escape.cho	unknown-escape	22:19	`\\q` is not an escape; a string literal takes `\\n`, `\\r`, `\\t`, `\\\\`, `\\"` and `\\0`
 unknown_type.cho	unknown-name	4:17	unknown type `i32`
 unknown_variant.cho	unknown-name	11:12	`Shape` has no variant `Blob`

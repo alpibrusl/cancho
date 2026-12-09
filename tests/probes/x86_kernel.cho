@@ -1,0 +1,124 @@
+edition 17;
+
+// x86_kernel.cho -- a kernel-shaped program for x86-64 with no system under it (`docs/x86-bare.md`): what cancho-os's first piece on a PC does, in small. It reads
+// the block its boot code left at a fixed address, asks the processor its vendor and its name with `cpu_id`, keeps them in a region and on the heap, and writes
+// them to the screen the firmware handed over, a word a pixel. Three bounds of `Mmio` and `cpu("cpuid")` are all it touches. tests/commands/x86_bare.sh builds it
+// for `x86_64-none-elf` with each backend, links it at 16 MB with `ld.lld`, and reads the objects and the authority report.
+
+// The block the boot code leaves (cancho-os `docs/x86.md` 3.1): the screen's base, its width, its height and its pixels per line.
+fn boot_word[&b](block: &b Mmio("0x9000..0x9020"), k: int) -> [mmio("0x9000..0x9020")] int {
+    return mmio_read64(block, 36864 + 8 * k);
+}
+
+// The vendor (leaf 0: `ebx`, `edx`, `ecx`, four letters each) and the name (leaves 0x80000002 to 0x80000004, sixteen letters each), one letter a word of `name`.
+fn identity[&c, &r, &n](cpu: &c Cpu, regs: &!r [int], name: &!n [int]) -> [cpu("cpuid")] int {
+    cpu_id(cpu, "cpuid", 0, 0, regs);
+    var at = 0;
+    var k = 0;
+    while k < 3 {
+        var w = regs[1];
+        if k == 1 {
+            w = regs[3];
+        } else if k == 2 {
+            w = regs[2];
+        }
+        var b = 0;
+        while b < 4 {
+            name[at] = w >> 8 * b & 255;
+            at = at + 1;
+            b = b + 1;
+        }
+        k = k + 1;
+    }
+    cpu_id(cpu, "cpuid", 2147483648, 0, regs);
+    if regs[0] < 2147483652 {
+        return at;
+    }
+    var leaf = 2147483650;
+    while leaf <= 2147483652 {
+        cpu_id(cpu, "cpuid", leaf, 0, regs);
+        var r = 0;
+        while r < 4 {
+            var b = 0;
+            while b < 4 {
+                name[at] = regs[r] >> 8 * b & 255;
+                at = at + 1;
+                b = b + 1;
+            }
+            r = r + 1;
+        }
+        leaf = leaf + 1;
+    }
+    return at;
+}
+
+// One letter as a row of pixels: white where its bit is set.
+fn show[&s](screen: &!s Mmio("0x80000000..0x80400000"), base: int, x: int, letter: int) -> [mmio("0x80000000..0x80400000")] int {
+    var b = 0;
+    while b < 8 {
+        var colour = 0;
+        if letter >> b & 1 == 1 {
+            colour = 16777215;
+        }
+        mmio_write32(screen, base + 4 * (8 * x + b), colour);
+        b = b + 1;
+    }
+    return 0;
+}
+
+// The table the firmware's ACPI root is looked for in: its signature, eight letters, read where the boot code says it is.
+fn acpi_signature[&a](bios: &a Mmio("0xe0000..0x100000"), at: int) -> [mmio("0xe0000..0x100000")] int {
+    return mmio_read64(bios, at);
+}
+
+fn main(world: World) -> [mmio("0x9000..0x9020"), mmio("0x80000000..0x80400000"), mmio("0xe0000..0x100000"), cpu("cpuid")] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    let (block, screen, bios) = narrow(mmio, "0x9000..0x9020", "0x80000000..0x80400000", "0xe0000..0x100000");
+    var base = 0;
+    borrow block as &b in {
+        base = boot_word(b, 0);
+    }
+    var signature = 0;
+    borrow bios as &a in {
+        signature = acpi_signature(a, 917504);
+    }
+    var count = 0;
+    borrow mut heap as &!h in {
+        let name = box_slice(h, 64, 0);
+        borrow mut name as &!n in {
+            region r {
+                let regs = alloc_slice[r](4, 0);
+                borrow cpu as &c in {
+                    count = identity(c, regs, contents(n));
+                }
+            }
+            borrow mut screen as &!s in {
+                var x = 0;
+                while x < count {
+                    show(s, base, x, contents(n)[x]);
+                    x = x + 1;
+                }
+            }
+        }
+        unbox_slice(h, name);
+    }
+    release(heap);
+    release(block);
+    release(screen);
+    release(bios);
+    release(cpu);
+    return signature % 2;
+}

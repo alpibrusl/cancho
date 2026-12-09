@@ -1,4 +1,4 @@
-//~ ERROR unknown edition 17; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16
+//~ ERROR unknown edition 18; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17
 //~ RULE unknown-edition
 
 // `docs/editions.md` §6.1, §7.
@@ -17,10 +17,10 @@
 // `Out` and `Ports` (`docs/net-bounds.md` §3); edition 12 adds the camera, microphone and speaker; edition 13 adds `Mmio`,
 // the memory of the machine by address (`docs/mmio.md`); edition 14 adds `Cpu`, the processor's own registers
 // (`docs/cpu.md`); edition 15 adds `cpu_run_el0`, the way down to a program (`docs/cpu.md` §7); edition 16 adds
-// `random_bytes` (`docs/bare-system.md` §11k). There is nothing later
-// than that yet to opt into.
+// `random_bytes` (`docs/bare-system.md` §11k); edition 17 adds `cpu_id`, x86-64's `cpuid` (`docs/x86-bare.md` §3). There is
+// nothing later than that yet to opt into.
 
-edition 17;
+edition 18;
 
 fn main(world: World) -> [] int {
     let Split { io, ffi, fs, heap, args } = split(world);

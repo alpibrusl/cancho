@@ -105,7 +105,7 @@ fn inlined_in[&h, &r](heap: &!h Heap, ir: &r [byte], strict: int, limit: int, si
     return (text, copies, short);
 }
 
-// The module `ir`, written for the target `target` of the driver (0 Linux on x86-64, 1 Darwin, 2 Linux on AArch64, 3 AArch64 with no system), through the
+// The module `ir`, written for the target `target` of the driver (0 Linux on x86-64, 1 Darwin, 2 Linux on AArch64, 3 AArch64 with no system, 4 x86-64 with no system), through the
 // backend `backend`; for the native one with its variables made values (`registers`, section 17) or not (`--no-registers`), and with registers its small
 // functions copied into their callers (`limit`, -1 for `inline_limit()`, 0 for none: section 21.2) and the checks proven never to fail removed unless `keep`
 // (section 21.4). `--backend roundtrip` with a limit writes the module the inliner wrote.
@@ -115,7 +115,7 @@ pub fn through[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int,
     let strict = 0;
     var copy = buffer.empty(heap, 0);
     var written = 0;
-    if registers && (backend == native() && (target == 0 || target == 1 || target == 2 || target == 3) || backend == roundtrip() && limit > 0) {
+    if registers && (backend == native() && (target == 0 || target == 1 || target == 2 || target == 3 || target == 4) || backend == roundtrip() && limit > 0) {
         buffer.drop(heap, copy);
         let (text, n) = inlined(heap, ir, strict, limit_of(limit));
         copy = text;
@@ -165,8 +165,9 @@ fn made[&h, &r](heap: &!h Heap, ir: &r [byte], backend: int, target: int, regist
         } else if backend == roundtrip() {
             buffer.drop(heap, text);
             text = lp.print(heap, ir, m);
-        } else if target == 0 {
-            // Linux on x86-64 (`docs/native-x64.md` sections 10 and 14): the same side table and clean-ups as AArch64's, with x86-64's code.
+        } else if target == 0 || target == 4 {
+            // Linux on x86-64 (`docs/native-x64.md` sections 10 and 14): the same side table and clean-ups as AArch64's, with x86-64's code. And x86-64 with
+            // no system (`docs/x86-bare.md`): the same code, which keeps nothing below `rsp` and no value in an `xmm` but a float, which that target refuses.
             let code = box_slice(heap, x64fn.room(m), 0);
             let side = box_slice(heap, side_room(m, registers), 0);
             borrow mut code as &!cw in {

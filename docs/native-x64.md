@@ -363,7 +363,9 @@ Stage `native` of the gate now runs on Linux on x86-64 as well (`scripts/gate.sh
 
 *Superseded by section 14 for the first two.* At step 5: registers and the clean-ups were AArch64's alone (x86-64's generator was N3's, every
 value in memory, no inlining, no folding, no removal of the checks that cannot fail); the passes were processor-independent but called
-`a64gen.cho`; the constant-time mark was kept trivially. **macOS** (N15), and x86-64 with no system, are not in this task.
+`a64gen.cho`; the constant-time mark was kept trivially. **macOS** (N15), and x86-64 with no system, are not in this task. *(x86-64 with no system is
+built since by [`x86-bare.md`](x86-bare.md): target 4 takes target 0's generator, whose frame keeps nothing below `rsp` and whose integer code uses no
+`xmm`.)*
 
 ---
 

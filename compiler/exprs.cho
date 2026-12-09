@@ -53,13 +53,13 @@ pub fn expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex {
         if ast.get(st, id, 4) != 0 {
             width = 4;
         }
-        // The `f32` suffix is edition 6's, and refused here and not in the parser, which does not
-        // know the edition.
+        // The `f32` suffix is edition 6's, and refused here and not in the parser, which does not know the edition.
         if width == 4 && st[23] < 6 {
             ast.fail(st, rules.r_literal_form(), from, to);
             return ex.nothing();
         }
         if emit.on(st) {
+            bare.note_float(st, from, to);
             let bits = floats.literal_bits(st, text, from, to, width == 4);
             if !floats.literal_ok(st) {
                 return ex.skip(st, from, to);
@@ -1098,6 +1098,7 @@ pub fn unary_expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex {
             return ex.constant(0 - operand.value);
         }
         if emit.on(st) && operand.ty != 1 {
+            bare.note_float(st, from, to);
             return ex.in_reg(operand.ty, floatcode.float_negate(st, operand.ty, operand.known, operand.value, operand.reg));
         }
         if emit.on(st) {

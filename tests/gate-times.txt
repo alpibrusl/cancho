@@ -109,6 +109,7 @@
 12 script_tests/conn_peer_sock
 3 script_tests/corpus
 1 script_tests/cpu
+3 script_tests/x86_bare
 2 script_tests/random
 1 script_tests/crypto_builtins
 1 script_tests/declared_intrinsics

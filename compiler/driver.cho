@@ -345,7 +345,7 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
     // Every trap is one instruction on each target, as the Rust backend writes it, so that a program stops with the same
     // signal (SIGILL) whichever compiler built it: `llvm.trap` is `brk` on arm64, which is SIGTRAP.
     // (Where there is no system it is written after the functions, below.)
-    if st[61] != 3 {
+    if !emit.bare(st) {
         emit.str(st, "define void @cancho_trap() noreturn {\nentry:\n  call void asm sideeffect \"");
         if st[61] == 0 {
             emit.str(st, "ud2");
@@ -354,25 +354,25 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
         }
         emit.str(st, "\", \"\"()\n  unreachable\n}\n");
     }
-    if st[61] != 3 {
+    if !emit.bare(st) {
         // (Where there is no system these are the module's own, if it has a `system` block: `docs/bare-system.md`.)
         emit.str(st, "declare i32 @putchar(i32)\n");
     }
-    if st[61] != 3 {
+    if !emit.bare(st) {
         // (Where there is no system the three are defined, by `runtime.bare_text`: the heap of that target is its own.)
         emit.str(st, "declare ptr @malloc(i64)\ndeclare void @free(ptr)\n");
         emit.str(st, "declare ptr @calloc(i64, i64)\n");
     }
-    if st[61] != 3 {
+    if !emit.bare(st) {
         // With no system under the program (target 3, `docs/freestanding.md`) these two are defined, by `runtime.bare_text`.
         emit.str(st, "declare ptr @memmove(ptr, ptr, i64)\ndeclare ptr @memchr(ptr, i32, i64)\n");
     }
     emit.str(st, "declare i32 @pthread_create(ptr, ptr, ptr, ptr)\ndeclare i32 @pthread_join(ptr, ptr)\n");
     emit.str(st, "declare double @llvm.sqrt.f64(double)\ndeclare float @llvm.sqrt.f32(float)\n");
-    if st[61] != 3 {
+    if !emit.bare(st) {
         emit.str(st, "declare i32 @getchar()\ndeclare i64 @write(i32, ptr, i64)\n\n");
     }
-    if st[61] == 3 {
+    if emit.bare(st) {
         // No system under the program: none of the support that calls one (files, processes, `errno`) is written, so the object names no function of a
         // libc (`docs/freestanding.md` section 4). What is left of it is where the C `main` puts its two arguments.
         emit.str(st, "@cancho_argc = global i64 0\n@cancho_argv = global ptr null\n");
@@ -388,7 +388,7 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
     emit.str(st, "  %up = add i64 %bytes, 7\n  %rounded = and i64 %up, -8\n  %next = add i64 %used, %rounded\n");
     emit.str(st, "  %wrapped = icmp ult i64 %next, %used\n  %over = icmp ugt i64 %next, 65536\n  %bad = or i1 %wrapped, %over\n");
     emit.str(st, "  br i1 %bad, label %fail, label %ok\nfail:\n");
-    if st[61] != 3 {
+    if !emit.bare(st) {
         // Said on the standard error, where there is one.
         emit.str(st, "  %said = call i64 @write(i32 2, ptr @cancho_region_msg, i64 130)\n");
     }
@@ -494,12 +494,12 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
     // What follows is support that calls a system (the hardware AES is here too: it is written for the three hosted targets). None of it is written where there is
     // none (target 3, `docs/freestanding.md` section 4), whatever the program's library mentions: `--std` brings modules that open directories and sockets, and a
     // program that calls none of them must not carry their support.
-    if st[61] != 3 && st[55] & 4 != 0 {
+    if !emit.bare(st) && st[55] & 4 != 0 {
         // A program that asks for the hardware AES has the functions for its target, the same text for either backend: the native one lowers it
         // (`docs/native-ciphers.md`, AArch64 and x86-64).
         emit.str(st, runtime.crypto_text(st[61]));
     }
-    if st[61] == 3 && st[55] & 4 != 0 {
+    if emit.bare(st) && st[55] & 4 != 0 {
         // Where there is no system the two questions answer no and the instructions trap, for either backend (`docs/freestanding.md` 9): the
         // library asks first, so it takes its own paths, and no system register is read behind a row that does not name it.
         emit.str(st, nativert.ciphers());
@@ -507,22 +507,25 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
     if st[55] & nativert.bit() != 0 {
         emit.str(st, nativert.helpers());
     }
-    if st[61] != 3 && st[55] & 2 != 0 {
+    if !emit.bare(st) && st[55] & 2 != 0 {
         // A program that opens a directory has the support for them, and the constants of its target.
         emit.str(st, runtime.dirs_text(st[61] == 1));
         platform.print(st);
     }
-    if st[61] != 3 && st[55] & 64 != 0 {
+    if !emit.bare(st) && st[55] & 64 != 0 {
         // A program that lets a child go has the thread that reaps it.
         emit.str(st, runtime.process_text());
     }
-    if st[61] == 3 {
+    if emit.bare(st) {
         // Where there is no system the trap is not written in line: each place that traps calls the one function, so that the
         // address it is called from names the function. In a module with a block that runs (written once its functions are, so that
         // it is known) it ends the program and not the kernel while one runs (`@cancho_sys_on` 1 and a hook: docs/bare-system.md,
         // 11e), and says where it was called from; in every other module it is the one instruction it was.
         if syscode.runs_seen(st) {
             emit.str(st, "declare ptr @llvm.returnaddress(i32)\ndefine void @cancho_trap() noreturn noinline {\nentry:\n  %on = load i64, ptr @cancho_sys_on\n  %hook = load ptr, ptr @cancho_runs_hook\n  %running = icmp eq i64 %on, 1\n  %held = icmp ne ptr %hook, null\n  %program = and i1 %running, %held\n  br i1 %program, label %alone, label %kernel\nalone:\n  %at = call ptr @llvm.returnaddress(i32 0)\n  call void %hook(ptr %at)\n  unreachable\nkernel:\n  call void asm sideeffect \"udf #0xc11f\", \"\"()\n  unreachable\n}\n");
+        } else if st[61] == 4 {
+            // x86-64's trap, as on Linux there (`docs/x86-bare.md` 2.2). A block that runs is AArch64's alone, so no hook is read.
+            emit.str(st, "define void @cancho_trap() noreturn noinline {\nentry:\n  call void asm sideeffect \"ud2\", \"\"()\n  unreachable\n}\n");
         } else {
             emit.str(st, "define void @cancho_trap() noreturn noinline {\nentry:\n  call void asm sideeffect \"udf #0xc11f\", \"\"()\n  unreachable\n}\n");
         }
@@ -540,19 +543,19 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
         // A program that opens a region has the stack of chunks its thread keeps for them.
         emit.str(st, runtime.region_text(st[61] == 1));
     }
-    if st[61] != 3 && st[55] & 128 != 0 {
+    if !emit.bare(st) && st[55] & 128 != 0 {
         // A program that opens a camera has the verbs for it.
         emit.str(st, runtime.camera_text(st[61] == 1));
     }
-    if st[61] != 3 && st[55] & 16 != 0 {
+    if !emit.bare(st) && st[55] & 16 != 0 {
         // A program that opens a serial port has the verbs for it.
         emit.str(st, runtime.tty_text(st[61] == 1));
     }
-    if st[61] != 3 && st[55] & 8 != 0 {
+    if !emit.bare(st) && st[55] & 8 != 0 {
         // A program that claims signals has the support for them.
         emit.str(st, runtime.signals_text(st[61] == 1));
     }
-    if st[61] != 3 && st[55] & 1 != 0 {
+    if !emit.bare(st) && st[55] & 1 != 0 {
         // A program that opens a socket or reads the clock has the support for them.
         emit.str(st, runtime.net_text(st[61] == 1));
     }
@@ -562,7 +565,7 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
     if st[61] == 1 {
         stream = "@__stdoutp";
     }
-    if st[61] != 3 {
+    if !emit.bare(st) {
         // (Not where there is no system: there is no standard output to write to.)
         if st[55] & 1 == 0 {
             emit.str(st, stream);
@@ -598,7 +601,7 @@ fn module_name() -> [] &static [byte] {
 // The module, once pruned, for the native backend on a hosted target: the hardware file put back as the functions that say there is no hardware when
 // nothing that is left calls it (`nativert.settle`, `docs/native-ciphers.md` sections 4 and 13). Any other module as it is.
 fn settled[&h, &s](heap: &!h Heap, st: &s [int], whole: buffer.Buffer) -> [heap] buffer.Buffer {
-    if st[55] & nativert.bit() != 0 && st[55] & 4 != 0 && st[61] != 3 {
+    if st[55] & nativert.bit() != 0 && st[55] & 4 != 0 && !emit.bare(st) {
         return nativert.settle(heap, whole, runtime.crypto_text(st[61]));
     }
     return whole;
