@@ -1,0 +1,677 @@
+edition 12;
+module selfhost.vcsgate;
+
+// vcsgate.cho -- the gate of a branch that runs a command (#899, `docs/vcs-cli.md` section 24, slice 1a): `gate set BRANCH --exec PATH`, `gate show BRANCH`, `gate clear BRANCH` and
+// `gate run BRANCH [--change REV]`.
+//
+//   gate_in(heap, io, args, vcs, options, exec, clock) -> the exit status of the command at argument 2 (`set`, `show`, `clear` or `run`), `vcs` being the store
+//
+// The gate of a branch is declared in the store (`.cancho/vcs/gates/BRANCH`), never in the tree, so a change cannot edit the gate that judges it. `run` writes the change's tree into a
+// directory of its own (`.cancho/vcs/scratch/gate-...`), starts the declared program there with exactly the declared environment, keeps its output up to a bound, ends it at a deadline,
+// removes the directory, and records the result as an attestation of the change (`vcsattest.add`, gate named as declared): a pass, or a failure, is a fact about the change. It does not
+// sandbox the program (docs section 24.2), and `record` does not run it yet (slice 1b).
+//
+// Refusals: `gate-not-declared`, `gate-run-failed` (the program ended with a status that is not 0, by a signal, or past its output bound), `gate-run-timeout`, `gate-unavailable` (the
+// program could not be started, or the tree could not be written), `bad-argument`, `bad-ref-name` and the store's own.
+
+import std.buffer;
+import std.bytes;
+import std.process;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonwrite;
+import selfhost.vcsattest;
+import selfhost.vcsclaim;
+import selfhost.vcsobj;
+import selfhost.vcsrepo;
+import selfhost.vcsrestore;
+import selfhost.vcsstore;
+import selfhost.vcsworktree;
+
+// Whether `name` can name a branch with a gate (and a gate): letters, digits, `_`, `-` and `.`, 1 to 64 bytes, not starting with `.`; no `/`, so a gate is one file.
+fn plain_name[&b](name: &b [byte]) -> [] bool {
+    if len(name) == 0 || len(name) > 64 || name[0] == byte_of(46) {
+        return false;
+    }
+    var k = 0;
+    while k < len(name) {
+        let c = int_of(name[k]);
+        let good = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 46 || c == 95;
+        if !good {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The text of the gate declared for `branch` (`.cancho/vcs/gates/BRANCH`), empty when there is none.
+pub fn declared[&h, &d, &b](heap: &!h Heap, vcs: &d Dir, branch: &b [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 0);
+    if !plain_name(branch) {
+        return out;
+    }
+    match vcsstore.walk(vcs, "gates", false) {
+        DirOpened::Ok(g0) => {
+            var gd = g0;
+            borrow gd as &gr in {
+                let read = vcsstore.read_text(heap, gr, branch);
+                let (text, status, errno) = vcsstore.parts(read);
+                buffer.drop(heap, out);
+                out = text;
+            }
+            dir_close(gd);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return out;
+}
+
+// The value of the first line `KEY VALUE` of `text` whose key is `key`, else nothing.
+fn value_in[&t, &k](text: &t [byte], key: &k [byte]) -> [] &t [byte] {
+    var at = 0;
+    while at < len(text) {
+        let stop = bytes.find(text[at..len(text)], "\n");
+        var end = len(text);
+        if stop >= 0 {
+            end = at + stop;
+        }
+        let blank = bytes.find(text[at..end], " ");
+        if blank >= 0 && bytes.equal(text[at..at + blank], key) {
+            return text[at + blank + 1..end];
+        }
+        at = end + 1;
+    }
+    return text[0..0];
+}
+
+// Every value of the lines whose key is `key`, each followed by a NUL when `nul`, else by a newline.
+fn values_of[&h, &t, &k](heap: &!h Heap, text: &t [byte], key: &k [byte], nul: bool) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    var at = 0;
+    while at < len(text) {
+        let stop = bytes.find(text[at..len(text)], "\n");
+        var end = len(text);
+        if stop >= 0 {
+            end = at + stop;
+        }
+        let blank = bytes.find(text[at..end], " ");
+        if blank >= 0 && bytes.equal(text[at..at + blank], key) {
+            out = buffer.append(heap, out, text[at + blank + 1..end]);
+            if nul {
+                out = buffer.push(heap, out, byte_of(0));
+            } else {
+                out = buffer.push(heap, out, byte_of(10));
+            }
+        }
+        at = end + 1;
+    }
+    return out;
+}
+
+// The values of `key` as a JSON array of strings, after `"name":` is written to `b`.
+fn array_of[&h, &t, &k](heap: &!h Heap, b: buffer.Buffer, text: &t [byte], key: &k [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.push(heap, b, byte_of(91));
+    var at = 0;
+    var first = true;
+    while at < len(text) {
+        let stop = bytes.find(text[at..len(text)], "\n");
+        var end = len(text);
+        if stop >= 0 {
+            end = at + stop;
+        }
+        let blank = bytes.find(text[at..end], " ");
+        if blank >= 0 && bytes.equal(text[at..at + blank], key) {
+            if !first {
+                out = buffer.push(heap, out, byte_of(44));
+            }
+            first = false;
+            out = jsonwrite.string(heap, out, text[at + blank + 1..end]);
+        }
+        at = end + 1;
+    }
+    return buffer.push(heap, out, byte_of(93));
+}
+
+// The document of a declared gate, `action` being `set` or `show`.
+fn declared_document[&h, &a, &b, &t](heap: &!h Heap, action: &a [byte], branch: &b [byte], text: &t [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "gate");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "true");
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "action"), action);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "branch"), branch);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "gate"), value_in(text, "name"));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "exec"), value_in(text, "exec"));
+    b = array_of(heap, vcsrepo.member(heap, b, 1, false, "args"), text, "arg");
+    b = array_of(heap, vcsrepo.member(heap, b, 1, false, "env"), text, "env");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "timeout"), value_in(text, "timeout"));
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "output"), value_in(text, "output"));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "mode"), value_in(text, "mode"));
+    return buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+}
+
+// An environment entry `NAME=value`: a name of letters, digits and `_`, not starting with a digit, not `LD_` or `DYLD_` (the loader would run code the declaration did not name).
+fn valid_env[&e](entry: &e [byte]) -> [] bool {
+    let eq = bytes.find(entry, "=");
+    if eq <= 0 {
+        return false;
+    }
+    var k = 0;
+    while k < eq {
+        let c = int_of(entry[k]);
+        let good = c >= 48 && c <= 57 && k > 0 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95;
+        if !good {
+            return false;
+        }
+        k = k + 1;
+    }
+    if eq >= 3 && bytes.equal(entry[0..3], "LD_") {
+        return false;
+    }
+    return !(eq >= 5 && bytes.equal(entry[0..5], "DYLD_"));
+}
+
+// The values of every `--KEY` option among the words, in order, one to a line (each is the next word when it has no `=`); `bad` when one holds a newline or a NUL.
+fn collect[&h, &a, &k](heap: &!h Heap, args: &a Args, key: &k [byte]) -> [heap, args] (buffer.Buffer, bool) {
+    var out = buffer.empty(heap, 64);
+    var ok = true;
+    var n = 3;
+    while n < arg_count(args) {
+        let word = arg(args, n);
+        let eq = bytes.find(word, "=");
+        var name = word;
+        if eq >= 0 {
+            name = word[0..eq];
+        }
+        if bytes.equal(name, key) {
+            var value = word[0..0];
+            if eq >= 0 {
+                value = word[eq + 1..len(word)];
+            } else if n + 1 < arg_count(args) {
+                n = n + 1;
+                value = arg(args, n);
+            }
+            if bytes.find(value, "\n") >= 0 || len(value) > 4096 {
+                ok = false;
+            }
+            out = buffer.push(heap, buffer.append(heap, out, value), byte_of(10));
+        }
+        n = n + 1;
+    }
+    return (out, ok);
+}
+
+// `gate set BRANCH --exec PATH [--arg A].. [--env NAME=VALUE].. [--timeout SECONDS] [--output-limit BYTES] [--name GATE]`: declares the gate (the file is replaced).
+fn set_in[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, branch: &b [byte]) -> [heap, io_write, args, dir_read, dir_write, file_write] int {
+    let (exec_at, exec_off) = opts.named(args, "--exec");
+    if exec_at < 0 {
+        return clivcsout.refused(heap, io, "gate", "`gate set` needs `--exec`, the absolute path of the program the gate runs", "bad-argument");
+    }
+    let program = opts.value_of(args, exec_at, exec_off);
+    if len(program) < 2 || program[0] != byte_of(47) || bytes.find(program, "\n") >= 0 || len(program) > 4096 {
+        return clivcsout.refused(heap, io, "gate", "`--exec` is an absolute path: no search path is used, and nothing is run by a shell", "bad-argument");
+    }
+    var timeout = 600;
+    let (t_at, t_off) = opts.named(args, "--timeout");
+    if t_at >= 0 {
+        timeout = vcsclaim.nat_of(opts.value_of(args, t_at, t_off));
+    }
+    var limit = 1048576;
+    let (o_at, o_off) = opts.named(args, "--output-limit");
+    if o_at >= 0 {
+        limit = vcsclaim.nat_of(opts.value_of(args, o_at, o_off));
+    }
+    if timeout < 1 || timeout > 86400 || limit < 1 || limit > 67108864 {
+        return clivcsout.refused(heap, io, "gate", "`--timeout` is 1 to 86400 seconds and `--output-limit` 1 to 67108864 bytes", "bad-argument");
+    }
+    var gate_name = opts.value_of(args, 0, 0)[0..0];
+    let (n_at, n_off) = opts.named(args, "--name");
+    if n_at >= 0 {
+        gate_name = opts.value_of(args, n_at, n_off);
+    } else {
+        gate_name = "gate";
+    }
+    if !plain_name(gate_name) {
+        return clivcsout.refused(heap, io, "gate", "a gate's name is letters, digits, `_`, `-` and `.`", "bad-argument");
+    }
+    let (extra, args_ok) = collect(heap, args, "--arg");
+    let (env, env_ok) = collect(heap, args, "--env");
+    var bad = !args_ok || !env_ok;
+    borrow env as &eb in {
+        var at = 0;
+        while at < len(buffer.bytes(eb)) {
+            let end = at + bytes.find(buffer.bytes(eb)[at..len(buffer.bytes(eb))], "\n");
+            if !valid_env(buffer.bytes(eb)[at..end]) {
+                bad = true;
+            }
+            at = end + 1;
+        }
+    }
+    if bad {
+        buffer.drop(heap, extra);
+        buffer.drop(heap, env);
+        return clivcsout.refused(heap, io, "gate", "an `--env` is NAME=VALUE (not `LD_` or `DYLD_`), and no value holds a newline", "bad-argument");
+    }
+    var text = buffer.append(heap, buffer.empty(heap, 256), "name ");
+    text = buffer.push(heap, buffer.append(heap, text, gate_name), byte_of(10));
+    text = buffer.push(heap, buffer.append(heap, buffer.append(heap, text, "exec "), program), byte_of(10));
+    borrow extra as &xb in {
+        var at = 0;
+        while at < len(buffer.bytes(xb)) {
+            let end = at + bytes.find(buffer.bytes(xb)[at..len(buffer.bytes(xb))], "\n");
+            text = buffer.push(heap, buffer.append(heap, buffer.append(heap, text, "arg "), buffer.bytes(xb)[at..end]), byte_of(10));
+            at = end + 1;
+        }
+    }
+    borrow env as &yb in {
+        var at = 0;
+        while at < len(buffer.bytes(yb)) {
+            let end = at + bytes.find(buffer.bytes(yb)[at..len(buffer.bytes(yb))], "\n");
+            text = buffer.push(heap, buffer.append(heap, buffer.append(heap, text, "env "), buffer.bytes(yb)[at..end]), byte_of(10));
+            at = end + 1;
+        }
+    }
+    text = buffer.push(heap, buffer.push_nat(heap, buffer.append(heap, text, "timeout "), timeout), byte_of(10));
+    text = buffer.push(heap, buffer.push_nat(heap, buffer.append(heap, text, "output "), limit), byte_of(10));
+    text = buffer.append(heap, text, "mode record\n");
+    buffer.drop(heap, extra);
+    buffer.drop(heap, env);
+    var errno = 0;
+    match vcsstore.walk(vcs, "gates", true) {
+        DirOpened::Ok(g0) => {
+            var gd = g0;
+            borrow gd as &gr in {
+                borrow text as &tb in {
+                    errno = vcsstore.put_whole(heap, gr, branch, buffer.bytes(tb));
+                }
+            }
+            dir_close(gd);
+        }
+        DirOpened::Failed(e) => {
+            errno = e;
+            if errno == 0 {
+                errno = 1;
+            }
+        }
+    }
+    var code = 0;
+    if errno != 0 {
+        code = clivcsout.io_refused(heap, io, "gate", "the gate could not be written", "", errno);
+    } else {
+        borrow text as &db in {
+            let said = declared_document(heap, "set", branch, buffer.bytes(db));
+            borrow said as &sb in {
+                buffer.write(io, sb);
+            }
+            buffer.drop(heap, said);
+        }
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// How a program ended: its exit status (kind 0), a signal (1), the deadline (2), more output than the bound (3), or it did not start (4, status 127).
+fn ended(ran: process.Ran) -> [] (int, int) {
+    match ran {
+        process.Ran::Code(n) => {
+            return (0, n);
+        }
+        process.Ran::Signaled(g) => {
+            return (1, 128 + g);
+        }
+        process.Ran::TimedOut => {
+            return (2, 124);
+        }
+        process.Ran::TooMuch => {
+            return (3, 125);
+        }
+        process.Ran::Failed(e) => {
+            return (4, 127);
+        }
+    }
+}
+
+// `exe` started in `dir` with the arguments `argv` and exactly the environment `env` (each entry followed by a NUL), no input, its output and its errors kept to `most` bytes each and ended
+// after `ms` milliseconds: what it wrote (the output, then the errors), how it ended (`ended`) and the status.
+fn spawn_in[&h, &x, &c, &d, &p, &v, &e](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, dir: &d Dir, exe: &p [byte], argv: &v [byte], env: &e [byte], most: int, ms: int) -> [heap, exec(""), clock, poll] (buffer.Buffer, int, int) {
+    var out = buffer.empty(heap, 0);
+    var kind = 4;
+    var status = 127;
+    match process.channels_with_errors() {
+        process.ChannelsWithErrors::Failed(e0) => {
+        }
+        process.ChannelsWithErrors::Ok(to_child, child_in, from_child, child_out, from_errors, child_errors) => {
+            match exec_spawn_in(exec, dir, exe, argv, env, Stdio::Pipe(child_in), Stdio::Pipe(child_out), Stdio::Pipe(child_errors)) {
+                Spawned::Failed(e1) => {
+                    process.close(to_child, from_child);
+                    pipe_close(from_errors);
+                }
+                Spawned::Ok(child) => {
+                    let (got, errors, ran) = process.capture_both(heap, clock, child, to_child, from_child, from_errors, "", most, most, ms);
+                    buffer.drop(heap, out);
+                    borrow errors as &eb in {
+                        out = buffer.append(heap, got, buffer.bytes(eb));
+                    }
+                    buffer.drop(heap, errors);
+                    let (k, s) = ended(ran);
+                    kind = k;
+                    status = s;
+                }
+            }
+        }
+    }
+    return (out, kind, status);
+}
+
+// The tree `tree` written under `root`: the status and errno (`vcsrestore.apply`).
+fn fill[&h, &r, &d, &s, &t](heap: &!h Heap, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte]) -> [heap, dir_read, dir_write, dir_symlink, file_read, file_write] (int, int) {
+    var at = 0;
+    if len(tree) == 0 {
+        at = 0 - 1;
+    }
+    var status = 0;
+    var errno = 0;
+    while at >= 0 && status == 0 {
+        let (s0, e0) = vcsrestore.apply(heap, root, vcs, scratch, tree, at);
+        status = s0;
+        errno = e0;
+        at = vcsobj.entry_next(tree, at);
+    }
+    return (status, errno);
+}
+
+// The files of `tree` removed from `root`, and the directories they leave empty.
+fn empty[&h, &r, &t](heap: &!h Heap, root: &r Dir, tree: &t [byte]) -> [heap, dir_read, dir_write] int {
+    var at = 0;
+    if len(tree) == 0 {
+        at = 0 - 1;
+    }
+    while at >= 0 {
+        let (s0, e0) = vcsworktree.remove_path(heap, root, vcsobj.entry_path(tree, at));
+        at = vcsobj.entry_next(tree, at);
+    }
+    return 0;
+}
+
+// The last lines of `text`: at most 20 lines and 2048 bytes.
+fn tail_of[&t](text: &t [byte]) -> [] &t [byte] {
+    var from = 0;
+    if len(text) > 2048 {
+        from = len(text) - 2048;
+    }
+    var lines = 0;
+    var k = len(text);
+    while k > from {
+        k = k - 1;
+        if text[k] == byte_of(10) && k + 1 < len(text) {
+            lines = lines + 1;
+            if lines >= 20 {
+                from = k + 1;
+                k = from;
+            }
+        }
+    }
+    return text[from..len(text)];
+}
+
+// The refusal of a gate that did not pass: the tag of how it ended, the gate, the change, the status, the output's blob and its tail.
+fn failed_in[&h, &i, &g, &c, &o, &t](heap: &!h Heap, io: &!i Io, kind: int, gate: &g [byte], change: &c [byte], status: int, output: &o [byte], tail: &t [byte]) -> [heap, io_write] int {
+    var tag = "gate-run-failed";
+    var message = "the gate's program did not end with status 0: see `tail`, and `output` holds all of it";
+    if kind == 2 {
+        tag = "gate-run-timeout";
+        message = "the gate's program was still running at its deadline and was ended";
+    } else if kind == 4 {
+        tag = "gate-unavailable";
+        message = "the gate's program could not be started (its path must exist and be executable), or the change's tree could not be written";
+    } else if kind == 3 {
+        message = "the gate's program wrote more than its output bound and was ended";
+    }
+    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "gate");
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "gate"), gate);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "change"), change);
+    b = buffer.push_nat(heap, vcsrepo.member(heap, b, 2, false, "status"), status);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "output"), output);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tail"), tail);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    borrow said as &sb in {
+        buffer.write(io, sb);
+    }
+    buffer.drop(heap, said);
+    return 1;
+}
+
+// `gate run BRANCH [--change REV] [--time SECONDS]`: the declared program on the tree of `REV` (the branch's head by default), recorded as an attestation of that change.
+fn run_in[&h, &i, &a, &d, &x, &c, &b, &t](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, exec: &x Exec(""), clock: &c Clock, branch: &b [byte], text: &t [byte]) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
+    var now = clock_unix_ms(clock) / 1000;
+    let (time_at, time_off) = opts.named(args, "--time");
+    if time_at >= 0 {
+        now = vcsclaim.nat_of(opts.value_of(args, time_at, time_off));
+        if now < 0 {
+            return clivcsout.refused(heap, io, "gate", "`--time` is a number of seconds, not negative", "bad-argument");
+        }
+    }
+    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+    var code = 0;
+    borrow mut scratch as &!sw in {
+        let s = contents(sw);
+        var spec = buffer.append(heap, buffer.empty(heap, 64), "heads/");
+        spec = buffer.append(heap, spec, branch);
+        let (change_at, change_off) = opts.named(args, "--change");
+        if change_at >= 0 {
+            buffer.drop(heap, spec);
+            spec = buffer.append(heap, buffer.empty(heap, 64), opts.value_of(args, change_at, change_off));
+        }
+        var change = buffer.empty(heap, 0);
+        borrow spec as &pb in {
+            let got = vcsrepo.resolve(heap, vcs, s, buffer.bytes(pb));
+            let (cid, cs, ce) = vcsstore.parts(got);
+            if cs != 0 {
+                code = clivcsout.refused_with(heap, io, "gate", "that is not a change of this store", "bad-revision", "revision", buffer.bytes(pb));
+                buffer.drop(heap, cid);
+            } else {
+                buffer.drop(heap, change);
+                change = cid;
+            }
+        }
+        buffer.drop(heap, spec);
+        if code == 0 {
+            borrow change as &cb in {
+                code = run_change(heap, io, vcs, s, exec, clock, branch, text, buffer.bytes(cb), now);
+            }
+        }
+        buffer.drop(heap, change);
+    }
+    unbox_slice(heap, scratch);
+    return code;
+}
+
+// The gate `text` of `branch` run on the change `change`, with its attestation and its answer.
+fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, branch: &b [byte], text: &t [byte], change: &g [byte], now: int) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
+    let gate = value_in(text, "name");
+    let program = value_in(text, "exec");
+    var timeout = vcsclaim.nat_of(value_in(text, "timeout"));
+    var limit = vcsclaim.nat_of(value_in(text, "output"));
+    if timeout < 1 || limit < 1 {
+        return clivcsout.refused(heap, io, "gate", "the declared gate is not one this version wrote: declare it again with `gate set`", "bad-argument");
+    }
+    let tree_got = vcsrestore.tree_of(heap, vcs, scratch, change);
+    let (tree, ts, te) = vcsstore.parts(tree_got);
+    if ts != 0 {
+        buffer.drop(heap, tree);
+        return clivcsout.refused_with(heap, io, "gate", "that change has no tree in this store", "bad-revision", "revision", change);
+    }
+    var name = buffer.append(heap, buffer.empty(heap, 96), "scratch/gate-");
+    name = buffer.push_nat(heap, buffer.push(heap, buffer.append(heap, name, change[0..12]), byte_of(45)), now);
+    var output = buffer.empty(heap, 0);
+    var kind = 4;
+    var status = 127;
+    var started = 0;
+    let argv = values_of(heap, text, "arg", true);
+    let env = values_of(heap, text, "env", true);
+    borrow name as &nb in {
+        match vcsstore.walk(vcs, buffer.bytes(nb), true) {
+            DirOpened::Ok(r0) => {
+                var root = r0;
+                borrow root as &rd in {
+                    borrow tree as &tb in {
+                        let (fs0, fe0) = fill(heap, rd, vcs, scratch, buffer.bytes(tb));
+                        if fs0 == 0 {
+                            borrow argv as &ab in {
+                                borrow env as &eb in {
+                                    let began = clock_ms(clock);
+                                    let (got, k0, s0) = spawn_in(heap, exec, clock, rd, program, buffer.bytes(ab), buffer.bytes(eb), limit, timeout * 1000);
+                                    started = clock_ms(clock) - began;
+                                    buffer.drop(heap, output);
+                                    output = got;
+                                    kind = k0;
+                                    status = s0;
+                                }
+                            }
+                        }
+                        let gone = empty(heap, rd, buffer.bytes(tb));
+                    }
+                }
+                dir_close(root);
+            }
+            DirOpened::Failed(e) => {
+            }
+        }
+        match vcsstore.walk(vcs, "scratch", false) {
+            DirOpened::Ok(s1) => {
+                var sd = s1;
+                borrow sd as &sr in {
+                    dir_rmdir(sr, buffer.bytes(nb)[8..len(buffer.bytes(nb))]);
+                }
+                dir_close(sd);
+            }
+            DirOpened::Failed(e) => {
+            }
+        }
+    }
+    buffer.drop(heap, name);
+    buffer.drop(heap, tree);
+    buffer.drop(heap, argv);
+    buffer.drop(heap, env);
+    var shown = buffer.append(heap, buffer.empty(heap, 128), program);
+    var code = 0;
+    borrow output as &ob in {
+        var out_id = buffer.empty(heap, 0);
+        let put = vcsstore.put(heap, vcs, scratch, "blob", buffer.bytes(ob), now);
+        let (pid, ps, pe) = vcsstore.parts(put);
+        buffer.drop(heap, out_id);
+        out_id = pid;
+        buffer.drop(heap, shown);
+        shown = buffer.append(heap, buffer.empty(heap, 128), program);
+        let words = values_of(heap, text, "arg", false);
+        borrow words as &wb in {
+            var at = 0;
+            while at < len(buffer.bytes(wb)) {
+                let end = at + bytes.find(buffer.bytes(wb)[at..len(buffer.bytes(wb))], "\n");
+                shown = buffer.append(heap, buffer.push(heap, shown, byte_of(32)), buffer.bytes(wb)[at..end]);
+                at = end + 1;
+            }
+        }
+        buffer.drop(heap, words);
+        borrow shown as &sb in {
+            borrow out_id as &ib in {
+                let signed = vcsattest.add(heap, vcs, scratch, change, gate, buffer.bytes(sb), status, buffer.bytes(ib), now, "", now);
+                let (aid, as0, ae0) = vcsstore.parts(signed);
+                if ps != 0 || as0 != 0 {
+                    code = clivcsout.io_refused(heap, io, "gate", "the result could not be stored", "", pe + ae0);
+                } else if kind == 0 && status == 0 {
+                    var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "gate");
+                    b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "true");
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "action"), "run");
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "branch"), branch);
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "gate"), gate);
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "change"), change);
+                    b = buffer.push_nat(heap, vcsrepo.member(heap, b, 1, false, "status"), status);
+                    borrow aid as &ab in {
+                        b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "attestation"), buffer.bytes(ab));
+                    }
+                    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, false, "output"), buffer.bytes(ib));
+                    b = buffer.push_nat(heap, vcsrepo.member(heap, b, 1, false, "milliseconds"), started);
+                    let said = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+                    borrow said as &db in {
+                        buffer.write(io, db);
+                    }
+                    buffer.drop(heap, said);
+                } else {
+                    code = failed_in(heap, io, kind, gate, change, status, buffer.bytes(ib), tail_of(buffer.bytes(ob)));
+                }
+                buffer.drop(heap, aid);
+            }
+        }
+        buffer.drop(heap, out_id);
+    }
+    buffer.drop(heap, shown);
+    buffer.drop(heap, output);
+    return code;
+}
+
+// `gate set|show|clear|run BRANCH ...`: see the header.
+pub fn gate_in[&h, &i, &a, &d, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, exec: &x Exec(""), clock: &c Clock) -> [heap, io_write, args, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
+    if options.positionals != 2 {
+        return clivcsout.refused(heap, io, "gate", "`gate` takes `set`, `show`, `clear` or `run`, and a branch", "bad-argument");
+    }
+    let verb = arg(args, options.rev_at);
+    let branch = arg(args, options.name_at);
+    if !bytes.equal(verb, "set") && !bytes.equal(verb, "show") && !bytes.equal(verb, "clear") && !bytes.equal(verb, "run") {
+        return clivcsout.refused(heap, io, "gate", "`gate` takes `set`, `show`, `clear` or `run`, and a branch", "bad-argument");
+    }
+    if !plain_name(branch) {
+        return clivcsout.refused_with(heap, io, "gate", "a branch with a gate has a name of letters, digits, `_`, `-` and `.`", "bad-ref-name", "name", branch);
+    }
+    if bytes.equal(verb, "set") {
+        return set_in(heap, io, args, vcs, branch);
+    }
+    let text = declared(heap, vcs, branch);
+    var code = 0;
+    borrow text as &tb in {
+        if len(buffer.bytes(tb)) == 0 && bytes.equal(verb, "clear") {
+            let said = buffer.append(heap, buffer.empty(heap, 96), "{\n  \"command\": \"gate\",\n  \"ok\": true,\n  \"action\": \"clear\",\n  \"cleared\": false\n}\n");
+            borrow said as &sb in {
+                buffer.write(io, sb);
+            }
+            buffer.drop(heap, said);
+        } else if len(buffer.bytes(tb)) == 0 {
+            code = clivcsout.refused_with(heap, io, "gate", "this branch has no gate: declare one with `gate set`", "gate-not-declared", "branch", branch);
+        } else if bytes.equal(verb, "show") {
+            let said = declared_document(heap, "show", branch, buffer.bytes(tb));
+            borrow said as &sb in {
+                buffer.write(io, sb);
+            }
+            buffer.drop(heap, said);
+        } else if bytes.equal(verb, "clear") {
+            match vcsstore.walk(vcs, "gates", false) {
+                DirOpened::Ok(g0) => {
+                    var gd = g0;
+                    borrow gd as &gr in {
+                        dir_remove(gr, branch);
+                    }
+                    dir_close(gd);
+                }
+                DirOpened::Failed(e) => {
+                }
+            }
+            let said = buffer.append(heap, buffer.empty(heap, 96), "{\n  \"command\": \"gate\",\n  \"ok\": true,\n  \"action\": \"clear\",\n  \"cleared\": true\n}\n");
+            borrow said as &sb in {
+                buffer.write(io, sb);
+            }
+            buffer.drop(heap, said);
+        } else {
+            code = run_in(heap, io, args, vcs, exec, clock, branch, buffer.bytes(tb));
+        }
+    }
+    buffer.drop(heap, text);
+    return code;
+}
