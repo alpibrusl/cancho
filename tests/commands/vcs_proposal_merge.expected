@@ -1,0 +1,422 @@
+== M1 no approvers yet
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [],
+  "branch": "main",
+  "distinct": false,
+  "ok": true
+}
+exit 0
+== M1 an approver
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [
+    "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "branch": "main",
+  "distinct": false,
+  "ok": true
+}
+exit 0
+== M1 the same again
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [
+    "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "branch": "main",
+  "distinct": false,
+  "ok": true
+}
+exit 0
+== M1 not a key
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`--approver` is a public key: 64 digits",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== M1 not a plain branch name
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a branch with approvers has a name of letters, digits, `_`, `-` and `.`",
+    "name": "a/b",
+    "tag": "bad-ref-name"
+  }
+}
+exit 1
+== M1 no such branch
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the branch is not there, or has no change yet",
+    "name": "nobranch",
+    "tag": "bad-revision"
+  }
+}
+exit 1
+== M2 record
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "this branch has approvers: it moves only through `proposal merge`",
+    "tag": "proposal-required"
+  }
+}
+exit 1
+== M2 branch delete
+{
+  "command": "branch",
+  "ok": false,
+  "refused": {
+    "message": "this branch has approvers: it moves only through `proposal merge`",
+    "tag": "proposal-required"
+  }
+}
+exit 1
+== M2 replay onto it
+{
+  "command": "replay",
+  "ok": false,
+  "refused": {
+    "message": "this branch has approvers: it moves only through `proposal merge`",
+    "tag": "proposal-required"
+  }
+}
+exit 1
+== M2 the branch did not move: yes
+== M2 pull onto it
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "this branch has approvers: it moves only through `proposal merge`",
+    "tag": "proposal-required"
+  }
+}
+exit 1
+== M2 push onto it
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "this branch has approvers: it moves only through `proposal merge`",
+    "tag": "proposal-required"
+  }
+}
+exit 1
+== M2 the branch of c did not move: yes
+== M3 no decision
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "no approver has decided on this head: `proposal decide`",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "proposal-not-accepted"
+  }
+}
+exit 1
+== M3 a decision of a key that is not an approver
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "b4e54595890bd80e2c7ad53660247536641ce71024e9c3001f9682c127f7d128",
+  "ok": true
+}
+exit 0
+== M3 still no approver has decided
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "no approver has decided on this head: `proposal decide`",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "proposal-not-accepted"
+  }
+}
+exit 1
+== M3 an approver refuses to accept yet
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "changes-requested",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "ec0bea9012c0587ed890ac1052c927fd98be511d18348958b8177b832f6fda6c",
+  "ok": true
+}
+exit 0
+== M3 merge
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the newest decision of an approver is not an acceptance",
+    "decision": "changes-requested",
+    "tag": "proposal-not-accepted"
+  }
+}
+exit 1
+== M3 an acceptance
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "record": "4e52f78f9320f424c32d375ab87a63c7bf6b2a10f8f50e9bc18fe75235219ae8",
+  "ok": true
+}
+exit 0
+== M3 merge --expect of another change
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the target is not at the change that was read",
+    "current": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+    "tag": "ref-moved"
+  }
+}
+exit 1
+== M3 merge
+{
+  "action": "merge",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "branch": "main",
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "working_copy": "not updated",
+  "ok": true
+}
+exit 0
+== M3 main is at the head: yes
+== M3 show
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "4e52f78f9320f424c32d375ab87a63c7bf6b2a10f8f50e9bc18fe75235219ae8",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 420
+    },
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "changes-requested",
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "ec0bea9012c0587ed890ac1052c927fd98be511d18348958b8177b832f6fda6c",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 410
+    },
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+      "id": "b4e54595890bd80e2c7ad53660247536641ce71024e9c3001f9682c127f7d128",
+      "key": "74f85cda34d1c27c4621484731e91579c3d9c6cfc0d94b281aa11e9162058aa9",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 400
+    }
+  ],
+  "head": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+  "next": "none",
+  "records": 4,
+  "request": null,
+  "state": "merged",
+  "target": "heads/main",
+  "updates": 0,
+  "ok": true
+}
+exit 0
+== M4 merge again
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the proposal is merged already",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "proposal-closed"
+  }
+}
+exit 1
+== M4 update
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a refused or merged proposal takes no update: open a new one",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "proposal-closed"
+  }
+}
+exit 1
+== M4 decide
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a refused or merged proposal takes no decision",
+    "id": "7890e44b0355a439bf1f81c4ae28e42856e20c31323c0225823152880fcab177",
+    "tag": "proposal-closed"
+  }
+}
+exit 1
+== M4 list --open
+{
+  "action": "list",
+  "command": "proposal",
+  "proposals": [],
+  "ok": true
+}
+exit 0
+== M5 accepted
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "12150ab40c2a9041ad3563e88edcaee40e333b590275792bee3a678a30bab109",
+  "id": "fba99068637cc442886ac2e753a95c1c2eef9112d787d652e533d16368d8fcdf",
+  "record": "2909b705bd3c88940b4f2cd85805fd2f7269cbc9be6af96f81b6d9c8a70c7f31",
+  "ok": true
+}
+exit 0
+== M5 x does not descend from main
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the head does not descend from the base it was opened on: a merge moves the target forward only",
+    "base": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+    "tag": "proposal-not-fast-forward"
+  }
+}
+exit 1
+== M5 the first of two merges
+{
+  "action": "merge",
+  "command": "proposal",
+  "base": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
+  "branch": "main",
+  "head": "1242ef79fa217f1a9a1b73a4d1d0e3d61171f734e04fe001aaa55c3583ec4734",
+  "id": "a6572101b725ddb4d2f3be980abe146108f82df09fceeb9c3b692472c7f385fa",
+  "working_copy": "not updated",
+  "ok": true
+}
+exit 0
+== M5 the second: the base moved
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the target has moved since the proposal was opened: replay the head onto it, update the proposal and decide again",
+    "current": "1242ef79fa217f1a9a1b73a4d1d0e3d61171f734e04fe001aaa55c3583ec4734",
+    "tag": "proposal-base-moved"
+  }
+}
+exit 1
+== M5 main is at z1: yes
+== M6 the gate has not passed on the head
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the target's gate has no passing attestation of the head: run it with `gate run`",
+    "gate": "tests",
+    "tag": "gate-not-passed"
+  }
+}
+exit 1
+== M6 after it did
+{
+  "action": "merge",
+  "command": "proposal",
+  "base": "1242ef79fa217f1a9a1b73a4d1d0e3d61171f734e04fe001aaa55c3583ec4734",
+  "branch": "main",
+  "head": "6c6949699c83a792642733ef41bf3829dbeaffdfeacff28b9d2b08a627a3268f",
+  "id": "1460d1acb8f718968c8e82d06d98951dc43884089e70dfc10940ec6babf07bbd",
+  "working_copy": "not updated",
+  "ok": true
+}
+exit 0
+== M7 the signer of the head approves
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "this branch asks for a second signer: the key has signed an attestation of the head",
+    "tag": "self-approval"
+  }
+}
+exit 1
+== M7 another approver
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "ab7226cadf453133e2c9ec37823aa06925100aa00b35d9f99990a8dcea80f629",
+  "id": "08e0de2339c0e3d03d953382cab8f6065b6e6d805cd331727b9c5f6955349772",
+  "ok": true
+}
+exit 0
+== M7 merge
+{
+  "action": "merge",
+  "command": "proposal",
+  "base": "6c6949699c83a792642733ef41bf3829dbeaffdfeacff28b9d2b08a627a3268f",
+  "branch": "main",
+  "head": "ab7226cadf453133e2c9ec37823aa06925100aa00b35d9f99990a8dcea80f629",
+  "id": "08e0de2339c0e3d03d953382cab8f6065b6e6d805cd331727b9c5f6955349772",
+  "working_copy": "not updated",
+  "ok": true
+}
+exit 0
+== M7 the approvers
+{
+  "action": "require",
+  "command": "proposal",
+  "approvers": [
+    "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+    "74f85cda34d1c27c4621484731e91579c3d9c6cfc0d94b281aa11e9162058aa9"
+  ],
+  "branch": "main",
+  "distinct": true,
+  "ok": true
+}
+exit 0
+== M8 round 1: merged 1, refused 1, branch at the head: yes
+== M8 round 2: merged 1, refused 1, branch at the head: yes
+== M8 round 3: merged 1, refused 1, branch at the head: yes
+== M8 round 4: merged 1, refused 1, branch at the head: yes
+== M8 round 5: merged 1, refused 1, branch at the head: yes
+== M9 verify
+  "ok": true,
+  "sound": true,
