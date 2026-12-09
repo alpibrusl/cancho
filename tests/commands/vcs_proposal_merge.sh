@@ -3,13 +3,6 @@
 # a decision by a key that is not an approver, an acceptance; M4 a merged proposal is closed; M5 the base moved, a head that does not descend from the base; M6 the target's gate; M7 a second signer
 # (`distinct`); M8 a race of two merges of one proposal, five rounds. Every time is given, so every id is the same on every machine.
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository. The transcript is what the commands print.
-if [ -z "$PMDBG" ]; then
-  mkdir -p "$2"
-  PMDBG=1 sh "$0" "$@" > "$2/pm_full.txt" 2>&1
-  sed -n "331,430p" "$2/pm_full.txt" | gzip -9 -c | base64 | tr -d '\n' | fold -w 150
-  echo
-  exit 0
-fi
 cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 rm -rf "$2/vcs_proposal_merge"
 mkdir -p "$2/vcs_proposal_merge"
@@ -141,7 +134,10 @@ q a proposal require main --distinct
 P6=$(opened a --target main --head z4 --time 820)
 pv a "M7 the signer of the head approves" proposal decide "$P6" --decision accepted --key agent --time 830
 q a proposal require main --approver "$OTHER"
-pv a "M7 another approver" proposal decide "$P6" --decision accepted --key other --time 840
+# The decision names the attestation it saw (`seen`), whose id differs from one build of the compiler to another: the record id is not printed.
+echo "== M7 another approver"
+(cd a && "$cancho" vcs proposal decide "$P6" --decision accepted --key other --time 840 --output json > ../out.txt 2>&1; echo "exit $?" >> ../out.txt)
+grep -v '"record"' out.txt
 pv a "M7 merge" proposal merge "$P6"
 pv a "M7 the approvers" proposal require main
 
