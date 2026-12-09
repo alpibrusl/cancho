@@ -136,7 +136,7 @@ pub fn public_hex[&h, &s](heap: &!h Heap, out: buffer.Buffer, seed: &s [byte]) -
 }
 
 // `open` (a record up to `previous`) closed: as it is when `seed` is empty, else with the key of `seed` and its signature over the record up to the key.
-fn sealed[&h, &s](heap: &!h Heap, open: buffer.Buffer, seed: &s [byte]) -> [heap] buffer.Buffer {
+pub fn sealed[&h, &s](heap: &!h Heap, open: buffer.Buffer, seed: &s [byte]) -> [heap] buffer.Buffer {
     if len(seed) != 32 {
         return buffer.push(heap, open, byte_of(125));
     }
@@ -166,7 +166,7 @@ fn sealed[&h, &s](heap: &!h Heap, open: buffer.Buffer, seed: &s [byte]) -> [heap
 // ---- reading a record --------------------------------------------------------------------------------------------------------
 
 // The member `name` of the record when it is a string, or -1.
-fn text_id[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] int {
+pub fn text_id[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] int {
     let id = vcschange.field(jm, src, jm[1], name);
     if id >= 0 && jsonread.kind(jm, id) == jsonread.k_string() {
         return id;
@@ -175,7 +175,7 @@ fn text_id[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] int
 }
 
 // The member `name` of the record when it is a whole number, or -1.
-fn whole_id[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] int {
+pub fn whole_id[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] int {
     let id = vcschange.field(jm, src, jm[1], name);
     if id >= 0 && jsonread.kind(jm, id) == jsonread.k_int() {
         return id;
@@ -195,7 +195,7 @@ pub fn count[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] i
 }
 
 // Whether the signature of the record `src` (its key the string `k`) is the key's over the record up to the key.
-fn signature_holds[&j, &x](jm: &!j [int], src: &x [byte], k: int) -> [] bool {
+pub fn signature_holds[&j, &x](jm: &!j [int], src: &x [byte], k: int) -> [] bool {
     var ok = 0;
     let upto = jsonread.end(jm, k);
     region r {
