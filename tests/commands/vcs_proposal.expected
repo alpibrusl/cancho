@@ -56,7 +56,7 @@ exit 1
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "`proposal open` and `proposal list` take no id; the other actions take the id of a proposal",
+    "message": "`proposal open` and `proposal list` take no id, `proposal require` takes a branch; the other actions take the id of a proposal",
     "tag": "bad-argument"
   }
 }
@@ -397,7 +397,7 @@ exit 0
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "a refused proposal takes no update: open a new one",
+    "message": "a refused or merged proposal takes no update: open a new one",
     "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
     "tag": "proposal-closed"
   }
@@ -408,7 +408,7 @@ exit 1
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "a refused proposal takes no decision",
+    "message": "a refused or merged proposal takes no decision",
     "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
     "tag": "proposal-closed"
   }
@@ -463,7 +463,7 @@ exit 1
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "`proposal` takes open, update, body, decide, show or list",
+    "message": "`proposal` takes open, update, body, decide, show, list, require or merge",
     "tag": "bad-argument"
   }
 }
@@ -473,7 +473,7 @@ exit 1
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "an action of `proposal` is open, update, body, decide, show or list",
+    "message": "an action of `proposal` is open, update, body, decide, show, list, require or merge",
     "tag": "bad-argument"
   }
 }

@@ -54,6 +54,9 @@ pub fn sentence(status: int) -> [] &static [byte] {
     if status == 15 {
         return "a lock is held";
     }
+    if status == 84 {
+        return "this branch has approvers: it moves only through `proposal merge`";
+    }
     if status == 31 {
         return "a path or a link target the working copy has cannot be recorded";
     }

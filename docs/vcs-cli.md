@@ -971,7 +971,7 @@ of slice 1.
 * It does not make `--no-gate` safe: on a gated branch `--no-gate` is refused `ref-protected`, as section 3 says of a
   protected ref.
 
-## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(slice 1 built: `proposal open|update|body|decide|show|list` and `verify` of the chain; no command is refused or moved because of a proposal yet)*
+## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(slices 1 and 2 built: `proposal open|update|body|decide|show|list|require|merge`, `verify` of the chain, and `approvers/BRANCH` guarding the branch; slice 3 not built)*
 
 A pull request is where a change, the request it answers, a review and a person's decision meet. Forge writes that as
 `pr.md` plus journal records and asks GitHub to open the PR (`forge company pr`); if the store is the source of record,
@@ -1101,9 +1101,14 @@ history says what was decided. `show` after a merge says `merged` and the change
    a proposal of 11 records take 5 to 9 ms each (the target was under 50). The bytes `body` prints are the bytes signed: a signature OpenSSL made over them, with a seed that is not given to the store, is accepted by
    `decide --public --signature` and gives the same record id as `decide --key` with that seed (the test pins both); one changed digit is `signature-invalid`. `seen` is empty for a head with no attestations (the
    test's heads have none); a head with attestations is not tested yet.
-2. `approvers/BRANCH`, `proposal merge`, `proposal-required` on the commands of 24.3's list (the same list; one test per
-   command), stale decisions, `self-approval`. **Measured:** a race of two merges of one proposal, as `push` was (5 rounds).
+2. **Built:** `.cancho/vcs/approvers/BRANCH` (public keys, one per line, and an optional `distinct` line), `proposal require BRANCH [--approver KEY] [--distinct] [--clear]`, `proposal merge ID [--expect CHANGE]`, and the guard:
+   `vcsstore.update_ref` and `delete_ref`, the choke point of every command, refuse **`proposal-required`** (status 84) for `heads/NAME` when `approvers/NAME` exists; only `proposal merge` (`update_ref_approved`) passes.
+   The test goes through `record`, `branch delete`, `replay`, `pull` and `push`. Refusals in the order they are checked: `proposal-closed` (a merged proposal, as a refused one), `proposal-not-accepted`
+   (no decision of an approver on this head, or the newest is not an acceptance; stale decisions after an `update` do not count), `self-approval` (with `distinct`, a key that has signed an attestation of the head,
+   by `vcsattest.examined`), `gate-not-passed` (the target has a gate and no passing attestation of the head), `proposal-not-fast-forward`, `proposal-base-moved`, `ref-moved` (`--expect`). **What differs, corrected here:**
+   approvers are set by `proposal require`, one `--approver` per call; `review-open` and `approver-not-accepted` are not built (no review kind); the merge moves the **ref only**: a working copy on the target is
+   not updated, so `switch --discard` follows; branch names with a `/` or a leading `.` have no approvers; `reset-ref` does not exist and `revert` against a gated target is not tested. **Measured** *(2026-12-09)*: two
+   concurrent `proposal merge` of one proposal, 5 rounds: one merged and one refused every round, and the branch was at the head each time (`vcs_proposal_merge` M8).
 3. `reviewers/BRANCH`, review items by declaration (`decl`), a rendered proposal page for `export-git`.
 
-Refusal tags, none built: `proposal-required`, `proposal-not-found`, `proposal-closed`, `proposal-not-accepted`,
-`approver-not-accepted`, `review-open`, `proposal-base-moved`, `self-approval`, `signature-invalid`.
+Refusal tags built: `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`, `review-open`.

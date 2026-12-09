@@ -894,3 +894,67 @@ pub fn list_command[&h, &d, &s, &c](heap: &!h Heap, vcs: &d Dir, scratch: &!s [i
     buffer.drop(heap, trusted);
     return answer;
 }
+
+// What the chain of `change` says of one gate and one key: whether a link of the gate `gate` ended with status 0 (a pass), and whether a link is signed by `key` (64 digits, or empty to ask for none). Links that are not sound end
+// the walk. An unsigned record is believed as far as the store is (section 11): this says what the chain holds, not who wrote it.
+pub fn examined[&h, &d, &s, &c, &g, &k](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], change: &c [byte], gate: &g [byte], key: &k [byte]) -> [heap, dir_read, dir_write, file_read] (bool, bool) {
+    var passed = false;
+    var signed = false;
+    var cur = buffer.empty(heap, 64);
+    let name = chain_ref(heap, change);
+    borrow name as &nb in {
+        let read_it = vcsstore.read_ref(heap, vcs, buffer.bytes(nb));
+        let (head, hs, he) = vcsstore.parts(read_it);
+        if hs == 0 {
+            buffer.drop(heap, cur);
+            cur = head;
+        } else {
+            buffer.drop(heap, head);
+        }
+    }
+    buffer.drop(heap, name);
+    var steps = 0;
+    var going = true;
+    while going {
+        var next = buffer.empty(heap, 64);
+        borrow cur as &cb in {
+            let at = buffer.bytes(cb);
+            if len(at) == 0 || steps >= 4096 {
+                going = false;
+            } else {
+                let got = vcsstore.get(heap, vcs, scratch, "attestation", at);
+                let (data, gs, ge) = vcsstore.parts(got);
+                if gs != 0 {
+                    going = false;
+                } else {
+                    borrow data as &db in {
+                        let src = buffer.bytes(db);
+                        let jm = box_slice(heap, jsonread.size_for(src), 0);
+                        borrow mut jm as &!w in {
+                            let m = contents(w);
+                            let state = read(m, src);
+                            if state == 2 || state == 3 {
+                                going = false;
+                            } else {
+                                if len(gate) > 0 && bytes.equal(part(m, src, "gate"), gate) && count(m, src, "status") == 0 {
+                                    passed = true;
+                                }
+                                if state == 1 && len(key) > 0 && bytes.equal(part(m, src, "key"), key) {
+                                    signed = true;
+                                }
+                                next = buffer.append(heap, next, part(m, src, "previous"));
+                            }
+                        }
+                        unbox_slice(heap, jm);
+                    }
+                }
+                buffer.drop(heap, data);
+            }
+        }
+        steps = steps + 1;
+        buffer.drop(heap, cur);
+        cur = next;
+    }
+    buffer.drop(heap, cur);
+    return (passed, signed);
+}
