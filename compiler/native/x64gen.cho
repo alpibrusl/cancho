@@ -1163,13 +1163,30 @@ pub fn overflow_into[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec
 }
 
 // Inline assembly: the strings the compiler writes for x86-64, and no other: the trap (`ud2`), the value barrier, a copy (`docs/native-backend.md`
-// section 23.3: every pass takes it for a call, and there is none here), and the hardware ciphers' question (`cpuid`).
+// section 23.3: every pass takes it for a call, and there is none here), the hardware ciphers' question (`cpuid`), and a byte from or to an I/O port (`docs/x86-ports.md`:
+// the port in `dx`, the byte in `al`).
 fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, from: int, to: int) -> [] int {
     if is(text, from, to, "\"ud2\", \"\"") {
         return e.plain(o, 1);
     }
     if is(text, from, to, "\"cpuid\", \"={ax},={bx},={cx},={dx},{ax},{cx}\"") {
         return cpuid(m, o, rec);
+    }
+    if is(text, from, to, "\"inb %dx, %al\", \"={ax},{dx}\"") {
+        if count_of(m, rec) != 2 {
+            return out.fail(o, out.why_asm());
+        }
+        fr.operand(m, o, opnd(m, rec, 1), fr.rd(), false);
+        e.plain(o, 7);
+        return put(m, o, rec, type_of(m, rec));
+    }
+    if is(text, from, to, "\"outb %al, %dx\", \"{ax},{dx}\"") {
+        if count_of(m, rec) != 3 {
+            return out.fail(o, out.why_asm());
+        }
+        fr.operand(m, o, opnd(m, rec, 2), fr.rd(), false);
+        fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);
+        return e.plain(o, 8);
     }
     if is(text, from, to, "\"\", \"=r,0\"") {
         fr.operand(m, o, opnd(m, rec, 1), fr.ra(), false);

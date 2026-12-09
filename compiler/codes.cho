@@ -498,7 +498,7 @@ pub fn crypto_code[&x](text: &x [byte], from: int, to: int) -> [] int {
 }
 
 // The reads and writes of an `Mmio` (`docs/mmio.md`), which `exprs.mmio_call` writes through `wordcode.cho`: 150 `mmio_read8`, 151 `mmio_read32`, 152 `mmio_read64`,
-// 153 `mmio_write8`, 154 `mmio_write32`, 155 `mmio_write64`; and 156 `cpu_read`, 157 `cpu_write`, 158 `cpu_do`, 159 `cpu_run_el0`, 161 `cpu_id`; 0 for another name.
+// 153 `mmio_write8`, 154 `mmio_write32`, 155 `mmio_write64`; and 156 `cpu_read`, 157 `cpu_write`, 158 `cpu_do`, 159 `cpu_run_el0`, 161 `cpu_id`, 162 `port_in8`, 163 `port_out8`; 0 for another name.
 pub fn mmio_code[&x](text: &x [byte], from: int, to: int) -> [] int {
     if lc.spells(text, from, to, "mmio_read8") {
         return 150;
@@ -535,6 +535,13 @@ pub fn mmio_code[&x](text: &x [byte], from: int, to: int) -> [] int {
     // The processor's identity on x86-64 (`docs/x86-bare.md` 3).
     if lc.spells(text, from, to, "cpu_id") {
         return 161;
+    }
+    // x86-64's I/O ports (`docs/x86-ports.md`).
+    if lc.spells(text, from, to, "port_in8") {
+        return 162;
+    }
+    if lc.spells(text, from, to, "port_out8") {
+        return 163;
     }
     return 0;
 }

@@ -138,8 +138,8 @@ Two fixtures in `tests/reject`: `cpu_id_names_cpuid.cho` (the literal must be `"
 
 - **Nothing runs here.** The object is linked, not booted: the boot, from UEFI to the kernel's `main` at 16 MB, is cancho-os's
   assembly (its `board/x86/efi.S`), and the run in QEMU `q35` with edk2 is cancho-os's CI.
-- **`rdtsc`, `cr3`, the model-specific registers, port I/O (`Ports` beside `Mmio`) and `--program` with `syscall`** are the later
-  pieces of cancho-os's design, each its own issue when it starts.
+- **`rdtsc`, `cr3`, the model-specific registers and `--program` with `syscall`** are the later pieces of cancho-os's design, each
+  its own issue when it starts. Port I/O is [`x86-ports.md`](x86-ports.md).
 - **No floating point** on this target (decision 5).
 - **`cpu_read`, `cpu_write`, `cpu_do` and `cpu_run_el0` trap** on this target: their names are AArch64's.
 - **The native backend's image** (`--layout`, `--emit image`) is AArch64's.

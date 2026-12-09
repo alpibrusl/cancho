@@ -6,7 +6,7 @@ module selfhost.builtins;
 // `scripts/builtin_tables.py check` verifies it and `append` adds a builtin. Do not run the Rust generator over it.
 
 static builtin_region_counts: [int] {
-    let t = alloc_slice[static](200, 0);
+    let t = alloc_slice[static](202, 0);
     t[0] = 1;
     t[1] = 2;
     t[2] = 2;
@@ -116,6 +116,8 @@ static builtin_region_counts: [int] {
     t[197] = 3;
     t[198] = 2;
     t[199] = 3;
+    t[200] = 2;
+    t[201] = 2;
     return t;
 }
 
@@ -196,7 +198,7 @@ static builtin_effect_stream: [int] {
 }
 
 static builtin_effect_starts: [int] {
-    let t = alloc_slice[static](200, 0);
+    let t = alloc_slice[static](202, 0);
     t[1] = 1;
     t[2] = 2;
     t[3] = 3;
@@ -396,11 +398,13 @@ static builtin_effect_starts: [int] {
     t[197] = 73;
     t[198] = 73;
     t[199] = 74;
+    t[200] = 74;
+    t[201] = 74;
     return t;
 }
 
 static builtin_effect_counts: [int] {
-    let t = alloc_slice[static](200, 0);
+    let t = alloc_slice[static](202, 0);
     t[0] = 1;
     t[1] = 1;
     t[2] = 1;

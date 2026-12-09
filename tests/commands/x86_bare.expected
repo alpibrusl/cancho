@@ -4,3 +4,4 @@ ok the_report_lists_the_addresses_and_cpuid
 ok elsewhere_cpu_id_traps
 ok a_float_reached_is_refused_on_this_target_alone
 ok what_is_aarch64s_alone_is_refused
+ok a_port_is_one_in_or_one_out

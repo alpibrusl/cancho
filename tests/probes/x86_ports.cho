@@ -1,0 +1,25 @@
+edition 18;
+
+// x86_ports.cho -- x86-64's I/O ports (`docs/x86-ports.md`): a read of the i8042's status port and a write of the POST port, each by a function whose row names
+// its one port. tests/commands/x86_bare.sh builds it for `x86_64-none-elf` with each backend and reads the module, the objects and the authority report.
+
+fn status[&c](cpu: &!c Cpu) -> [cpu("port 0x64")] int {
+    return port_in8(cpu, "port 0x64");
+}
+
+fn post[&c](cpu: &!c Cpu, v: int) -> [cpu("port 0x80")] int {
+    return port_out8(cpu, "port 0x80", v);
+}
+
+fn main(world: World) -> [cpu("port 0x64"), cpu("port 0x80")] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio);
+    var s = 0;
+    borrow mut cpu as &!c in {
+        s = status(c);
+        post(c, s & 255);
+    }
+    release(cpu);
+    return s;
+}

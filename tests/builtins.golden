@@ -198,3 +198,5 @@ cpu_do
 cpu_run_el0
 random_bytes
 cpu_id
+port_in8
+port_out8

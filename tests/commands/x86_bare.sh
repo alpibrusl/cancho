@@ -134,3 +134,34 @@ same "$?" 2 "--layout is AArch64's"
 "$cancho" run "$probe" --target x86_64-none-elf > /dev/null 2>&1
 same "$?" 2 "run has nothing to run it on"
 end
+
+# x86-64's I/O ports (docs/x86-ports.md): in the module one `inb` from 0x64 and one `outb` to 0x80, the value checked first; each backend writes `in al, dx` and `out dx, al`;
+# the report names both ports; on another target there is no port instruction in the module.
+ports=tests/probes/x86_ports.cho
+begin a_port_is_one_in_or_one_out
+if "$cancho" build "$ports" --target x86_64-none-elf --emit ll -o "$work/p.ll" > "$work/p_ll.txt" 2>&1; then
+    same "$(grep -c 'call i8 asm sideeffect "inb %dx, %al", "={ax},{dx}"(i16 100)$' "$work/p.ll")" 1 "one inb from 0x64"
+    same "$(grep -c 'call void asm sideeffect "outb %al, %dx", "{ax},{dx}"(i8 %t[0-9]*, i16 128)$' "$work/p.ll")" 1 "one outb to 0x80"
+    same "$(grep -B8 'outb %al, %dx' "$work/p.ll" | grep -c 'icmp ugt i64 [%t0-9]*, 255$')" 1 "after the check that the value is a byte"
+else
+    fail "--emit ll said: $(head -c 300 "$work/p_ll.txt")"
+fi
+for b in llvm native; do
+    if "$cancho" build "$ports" --target x86_64-none-elf --backend "$b" --emit obj -o "$work/p_$b.o" > "$work/p_$b.txt" 2>&1; then
+        if dis "$work/p_$b.o" > "$work/p_$b.dis" && [ -s "$work/p_$b.dis" ]; then
+            # (clang may copy the two small functions into `main` as well, so at least one of each)
+            inb=no; outb=no
+            grep -Eq 'inb?[[:space:]]+(\()?%dx\)?, *%al' "$work/p_$b.dis" && inb=yes
+            grep -Eq 'outb?[[:space:]]+%al, *(\()?%dx' "$work/p_$b.dis" && outb=yes
+            same "$inb $outb" "yes yes" "$b: in al, dx and out dx, al"
+        fi
+    else
+        fail "$b said: $(head -c 300 "$work/p_$b.txt")"
+    fi
+done
+"$cancho" authority "$ports" --target x86_64-none-elf > "$work/p_auth.txt" 2>&1
+same "$(grep '^    cpu(' "$work/p_auth.txt" | tr -d ' \n')" 'cpu("port0x64")cpu("port0x80")' "the report names the two ports"
+if "$cancho" build "$ports" --target aarch64-none-elf --emit ll -o "$work/p_other.ll" > /dev/null 2>&1; then
+    same "$(grep -c 'inb %dx\|outb %al' "$work/p_other.ll")" 0 "aarch64-none-elf: no port instruction, a trap"
+fi
+end

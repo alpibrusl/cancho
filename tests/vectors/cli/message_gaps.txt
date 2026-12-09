@@ -429,3 +429,5 @@ write_through_shared.cho
 write_through_shared_slice.cho
 wrong_arity.cho
 wrong_type_argument_count.cho
+port_is_edition_eighteen.cho
+port_spelled_one_way.cho

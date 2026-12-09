@@ -341,11 +341,37 @@ pub fn mmio_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: in
     return ex.in_reg(1, r);
 }
 
+// The port a literal `text[from..to]` names, spelled one way (`docs/x86-ports.md` 2.2): `port 0x`, then 1 to 4 lowercase hexadecimal digits with no leading zero
+// but `0x0` itself, at most 0xffff. -1 for any other spelling, so one port is always one label.
+fn port_number[&x](text: &x [byte], from: int, to: int) -> [] int {
+    if to - from < 8 || to - from > 11 || !lc.spells(text, from, from + 7, "port 0x") {
+        return 0 - 1;
+    }
+    if to - from > 8 && int_of(text[from + 7]) == 48 {
+        return 0 - 1;
+    }
+    var v = 0;
+    var i = from + 7;
+    while i < to {
+        let c = int_of(text[i]);
+        if c >= 48 && c <= 57 {
+            v = v * 16 + c - 48;
+        } else if c >= 97 && c <= 102 {
+            v = v * 16 + c - 87;
+        } else {
+            return 0 - 1;
+        }
+        i = i + 1;
+    }
+    return v;
+}
+
 // `cpu_read(cpu, "reg")` (156), `cpu_write(cpu, "reg", v)` (157) and `cpu_do(cpu, "what")` (158) (`docs/cpu.md`), the arguments pushed: the capability, the name (a
 // pointer and a length the code does not use) and, for a write, the value. The name is a string literal, since it is part of the instruction: a register is one
 // `bare.register` lists, for reading or for writing; an instruction is one of `wfi`, `isb` and `tlbi_vmalle1`. It performs `cpu` with that name.
 // `cpu_run_el0(cpu, "el0", regs)` (159, `docs/cpu.md` 7) comes here too: its literal is the one word `el0`, and after it the slice of the registers is pushed.
 // So does `cpu_id(cpu, "cpuid", leaf, subleaf, out)` (161, `docs/x86-bare.md` 3): its literal is the one word `cpuid`, and after it two numbers and a slice.
+// And `port_in8(cpu, "port N")` (162) and `port_out8(cpu, "port N", v)` (163, `docs/x86-ports.md`): the literal is a port spelled one way (`port_number`).
 pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int) -> [] ex.Ex {
     let name = ast.next(st, ast.get(st, id, 6));
     var good = ast.is_kind(st, name, kinds.NK::EStr);
@@ -358,6 +384,8 @@ pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int
             good = lc.spells(text, from, to, "el0");
         } else if written == 161 {
             good = lc.spells(text, from, to, "cpuid");
+        } else if written == 162 || written == 163 {
+            good = port_number(text, from, to) >= 0;
         } else if written == 158 {
             good = lc.spells(text, from, to, "wfi") || lc.spells(text, from, to, "isb") || lc.spells(text, from, to, "tlbi_vmalle1");
         } else {
@@ -375,6 +403,13 @@ pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int
     if written == 161 {
         // x86-64's `cpuid`, on target 4 alone (`docs/x86-bare.md` 3).
         wordcode.cpu_id(st, st[61] == 4);
+        return ex.constant(0);
+    }
+    if written == 162 {
+        return ex.in_reg(1, wordcode.port(st, port_number(text, from, to), false, st[61] == 4));
+    }
+    if written == 163 {
+        wordcode.port(st, port_number(text, from, to), true, st[61] == 4);
         return ex.constant(0);
     }
     let r = wordcode.cpu(st, text, from, to, written - 156, st[61] == 3);
