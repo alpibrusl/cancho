@@ -1,0 +1,383 @@
+== G1 declare
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "tests",
+  "exec": "/bin/sh",
+  "args": ["-c","test \"$(cat f.txt)\" = two"],
+  "env": [],
+  "timeout": 10,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G1 show
+{
+  "command": "gate",
+  "ok": true,
+  "action": "show",
+  "branch": "main",
+  "gate": "tests",
+  "exec": "/bin/sh",
+  "args": ["-c","test \"$(cat f.txt)\" = two"],
+  "env": [],
+  "timeout": 10,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G1 declare again replaces
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "tests",
+  "exec": "/bin/sh",
+  "args": ["-c","test \"$(cat f.txt)\" = two"],
+  "env": ["A=1"],
+  "timeout": 10,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G2 relative program
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "`--exec` is an absolute path: no search path is used, and nothing is run by a shell",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G2 no program
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "`gate set` needs `--exec`, the absolute path of the program the gate runs",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G2 loader variable
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "an `--env` is NAME=VALUE (not `LD_` or `DYLD_`), and no value holds a newline",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G2 timeout out of range
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "`--timeout` is 1 to 86400 seconds and `--output-limit` 1 to 67108864 bytes",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G2 gate name
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "a gate's name is letters, digits, `_`, `-` and `.`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== G3 passes
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "953cf33a1d91a0c4f258950a9da2b99480e1e7e67c2217806d63b5d0b72dfb8f",
+  "milliseconds": <n>
+}
+exit 0
+== G3 passes on the committed tree, not the working copy
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "953cf33a1d91a0c4f258950a9da2b99480e1e7e67c2217806d63b5d0b72dfb8f",
+  "milliseconds": <n>
+}
+exit 0
+== G4 declare a failing program
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "tests",
+  "exec": "/bin/sh",
+  "args": ["-c","echo out; echo nope >&2; exit 3"],
+  "env": [],
+  "timeout": 600,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G4 fails
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "tests",
+    "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+    "status": 3,
+    "output": "640b384be48730c6384616b6b0db72fd6e4007a56daedfb6267133093150f1e7",
+    "tail": "out\nnope\n",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+== G4 the attestations are facts: the gate and the status of each, the last first
+      "gate": "tests",
+      "status": 3,
+      "gate": "tests",
+      "status": 0,
+      "gate": "tests",
+      "status": 0,
+== G5 declare a slow program
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "slow",
+  "exec": "/bin/sleep",
+  "args": ["30"],
+  "env": [],
+  "timeout": 1,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G5 deadline
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program was still running at its deadline and was ended",
+    "gate": "slow",
+    "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+    "status": 124,
+    "output": "953cf33a1d91a0c4f258950a9da2b99480e1e7e67c2217806d63b5d0b72dfb8f",
+    "tail": "",
+    "tag": "gate-run-timeout"
+  }
+}
+exit 1
+deadline held: yes
+== G6 declare a noisy program
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "noisy",
+  "exec": "/bin/sh",
+  "args": ["-c","yes line | head -n 100000"],
+  "env": [],
+  "timeout": 600,
+  "output": 1000,
+  "mode": "record"
+}
+exit 0
+== G6 output bound
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program wrote more than its output bound and was ended",
+    "gate": "noisy",
+    "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+    "status": 125,
+    "output": "d10ff3704dcb9949ddd97917c2732aa9f49b1c9041d6456fd538c8aadc94bdea",
+    "tail": "line\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\nline\n",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+== G7 declare a program that is not there
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "missing",
+  "exec": "/nonexistent/program",
+  "args": [],
+  "env": [],
+  "timeout": 600,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G7 unavailable
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program could not be started (its path must exist and be executable), or the change's tree could not be written",
+    "gate": "missing",
+    "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+    "status": 127,
+    "output": "953cf33a1d91a0c4f258950a9da2b99480e1e7e67c2217806d63b5d0b72dfb8f",
+    "tail": "",
+    "tag": "gate-unavailable"
+  }
+}
+exit 1
+== G8 declare
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "env",
+  "exec": "/bin/sh",
+  "args": ["-c","echo \"A=$A HOME=${HOME-unset} LEAK=${CANCHO_TEST_LEAK-unset} dir=$(basename \"$(pwd)\" | cut -c1-5) files=$(ls | tr \"\\n\" \" \")\"; exit 1"],
+  "env": ["A=1"],
+  "timeout": 600,
+  "output": 1048576,
+  "mode": "record"
+}
+exit 0
+== G8 environment and directory
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "env",
+    "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+    "status": 1,
+    "output": "6f07fabfd34a5c9903c46a0b911e4bb651f1c055e35f591252b4b7e56195688d",
+    "tail": "A=1 HOME=unset LEAK=unset dir=gate- files=f.txt \n",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+== G9 run of the first change
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "env",
+    "change": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+    "status": 1,
+    "output": "6f07fabfd34a5c9903c46a0b911e4bb651f1c055e35f591252b4b7e56195688d",
+    "tail": "A=1 HOME=unset LEAK=unset dir=gate- files=f.txt \n",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+G10 scratch: empty
+== G10 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 8,
+    "blob": 6,
+    "change": 2,
+    "tree": 2
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== G11 unknown change
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "that is not a change of this store",
+    "revision": "0000",
+    "tag": "bad-revision"
+  }
+}
+exit 1
+== G11 clear
+{
+  "command": "gate",
+  "ok": true,
+  "action": "clear",
+  "cleared": true
+}
+exit 0
+== G11 clear again
+{
+  "command": "gate",
+  "ok": true,
+  "action": "clear",
+  "cleared": false
+}
+exit 0
+== G11 show without a gate
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "this branch has no gate: declare one with `gate set`",
+    "branch": "main",
+    "tag": "gate-not-declared"
+  }
+}
+exit 1
+== G11 run without a gate
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "this branch has no gate: declare one with `gate set`",
+    "branch": "main",
+    "tag": "gate-not-declared"
+  }
+}
+exit 1
+== G11 branch with a slash
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "a branch with a gate has a name of letters, digits, `_`, `-` and `.`",
+    "name": "a/b",
+    "tag": "bad-ref-name"
+  }
+}
+exit 1
+== G11 unknown verb
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "`gate` takes `set`, `show`, `clear` or `run`, and a branch",
+    "tag": "bad-argument"
+  }
+}
+exit 1

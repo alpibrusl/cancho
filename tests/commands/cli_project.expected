@@ -191,43 +191,43 @@ pin '1.2.x': 1 `DIR/cancho.toml`: [package] cancho: must be a full commit hash (
 pin 'v1.2.3': 1 `DIR/cancho.toml`: [package] cancho: must be a full commit hash (40 or 64 lowercase hex digits) or a release version (N.N.N), found `v1.2.3`
 pin '': 1 `DIR/cancho.toml`: [package] cancho: must be a full commit hash (40 or 64 lowercase hex digits) or a release version (N.N.N), found ``
 assert check --std: exit 0 out 4294967295 err 4294967295
-assert ids --std: exit 0 out 1786622611 err 4294967295
+assert ids --std: exit 0 out 174055027 err 4294967295
 assert build --std: exit 0
 assert run: exit 0 out 1191613487
 bitwise check --std: exit 0 out 4294967295 err 4294967295
-bitwise ids --std: exit 0 out 654232471 err 4294967295
+bitwise ids --std: exit 0 out 3309764650 err 4294967295
 bitwise build --std: exit 0
 bitwise run: exit 0 out 4187076113
 bytes_library check --std: exit 0 out 4294967295 err 4294967295
-bytes_library ids --std: exit 0 out 241086261 err 4294967295
+bytes_library ids --std: exit 0 out 2074369026 err 4294967295
 bytes_library build --std: exit 0
 bytes_library run: exit 0 out 3215563497
 collections check --std: exit 0 out 4294967295 err 4294967295
-collections ids --std: exit 0 out 2228353335 err 4294967295
+collections ids --std: exit 0 out 1827210909 err 4294967295
 collections build --std: exit 0
 collections run: exit 0 out 3524647948
 crc_check_values check --std: exit 0 out 4294967295 err 4294967295
-crc_check_values ids --std: exit 0 out 3398124910 err 4294967295
+crc_check_values ids --std: exit 0 out 4254526684 err 4294967295
 crc_check_values build --std: exit 0
 crc_check_values run: exit 0 out 470118258
 flags check --std: exit 0 out 4294967295 err 4294967295
-flags ids --std: exit 0 out 1672069740 err 4294967295
+flags ids --std: exit 0 out 3396440946 err 4294967295
 flags build --std: exit 0
 flags run: exit 0 out 4294967295
 floating_point check --std: exit 0 out 4294967295 err 4294967295
-floating_point ids --std: exit 0 out 1681181673 err 4294967295
+floating_point ids --std: exit 0 out 3883696593 err 4294967295
 floating_point build --std: exit 0
 floating_point run: exit 0 out 136841971
 math_floats check --std: exit 0 out 4294967295 err 4294967295
-math_floats ids --std: exit 0 out 4059041987 err 4294967295
+math_floats ids --std: exit 0 out 3591100177 err 4294967295
 math_floats build --std: exit 0
 math_floats run: exit 0 out 2329874702
 linalg_hand_checked check --std: exit 0 out 4294967295 err 4294967295
-linalg_hand_checked ids --std: exit 0 out 1252848681 err 4294967295
+linalg_hand_checked ids --std: exit 0 out 3971163577 err 4294967295
 linalg_hand_checked build --std: exit 0
 linalg_hand_checked run: exit 0 out 2366358789
 ed25519 check --std: exit 0 out 4294967295 err 4294967295
-ed25519 ids --std: exit 0 out 2508498673 err 4294967295
+ed25519 ids --std: exit 0 out 3137917321 err 4294967295
 ed25519 build --std: exit 0
 ed25519 run: exit 0 out 1946124422
 assert check without --std: exit 1

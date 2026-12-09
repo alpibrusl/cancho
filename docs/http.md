@@ -2,7 +2,7 @@
 
 > **Status: built.** `std/http.cho` (request parser, percent-decoding, query
 > lookup, response head) and `std/route.cho` (method + path to a route id);
-> tests `tests/lex/http_test.cho` (8) and `route_test.cho` (2), run by
+> tests `tests/lex/http_test.cho` (16) and `route_test.cho` (9), run by
 > `cancho test`; `conformance/http.rs`; drivers under `tests/programs/`.
 > No sockets, no allocation of their own beyond the router's tables. §6 is
 > the evidence, §7 the numbers.
@@ -134,24 +134,61 @@ one reachability can drop.
 r = route.add(heap, r, "GET", "/health", 1);
 r = route.add(heap, r, "GET", "/users/:id/posts/:post", 2);
 r = route.add(heap, r, "GET", "/files/*path", 3);
+r = route.add(heap, r, "POST", "/tasks/{id}:cancel", 4);
 ```
 
 `:name` is one non-empty segment; `*name`, last only, is the rest of the
-path, even empty. Parameters come back as `(start, end)` ranges of the path
+path, even empty; `{name}` is a parameter that may have literal text before
+it, after it, or both, in one segment (`{id}:cancel`, `v{n}`,
+`{name}.json`; `{id}` alone is `:id`, §5.2). Parameters come back as `(start, end)` ranges of the path
 in pattern order, in a table of `2 * most_params(router)` ints.
 
 **All the rules**, because a router with a hidden rule is a router with a
 security bug:
 
-1. **Static first.** A pattern with no parameter is found by hash. Only if
-   no static route has the path are the others tried.
-2. **Of the parameterised, the one added first that fits wins.** Not the
-   most specific; the first. Order is the one thing a reader can see.
+1. **Static by hash.** A pattern with no parameter is found by hash, and
+   claims its path (rule 2): if a static route has the path, no
+   parameterised route is tried for it, under any method.
+2. **The most specific pattern that fits claims the path; then the one
+   added first wins.** Two patterns are compared segment by segment from
+   the left, and the first segment whose kinds differ decides: a literal
+   (`recent`) is more specific than literal text beside a parameter
+   (`{id}:cancel`, `v{n}`), which is more specific than a bare parameter
+   (`:id`, `{id}`), which is more specific than a rest (`*path`). Of the
+   routes whose pattern fits the path under any method, only those that
+   rank with the most specific one are tried, whatever order the routes
+   were added in; of those, the first added that fits with the method
+   wins. So with `GET /shelves/{s}/books/recent` and `GET|POST
+   /shelves/{s}/books/{isbn}`, `GET /shelves/x/books/recent` is the first route
+   (not the second with `isbn` `recent`), and `POST /shelves/x/books/recent` is
+   a 405 whose `allowed` is `GET`; with `GET /items/latest` and `GET|DELETE
+   /items/{id}`, `DELETE /items/latest` is a 405 too. With only `GET
+   /tasks/{id}` and `POST /tasks/{id}:cancel`, `GET /tasks/7:cancel` is a
+   405 whose `allowed` is `POST`, and `/tasks/{id}` alone takes `7:cancel`
+   whole. The leftmost difference decides, not the number of literals:
+   `/a/b/:y` wins `/a/b/c` from `/a/:x/c`. Two patterns of the same kinds
+   (`/n/{a}.b` and `/n/a.{b}`, both fitting `/n/a.b`) are decided by order.
+   *Why a claim and not only a preference:* the more specific template is
+   another resource (OpenAPI matches concrete paths before templated ones,
+   and writes the two as two paths), so a method it lacks is that
+   resource's 405, not a request to the broader route with an odd value;
+   and `allowed` must list what `find` routes, or a 405 and an `OPTIONS`
+   say otherwise than the document. *What changed:* this rule was "the
+   first added wins" with one exception (literal text beside a parameter,
+   §5.2), and a static route fell through to a parameterised one under
+   another method. Under that rule, `GET /shelves/{s}/books/{isbn}`
+   declared before `GET /shelves/{s}/books/recent` means the second is never
+   reached (cancho-web answered 422 for the `isbn` `recent`), and the 405
+   of those paths says `Allow: GET, POST`, which Schemathesis reports as
+   ST205. Order is something a reader can see, but OpenAPI does not give
+   operations an order, so a layer built on a document cannot keep it.
 3. **The path is matched as sent.** `%`-escapes are *not* decoded first:
    `/%75sers` does not match `/users`. The parameters are raw ranges;
    decode them with `http.percent_decode`. Exactly one spelling of a path
    reaches a route, which is what keeps a proxy's access rule and this
-   router from disagreeing about which route it was.
+   router from disagreeing about which route it was. The prefix and suffix
+   of a `{name}` are matched as sent too: `/tasks/7%3Acancel` does not fit
+   `/tasks/{id}:cancel`, and fits `/tasks/{id}` with the raw `7%3Acancel`.
 4. **No normalisation.** `/a/` is not `/a`; `/a//b` is not `/a/b`; an empty
    segment matches no `:param`; no redirect is issued.
 5. **Methods are exact and case-sensitive** (RFC 9110 §9.1). `get` is not
@@ -173,10 +210,20 @@ security bug:
    router test against the reference matcher now also asks what a 405 would list,
    with `/` in the table in every run, and `tests/lex/route_test.cho` has the
    reduced case; both fail on the old `matches`, **measured**.)*
+8. **One parameter a segment, and braces are syntax.** A segment that does
+   not begin with `:` or `*` and holds a `{` or a `}` must be a prefix, one
+   `{`, a non-empty name, one `}` and a suffix, with no other brace. `{a}-{b}`
+   is refused: `x-y-z` splits two ways and no rule here picks one. A `{` or
+   `}` in a pattern was literal text before §5.2; no pattern in the
+   repository had one (`grep`), and no valid request target holds one
+   unescaped (RFC 3986 §2).
 
-A malformed pattern, an id below zero, an empty method, or a second static
-route for the same method and path **traps at registration** -- the program
-is wrong, and a table is written once, at start.
+A malformed pattern (rule 8's included), an id below zero, an empty method,
+or a second static route for the same method and path **traps at
+registration** -- the program is wrong, and a table is written once, at
+start. Two parameterised patterns that fit the same paths under one method
+(`/a/{x}` and `/a/:y`) are both taken, and the second is never reached;
+a layer that declares routes, as cancho-web does, can refuse them itself.
 
 **How lookup scales.** Parameterised routes are indexed by their first
 literal segment, so a table of a thousand `/svc17/items/:id` routes costs a
@@ -206,18 +253,94 @@ each mutated four ways and cut once, plus overflow sizes -- every one of the six
 outcomes reached; and two mutations of the decoder (nine digits allowed; a
 trailer treated as "wait") each failing it.
 
+### 5.2 A parameter that is part of a segment
+
+Asked by cancho-web, whose operations are written as OpenAPI paths: the
+custom-method style `POST /tasks/{id}:cancel` (Google's API design guide,
+AIP-136) and a format suffix `GET /files/{name}.json` are both valid OpenAPI
+3.1 path templates, and `:name`, a whole segment, could not say them: the
+`:` that starts a parameter cannot also end one.
+
+* **Syntax.** `{name}` inside a segment, with literal text before it, after
+  it, or neither. `:name` and `*name` keep their meaning, so no existing
+  pattern changes (rule 8 for the braces).
+* **Matching.** A path segment fits `prefix{name}suffix` when it starts with
+  the prefix, ends with the suffix, and has at least one byte between them;
+  that byte range is the parameter, as a range of the raw path like any other.
+  The suffix is anchored at the end, so `a.json.json` against `{name}.json`
+  is `a.json`. A value never holds a `/`: it is inside one segment.
+* **Precedence** is rule 2: literal text beside a parameter ranks between
+  a literal and a bare parameter, so `{id}:cancel` claims `7:cancel` from
+  `{id}`, whichever was added first. A first version preferred the narrow
+  route only among the routes that fit with the request's method, so `GET
+  /items/2:archive` fell through to `GET /items/{id}` with `id`
+  `2:archive`, and `OPTIONS` listed `GET, POST`; Schemathesis, reading
+  cancho-web's document, refused that `Allow` (ST205, "undocumented methods
+  advertised: GET" for `OPTIONS /items/{id}:archive`), which is how the
+  claim was arrived at. A second version kept the claim to that one case
+  and left every other overlap to order; the same failure, on a literal
+  segment beside a parameter one, is why rule 2 is now general.
+* **Indexing.** A route whose first segment holds a `{` is not indexed by its
+  first segment (it is with the routes that begin with a parameter): `/v{n}`
+  cannot be found by the hash of `v1`.
+* **Cost.** The record keeps eight ints. For a path no static route has,
+  `find` makes two passes over the candidates (the bucket and the routes
+  that begin with a parameter): one to find the most specific that fits,
+  one for the first of its rank with the method; comparing two patterns
+  walks their segments. `allowed` does the same over every route. Not
+  measured.
+* **Evidence.** `tests/lex/route_test.cho` has three tests for it (the
+  shapes, an empty value, a missing or escaped suffix, the claim both ways
+  round, in a bucket and among the routes that begin with a parameter, a 405
+  under a claim and what `allowed` lists, two narrow routes, a bare route
+  taking `7:other`; and rule 2 in general: a literal segment added after a
+  parameter, a static path and a parameter, the leftmost difference
+  deciding, a literal over literal text beside a parameter, a parameter
+  over a rest, a route that begins with a parameter outranked by one in the
+  bucket, the root and a first-segment rest). The reference matcher
+  (`tests/programs/route_reference.awk`) implements rule 2 from this text,
+  generates `{p}:x`, `v{p}`, `{p}.j` and `{p}` segments and queries such as
+  `7:x`, `v2`, `a.j` and `:x`, and every run adds `GET /a/{p1}` before
+  `POST /a/{p1}:x` and `GET /a/v{p1}`, and `PUT /c/{p1}/{p2}` before `GET
+  /c/{p1}/a`, and asks one query in twenty under each of `/a/` and `/c/`:
+  27, 28 and 23 of its answers are a narrow route winning over the bare one
+  added before it, 34, 37 and 36 the literal `a` winning over `{p2}`, and
+  83, 116 and 49 a 405 for a method that only a less specific route that
+  fits has (seeds 37006, 12345, 777). The router of the first version of
+  rule 2 disagrees with it on 131, 176 and 75 answers.
+  `tests/commands/http.sh` has seven malformed brace patterns that must
+  trap. **Mutants**, applied one at a time to `std/route.cho` (a script
+  outside the repository): 19 of the precedence code (a rest ranked with a
+  parameter; `{id}` ranked as partial; a partial ranked as bare; a literal
+  ranked as partial; a prefix alone ranked as bare; the root's empty segment
+  ranked low; no pattern more specific than another; the less specific
+  winning; only the first segment compared; a static path falling through;
+  the most specific looked for only in the bucket, or only among the routes
+  that begin with a parameter, or taken as the first that fits; the
+  outranked routes of the bucket, or of the wildcards, still tried; a
+  claimed path a 404 under another method; a 405 listing outranked routes,
+  deduplicating against one, or taking the first that fits as the most
+  specific) each fail `route_test.cho`, and 15 of them the reference
+  matcher on its own; 8 of the matching code (an empty value taken; the
+  prefix or the suffix not compared; the value's start or end at the
+  segment's; a braced first segment indexed; a braced segment read as a
+  literal; a braced parameter not counted) each fail both; 6 of
+  the refusals (two `{` taken, an empty name, a lone `{`, a `}` before any
+  `{`, two `}`, the brace check skipped) each let one of the seven misuse
+  patterns through.
+
 ## 6. Evidence
 
 | Check | Result |
 |---|---|
 | 8 parser tests: every refusal code, **with its exact position**; agreeing duplicate `Content-Length`; chunked; the keep-alive rules for 1.0 and 1.1; pipelining stops at the blank line; table too small; a head that never ends; percent-decoding and the query; the response bytes | pass, both backends |
-| 2 router tests: static, parameterised, rest, 405, trailing/doubled slashes, escapes not decoded, priority | pass, both backends |
+| 9 router tests: static, parameterised, rest, 405, trailing/doubled slashes, escapes not decoded, priority, the root route, typed and decoded parameters, a parameter beside literal text (§5.2) and rule 2, narrow and general | pass |
 | **Parser vs `httparse`**: 600 generated valid requests (random methods, targets, 0-6 headers with arbitrary whitespace and values, optional length/chunked/close), each mutated four ways and cut once, 3,600 inputs | **1,089 accepted, every one with the same body offset, method, target, version, header count and every header name and value bytes as `httparse`**; 1,499 incomplete (and where `httparse` has a whole request, it is because of a bare line feed, which this refuses); none of the rest accepted by `httparse` unless counted in the next row |
 | ...where this refuses what `httparse` accepts | 55 inputs, all in the categories §3 names: code 6 (21), 11 (17), 12 (9), 2 (4), 8 (4). The test fails for any other code |
 | **Never looser**: this accepting what `httparse` refuses | 0 |
 | **No trap on any bytes**: 1,500 random byte strings (a fifth fully random, the rest from the grammar's own alphabet, NULs and 0xff included) | driver exits 0 |
-| **Router vs a reference matcher** written from §5 alone: 13 routes, 4,000 queries | every answer and every parameter range agrees; 282 matched, 374 wrong method, 3,344 no route |
-| 12 misuse programs (bad pattern, negative id, empty method, duplicate static, header injection, bad status, negative length) | each dies of SIGILL |
+| **Router vs a reference matcher** written from §5 alone: 14 random routes, five fixed ones (rule 2) and the root route, 4,000 queries and 1,200 `Allow` lists, three seeds | every answer, every parameter range and every `Allow` list agrees; seed 37006: 772 matched, 910 wrong method, 2,318 no route; 27 narrow and 34 literal winners and 83 405s decided by rule 2 |
+| 29 misuse programs (bad pattern, seven malformed braces, negative id, empty method, duplicate static, header injection, bad status, negative length, bad extra header lines) | each dies of SIGILL |
 
 Two things worth saying about how the first of those went. The parser
 differential **passed the first time it ran**, which is a reason to read the

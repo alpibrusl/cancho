@@ -21,13 +21,25 @@ import std.vec;
 //     /health              a literal path
 //     /users/:id           `:name` matches exactly one non-empty segment
 //     /files/*path         `*name`, last only, matches the rest, even if empty
+//     /tasks/{id}:cancel   `{name}` with literal text beside it: one parameter
+//     /files/{name}.json   in a segment, between a prefix and a suffix that
+//     /v{n}/items          must be there as written (`{id}` alone is `:id`)
 //
 // Matching rules, all of them, because a router with a hidden rule is a
 // router with a security bug:
 //
-//   * **Static first.** A pattern with no parameters is found by hash;
-//     only if no static route has the path are the parameterised routes
-//     tried, and of those the one **added first** that fits wins. They
+//   * **The most specific pattern that fits claims the path**, under
+//     every method, whatever order the routes were added in. Patterns
+//     are compared segment by segment from the left; at the first
+//     segment where they differ, a literal (`recent`) beats literal text
+//     beside a parameter (`{id}:cancel`), which beats a bare parameter
+//     (`:id`, `{id}`), which beats a rest (`*path`). Only the routes
+//     whose pattern ranks with the most specific one that fits are tried:
+//     with `GET /s/{s}/recent` and `GET|POST /s/{s}/{isbn}`, `GET
+//     /s/x/recent` is the first, and `POST /s/x/recent` a 405 that allows
+//     `GET`. A static pattern outranks every other, and is found by hash.
+//     Among the routes tried, the one **added first** that fits with the
+//     method wins. Parameterised routes
 //     are indexed by their first literal segment, so a table of a thousand
 //     `/svc17/...` routes costs a lookup the same as a table of ten; only
 //     routes that share a first segment, or begin with a parameter, are
@@ -40,6 +52,11 @@ import std.vec;
 //     from disagreeing about which one that is.
 //   * **No normalisation.** `/a/` is not `/a`; `/a//b` is not `/a/b`; an
 //     empty segment matches no `:param`.
+//   * **One parameter a segment.** `{a}-{b}` could split `x-y-z` two
+//     ways, so it is refused (a trap, like any malformed pattern), as are
+//     an empty name `{}` and a brace without its partner. The value of a
+//     `{name}` is never empty and never holds a `/`; the prefix and suffix
+//     are compared as sent, so `%3A` is not the `:` of `{id}:cancel`.
 //   * **Methods are exact and case-sensitive** (RFC 9110 §9.1).
 //   * **405 is not 404.** A path some route has under another method
 //     answers `-2`, a path no route has answers `-1`.
@@ -52,7 +69,7 @@ pub res struct Router {
     exact: map.Map[int],
     // Eight ints a route: where its method starts in `text`, the method's
     // length, where its pattern starts, the pattern's length, the id, 1 if
-    // it is static, the next older route with the same static path (or -1),
+    // it is static (0 if not), the next older route with the same static path (or -1),
     // and the next older parameterised route with the same first segment
     // (or -1).
     routes: vec.Vec[int],
@@ -125,10 +142,131 @@ fn analyse[&p](pattern: &p [byte]) -> [] int {
                 return 0 - 1;
             }
             count = count + 1;
+        } else {
+            let braced = braces(pattern[at..end]);
+            if braced < 0 {
+                return 0 - 1;
+            }
+            count = count + braced;
         }
         at = end + 1;
     }
     return count;
+}
+
+// How many `{name}` parameters a segment that does not begin with `:` or
+// `*` has: 0 (a literal), 1, or -1 if its braces are not one `{`, a
+// non-empty name, and one `}` (`docs/http.md` §5 rule 8).
+fn braces[&s](segment: &s [byte]) -> [] int {
+    var open = 0 - 1;
+    var close = 0 - 1;
+    var i = 0;
+    while i < len(segment) {
+        let c = int_of(segment[i]);
+        if c == 123 {
+            if open >= 0 {
+                return 0 - 1;
+            }
+            open = i;
+        } else if c == 125 {
+            if close >= 0 || open < 0 {
+                return 0 - 1;
+            }
+            close = i;
+        }
+        i = i + 1;
+    }
+    if open < 0 {
+        return 0;
+    }
+    if close < open + 2 {
+        return 0 - 1;
+    }
+    return 1;
+}
+
+// Where the `{` of the segment `pattern[from..to]` is, or -1.
+fn open_brace[&p](pattern: &p [byte], from: int, to: int) -> [] int {
+    var i = from;
+    while i < to {
+        if int_of(pattern[i]) == 123 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Whether the first segment of `pattern` (which `analyse` accepted) is, or
+// holds, a parameter: such a route cannot be indexed by its first segment.
+fn first_is_param[&p](pattern: &p [byte]) -> [] bool {
+    if len(pattern) < 2 {
+        return false;
+    }
+    let c = int_of(pattern[1]);
+    if c == 58 || c == 42 {
+        return true;
+    }
+    var end = 1;
+    while end < len(pattern) && int_of(pattern[end]) != 47 {
+        end = end + 1;
+    }
+    return open_brace(pattern, 1, end) >= 0;
+}
+
+// How specific the segment `pattern[from..to]` (of a pattern `analyse`
+// accepted) is: 3 a literal, 2 literal text beside a `{name}`, 1 a bare
+// parameter (`:name`, `{name}`), 0 a rest (`*name`) -- `docs/http.md` §5
+// rule 2. The root's one empty segment is a literal.
+fn segment_rank[&p](pattern: &p [byte], from: int, to: int) -> [] int {
+    if to == from {
+        return 3;
+    }
+    let c = int_of(pattern[from]);
+    if c == 42 {
+        return 0;
+    }
+    if c == 58 {
+        return 1;
+    }
+    let open = open_brace(pattern, from, to);
+    if open < 0 {
+        return 3;
+    }
+    if open == from && int_of(pattern[to - 1]) == 125 {
+        return 1;
+    }
+    return 2;
+}
+
+// Which of two patterns `analyse` accepted is the more specific: 1 if `a`,
+// -1 if `b`, 0 if neither -- at the first segment, from the left, whose
+// ranks differ, the higher rank (rule 2). Two patterns that both fit a
+// path are only ever compared, so a shorter one has a rest where they part.
+fn specificity[&a, &b](a: &a [byte], b: &b [byte]) -> [] int {
+    var pa = 1;
+    var pb = 1;
+    while pa <= len(a) && pb <= len(b) {
+        var ea = pa;
+        while ea < len(a) && int_of(a[ea]) != 47 {
+            ea = ea + 1;
+        }
+        var eb = pb;
+        while eb < len(b) && int_of(b[eb]) != 47 {
+            eb = eb + 1;
+        }
+        let ra = segment_rank(a, pa, ea);
+        let rb = segment_rank(b, pb, eb);
+        if ra > rb {
+            return 1;
+        }
+        if rb > ra {
+            return 0 - 1;
+        }
+        pa = ea + 1;
+        pb = eb + 1;
+    }
+    return 0;
 }
 
 // Whether `path` fits `pattern` (which `analyse` accepted), writing each
@@ -165,8 +303,30 @@ fn matches[&p, &q, &t](pattern: &p [byte], path: &q [byte], params: &!t [int]) -
             params[2 * k] = q;
             params[2 * k + 1] = qe;
             k = k + 1;
-        } else if !bytes.equal(pattern[p..pe], path[q..qe]) {
-            return false;
+        } else {
+            let open = open_brace(pattern, p, pe);
+            if open < 0 {
+                if !bytes.equal(pattern[p..pe], path[q..qe]) {
+                    return false;
+                }
+            } else {
+                // `prefix{name}suffix`: both as written, and a value of at least one byte between them.
+                var close = open + 1;
+                while int_of(pattern[close]) != 125 {
+                    close = close + 1;
+                }
+                let before = open - p;
+                let after = pe - close - 1;
+                if qe - q < before + after + 1 {
+                    return false;
+                }
+                if !bytes.equal(pattern[p..open], path[q..q + before]) || !bytes.equal(pattern[close + 1..pe], path[qe - after..qe]) {
+                    return false;
+                }
+                params[2 * k] = q + before;
+                params[2 * k + 1] = qe - after;
+                k = k + 1;
+            }
         }
         p = pe;
         q = qe;
@@ -241,7 +401,7 @@ pub fn add[&h, &m, &p](heap: &!h Heap, router: Router, method: &m [byte], patter
         first_end = first_end + 1;
     }
     var in_bucket = 0 - 1;
-    if shape > 0 && int_of(pattern[1]) != 58 && int_of(pattern[1]) != 42 {
+    if shape > 0 && !first_is_param(pattern) {
         borrow bk as &b in {
             in_bucket = map.get(b, pattern[1..first_end], 0 - 1);
         }
@@ -249,7 +409,7 @@ pub fn add[&h, &m, &p](heap: &!h Heap, router: Router, method: &m [byte], patter
     rt = vec.push(heap, rt, in_bucket);
     if shape == 0 {
         ex = map.put(heap, ex, pattern, index);
-    } else if int_of(pattern[1]) == 58 || int_of(pattern[1]) == 42 {
+    } else if first_is_param(pattern) {
         wl = vec.push(heap, wl, index);
     } else {
         bk = map.put(heap, bk, pattern[1..first_end], index);
@@ -278,6 +438,52 @@ fn relation[&r, &t, &m, &p, &q](router: &r Router, text: &t [byte], route: int, 
     return 1;
 }
 
+// Whether the pattern of `route` fits `path`, whatever the method.
+fn fits[&r, &t, &p, &q](router: &r Router, text: &t [byte], route: int, path: &p [byte], params: &!q [int]) -> [] bool {
+    let ps = vec.get(router.routes, route * 8 + 2);
+    let pl = vec.get(router.routes, route * 8 + 3);
+    return matches(text[ps..ps + pl], path, params);
+}
+
+// How the patterns of two routes compare (`specificity`).
+fn outranks[&r, &t](router: &r Router, text: &t [byte], a: int, b: int) -> [] int {
+    let sa = vec.get(router.routes, a * 8 + 2);
+    let la = vec.get(router.routes, a * 8 + 3);
+    let sb = vec.get(router.routes, b * 8 + 2);
+    let lb = vec.get(router.routes, b * 8 + 3);
+    return specificity(text[sa..sa + la], text[sb..sb + lb]);
+}
+
+// The parameterised route whose pattern is the most specific of those that
+// fit `path` under any method (the first added of equals), or -1: the
+// path is its pattern's (`docs/http.md` §5 rule 2).
+fn claimant[&r, &t, &p, &q](router: &r Router, text: &t [byte], path: &p [byte], params: &!q [int]) -> [] int {
+    var first_end = 1;
+    while first_end < len(path) && int_of(path[first_end]) != 47 {
+        first_end = first_end + 1;
+    }
+    var top = 0 - 1;
+    var at = 0 - 1;
+    if len(path) > 1 {
+        at = map.get(router.buckets, path[1..first_end], 0 - 1);
+    }
+    while at >= 0 {
+        if fits(router, text, at, path, params) && (top < 0 || outranks(router, text, at, top) > 0) {
+            top = at;
+        }
+        at = vec.get(router.routes, at * 8 + 7);
+    }
+    var i = 0;
+    while i < vec.size(router.wild) {
+        let route = vec.get(router.wild, i);
+        if fits(router, text, route, path, params) && (top < 0 || outranks(router, text, route, top) > 0) {
+            top = route;
+        }
+        i = i + 1;
+    }
+    return top;
+}
+
 // Find the route for `method` and `path`.
 //
 // Answers the route's id; `-1` if no route has this path under any method;
@@ -287,24 +493,31 @@ fn relation[&r, &t, &m, &p, &q](router: &r Router, text: &t [byte], route: int, 
 // is untouched by a static match.
 pub fn find[&r, &m, &p, &t](router: &r Router, method: &m [byte], path: &p [byte], params: &!t [int]) -> [] int {
     let text = buffer.bytes(router.text);
-    var known = false;
 
-    // Static routes: one hash lookup, then the (short) chain of methods.
+    // Static routes: one hash lookup, then the (short) chain of methods. A
+    // static pattern is the most specific there is, so it claims the path.
     var at = map.get(router.exact, path, 0 - 1);
-    while at >= 0 {
-        let ms = vec.get(router.routes, at * 8);
-        let ml = vec.get(router.routes, at * 8 + 1);
-        if bytes.equal(text[ms..ms + ml], method) {
-            return vec.get(router.routes, at * 8 + 4);
+    if at >= 0 {
+        while at >= 0 {
+            let ms = vec.get(router.routes, at * 8);
+            let ml = vec.get(router.routes, at * 8 + 1);
+            if bytes.equal(text[ms..ms + ml], method) {
+                return vec.get(router.routes, at * 8 + 4);
+            }
+            at = vec.get(router.routes, at * 8 + 6);
         }
-        known = true;
-        at = vec.get(router.routes, at * 8 + 6);
+        return 0 - 2;
     }
 
     // Parameterised routes: those sharing the path's first segment, and the
-    // wildcards. The winner is the one added first that fits with this
-    // method; every candidate is looked at, because the two lists are each
-    // in order but not merged.
+    // wildcards. Only those that rank with the most specific one that fits
+    // (rule 2); the winner is the one added first of those that fit with
+    // this method; every candidate is looked at, because the two lists are
+    // each in order but not merged.
+    let top = claimant(router, text, path, params);
+    if top < 0 {
+        return 0 - 1;
+    }
     var first_end = 1;
     while first_end < len(path) && int_of(path[first_end]) != 47 {
         first_end = first_end + 1;
@@ -315,22 +528,16 @@ pub fn find[&r, &m, &p, &t](router: &r Router, method: &m [byte], path: &p [byte
         bucket = map.get(router.buckets, path[1..first_end], 0 - 1);
     }
     while bucket >= 0 {
-        let r = relation(router, text, bucket, method, path, params);
-        if r == 2 && (best < 0 || bucket < best) {
+        if (best < 0 || bucket < best) && outranks(router, text, bucket, top) == 0 && relation(router, text, bucket, method, path, params) == 2 {
             best = bucket;
-        } else if r == 1 {
-            known = true;
         }
         bucket = vec.get(router.routes, bucket * 8 + 7);
     }
     var i = 0;
     while i < vec.size(router.wild) {
         let route = vec.get(router.wild, i);
-        let r = relation(router, text, route, method, path, params);
-        if r == 2 && (best < 0 || route < best) {
+        if (best < 0 || route < best) && outranks(router, text, route, top) == 0 && relation(router, text, route, method, path, params) == 2 {
             best = route;
-        } else if r == 1 {
-            known = true;
         }
         i = i + 1;
     }
@@ -339,37 +546,41 @@ pub fn find[&r, &m, &p, &t](router: &r Router, method: &m [byte], path: &p [byte
         relation(router, text, best, method, path, params);
         return vec.get(router.routes, best * 8 + 4);
     }
-    if known {
-        return 0 - 2;
-    }
-    return 0 - 1;
+    // `top` fits the path, under another method.
+    return 0 - 2;
 }
 
 // The methods some route has for `path`, as `GET, POST` appended to `out` --
 // what a 405 must tell the client in its `Allow` header (RFC 9110 §15.5.6).
 // Registration order, each method once; nothing is appended for a path no
-// route has. `params` is `find`'s scratch table.
+// route has. A method is listed when `find` would route it: only the routes
+// whose pattern ranks with the most specific one that fits the path are
+// (rule 2). `params` is `find`'s scratch table.
 pub fn allowed[&h, &r, &p, &t](heap: &!h Heap, router: &r Router, path: &p [byte], params: &!t [int], out: buffer.Buffer) -> [heap] buffer.Buffer {
     let text = buffer.bytes(router.text);
-    var o = out;
-    var wrote = false;
     let n = vec.size(router.routes) / 8;
+    var top = 0 - 1;
     var i = 0;
     while i < n {
-        let ps = vec.get(router.routes, i * 8 + 2);
-        let pl = vec.get(router.routes, i * 8 + 3);
-        if matches(text[ps..ps + pl], path, params) {
+        if fits(router, text, i, path, params) && (top < 0 || outranks(router, text, i, top) > 0) {
+            top = i;
+        }
+        i = i + 1;
+    }
+    var o = out;
+    var wrote = false;
+    i = 0;
+    while top >= 0 && i < n {
+        if outranks(router, text, i, top) == 0 && fits(router, text, i, path, params) {
             let ms = vec.get(router.routes, i * 8);
             let ml = vec.get(router.routes, i * 8 + 1);
-            // Already listed by an earlier route that fits too?
+            // Already listed by an earlier route that is tried too?
             var seen = false;
             var j = 0;
             while j < i && !seen {
-                let qs = vec.get(router.routes, j * 8 + 2);
-                let ql = vec.get(router.routes, j * 8 + 3);
                 let ns = vec.get(router.routes, j * 8);
                 let nl = vec.get(router.routes, j * 8 + 1);
-                if bytes.equal(text[ns..ns + nl], text[ms..ms + ml]) && matches(text[qs..qs + ql], path, params) {
+                if bytes.equal(text[ns..ns + nl], text[ms..ms + ml]) && outranks(router, text, j, top) == 0 && fits(router, text, j, path, params) {
                     seen = true;
                 }
                 j = j + 1;
