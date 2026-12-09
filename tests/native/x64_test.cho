@@ -23,13 +23,18 @@ fn first[&b](b: &b [byte], n: int) -> [] int {
 fn test_a_few_instructions_everyone_knows() -> [] int {
     region r {
         let b = alloc_slice[r](16, byte_of(0));
-        // ret; ud2; nop; push rbp; mov rbp, rsp; pop rbp; leave.
+        // ret; ud2; nop; in; out; push rbp; mov rbp, rsp; pop rbp; leave.
         test.assert_eq(x64.plain(b, 0, 0), 1);
         test.assert_eq(first(b, 1), 0xc3);
         test.assert_eq(x64.plain(b, 0, 1), 2);
         test.assert_eq(first(b, 2), 0x0f0b);
         test.assert_eq(x64.plain(b, 0, 3), 1);
         test.assert_eq(first(b, 1), 0x90);
+        // in al, dx; out dx, al (docs/x86-ports.md)
+        test.assert_eq(x64.plain(b, 0, 7), 1);
+        test.assert_eq(first(b, 1), 0xec);
+        test.assert_eq(x64.plain(b, 0, 8), 1);
+        test.assert_eq(first(b, 1), 0xee);
         test.assert_eq(x64.stack(b, 0, 0, x64.rbp()), 1);
         test.assert_eq(first(b, 1), 0x55);
         test.assert_eq(x64.mov_rr(b, 0, 8, x64.rbp(), x64.rsp()), 3);
@@ -112,7 +117,7 @@ fn test_operands_out_of_range_are_refused() -> [] int {
         test.assert_eq(x64.call(b, 0, 0 - 9223372036854775807 - 1), no);
         test.assert_eq(x64.branch_r(b, 0, 2, 0), no);
         test.assert_eq(x64.stack(b, 0, 2, 0), no);
-        test.assert_eq(x64.plain(b, 0, 7), no);
+        test.assert_eq(x64.plain(b, 0, 9), no);
         test.assert_eq(x64.plain(b, 0, 0 - 1), no);
         test.assert_eq(x64.atomic(b, 0, 3, 8, good, 0), no);
         test.assert_eq(x64.bit_count(b, 0, 5, 8, 0, 0), no);
