@@ -971,7 +971,7 @@ of slice 1.
 * It does not make `--no-gate` safe: on a gated branch `--no-gate` is refused `ref-protected`, as section 3 says of a
   protected ref.
 
-## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(designed; nothing built)*
+## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(slice 1 built: `proposal open|update|body|decide|show|list` and `verify` of the chain; no command is refused or moved because of a proposal yet)*
 
 A pull request is where a change, the request it answers, a review and a person's decision meet. Forge writes that as
 `pr.md` plus journal records and asks GitHub to open the PR (`forge company pr`); if the store is the source of record,
@@ -995,7 +995,7 @@ way yet to say "this branch moves only through a decision".
 
 A proposal is **a chain of immutable records** under the ref `proposals/ID`, built as the attestation chain is (a new
 object kind `proposal`; `verify` walks it with the same checks). `ID` is the id of the first record, so a proposal is named
-by what opened it. A record is one line of JSON in a fixed order; `previous` names the one before; `key` and `signature`
+by what opened it (the `proposal` field of that record is therefore empty, and every later record carries `ID`). A record is one line of JSON in a fixed order; `previous` names the one before; `key` and `signature`
 are present on a decision and optional on the others:
 
 ```
@@ -1007,7 +1007,7 @@ are present on a decision and optional on the others:
 | `open` | `target` (`heads/main`), `base` (the target's head when opened), `head` (a change), `request` (blob id) | the change asked to land and what it answers. `request` is the text the person or the issue gave; when the head's intent has one, `request` is that intent's prompt, copied once so the proposal does not depend on a change staying readable |
 | `update` | `head`, `retry_of` (the head it replaces) | the head moved: a retry or a revision. All earlier decisions stop applying (25.3). The two heads are both in the chain, which is "the two, when there is a retry" |
 | `review` | `items` (blob id), `count`, `blocking` | review items, a blob of one JSON line per item: `{"path":P,"decl":D,"severity":"blocking\|note","text":T}` (`decl` and `path` optional). Anyone, agent or person, may add one; a `review` does not decide |
-| `decision` | `decision` (`accepted`, `refused` or `changes-requested`), `head`, `base`, `seen`, `reason` (blob id, optional) | a decision about **one head**, signed (25.3) |
+| `decision` | `decision` (`accepted`, `refused` or `changes-requested`), `target`, `head`, `base`, `seen`, `reason` (blob id, optional) | a decision about **one head**, signed (25.3); `target` is in it because the signature covers it (25.3 said so; the table did not) |
 
 The gate results are **not copied**: they are the head change's attestation chain (section 11, #899). A decision records
 `seen`, the id of that chain's last link when it was made, so the decision covers exactly the evidence the decider saw; an
@@ -1033,7 +1033,7 @@ A proposal is never rewritten and never deleted by a command; `gc` keeps what a 
 ### 25.3 A decision is a signature over one head
 
 The signed bytes are the record up to and including the key, closed with `}`, as for an attestation: so the signature
-covers `proposal`, `decision`, `head`, `base`, `seen`, `target`, `previous` and `time`. A decision is therefore about the
+covers `proposal`, `decision`, `target`, `head`, `base`, `seen`, `reason`, `previous` and `time`. A decision is therefore about the
 exact tree that would land (a head) on the exact base it was read against, with the evidence it saw. An `update` makes every
 decision before it **stale**: `proposal merge` considers only decisions after the last `update`, and `show` lists the earlier
 ones as `stale`. This is the answer to the 24 of 38: a head that changed is a head nobody approved.
@@ -1091,9 +1091,16 @@ history says what was decided. `show` after a merge says `merged` and the change
 
 ### 25.7 Slices, and what each measures
 
-1. The record kind, `open`, `update`, `show`, `list`, `verify` of a proposal chain, `proposal body`/`decide`, no
-   enforcement yet. **Measured:** a decision is under 700 bytes; `decide` and `show` of a 10-record proposal under 50 ms
-   (the figures of section 11 for attestations were 600 bytes and under 20 ms; this is to be measured, not inferred).
+1. **Built:** the record kind, `proposal open --target BRANCH --head REV [--request TEXT]`, `update ID --head REV`, `body ID --decision D --public KEY [--reason TEXT] [--time N]`, `decide ID --decision D (--key NAME |
+   --public KEY --signature SIG) [--reason TEXT] [--time N]`, `show ID`, `list [--target BRANCH] [--open]`, and `verify` of every chain (a record that is not its id, not a record of this module, signed wrongly, of another
+   proposal, or a chain that does not start at its name is `chain-broken`); `vcsproposal.cho`, `tests/commands/vcs_proposal.sh`. **What differs from the design above, corrected here:** the request and the reason are
+   given as text (`--request`, `--reason`) and stored as a blob, not read from a file (`--request-file` and `--reason-file` are not built); the `review` kind and `proposal review` are not built (slice 3), so a record
+   is `open`, `update` or `decision`; a refused decision closes the proposal (`proposal-closed` on `update` and `decide`), which the design said only for `update`; `show` prints `next` (`decide`, `update`, `merge` or `open`)
+   but no `mergeable` (there is no `merge` to ask it of); a decision is read back only if it is signed, an `open` or an `update` may be. **Not enforced:** who the key is (no `approvers/BRANCH`), `distinct`, and the
+   base and the head of a decision against the target: slice 2. **Measured** *(2026-12-09, Linux x86-64)*: a signed decision is 615 bytes in the store (690 with a reason), an `open` 301; `show`, `decide` and `verify` of
+   a proposal of 11 records take 5 to 9 ms each (the target was under 50). The bytes `body` prints are the bytes signed: a signature OpenSSL made over them, with a seed that is not given to the store, is accepted by
+   `decide --public --signature` and gives the same record id as `decide --key` with that seed (the test pins both); one changed digit is `signature-invalid`. `seen` is empty for a head with no attestations (the
+   test's heads have none); a head with attestations is not tested yet.
 2. `approvers/BRANCH`, `proposal merge`, `proposal-required` on the commands of 24.3's list (the same list; one test per
    command), stale decisions, `self-approval`. **Measured:** a race of two merges of one proposal, as `push` was (5 rounds).
 3. `reviewers/BRANCH`, review items by declaration (`decl`), a rendered proposal page for `export-git`.

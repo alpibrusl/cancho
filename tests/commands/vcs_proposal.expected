@@ -1,0 +1,488 @@
+== P1 open
+{
+  "action": "open",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "target": "heads/main",
+  "ok": true
+}
+exit 0
+== P2 no head
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`proposal open` takes `--target BRANCH` and `--head REV`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P2 a target that is not a branch name
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a target is a branch of letters, digits and `_ - . /`",
+    "name": "a b",
+    "tag": "bad-ref-name"
+  }
+}
+exit 1
+== P2 a target that is not there
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the target branch is not there, or has no change yet",
+    "name": "nothere",
+    "tag": "bad-revision"
+  }
+}
+exit 1
+== P2 a head that is not a change
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`nowhere` names no change, branch or tag",
+    "tag": "bad-revision"
+  }
+}
+exit 1
+== P2 open takes no id
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`proposal open` and `proposal list` take no id; the other actions take the id of a proposal",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P3 show
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "decisions": [],
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "next": "decide",
+  "records": 1,
+  "request": "1ac009667392a6ba8855ecdeb5cd48db5830cbdffd21e5ed4bcb1a3834ecd4aa",
+  "state": "open",
+  "target": "heads/main",
+  "updates": 0,
+  "ok": true
+}
+exit 0
+== P3 list
+{
+  "action": "list",
+  "command": "proposal",
+  "proposals": [
+    {
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+      "state": "open",
+      "target": "heads/main"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== P3 list of another target
+{
+  "action": "list",
+  "command": "proposal",
+  "proposals": [],
+  "ok": true
+}
+exit 0
+== P3 list --open
+{
+  "action": "list",
+  "command": "proposal",
+  "proposals": [
+    {
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+      "state": "open",
+      "target": "heads/main"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== P4 body
+{
+  "action": "body",
+  "command": "proposal",
+  "bytes": "7b2270726f706f73616c223a2264646131313930663738333736623966376666363535646539616239383932613235633061646164353931333165623634366434333364316361633634363863222c226b696e64223a226465636973696f6e222c226465636973696f6e223a226163636570746564222c22746172676574223a2268656164732f6d61696e222c2268656164223a2261663836363861633232653261646132656634333137363962613334396636306431396537373538653133313661386530316131613033623939383630663730222c2262617365223a2264366363636465653866623863653431333763363833636366653935663763343039383136623331316339343164306530356430376164393032386239663366222c227365656e223a22222c22726561736f6e223a22222c2270726576696f7573223a2264646131313930663738333736623966376666363535646539616239383932613235633061646164353931333165623634366434333364316361633634363863222c2274696d65223a3430302c226b6579223a2232313532663864313962373931643234343533323432653135663265616236636237636666613762366135656433303039373936306530363938383164623132227d",
+  "text": "{\"proposal\":\"dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c\",\"kind\":\"decision\",\"decision\":\"accepted\",\"target\":\"heads/main\",\"head\":\"af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70\",\"base\":\"d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f\",\"seen\":\"\",\"reason\":\"\",\"previous\":\"dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c\",\"time\":400,\"key\":\"2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12\"}",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "previous": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "time": 400,
+  "ok": true
+}
+exit 0
+== P4 body without a key
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`proposal body` takes `--public KEY`, 64 digits",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P5 a signature that is not the key's
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the signature is not the key's over the bytes `proposal body` gives",
+    "tag": "signature-invalid"
+  }
+}
+exit 1
+== P5 a signature made elsewhere
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "accepted",
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "record": "b49165b7dd4a64b66bcaf0c31d6a32d0c9532c803c7ad593eff96b1365911bd0",
+  "ok": true
+}
+exit 0
+== P5 show after it
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "b49165b7dd4a64b66bcaf0c31d6a32d0c9532c803c7ad593eff96b1365911bd0",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 400
+    }
+  ],
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "next": "merge",
+  "records": 2,
+  "request": "1ac009667392a6ba8855ecdeb5cd48db5830cbdffd21e5ed4bcb1a3834ecd4aa",
+  "state": "open",
+  "target": "heads/main",
+  "updates": 0,
+  "ok": true
+}
+exit 0
+== P5 the key of the store
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "changes-requested",
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "record": "56c607818599698ec6189f1959cefb799798261e441b8f03a07a9b0b27e536b4",
+  "ok": true
+}
+exit 0
+== P5 show after two
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "changes-requested",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "56c607818599698ec6189f1959cefb799798261e441b8f03a07a9b0b27e536b4",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": "0e27564ba2fa6e3ba0148721e90965c9122f9112fad94baa1b379081d8dda7a4",
+      "seen": null,
+      "stale": false,
+      "time": 410
+    },
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "b49165b7dd4a64b66bcaf0c31d6a32d0c9532c803c7ad593eff96b1365911bd0",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 400
+    }
+  ],
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "next": "update",
+  "records": 3,
+  "request": "1ac009667392a6ba8855ecdeb5cd48db5830cbdffd21e5ed4bcb1a3834ecd4aa",
+  "state": "open",
+  "target": "heads/main",
+  "updates": 0,
+  "ok": true
+}
+exit 0
+== P8 a decision that is none
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`--decision` is accepted, refused or changes-requested",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P8 decide with no key
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`proposal decide` takes `--key NAME`, or `--public KEY` (64 digits) and `--signature SIG` (128 digits)",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P8 a key that is not there
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "there is no such key in this repository",
+    "tag": "key-not-found"
+  }
+}
+exit 1
+== P6 update
+{
+  "action": "update",
+  "command": "proposal",
+  "head": "dd8c07637a8e29cdec7f68c065844b8f7ed8ce0f4d3b3e67ec3f32a184890efd",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "record": "7f0624d22ef957d0e71aedb9aa9b93b07e448413fefa0ba6f9bea5185569c829",
+  "retry_of": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "ok": true
+}
+exit 0
+== P6 update to the same head
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "the head is the one the proposal has: nothing to update",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P6 show: the decisions before an update are stale
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "changes-requested",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "56c607818599698ec6189f1959cefb799798261e441b8f03a07a9b0b27e536b4",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": "0e27564ba2fa6e3ba0148721e90965c9122f9112fad94baa1b379081d8dda7a4",
+      "seen": null,
+      "stale": true,
+      "time": 410
+    },
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "b49165b7dd4a64b66bcaf0c31d6a32d0c9532c803c7ad593eff96b1365911bd0",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": true,
+      "time": 400
+    }
+  ],
+  "head": "dd8c07637a8e29cdec7f68c065844b8f7ed8ce0f4d3b3e67ec3f32a184890efd",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "next": "decide",
+  "records": 4,
+  "request": "1ac009667392a6ba8855ecdeb5cd48db5830cbdffd21e5ed4bcb1a3834ecd4aa",
+  "state": "open",
+  "target": "heads/main",
+  "updates": 1,
+  "ok": true
+}
+exit 0
+== P7 refuse
+{
+  "action": "decide",
+  "command": "proposal",
+  "decision": "refused",
+  "head": "dd8c07637a8e29cdec7f68c065844b8f7ed8ce0f4d3b3e67ec3f32a184890efd",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "record": "2d7a8f11eccfa1d7a9c24525ece8a998acdefdf5c9bb2cbc4235db029bbf9e20",
+  "ok": true
+}
+exit 0
+== P7 show
+{
+  "action": "show",
+  "command": "proposal",
+  "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "decisions": [
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "refused",
+      "head": "dd8c07637a8e29cdec7f68c065844b8f7ed8ce0f4d3b3e67ec3f32a184890efd",
+      "id": "2d7a8f11eccfa1d7a9c24525ece8a998acdefdf5c9bb2cbc4235db029bbf9e20",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": false,
+      "time": 520
+    },
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "changes-requested",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "56c607818599698ec6189f1959cefb799798261e441b8f03a07a9b0b27e536b4",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": "0e27564ba2fa6e3ba0148721e90965c9122f9112fad94baa1b379081d8dda7a4",
+      "seen": null,
+      "stale": true,
+      "time": 410
+    },
+    {
+      "base": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "decision": "accepted",
+      "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "id": "b49165b7dd4a64b66bcaf0c31d6a32d0c9532c803c7ad593eff96b1365911bd0",
+      "key": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+      "reason": null,
+      "seen": null,
+      "stale": true,
+      "time": 400
+    }
+  ],
+  "head": "dd8c07637a8e29cdec7f68c065844b8f7ed8ce0f4d3b3e67ec3f32a184890efd",
+  "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+  "next": "open",
+  "records": 5,
+  "request": "1ac009667392a6ba8855ecdeb5cd48db5830cbdffd21e5ed4bcb1a3834ecd4aa",
+  "state": "closed",
+  "target": "heads/main",
+  "updates": 1,
+  "ok": true
+}
+exit 0
+== P7 update of a refused proposal
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a refused proposal takes no update: open a new one",
+    "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+    "tag": "proposal-closed"
+  }
+}
+exit 1
+== P7 decide on a refused proposal
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a refused proposal takes no decision",
+    "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+    "tag": "proposal-closed"
+  }
+}
+exit 1
+== P7 list
+{
+  "action": "list",
+  "command": "proposal",
+  "proposals": [
+    {
+      "head": "dd8c07637a8e29cdec7f68c065844b8f7ed8ce0f4d3b3e67ec3f32a184890efd",
+      "id": "dda1190f78376b9f7ff655de9ab9892a25c0adad59131eb646d433d1cac6468c",
+      "state": "closed",
+      "target": "heads/main"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== P7 list --open
+{
+  "action": "list",
+  "command": "proposal",
+  "proposals": [],
+  "ok": true
+}
+exit 0
+== P8 a proposal that is not there
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "there is no proposal with this id",
+    "id": "0000000000000000000000000000000000000000000000000000000000000000",
+    "tag": "proposal-not-found"
+  }
+}
+exit 1
+== P8 an id that is not one
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "a proposal is named by the 64 digits of its id",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P8 no action
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "`proposal` takes open, update, body, decide, show or list",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P8 an action that is none
+{
+  "command": "proposal",
+  "ok": false,
+  "refused": {
+    "message": "an action of `proposal` is open, update, body, decide, show or list",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== P9 verify
+    "proposal": 5,
+  "ok": true,
+  "sound": true,
+== P9 verify after a record is changed
+        "tag": "chain-broken"
+    "tag": "chain-broken"
+  "ok": false,

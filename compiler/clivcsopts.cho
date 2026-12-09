@@ -151,6 +151,11 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
             } else if command == 24 && (bytes.equal(key, "--exec") || bytes.equal(key, "--arg") || bytes.equal(key, "--env") || bytes.equal(key, "--timeout") || bytes.equal(key, "--output-limit") || bytes.equal(key, "--name") || bytes.equal(key, "--change") || bytes.equal(key, "--time")) {
                 // The gate's (#899), read from the words themselves (`opts.named`, `vcsgate.cho`).
                 takes = 7;
+            } else if command == 25 && (bytes.equal(key, "--target") || bytes.equal(key, "--head") || bytes.equal(key, "--request") || bytes.equal(key, "--decision") || bytes.equal(key, "--public") || bytes.equal(key, "--signature") || bytes.equal(key, "--key") || bytes.equal(key, "--reason") || bytes.equal(key, "--time")) {
+                // The proposals' (#895), read from the words themselves (`opts.named`, `vcsproposal.cho`).
+                takes = 7;
+            } else if command == 25 && bytes.equal(key, "--open") {
+                takes = 6;
             } else if command == 22 && bytes.equal(key, "--force") {
                 takes = 6;
             } else if command == 18 && bytes.equal(key, "--seed-file") {
