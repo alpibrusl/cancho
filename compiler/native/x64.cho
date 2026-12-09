@@ -653,7 +653,8 @@ pub fn stack[&b](b: &!b [byte], at: int, pop: int, r: int) -> [] int {
 
 // ---- instructions with no operand ----
 
-// 0 `ret`, 1 `ud2`, 2 `int3`, 3 `nop`, 4 `mfence`, 5 `leave`, 6 `pause`.
+// 0 `ret`, 1 `ud2`, 2 `int3`, 3 `nop`, 4 `mfence`, 5 `leave`, 6 `pause`; and, their operands fixed in `al` and `dx`, 7 `in al, dx` and 8 `out dx, al`
+// (`docs/x86-ports.md`).
 pub fn plain[&b](b: &!b [byte], at: int, n: int) -> [] int {
     if n == 0 {
         return put(b, at, false, 0, 0, false, 0xc3, 1, 0, 0, 0, 0);
@@ -675,6 +676,12 @@ pub fn plain[&b](b: &!b [byte], at: int, n: int) -> [] int {
     }
     if n == 6 {
         return put(b, at, false, 0xf3, 0, false, 0x90, 1, 0, 0, 0, 0);
+    }
+    if n == 7 {
+        return put(b, at, false, 0, 0, false, 0xec, 1, 0, 0, 0, 0);
+    }
+    if n == 8 {
+        return put(b, at, false, 0, 0, false, 0xee, 1, 0, 0, 0, 0);
     }
     return 0 - 1;
 }

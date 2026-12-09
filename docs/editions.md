@@ -337,6 +337,8 @@ that never replaces a name, and `dir_mode` and `dir_own_mode` ([`directory-listi
 Each is a builtin under an existing label and a name an older file may already declare, so it is absent before
 edition 7 (`tests/reject/dir_rename_new_is_edition_seven.cho`) and nothing else about edition 6 changes.
 
+**Edition 18 is edition 17 plus x86-64's I/O ports** ([`x86-ports.md`](x86-ports.md)): the builtins `port_in8(cpu, "port N")` and `port_out8(cpu, "port N", v)`, under the label `cpu` that edition 14 has, with the port as the label's argument. They are names an older file may already declare, so they are absent before edition 18 (`tests/reject/port_is_edition_eighteen.cho`); they add no type and no `Split` field, and nothing else about edition 17 changes.
+
 **Edition 17 is edition 16 plus x86-64's `cpuid`** ([`x86-bare.md`](x86-bare.md) section 3): the builtin `cpu_id(cpu, "cpuid", leaf, subleaf, out)`, under the label `cpu` that edition 14 has. It is a name an older file may already declare, so it is absent before edition 17 (`tests/reject/cpu_id_is_edition_seventeen.cho`); it adds no type and no `Split` field, and nothing else about edition 16 changes.
 
 **Edition 16 is edition 15 plus random bytes** ([`bare-system.md`](bare-system.md) 11k): the builtin `random_bytes(clock, out)`, under a new plain label `random` that a `Clock` carries beside `clock`. It is a name an older file may already declare, so it is absent before edition 16 (`tests/reject/random_bytes_is_edition_sixteen.cho`); it adds no type and no `Split` field, and nothing else about edition 15 changes.

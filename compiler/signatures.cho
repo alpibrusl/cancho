@@ -6,7 +6,7 @@ module selfhost.signatures;
 // `scripts/builtin_tables.py check` verifies it and `append` adds a builtin. Do not run the Rust generator over it.
 
 static builtin_sigs: [int] {
-    let t = alloc_slice[static](1707, 0);
+    let t = alloc_slice[static](1732, 0);
     t[1] = 2;
     t[2] = 11;
     t[4] = 13;
@@ -1236,11 +1236,30 @@ static builtin_sigs: [int] {
     t[1704] = 12;
     t[1705] = 1;
     t[1706] = 1;
+    t[1708] = 2;
+    t[1709] = 11;
+    t[1711] = 13;
+    t[1712] = 68;
+    t[1714] = 10;
+    t[1715] = 1;
+    t[1716] = 12;
+    t[1717] = 2;
+    t[1718] = 1;
+    t[1720] = 3;
+    t[1721] = 11;
+    t[1723] = 13;
+    t[1724] = 68;
+    t[1726] = 10;
+    t[1727] = 1;
+    t[1728] = 12;
+    t[1729] = 2;
+    t[1730] = 1;
+    t[1731] = 1;
     return t;
 }
 
 static builtin_sig_starts: [int] {
-    let t = alloc_slice[static](200, 0);
+    let t = alloc_slice[static](202, 0);
     t[1] = 9;
     t[2] = 21;
     t[3] = 33;
@@ -1440,6 +1459,8 @@ static builtin_sig_starts: [int] {
     t[197] = 1661;
     t[198] = 1677;
     t[199] = 1689;
+    t[200] = 1707;
+    t[201] = 1719;
     return t;
 }
 

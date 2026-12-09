@@ -1,0 +1,16 @@
+//~ ERROR `port_in8` is not a function in this program
+//~ RULE not-a-function
+// `docs/x86-ports.md` 2.6: x86-64's I/O ports are absent before edition 18; an edition-17 file may declare the name for itself.
+edition 17;
+
+fn status[&c](cpu: &!c Cpu) -> [] int {
+    return port_in8(cpu, "port 0x64");
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker); release(mmio);
+    release(cpu);
+    return 0;
+}

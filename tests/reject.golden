@@ -306,6 +306,8 @@ pattern_from_another_enum.cho	unknown-name	8:5	expected a variant of `A`, found 
 pattern_wrong_arity.cho	arity-mismatch	7:5	`Shape::Rect` carries 2 values, but the pattern binds 1
 poller_add_child_effect_undeclared.cho	effect-not-declared	8:1	`watch` performs `poll`, which its row [] does not declare; narrow the body or widen the row
 poller_add_child_is_edition_seven.cho	not-a-function	11:12	`poller_add_child` is not a function in this program
+port_is_edition_eighteen.cho	not-a-function	7:12	`port_in8` is not a function in this program
+port_spelled_one_way.cho	capability-misused	7:26	`port 0x064` is not a port spelled one way: `port 0x` and lowercase hexadecimal with no leading zero
 ports_other_bound_parameter.cho	type-mismatch	11:18	expected `&Ports("8080")`, found `&Ports("9090")`
 random_bytes_is_edition_sixteen.cho	not-a-function	7:12	`random_bytes` is not a function in this program
 rc_clone_from_a_borrow.cho	type-mismatch	30:23	expected `Box[Cell]`, found `&r Box[Cell]`
@@ -413,7 +415,7 @@ ungrounded_effect_label.cho	effect-declared-not-performed	11:1	`weird` declares 
 uninferable_type_argument.cho	ambiguous-type	12:13	cannot tell what `T` is in this call to `make`; it is not determined by the arguments
 unique_borrow_of_frozen.cho	borrow-conflict	15:9	`c` is already borrowed by an enclosing `borrow`, so it cannot be borrowed uniquely here
 unknown_character.cho	unexpected-character	13:14	unexpected character `@`
-unknown_edition.cho	unknown-edition	23:1	unknown edition 18; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17
+unknown_edition.cho	unknown-edition	23:1	unknown edition 19; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 and 18
 unknown_escape.cho	unknown-escape	22:19	`\\q` is not an escape; a string literal takes `\\n`, `\\r`, `\\t`, `\\\\`, `\\"` and `\\0`
 unknown_type.cho	unknown-name	4:17	unknown type `i32`
 unknown_variant.cho	unknown-name	11:12	`Shape` has no variant `Blob`

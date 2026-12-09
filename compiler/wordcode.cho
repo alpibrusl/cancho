@@ -610,3 +610,47 @@ pub fn cpu_id[&s](st: &!s [int], x86: bool) -> [] int {
     done(st, 7);
     return 0;
 }
+
+// `port_in8(cpu, "port N")` and `port_out8(cpu, "port N", v)` (`docs/x86-ports.md` 3), the arguments pushed: the capability, the literal (two operands, unused)
+// and, for a write, the value. `port` is N, which `atoms.cpu_builtin` has read from the literal. A read is one `inb` from the port, its byte widened; a write traps
+// on a value outside 0 to 255 (nothing is cut off silently) and is one `outb`. Where the machine is not x86-64 with no system (`x86` false) there is no port to
+// reach, and it traps. Answers the temporary of what was read; nothing for a write.
+pub fn port[&s](st: &!s [int], port: int, write: bool, x86: bool) -> [] int {
+    var n = 3;
+    if write {
+        n = 4;
+    }
+    var result = 0 - 1;
+    if !x86 {
+        stop(st);
+        if !write {
+            result = line(st, "add i64 0, 0");
+        }
+    } else if !write {
+        let byte = emit.start(st);
+        emit.str(st, "call i8 asm sideeffect \"inb %dx, %al\", \"={ax},{dx}\"(i16 ");
+        emit.nat(st, port);
+        emit.str(st, ")\n");
+        result = emit.start(st);
+        emit.str(st, "zext i8 ");
+        emit.temp(st, byte);
+        emit.str(st, " to i64\n");
+    } else {
+        let wide = emit.start(st);
+        emit.str(st, "icmp ugt i64 ");
+        emit.last_operand(st, n, 3);
+        emit.str(st, ", 255\n");
+        emit.trap_if(st, wide);
+        let byte = emit.start(st);
+        emit.str(st, "trunc i64 ");
+        emit.last_operand(st, n, 3);
+        emit.str(st, " to i8\n");
+        emit.str(st, "  call void asm sideeffect \"outb %al, %dx\", \"{ax},{dx}\"(i8 ");
+        emit.temp(st, byte);
+        emit.str(st, ", i16 ");
+        emit.nat(st, port);
+        emit.str(st, ")\n");
+    }
+    done(st, n);
+    return result;
+}
