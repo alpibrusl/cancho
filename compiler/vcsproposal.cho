@@ -42,6 +42,9 @@ fn kind_code[&k](word: &k [byte]) -> [] int {
     if bytes.equal(word, "decision") {
         return 4;
     }
+    if bytes.equal(word, "review") {
+        return 8;
+    }
     return 0;
 }
 
@@ -52,6 +55,9 @@ fn names_of(code: int) -> [] &static [byte] {
     }
     if code == 2 {
         return "head retry_of";
+    }
+    if code == 8 {
+        return "head severity text";
     }
     return "decision target head base seen reason";
 }
@@ -79,6 +85,9 @@ fn value_ok[&n, &t](name: &n [byte], text: &t [byte]) -> [] bool {
     }
     if bytes.equal(name, "decision") {
         return bytes.equal(text, "accepted") || bytes.equal(text, "refused") || bytes.equal(text, "changes-requested");
+    }
+    if bytes.equal(name, "severity") {
+        return bytes.equal(text, "blocking") || bytes.equal(text, "note");
     }
     if bytes.equal(name, "request") || bytes.equal(name, "seen") || bytes.equal(name, "reason") {
         return len(text) == 0 || vcsobj.is_id(text);
@@ -227,6 +236,12 @@ fn digest[&h, &j, &x, &i](heap: &!h Heap, out: buffer.Buffer, jm: &!j [int], src
         b = column(heap, b, "");
         b = column(heap, b, vcsattest.part(jm, src, "head"));
         b = column(heap, b, vcsattest.part(jm, src, "retry_of"));
+        b = column(heap, b, "");
+    } else if code == 8 {
+        b = column(heap, b, vcsattest.part(jm, src, "severity"));
+        b = column(heap, b, "");
+        b = column(heap, b, vcsattest.part(jm, src, "head"));
+        b = column(heap, b, vcsattest.part(jm, src, "text"));
         b = column(heap, b, "");
     } else {
         b = column(heap, b, vcsattest.part(jm, src, "decision"));
@@ -408,6 +423,8 @@ pub struct Facts {
     fresh: int,
     closed: bool,
     deciding_at: int,
+    blocking: int,
+    reviews: int,
 }
 
 pub fn facts[&l](lines: &l [byte]) -> [] Facts {
@@ -417,6 +434,8 @@ pub fn facts[&l](lines: &l [byte]) -> [] Facts {
     var fresh = 0;
     var closed = false;
     var deciding_at = 0 - 1;
+    var blocking = 0;
+    var reviews = 0;
     var after = true;
     var at = 0;
     while at < len(lines) {
@@ -432,6 +451,13 @@ pub fn facts[&l](lines: &l [byte]) -> [] Facts {
                     closed = true;
                 }
             }
+        } else if bytes.equal(kind, "review") {
+            if after {
+                reviews = reviews + 1;
+                if deciding_at < 0 && bytes.equal(word(line, 2), "blocking") {
+                    blocking = blocking + 1;
+                }
+            }
         } else {
             if after {
                 head_at = at;
@@ -445,7 +471,7 @@ pub fn facts[&l](lines: &l [byte]) -> [] Facts {
         }
         at = at + len(line) + 1;
     }
-    return Facts { open_at: open_at, head_at: head_at, updates: updates, fresh: fresh, closed: closed, deciding_at: deciding_at };
+    return Facts { open_at: open_at, head_at: head_at, updates: updates, fresh: fresh, closed: closed, deciding_at: deciding_at, blocking: blocking, reviews: reviews };
 }
 
 // What to do next, from what the facts say: `open` (the proposal is closed: open a new one), `decide`, `update` (changes were asked for) or `merge` (accepted; `proposal merge` is slice 2).
@@ -453,7 +479,7 @@ pub fn next_step[&l](lines: &l [byte], f: Facts) -> [] &static [byte] {
     if f.closed {
         return "open";
     }
-    if f.deciding_at < 0 {
+    if f.deciding_at < 0 || f.blocking > 0 {
         return "decide";
     }
     if bytes.equal(word(line_at(lines, f.deciding_at), 2), "changes-requested") {
@@ -927,6 +953,204 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
     return code;
 }
 
+// The item of a review, one line of JSON: `{"path":P,"decl":D,"severity":S,"text":T}`, `path` and `decl` only when given.
+fn review_item[&h, &a, &v, &t](heap: &!h Heap, args: &a Args, severity: &v [byte], text: &t [byte]) -> [heap, args] buffer.Buffer {
+    var b = buffer.append(heap, buffer.empty(heap, 256), "{");
+    let (pat, poff) = opts.named(args, "--path");
+    let (dat, doff) = opts.named(args, "--decl");
+    if pat >= 0 {
+        b = jsonwrite.string(heap, buffer.append(heap, b, "\"path\":"), opts.value_of(args, pat, poff));
+        b = buffer.push(heap, b, byte_of(44));
+    }
+    if dat >= 0 {
+        b = jsonwrite.string(heap, buffer.append(heap, b, "\"decl\":"), opts.value_of(args, dat, doff));
+        b = buffer.push(heap, b, byte_of(44));
+    }
+    b = jsonwrite.string(heap, buffer.append(heap, b, "\"severity\":"), severity);
+    b = jsonwrite.string(heap, buffer.append(heap, b, ",\"text\":"), text);
+    return buffer.push(heap, b, byte_of(125));
+}
+
+// `proposal review ID --text TEXT [--severity blocking|note] [--path P] [--decl D] [--key NAME] [--time N]`: a review item about the head the proposal has now. Anyone may write one; with `--key NAME` it is signed, and on a branch with
+// reviewers (`proposal require BRANCH --reviewer KEY`) only a signed review of a reviewer lets the proposal merge. A `blocking` item newer than the decision stops the merge until an approver decides again.
+fn review_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], id: &p [byte], lines: &l [byte], time: int, now: int) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    let f = facts(lines);
+    if f.closed || at_head(heap, vcs, lines, f) {
+        return clivcsout.refused_with(heap, io, "proposal", "a refused or merged proposal takes no review", "proposal-closed", "id", id);
+    }
+    let (tat, toff) = opts.named(args, "--text");
+    let (sat, soff) = opts.named(args, "--severity");
+    if tat < 0 || len(opts.value_of(args, tat, toff)) == 0 {
+        return clivcsout.refused(heap, io, "proposal", "`proposal review` takes `--text TEXT`", "bad-argument");
+    }
+    var severity = "note";
+    if sat >= 0 {
+        if bytes.equal(opts.value_of(args, sat, soff), "blocking") {
+            severity = "blocking";
+        } else if !bytes.equal(opts.value_of(args, sat, soff), "note") {
+            return clivcsout.refused(heap, io, "proposal", "`--severity` is blocking or note", "bad-argument");
+        }
+    }
+    let item = review_item(heap, args, severity, opts.value_of(args, tat, toff));
+    var put = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+    borrow item as &ib in {
+        let (old, os, oe) = vcsstore.parts(put);
+        buffer.drop(heap, old);
+        put = vcsstore.put(heap, vcs, scratch, "blob", buffer.bytes(ib), now);
+    }
+    buffer.drop(heap, item);
+    let (blob, bs, be) = vcsstore.parts(put);
+    if bs != 0 {
+        return clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: blob, status: bs, errno: be }, "");
+    }
+    var code = 0;
+    let head = word(line_at(lines, f.head_at), 4);
+    let previous = word(line_at(lines, 0), 0);
+    var fields = str_field(heap, buffer.empty(heap, 256), "head", head);
+    fields = str_field(heap, fields, "severity", severity);
+    borrow blob as &bb in {
+        fields = str_field(heap, fields, "text", buffer.bytes(bb));
+    }
+    var body = buffer.empty(heap, 0);
+    borrow fields as &fb in {
+        buffer.drop(heap, body);
+        body = record_body(heap, id, "review", buffer.bytes(fb), previous, time);
+    }
+    buffer.drop(heap, fields);
+    var record = buffer.empty(heap, 0);
+    var key_status = 0;
+    var signed = false;
+    let (kat, koff) = opts.named(args, "--key");
+    if kat >= 0 {
+        signed = true;
+        let seeded = vcsattest.seed_of(heap, vcs, opts.value_of(args, kat, koff));
+        let (seed, ss, se) = vcsstore.parts(seeded);
+        if ss != 0 {
+            key_status = ss;
+            buffer.drop(heap, body);
+        } else {
+            borrow seed as &sb in {
+                buffer.drop(heap, record);
+                record = vcsattest.sealed(heap, body, buffer.bytes(sb));
+            }
+        }
+        buffer.drop(heap, seed);
+    } else {
+        buffer.drop(heap, record);
+        record = buffer.push(heap, body, byte_of(125));
+    }
+    if key_status != 0 {
+        code = clivcsout.refused(heap, io, "proposal", "there is no such key in this repository", vcsattest.tag(key_status));
+        buffer.drop(heap, record);
+    } else {
+        var state = 2;
+        borrow record as &cb in {
+            let jm = box_slice(heap, jsonread.size_for(buffer.bytes(cb)), 0);
+            borrow mut jm as &!w in {
+                state = read(heap, contents(w), buffer.bytes(cb));
+            }
+            unbox_slice(heap, jm);
+        }
+        if state != 0 && state != 1 {
+            code = clivcsout.refused(heap, io, "proposal", "the review is not a record of a proposal", "bad-argument");
+            buffer.drop(heap, record);
+        } else {
+            let (status, rid) = stored_as(heap, io, vcs, scratch, id, record, previous, now);
+            code = status;
+            if status == 0 {
+                var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "review"), 1, false, "head"), head);
+                doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
+                borrow rid as &ib in {
+                    doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "record"), buffer.bytes(ib));
+                }
+                doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "severity"), severity);
+                if signed {
+                    doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "signed"), "true");
+                } else {
+                    doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "signed"), "false");
+                }
+                code = emit(heap, io, doc);
+            }
+            buffer.drop(heap, rid);
+        }
+    }
+    buffer.drop(heap, blob);
+    return code;
+}
+
+// The keys of a file of the store, `[]` or an array one to a line (the line `distinct` is not a key).
+fn key_list[&h, &t](heap: &!h Heap, out: buffer.Buffer, text: &t [byte]) -> [heap] buffer.Buffer {
+    var doc = out;
+    var any = false;
+    var at = 0;
+    while at < len(text) {
+        let line = line_at(text, at);
+        if len(line) > 0 && !bytes.equal(line, "distinct") {
+            if any {
+                doc = buffer.push(heap, doc, byte_of(44));
+            } else {
+                doc = buffer.push(heap, doc, byte_of(91));
+            }
+            any = true;
+            doc = vcsrepo.quoted(heap, jsonwrite.newline(heap, doc, 2), line);
+        }
+        at = at + len(line) + 1;
+    }
+    if any {
+        return buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
+    }
+    return buffer.append(heap, doc, "[]");
+}
+
+// The reviewers of `branch` after `proposal require` asked for what it did: `--reviewer KEY` adds one, `clear` removes the file. The errno of a write that failed (0), and the file's text.
+fn reviewers_in[&h, &a, &d, &b](heap: &!h Heap, args: &a Args, vcs: &d Dir, branch: &b [byte], clear: bool) -> [heap, args, dir_read, dir_write, file_read, file_write] (int, buffer.Buffer) {
+    var text = vcsstore.reviewers_text(heap, vcs, branch);
+    var errno = 0;
+    if clear {
+        match vcsstore.walk(vcs, "reviewers", false) {
+            DirOpened::Ok(g0) => {
+                var gd = g0;
+                borrow gd as &gr in {
+                    dir_remove(gr, branch);
+                }
+                dir_close(gd);
+            }
+            DirOpened::Failed(e) => {
+            }
+        }
+        buffer.drop(heap, text);
+        return (0, buffer.empty(heap, 0));
+    }
+    let (rat, roff) = opts.named(args, "--reviewer");
+    if rat >= 0 {
+        var present = false;
+        borrow text as &tb in {
+            present = vcsattest.listed(buffer.bytes(tb), opts.value_of(args, rat, roff));
+        }
+        if !present {
+            text = buffer.push(heap, buffer.append(heap, text, opts.value_of(args, rat, roff)), byte_of(10));
+            match vcsstore.walk(vcs, "reviewers", true) {
+                DirOpened::Ok(g0) => {
+                    var gd = g0;
+                    borrow gd as &gr in {
+                        borrow text as &tb in {
+                            errno = vcsstore.put_whole(heap, gr, branch, buffer.bytes(tb));
+                        }
+                    }
+                    dir_close(gd);
+                }
+                DirOpened::Failed(e) => {
+                    errno = e;
+                    if errno == 0 {
+                        errno = 1;
+                    }
+                }
+            }
+        }
+    }
+    return (errno, text);
+}
+
 // `proposal require BRANCH [--approver KEY] [--distinct] [--clear]`: the approvers of a branch (a file of the store, as `keys/required` is). A branch with one is moved only by `proposal merge`; `--distinct` asks that the key
 // that approves has signed no attestation of the head; `--clear` removes the file. Without any of them it shows what there is.
 fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, branch: &b [byte]) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
@@ -949,6 +1173,10 @@ fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
     let (aat, aoff) = opts.named(args, "--approver");
     if aat >= 0 && !vcsattest.is_hex(opts.value_of(args, aat, aoff), 64) {
         return clivcsout.refused(heap, io, "proposal", "`--approver` is a public key: 64 digits", "bad-argument");
+    }
+    let (vat, voff) = opts.named(args, "--reviewer");
+    if vat >= 0 && !vcsattest.is_hex(opts.value_of(args, vat, voff), 64) {
+        return clivcsout.refused(heap, io, "proposal", "`--reviewer` is a public key: 64 digits", "bad-argument");
     }
     var text = vcsstore.approvers_text(heap, vcs, branch);
     var errno = 0;
@@ -1009,6 +1237,10 @@ fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         }
     }
     var code = 0;
+    let (rerrno, rtext) = reviewers_in(heap, args, vcs, branch, clivcsout.flagged(args, "--clear"));
+    if errno == 0 {
+        errno = rerrno;
+    }
     if errno != 0 {
         code = clivcsout.io_refused(heap, io, "proposal", "the approvers could not be written", "", errno);
     } else {
@@ -1046,8 +1278,12 @@ fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         } else {
             doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "distinct"), "false");
         }
+        borrow rtext as &rb in {
+            doc = key_list(heap, vcsrepo.member(heap, doc, 1, false, "reviewers"), buffer.bytes(rb));
+        }
         code = emit(heap, io, doc);
     }
+    buffer.drop(heap, rtext);
     buffer.drop(heap, text);
     return code;
 }
@@ -1082,10 +1318,10 @@ fn merge_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Arg
         var at = 0;
         while code < 0 && dec_at < 0 && at < len(lines) {
             let line = line_at(lines, at);
-            if !bytes.equal(word(line, 1), "decision") {
+            if bytes.equal(word(line, 1), "open") || bytes.equal(word(line, 1), "update") {
                 at = len(lines);
             } else {
-                if vcsattest.listed(list, undashed(word(line, 7))) {
+                if bytes.equal(word(line, 1), "decision") && vcsattest.listed(list, undashed(word(line, 7))) {
                     dec_at = at;
                     decision = word(line, 2);
                     key = word(line, 7);
@@ -1100,6 +1336,18 @@ fn merge_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Arg
     }
     if code < 0 && !bytes.equal(decision, "accepted") {
         code = clivcsout.refused_with(heap, io, "proposal", "the newest decision of an approver is not an acceptance", "proposal-not-accepted", "decision", decision);
+    }
+    if code < 0 && f.blocking > 0 {
+        code = clivcsout.refused_with(heap, io, "proposal", "a review item that blocks is newer than the decision: an approver decides again after it", "review-open", "id", id);
+    }
+    if code < 0 {
+        let reviewers = vcsstore.reviewers_text(heap, vcs, branch);
+        borrow reviewers as &rb in {
+            if len(buffer.bytes(rb)) > 0 && !reviewed_by(lines, buffer.bytes(rb)) {
+                code = clivcsout.refused_with(heap, io, "proposal", "this branch asks for a review signed by one of its reviewers: `proposal review`", "review-required", "id", id);
+            }
+        }
+        buffer.drop(heap, reviewers);
     }
     if code < 0 {
         let declared = vcsgate.declared(heap, vcs, branch);
@@ -1186,12 +1434,51 @@ fn decision_entry[&h, &l](heap: &!h Heap, out: buffer.Buffer, first: bool, line:
     return buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(125));
 }
 
+// One review of `show`: the digest `line`, and whether a later update makes it stale.
+fn review_entry[&h, &l](heap: &!h Heap, out: buffer.Buffer, first: bool, line: &l [byte], stale: bool) -> [heap] buffer.Buffer {
+    var b = out;
+    if !first {
+        b = buffer.push(heap, b, byte_of(44));
+    }
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(123));
+    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, true, "head"), word(line, 4));
+    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "id"), word(line, 0));
+    b = nullable(heap, vcsrepo.member(heap, b, 3, false, "key"), undashed(word(line, 7)));
+    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "severity"), word(line, 2));
+    b = vcsrepo.member(heap, b, 3, false, "stale");
+    if stale {
+        b = buffer.append(heap, b, "true");
+    } else {
+        b = buffer.append(heap, b, "false");
+    }
+    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "text"), word(line, 5));
+    b = buffer.append(heap, vcsrepo.member(heap, b, 3, false, "time"), word(line, 8));
+    return buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(125));
+}
+
+// Whether a review signed by one of the keys listed in `reviewers` was written since the last update of the proposal that `lines` describe.
+fn reviewed_by[&l, &r](lines: &l [byte], reviewers: &r [byte]) -> [] bool {
+    var at = 0;
+    while at < len(lines) {
+        let line = line_at(lines, at);
+        if bytes.equal(word(line, 1), "open") || bytes.equal(word(line, 1), "update") {
+            return false;
+        }
+        if bytes.equal(word(line, 1), "review") && vcsattest.listed(reviewers, undashed(word(line, 7))) {
+            return true;
+        }
+        at = at + len(line) + 1;
+    }
+    return false;
+}
+
 // `proposal show ID`: what the chain says, newest decision first, with what to do next.
 fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [byte], count: int, lines: &l [byte]) -> [heap, io_write, dir_read, dir_write, file_read] int {
     let f = facts(lines);
     let merged = at_head(heap, vcs, lines, f);
     let opened = line_at(lines, f.open_at);
     var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "show"), 1, false, "base"), word(opened, 3));
+    doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "blocking"), f.blocking);
     doc = vcsrepo.member(heap, doc, 1, false, "decisions");
     var any = false;
     var after = true;
@@ -1204,7 +1491,7 @@ fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [
             }
             doc = decision_entry(heap, doc, !any, line, !after);
             any = true;
-        } else {
+        } else if !bytes.equal(word(line, 1), "review") {
             after = false;
         }
         at = at + len(line) + 1;
@@ -1223,6 +1510,28 @@ fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [
     }
     doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "records"), count);
     doc = nullable(heap, vcsrepo.member(heap, doc, 1, false, "request"), undashed(word(opened, 5)));
+    doc = vcsrepo.member(heap, doc, 1, false, "reviews");
+    var shown = false;
+    var fresh = true;
+    var row = 0;
+    while row < len(lines) {
+        let line = line_at(lines, row);
+        if bytes.equal(word(line, 1), "review") {
+            if !shown {
+                doc = buffer.push(heap, doc, byte_of(91));
+            }
+            doc = review_entry(heap, doc, !shown, line, !fresh);
+            shown = true;
+        } else if !bytes.equal(word(line, 1), "decision") {
+            fresh = false;
+        }
+        row = row + len(line) + 1;
+    }
+    if shown {
+        doc = buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
+    } else {
+        doc = buffer.append(heap, doc, "[]");
+    }
     if merged {
         doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"merged\"");
     } else if f.closed {
@@ -1332,7 +1641,7 @@ fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
 // `proposal open|update|body|decide|show|list ...`, in the repository whose store is `vcs`.
 pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
     if options.positionals == 0 {
-        return clivcsout.refused(heap, io, "proposal", "`proposal` takes open, update, body, decide, show, list, require or merge", "bad-argument");
+        return clivcsout.refused(heap, io, "proposal", "`proposal` takes open, update, body, decide, show, list, require, review or merge", "bad-argument");
     }
     let verb = arg(args, options.rev_at);
     var what = 0;
@@ -1352,9 +1661,11 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
         what = 7;
     } else if bytes.equal(verb, "merge") {
         what = 8;
+    } else if bytes.equal(verb, "review") {
+        what = 9;
     }
     if what == 0 {
-        return clivcsout.refused(heap, io, "proposal", "an action of `proposal` is open, update, body, decide, show, list, require or merge", "bad-argument");
+        return clivcsout.refused(heap, io, "proposal", "an action of `proposal` is open, update, body, decide, show, list, require, review or merge", "bad-argument");
     }
     if (what == 1 || what == 6) && options.positionals != 1 || what != 1 && what != 6 && options.positionals != 2 {
         return clivcsout.refused(heap, io, "proposal", "`proposal open` and `proposal list` take no id, `proposal require` takes a branch; the other actions take the id of a proposal", "bad-argument");
@@ -1396,6 +1707,8 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
                             code = update_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), time, now);
                         } else if what == 8 {
                             code = merge_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), now);
+                        } else if what == 9 {
+                            code = review_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), time, now);
                         } else if what == 5 {
                             code = show_on(heap, io, vcs, id, count, buffer.bytes(lb));
                         } else {

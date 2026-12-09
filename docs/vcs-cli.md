@@ -971,7 +971,7 @@ of slice 1.
 * It does not make `--no-gate` safe: on a gated branch `--no-gate` is refused `ref-protected`, as section 3 says of a
   protected ref.
 
-## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(slices 1 and 2 built: `proposal open|update|body|decide|show|list|require|merge`, `verify` of the chain, and `approvers/BRANCH` guarding the branch; slice 3 not built)*
+## 25. Proposals: a change, a review and a signed decision, in the store (#895) *(slices 1 to 3 built: `proposal open|update|body|decide|show|list|require|review|merge`, `verify` of the chain, `approvers/BRANCH` guarding the branch and `reviewers/BRANCH`; the rendered page is not built)*
 
 A pull request is where a change, the request it answers, a review and a person's decision meet. Forge writes that as
 `pr.md` plus journal records and asks GitHub to open the PR (`forge company pr`); if the store is the source of record,
@@ -1066,7 +1066,7 @@ of the decision), and only if all hold; the first that does not is the refusal:
 
 1. The last `decision` after the last `update` is `accepted`, its `head` is the proposal's head, and its key is in
    `approvers/BRANCH`: else **`proposal-not-accepted`** (or `approver-not-accepted`).
-2. No `review` item with `severity: blocking` is newer than that decision: else `review-open`, naming the items.
+2. No `review` item with `severity: blocking` is newer than that decision: else **`review-open`** (built in slice 3; it does not name the items). A branch with reviewers also needs a review signed by one of them since the last update: else **`review-required`**.
 3. The head passes the target's gate with a record in its chain (#899, section 24); until that is built, the built-in
    gate.
 4. The target is still at `base`: else **`proposal-base-moved`**, carrying the target's head. A head that descends from the
@@ -1083,7 +1083,7 @@ history says what was decided. `show` after a merge says `merged` and the change
 
 * It does not say that the person who signed is who they claim. A key is a key (section 11).
 * It does not enforce review: `review` is optional, and a decision with no review is allowed. A branch that needs one says it
-  by listing a reviewer key in a `reviewers/BRANCH` file, **not built here** (slice 3).
+  by listing a reviewer key in a `reviewers/BRANCH` file (`proposal require BRANCH --reviewer KEY`, built in slice 3, section 25.7).
 * It does not replace GitHub: `export-git` and `mirror` render the result; a proposal page is a rendering of `show`
   (P8), and nothing here opens a PR.
 * A key lost or taken: removing it from `approvers/BRANCH` stops new decisions; a decision already made is a fact in the
@@ -1109,6 +1109,13 @@ history says what was decided. `show` after a merge says `merged` and the change
    approvers are set by `proposal require`, one `--approver` per call; `review-open` and `approver-not-accepted` are not built (no review kind); the merge moves the **ref only**: a working copy on the target is
    not updated, so `switch --discard` follows; branch names with a `/` or a leading `.` have no approvers; `reset-ref` does not exist and `revert` against a gated target is not tested. **Measured** *(2026-12-09)*: two
    concurrent `proposal merge` of one proposal, 5 rounds: one merged and one refused every round, and the branch was at the head each time (`vcs_proposal_merge` M8).
-3. `reviewers/BRANCH`, review items by declaration (`decl`), a rendered proposal page for `export-git`.
+3. **Built:** the `review` record, `proposal review ID --text TEXT [--severity blocking|note] [--path P] [--decl D] [--key NAME] [--time N]`, `.cancho/vcs/reviewers/BRANCH` (public keys, one to a line) set by `proposal require BRANCH --reviewer KEY`
+   (and removed by `--clear`), `show` with `blocking` and `reviews` (each `stale` after an update), and two refusals of `proposal merge`: **`review-open`** (a `blocking` review of the current head is newer than the newest decision of an
+   approver: the approver decides again after it) and **`review-required`** (the branch has reviewers and no review signed by one of them was written since the last update). Test: `tests/commands/vcs_proposal_review.sh` (R1 to R4).
+   **What differs from the design above, corrected here:** one item to a record, not a blob of lines: a record is `{"proposal","kind":"review","head","severity","text","previous","time"[,"key","signature"]}`, `text` the id of a blob that
+   holds the item's line (`{"path":P,"decl":D,"severity":S,"text":T}`, `path` and `decl` only when given), so `count` and `blocking` are not fields; an item is not read from a file (`--items-file` is not built); a review is signed only by
+   `--key NAME` (the `body` and `--public --signature` way of a decision is not built for it), and an unsigned review is allowed and counts for nothing on a branch with reviewers; `show` prints the blob's id and no command prints the item
+   (the store's own object reader does). A review names the head it was written about and is **stale** after an `update` as a decision is. **Measured** *(2026-12-09)*: a signed review is 566 bytes in the store, an unsigned one 350.
+   **Not built:** the rendered proposal page for `export-git` (a rendering of `show`, P8), printing the items of a review, a review of a head other than the current one, and `review-open` naming the items.
 
-Refusal tags built: `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`, `review-open`.
+Refusal tags built: `review-open`, `review-required`, `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`.
