@@ -6,7 +6,7 @@
 if [ -z "$PMDBG" ]; then
   mkdir -p "$2"
   PMDBG=1 sh "$0" "$@" > "$2/pm_full.txt" 2>&1
-  gzip -9 -c "$2/pm_full.txt" | base64 | tr -d '\n' | fold -w 150
+  sed -n "205,330p" "$2/pm_full.txt" | gzip -9 -c | base64 | tr -d '\n' | fold -w 150
   echo
   exit 0
 fi
