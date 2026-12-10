@@ -1119,3 +1119,150 @@ history says what was decided. `show` after a merge says `merged` and the change
    **Not built:** the rendered proposal page for `export-git` (a rendering of `show`, P8), printing the items of a review, a review of a head other than the current one, and `review-open` naming the items.
 
 Refusal tags built: `review-open`, `review-required`, `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`.
+
+## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(designed, not built)*
+
+An issue on GitHub is closed by a person ticking a box, which says nothing about the code. `docs/vcs-agent-first.md` P4 says
+the alternative: an issue is **done when a named proof holds at the head**, not when someone closes it. This section says
+what an issue is in the store, what a proof is, and what `issue status` answers. Nothing here is built; section 26.8 says in
+what slices, and 26.7 what it does not claim.
+
+**What exists, read 2026-12-10.**
+
+* A change's intent has an `issue` string (section 3) that `record --intent-issue S` writes and `log --issue S` filters by.
+  It is free text today (`7`, `gh:alpibrusl/cancho#896`): nothing says what it names.
+* An attestation (section 11) is a record in the chain of one **change**: `gate` (a name: `check` and `sign` are the built-in
+  ones, `gate run` writes the name the branch's gate declares, `attest --gate NAME --status N` writes any), `status`, the
+  `command`, an `output` blob, and a signature when a key signed it. `vcsattest.examined(change, gate, key)` already answers
+  "does the chain of this change hold a link of gate G with status 0, and is one of them signed by KEY" (it is what
+  `proposal merge` asks, section 25.5).
+* A claim (section 22) is a lease on a name; `issue-900` is the name an agent takes today so two agents do not take one issue.
+* Forge's intake reads issues with `gh issue list` and writes `pr.md` for GitHub (section 25); it has no way to ask the
+  store whether an issue is done.
+
+**Measured** *(2026-12-10, Linux x86-64, a store of 201 changes, each with one `tests` attestation and the intent `issue 7`)*:
+`verify` of the whole store (every chain of every change read and checked) takes 27 ms; `log --issue 7` over the 200 changes
+takes 12 ms; `attestations` of one change takes 6 ms as a process, which is its start. So reading one chain per change while
+walking a history costs well under a millisecond a change at this size, and `status` can afford to walk (26.3); a store of
+thousands of changes is not measured.
+
+### 26.1 The object: a chain of records, as a proposal is
+
+An issue is **a chain of immutable records** under the ref `issues/ID`, `ID` the id of the first record, built with the same
+rules as a proposal (section 25.1): one line of JSON in a fixed order, `previous` names the one before, a record is read back
+only if it is byte for byte what the writer writes, `verify` walks every chain, two writers race by compare-and-swap. A new
+object kind `issue`.
+
+```
+{"issue":ID,"kind":K,...fields of K...,"previous":P,"time":N[,"key":PUB,"signature":SIG]}
+```
+
+| kind | fields | meaning |
+|---|---|---|
+| `open` | `title` (blob id), `body` (blob id, may be empty), `proof` (blob id: the predicates, 26.2), `source` (text, may be empty: `gh:alpibrusl/cancho#896`, where it came from) | the issue and what would show it done |
+| `amend` | `proof` (blob id) | the predicates changed. Earlier ones stay in the chain: an issue whose proof was made easier shows it |
+| `withdraw` | `reason` (blob id) | someone says it will not be done (a duplicate, a wrong request). **Not** `done`: 26.3 |
+
+`done` is **not a record**. Nothing a person writes makes an issue done; `status` derives it from the store (26.3). That is the
+whole difference from a box ticked. A record may be signed (`--key NAME`) and is not required to be: whoever may write the store
+may write an issue, as for a claim; an issue is not a decision, so it has no approvers.
+
+The intent's `issue` field names an issue by its `ID` (or a prefix of it, as `--expect` takes one) once the issue exists;
+text that is not an id (`7`) stays what it is, an external reference, and `log --issue` matches it as it does now. Nothing
+checks that a change's `issue` names an issue of the store: an agent may work for an issue the store has not heard of.
+
+### 26.2 The proof: one kind of predicate, read from the chain
+
+A predicate is a line of the `proof` blob. **One kind**:
+
+```
+gate NAME            # the head change has an attestation of gate NAME that ended with status 0
+gate NAME KEY        # the same, and a link of NAME in that chain is signed by KEY (64 digits)
+```
+
+The two forms are what `vcsattest.examined` answers; nothing new is read. "A named test passes" is `gate test:NAME`, a name
+the person who writes the test's runner gives the attestation (`attest --gate test:NAME --status 0`); "a named check passes" is
+`gate check` (the built-in one) or any other name. There is no `run` predicate: **`status` never runs anything.** To prove, one
+runs the gate that exists (`gate run BRANCH --change REV`, section 24) or a test runner and `attest`; the proof is then in the
+chain and `status` reads it. This keeps `status` at the cost of reading (26.3), and keeps "who ran what, with which command and
+environment" where section 24 put it. The kinds are kept few on purpose, as the issue asks; a second kind (a path exists, a
+declaration has a signature) would be read from the tree and is **not designed here**.
+
+An `open` with an empty `proof` is allowed (an issue is written before its proof is known) and is never done (26.3,
+`no-proof`). A predicate is at most 128 bytes, a proof at most 32 lines; a line that is none of the two forms is refused
+**`proof-invalid`** naming the line.
+
+### 26.3 What `issue status` answers
+
+`issue status ID [--branch B | --change REV]`: the head is the tip of `B` (default: the current branch) or `REV`. It reads the
+proof, then for the head and, walking the first parents back, for each change up to a bound (`--depth N`, default 200, at most
+4096), asks each predicate. The answer is one of:
+
+| `state` | when | what it also says |
+|---|---|---|
+| `done` | every predicate holds at the head | `at` (the head), `since` (the oldest change of the unbroken run of changes, ending at the head, at which every predicate holds) |
+| `stale` | the predicates hold at an older change on the walk and not at the head | `proved_at` (the newest such change), `distance` (how many changes after it), `failing` (the predicates that fail at the head) |
+| `open` | no change on the walk holds them all | `failing` (at the head), `held` (the ones that do hold at the head) |
+| `no-proof` | the proof is empty | `next`: `amend` |
+| `withdrawn` | the chain has a `withdraw` | `reason` |
+
+**Why `stale` exists.** An attestation belongs to one change. A change recorded after the proof has no attestation yet, so
+"holds at the head" would flip from true to false at every commit and an issue would be done only until the next change. The
+state says it as it is: the proof is of an older change, `distance` changes ago, and **`next` is `prove`** (run the gate on the
+head). Whether the changes since touched what the proof was about is not something the store can say; an agent or a person
+reads `distance` and the changes. This is the cost of per-change attestations and is stated, not hidden (section 11).
+
+`status` prints, as every answer does, `next`: `prove` (`stale`, `open`), `amend` (`no-proof`), `none` (`done`, `withdrawn`).
+
+### 26.4 Commands
+
+| command | what it does |
+|---|---|
+| `issue open --title T [--body TEXT] [--proof LINE].. [--source S] [--key NAME]` | writes `open`; prints the id. `--proof` once per predicate |
+| `issue amend ID [--proof LINE].. [--key NAME]` | writes `amend` with the new full set (not a delta) |
+| `issue withdraw ID --reason TEXT [--key NAME]` | writes `withdraw` |
+| `issue status ID [--branch B \| --change REV] [--depth N]` | 26.3 |
+| `issue show ID` | the records, the proof as it is now and as it was, the source |
+| `issue list [--open \| --done] [--branch B]` | the issues of the store, each with its state at the tip of `B` (one walk per issue, so a list is bounded by `--depth` and the count) |
+
+`log --issue ID` matches the intent `issue` by id or prefix (26.1); that is how an agent finds the changes made for an
+issue. `claim take issue-ID` (section 22) is unchanged: a claim is a lease on a name, and an issue's id is a name.
+
+### 26.5 Forge, and GitHub
+
+Forge's intake can read `issue list` and `issue show` instead of `gh issue list`, and, for an issue whose `source` is a GitHub
+reference, close it there when `issue status` says `done` (Forge does the closing; this store never writes to GitHub). An
+issue Forge reads from GitHub is written with `issue open --source gh:OWNER/REPO#N`, so one issue is one id whichever side
+it was seen from. How a company of agents behaves with this is not measured (alpibrusl/cancho-forge#153 would).
+
+### 26.6 With proposals
+
+A proposal (section 25) may later ask that the issues its head names be `done` before `proposal merge`; that is a
+`merge` rule that reads this status and is **not designed here**: it would make a merge depend on a proof of an issue a person
+or an agent named in a free-text field, and 26.1 says that field is not checked.
+
+### 26.7 What this does not claim
+
+* **A passing proof is not a solved issue.** `done` says the named gates passed on the head; a gate that checks nothing
+  (`check` on a change with no test) passes. The person who writes the predicate chooses what it asks; the store records it.
+* **Attestations are believed as far as the store is** (section 11): an unsigned link is believed; `gate NAME KEY` asks for a
+  signature, and it is the only form that does.
+* **Whoever can write `.cancho/vcs` can write an attestation** of any gate name, and so can make a predicate hold. The same
+  limit as `keys/required` (section 11) and a gate (section 24.1): a policy carried by a signed parent change is the stronger
+  form, not built.
+* **`stale` is not `done`.** An issue whose last proof is `distance` changes old is not reported done.
+* **Nothing checks that a change's `issue` names an issue of the store** (26.1).
+
+### 26.8 Slices, and what each measures
+
+1. The object: the record kinds, `issue open|amend|withdraw|show|list`, `verify` of every chain (as `vcsproposal.check_all`),
+   and the predicate parser; `log --issue ID` by prefix. The chain reader and writer of `vcsproposal.cho` is **moved to a
+   module both use** (the two have the same record layout, the same signed-tail check and the same load loop) rather than
+   copied: the duplication test (`tests/commands/duplication.sh`) refuses a second copy. **Measures:** the size of a record
+   (a proposal's `open` is 301 bytes), and `verify` of 200 issues.
+2. `issue status`: the walk, the five states, `--depth`. **Measures:** `status` over a history of 200 and of 2000 changes
+   (the measurement above: 27 ms for the whole store of 201), and that `stale` is reported for the change after a proof.
+3. `issue list` with states; the Forge intake reading it; a note in section 25 for the `merge` rule (26.6) if it is wanted.
+
+Refusal tags, none built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
+state and not a refusal.
