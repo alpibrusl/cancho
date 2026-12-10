@@ -21,6 +21,7 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/vcsshare.cho \
   compiler/vcsgate.cho \
   compiler/vcsproposal.cho \
+  compiler/vcschain.cho \
   compiler/vcsattest.cho \
   compiler/vcsstatus.cho \
   compiler/clivcsout.cho \
