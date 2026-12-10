@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cancho: a systems language where reaching the world takes a capability</title>
+<meta name="description" content="A native systems language in which ownership and authority are one system: a value is consumed exactly once, and reaching the console, a file, a socket or a foreign library takes a capability the program was handed. The compiler is written in cancho, and `cancho authority` says what a program can reach before it runs.">
+<meta property="og:title" content="cancho: a systems language where reaching the world takes a capability">
+<meta property="og:description" content="Ownership and authority as one system, checked at compile time. A compiler written in itself, two backends, and a report of what a program can reach before it runs.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://alpibrusl.github.io/cancho/">
+<meta property="og:image" content="https://alpibrusl.github.io/cancho/assets/cancho-logo-256.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="assets/cancho-logo-256.png">
+<style>
+:root {
+  --bg: #fbfcfd; --fg: #14181a; --muted: #55606a; --line: #dfe5e7; --surface: #ffffff; --soft: #eff4f4;
+  --accent: #1f5fa6; --accent-fg: #ffffff; --warn: #92400e; --warn-bg: #fdf6e7; --warn-line: #e0b765; --bad: #b42d27;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0b0f14; --fg: #e7ebec; --muted: #9aa8ae; --line: #212a2d; --surface: #131a1c; --soft: #172022;
+    --accent: #7fb2ff; --accent-fg: #07162c; --warn: #f3c77a; --warn-bg: #1d1a12; --warn-line: #8a6a2a; --bad: #ff7b73; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; scroll-padding-top: 4rem; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 1rem/1.6 var(--font); }
+a { color: var(--accent); text-underline-offset: .15em; }
+.wrap { width: 100%; max-width: 66rem; margin: 0 auto; padding: 0 16px; }
+.skip { position: absolute; left: 16px; top: -4rem; background: var(--accent); color: var(--accent-fg); padding: .5rem .8rem; border-radius: 6px; z-index: 9; }
+.skip:focus { top: 8px; }
+a:focus-visible, .btn:focus-visible, pre:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+header.top { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+header.top .wrap { display: flex; align-items: center; gap: 1.5rem; height: 3.4rem; }
+.brand { font: 700 1rem var(--mono); color: var(--fg); text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; gap: .5rem; }
+.brand img { width: 26px; height: 26px; }
+nav { display: flex; gap: 1.2rem; margin-left: auto; }
+nav a { color: var(--muted); text-decoration: none; font-size: .93rem; white-space: nowrap; }
+nav a:hover { color: var(--fg); }
+@media (max-width: 40rem) { nav a.opt { display: none; } nav { gap: .9rem; } }
+h1 { font-size: clamp(2rem, 5.5vw, 3.4rem); line-height: 1.08; letter-spacing: -.035em; margin: 0 0 1rem; font-weight: 750; }
+h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); line-height: 1.15; letter-spacing: -.025em; margin: 0 0 .5rem; }
+h3 { font-size: 1.02rem; margin: 0 0 .25rem; }
+p { margin: 0 0 1rem; }
+section { padding: 4rem 0 0; }
+.lead { font-size: 1.18rem; color: var(--muted); max-width: 34rem; }
+.sub { color: var(--muted); max-width: 42rem; }
+.note { color: var(--muted); font-size: .88rem; margin-top: .9rem; }
+code { font-family: var(--mono); font-size: .9em; background: var(--soft); padding: .1em .35em; border-radius: 5px; overflow-wrap: anywhere; }
+.hero { padding-top: 3.2rem; display: grid; gap: 2.2rem; align-items: center; }
+.hero > * { min-width: 0; }
+@media (min-width: 58rem) { .hero { grid-template-columns: 1fr 1.1fr; } }
+.badge { display: inline-flex; gap: .5rem; align-items: center; font-size: .82rem; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-line); padding: .22rem .7rem; border-radius: 999px; margin-bottom: 1.2rem; }
+.cta { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1.4rem; }
+.btn { display: inline-block; padding: .62rem 1.1rem; border-radius: 8px; font-weight: 600; text-decoration: none; border: 1px solid var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); }
+.btn.ghost { color: var(--accent); }
+.term { background: #0d1117; color: #d6dde8; border: 1px solid #262c36; border-radius: 12px; font: .82rem/1.6 var(--mono); padding: 1rem 1.1rem; overflow-x: auto; }
+.term .c { color: #8b95a5; } .term .r { color: #ff9a92; } .term .g { color: #8fd19e; }
+.term pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.grid { display: grid; gap: 1px; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-top: 1.6rem; }
+.grid div { background: var(--surface); padding: 1.1rem 1.2rem; }
+.grid p { color: var(--muted); font-size: .93rem; margin: 0; }
+.cols { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); margin-top: 1.4rem; }
+.cols > div { border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.3rem; background: var(--surface); }
+.cols ul { margin: .4rem 0 0; padding-left: 1.1rem; color: var(--muted); } .cols li { margin: .3rem 0; }
+pre.code { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem; font: .84rem/1.6 var(--mono); overflow-x: auto; margin: 1.2rem 0 0; }
+pre.code .c { color: var(--muted); }
+.promptbox { max-width: 52rem; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); margin-top: 1.4rem; }
+.pbar { display: flex; justify-content: space-between; align-items: center; padding: .45rem .8rem; border-bottom: 1px solid var(--line); background: var(--soft); font: .8rem var(--mono); color: var(--muted); }
+.pbar button { font: 600 .8rem var(--font); padding: .25rem .7rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+.promptbox pre { margin: 0; padding: 1rem; max-height: 26rem; overflow: auto; font: .8rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.family { display: grid; gap: 1px; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-top: 1.4rem; }
+.family a { display: block; background: var(--surface); padding: 1rem 1.2rem; text-decoration: none; color: var(--fg); }
+.family a:hover { background: var(--soft); }
+.family b { font-family: var(--mono); color: var(--accent); }
+.family span { display: block; color: var(--muted); font-size: .92rem; margin-top: .15rem; }
+.status { margin-top: 4rem; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 14px; padding: 1.3rem 1.5rem; }
+.status h2 { font-size: 1.2rem; }
+.status ul { margin: .4rem 0 0; padding-left: 1.2rem; color: var(--muted); }
+footer { margin-top: 4rem; border-top: 1px solid var(--line); padding: 1.6rem 0 2.6rem; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap">
+  <a class="brand" href="#top"><img src="assets/cancho-logo-256.png" alt="">cancho</a>
+  <nav aria-label="Sections"><a href="#today">Today</a><a href="#try">Try it</a><a class="opt" href="#agent">With an agent</a><a class="opt" href="#family">Built with it</a><a href="guide.html">Guide</a><a href="https://github.com/alpibrusl/cancho">GitHub</a></nav>
+</div></header>
+<main id="main"><div class="wrap">
+
+<section class="hero">
+  <div>
+    <p class="badge">Research &middot; 0.1.2 &middot; pre-1.0</p>
+    <h1>A systems language where reaching the world takes a capability.</h1>
+    <p class="lead">Ownership and authority are one system. A value is used exactly once, and the console, a file, a socket or a C library is reached only through a capability the program was handed.</p>
+    <p class="sub">Checked at compile time, erased at run time. The compiler is written in cancho, and <code>cancho authority</code> says what a program can reach before it runs.</p>
+    <div class="cta"><a class="btn primary" href="#try">Try it</a><a class="btn ghost" href="guide.html">Read the guide</a></div>
+  </div>
+  <div class="term" role="img" aria-label="cancho runs a greeting, reports that it only writes to the console, and refuses the same function once its row hides the write">
+<pre>$ cancho run greet.cho --std
+Hello, cancho
+$ cancho authority greet.cho --std
+performs
+    io_write
+never touches
+    the filesystem  the network  the heap  the command line
+    signals  other programs  foreign code
+<span class="c"># the same function, its row emptied: it still writes</span>
+$ cancho check sneaky.cho --std --output json
+  "rule": "<span class="r">effect-not-declared</span>",
+  "message": "Every effect a function's body performs appears in its row, ..."</pre></div>
+</section>
+
+<section id="why">
+  <h2>Why</h2>
+  <p class="sub">A program written by someone else, or by a model, should say what it can touch, and the compiler should hold it to that.</p>
+  <div class="grid">
+    <div><h3>Authority you can read</h3><p>An effect is a borrowed capability. A function handed nothing cannot print, open a file or call C.</p></div>
+    <div><h3>Exactly once</h3><p>A resource is consumed once on every path. No leaks, no double frees, no use after free, with no borrow checker.</p></div>
+    <div><h3>Nothing undefined</h3><p>Arithmetic traps instead of wrapping, evaluation is left to right, every hole C leaves is closed.</p></div>
+    <div><h3>Refusals as data</h3><p>Every rule has a stable tag. <code>--output json</code> gives a tool or a model the rule, the place and the sentence.</p></div>
+  </div>
+</section>
+
+<section id="today">
+  <h2>What it does today</h2>
+  <p class="sub">Release 0.1.2, for Linux (x86-64, aarch64) and macOS (Apple silicon). Every change runs the gate on all three.</p>
+  <div class="cols">
+    <div><h3>The compiler</h3><ul>
+      <li>Written in cancho, built from a committed seed with <code>clang</code> alone, and reproduces itself byte for byte</li>
+      <li>Two backends: LLVM, the default, and its own (<code>--backend native</code>), which builds the compiler itself on all three systems</li>
+      <li>Programs with no system under them: <code>--target aarch64-none-elf</code>, hardware reached through <code>Mmio</code> and <code>Cpu</code></li>
+    </ul></div>
+    <div><h3>The library</h3><ul>
+      <li>A standard library in cancho: JSON, HTTP parsing and routing, maps, UTF-8, float printing</li>
+      <li>Eleven packages, resolved by hash: TLS 1.3 client and server, X.509, secp256k1, HTTP client and server, sockets</li>
+      <li>A content-addressed op log (<code>cancho vcs</code>): every declaration a typed, gated operation</li>
+    </ul></div>
+    <div><h3>For agents</h3><ul>
+      <li><code>cancho agent-guidelines</code>: the one page for writing cancho, inside the binary</li>
+      <li><code>cancho introspect</code> and <code>cancho skill</code>: the command tree as data</li>
+      <li><code>cancho authority --output json</code>: what a program reaches, for a supervisor to check</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="try">
+  <h2>Try it</h2>
+  <p class="sub">One file of about 1.2 MB in <code>~/.local/bin</code>, checked against its published sha256. Building a program needs <code>clang</code> 15 or newer.</p>
+<pre class="code" tabindex="0">curl -fsSL https://raw.githubusercontent.com/alpibrusl/cancho/main/scripts/install.sh | sh
+cancho --version</pre>
+<pre class="code" tabindex="0"><span class="c">// greet.cho</span>
+import std.io;
+
+fn greet[&amp;i, &amp;r](io: &amp;!i Io, name: &amp;r [byte]) -&gt; [io_write] int {
+    io.write_all(io, "Hello, ");
+    return io.write_all(io, name);
+}
+
+fn main(world: World) -&gt; [] int {
+    let Split { io, ffi, fs, heap, args } = split(world);   <span class="c">// the only source of authority</span>
+    release(ffi); release(fs); release(heap); release(args); <span class="c">// unused authority is still a resource</span>
+
+    borrow mut io as &amp;!i in {
+        greet(i, "cancho");
+    }
+    release(io);
+    return 0;
+}</pre>
+  <p class="note">Then <code>cancho run greet.cho --std</code> and <code>cancho authority greet.cho --std</code>. A longer walk: <a href="https://github.com/alpibrusl/cancho/blob/main/examples/tour.cho"><code>examples/tour.cho</code></a>. The language in one page: <a href="guide.html">the guide</a>.</p>
+</section>
+
+<section id="agent">
+  <h2>Ask your coding agent to try it</h2>
+  <p class="sub">Paste this into Claude Code, Codex or any coding agent that can run commands. It needs no key and no model of its own.</p>
+  <div class="promptbox">
+    <div class="pbar"><span>prompt</span><button type="button" id="copyprompt">Copy</button></div>
+    <pre id="agentprompt">Try the cancho language on one small program. Work in a new empty directory and never use sudo.
+
+1. Check that `curl`, `clang` (15 or newer) and `cc` exist. If one is missing, stop and tell me which; do not install system packages.
+
+2. Install the released compiler (one file in ~/.local/bin, checked against its published sha256):
+   curl -fsSL https://raw.githubusercontent.com/alpibrusl/cancho/main/scripts/install.sh | sh
+   ~/.local/bin/cancho --version
+
+3. Read the one page for writing cancho before you write any:
+   ~/.local/bin/cancho agent-guidelines &gt; guidelines.md
+
+4. Write greet.cho, a function that writes "Hello, " and a name to the console, called from main, as guidelines.md shows. Run it with `cancho run greet.cho --std`, then `cancho authority greet.cho --std`.
+
+5. Take `io_write` out of greet's effect row and run `cancho check greet.cho --std --output json`. Put it back.
+
+6. Write one function of your own with a `fn test_*` beside it, and run `cancho test` on the file.
+
+Tell me, briefly and honestly: what `authority` printed, the rule tag step 5 was refused with, whether step 6 passed, and every error you met with its exact text. Do not retry in a loop.</pre>
+  </div>
+</section>
+
+<section id="family">
+  <h2>Built with it</h2>
+  <p class="sub">Each of these is written in cancho, and its authority is the compiler's report.</p>
+  <div class="family">
+    <a href="https://alpibrusl.github.io/cancho-os/"><b>cancho-os</b><span>An operating system for agents on the Raspberry Pi 4 and Pi 5, with nothing underneath.</span></a>
+    <a href="https://alpibrusl.github.io/cancho-ssh/"><b>cancho-ssh</b><span>SSH for agents and machines first, people second; the only way into cancho-os.</span></a>
+    <a href="https://github.com/alpibrusl/cancho-tools"><b>cancho-tools</b><span>Small command-line tools for agents: JSON output, errors that name a rule.</span></a>
+    <a href="https://alpibrusl.github.io/cancho-agent/"><b>cancho-agent</b><span>A provider-neutral agent library: model adapters, the tool loop.</span></a>
+    <a href="https://github.com/alpibrusl/cancho-token"><b>cancho-token</b><span>Capability tokens: Ed25519 chains that only narrow.</span></a>
+    <a href="https://alpibrusl.github.io/cancho-hdl/"><b>cancho-hdl</b><span>Declare the hardware boundary once.</span></a>
+    <a href="https://alpibrusl.github.io/cancho-code/"><b>cancho-code</b><span>The AI coder that shows its work.</span></a>
+    <a href="https://alpibrusl.github.io/cancho-forge/"><b>cancho-forge</b><span>An agent company you can audit.</span></a>
+  </div>
+</section>
+
+<section class="status" id="status">
+  <h2>Status</h2>
+  <ul>
+    <li><strong>Research, pre-1.0.</strong> The language is still growing; a program written today may need changes at the next release.</li>
+    <li>A dependency is named by its hash, and a project pins the compiler by commit or by release.</li>
+    <li>Design is written before code, in <a href="guide.html">the guide</a>; what shipped when is the <a href="ROADMAP.html">roadmap</a>.</li>
+  </ul>
+</section>
+
+</div></main>
+<footer><div class="wrap"><p class="note">cancho &middot; <a href="https://github.com/alpibrusl/cancho">GitHub</a> &middot; <a href="guide.html">the guide</a> &middot; Licence: <a href="https://github.com/alpibrusl/cancho/blob/main/LICENSE">EUPL-1.2</a>, Alpibru S.L.</p></div></footer>
+<script>
+(function () {
+  var btn = document.getElementById("copyprompt");
+  btn.addEventListener("click", function () {
+    var box = document.getElementById("agentprompt"), text = box.textContent;
+    var done = function (ok) { btn.textContent = ok ? "Copied" : "Select and copy"; setTimeout(function () { btn.textContent = "Copy"; }, 2000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); }); }
+    else { var r = document.createRange(); r.selectNodeContents(box); var s = getSelection(); s.removeAllRanges(); s.addRange(r); done(false); }
+  });
+})();
+</script>
+</body>
+</html>
