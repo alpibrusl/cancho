@@ -70,7 +70,7 @@ when its predicate holds at the head, not when someone closes it (#896); a perso
 
 * **Exists:** the type-check gate at `record`; attestations and `verify`.
 * **Missing:** a gate that runs tests (#899; the cost is the open question, cancho's own gate is 18 minutes, `vcs-cli.md` §8 R2
-  **[read]**; designed, `vcs-cli.md` §24), proposals (designed, `vcs-cli.md` §25), issues with predicates.
+  **[read]**; designed, `vcs-cli.md` §24), proposals (built, `vcs-cli.md` §25), issues with predicates (designed, `vcs-cli.md` §26).
 
 ### P5. Many writers is the normal case
 
