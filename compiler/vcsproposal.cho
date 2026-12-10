@@ -123,74 +123,9 @@ pub fn at_head[&h, &d, &l](heap: &!h Heap, vcs: &d Dir, lines: &l [byte], f: Fac
 
 // ---- the commands ------------------------------------------------------------------------------------------------------------
 
-// `{"action": A, "command": "proposal"`, the start of every answer.
-fn doc_start[&h, &a](heap: &!h Heap, action: &a [byte]) -> [heap] buffer.Buffer {
-    var b = buffer.push(heap, buffer.empty(heap, 512), byte_of(123));
-    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 1, true, "action"), action);
-    return buffer.append(heap, vcsrepo.member(heap, b, 1, false, "command"), "\"proposal\"");
-}
-
-// `"ok": true` and the closing brace; the document is printed and dropped. The exit status, 0.
-fn emit[&h, &i](heap: &!h Heap, io: &!i Io, doc: buffer.Buffer) -> [heap, io_write] int {
-    let b = buffer.append(heap, jsonwrite.newline(heap, buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "ok"), "true"), 0), "}\n");
-    borrow b as &bb in {
-        buffer.write(io, bb);
-    }
-    buffer.drop(heap, b);
-    return 0;
-}
-
-// The string `text`, or `null` when it is empty.
-fn nullable[&h, &t](heap: &!h Heap, out: buffer.Buffer, text: &t [byte]) -> [heap] buffer.Buffer {
-    if len(text) == 0 {
-        return buffer.append(heap, out, "null");
-    }
-    return vcsrepo.quoted(heap, out, text);
-}
-
-// What a proposal that is not there, or whose chain is broken, is refused as: the exit status, or -1 when there is nothing wrong.
-fn gone[&h, &i, &d, &l, &w](heap: &!h Heap, io: &!i Io, id: &d [byte], count: int, lines: &l [byte], broken: &w [byte]) -> [heap, io_write] int {
-    if len(broken) > 0 {
-        return clivcsout.refused(heap, io, "proposal", broken, "chain-broken");
-    }
-    if count == 0 {
-        return clivcsout.refused_with(heap, io, "proposal", "there is no proposal with this id", "proposal-not-found", "id", id);
-    }
-    return 0 - 1;
-}
-
 // The change `spec` names, in `bytes` with status 0, or what `resolve` says.
 fn head_of[&h, &d, &s, &n](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], spec: &n [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
     return vcsrepo.resolve(heap, vcs, scratch, spec);
-}
-
-// The text `--NAME` gives stored as a blob: its id, or empty when the option is not there. The status is 0 or the store's.
-fn blob_of[&h, &a, &d, &s](heap: &!h Heap, args: &a Args, vcs: &d Dir, scratch: &!s [int], key: &static [byte], now: int) -> [heap, args, dir_read, dir_write, file_write] vcsstore.Object {
-    let (at, off) = opts.named(args, key);
-    if at < 0 {
-        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
-    }
-    return vcsstore.put(heap, vcs, scratch, "blob", opts.value_of(args, at, off), now);
-}
-
-// The record `body` closed with `}`, stored (`store`), and what it answers: 0 for the new record's id, or the exit status of the refusal printed. `previous` is empty for an `open`.
-fn stored_as[&h, &i, &d, &s, &p, &v](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], owner: &p [byte], record: buffer.Buffer, previous: &v [byte], now: int) -> [heap, io_write, dir_read, dir_write, file_read, file_write] (int, buffer.Buffer) {
-    var stored = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
-    borrow record as &rb in {
-        let (old, os, oe) = vcsstore.parts(stored);
-        buffer.drop(heap, old);
-        stored = vcschain.store(heap, vcs, scratch, 1, owner, buffer.bytes(rb), previous, now);
-    }
-    buffer.drop(heap, record);
-    let (id, status, errno) = vcsstore.parts(stored);
-    if status == 0 {
-        return (0, id);
-    }
-    if status == 14 {
-        buffer.drop(heap, id);
-        return (clivcsout.refused(heap, io, "proposal", "the proposal has a newer record than the one this was made against: read it again", "ref-moved"), buffer.empty(heap, 0));
-    }
-    return (clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: id, status: status, errno: errno }, ""), buffer.empty(heap, 0));
 }
 
 // `proposal open --target BRANCH --head REV [--request TEXT]`: the target's head is the base, and the proposal is named by its first record.
@@ -221,7 +156,7 @@ fn open_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
                     code = clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: head, status: hs, errno: he }, spec);
                     buffer.drop(heap, base);
                 } else {
-                    let asked = blob_of(heap, args, vcs, scratch, "--request", now);
+                    let asked = vcschain.blob_of(heap, args, vcs, scratch, "--request", now);
                     let (request, rs, re) = vcsstore.parts(asked);
                     if rs != 0 {
                         code = clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: request, status: rs, errno: re }, "");
@@ -238,16 +173,16 @@ fn open_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
                                         buffer.drop(heap, record);
                                         record = buffer.push(heap, vcschain.record_body(heap, 1, "", "open", buffer.bytes(fb), "", time), byte_of(125));
                                     }
-                                    let (status, id) = stored_as(heap, io, vcs, scratch, "", record, "", now);
+                                    let (status, id) = vcschain.stored_as(heap, io, vcs, scratch, 1, "", record, "", now);
                                     code = status;
                                     if status == 0 {
-                                        var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "open"), 1, false, "base"), buffer.bytes(bb));
+                                        var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 1, "open"), 1, false, "base"), buffer.bytes(bb));
                                         doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "head"), buffer.bytes(hb));
                                         borrow id as &ib in {
                                             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), buffer.bytes(ib));
                                         }
                                         doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "target"), buffer.bytes(tb));
-                                        code = emit(heap, io, doc);
+                                        code = vcschain.emit(heap, io, doc);
                                     }
                                     buffer.drop(heap, id);
                                 }
@@ -297,16 +232,16 @@ fn update_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
                 record = buffer.push(heap, vcschain.record_body(heap, 1, id, "update", buffer.bytes(fb), previous, time), byte_of(125));
             }
             buffer.drop(heap, fields);
-            let (status, rid) = stored_as(heap, io, vcs, scratch, id, record, previous, now);
+            let (status, rid) = vcschain.stored_as(heap, io, vcs, scratch, 1, id, record, previous, now);
             code = status;
             if status == 0 {
-                var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "update"), 1, false, "head"), buffer.bytes(hb));
+                var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 1, "update"), 1, false, "head"), buffer.bytes(hb));
                 doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
                 borrow rid as &rb in {
                     doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "record"), buffer.bytes(rb));
                 }
                 doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "retry_of"), current);
-                code = emit(heap, io, doc);
+                code = vcschain.emit(heap, io, doc);
             }
             buffer.drop(heap, rid);
         }
@@ -384,7 +319,7 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
         }
         return clivcsout.refused(heap, io, "proposal", "`proposal body` takes `--public KEY`, 64 digits", "bad-argument");
     }
-    let asked = blob_of(heap, args, vcs, scratch, "--reason", now);
+    let asked = vcschain.blob_of(heap, args, vcs, scratch, "--reason", now);
     let (reason, rs, re) = vcsstore.parts(asked);
     if rs != 0 {
         return clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: reason, status: rs, errno: re }, "");
@@ -402,7 +337,7 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
             message = buffer.append(heap, message, ",\"key\":\"");
             message = buffer.append(heap, message, public);
             message = buffer.append(heap, message, "\"}");
-            var doc = doc_start(heap, "body");
+            var doc = vcschain.doc_start(heap, 1, "body");
             var digits = buffer.empty(heap, 1024);
             borrow message as &mb in {
                 digits = vcsattest.hex(heap, digits, buffer.bytes(mb));
@@ -417,7 +352,7 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "previous"), previous);
             doc = vcschange.number(heap, vcsrepo.member(heap, doc, 1, false, "time"), time);
             buffer.drop(heap, body);
-            code = emit(heap, io, doc);
+            code = vcschain.emit(heap, io, doc);
         } else {
             var record = buffer.empty(heap, 0);
             var key_status = 0;
@@ -476,16 +411,16 @@ fn decide_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
                     code = clivcsout.refused(heap, io, "proposal", "the decision is not a signed record", "bad-argument");
                     buffer.drop(heap, record);
                 } else {
-                    let (status, rid) = stored_as(heap, io, vcs, scratch, id, record, previous, now);
+                    let (status, rid) = vcschain.stored_as(heap, io, vcs, scratch, 1, id, record, previous, now);
                     code = status;
                     if status == 0 {
-                        var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "decide"), 1, false, "decision"), what);
+                        var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 1, "decide"), 1, false, "decision"), what);
                         doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "head"), vcschain.word(vcschain.line_at(lines, f.head_at), 4));
                         doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
                         borrow rid as &ib in {
                             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "record"), buffer.bytes(ib));
                         }
-                        code = emit(heap, io, doc);
+                        code = vcschain.emit(heap, io, doc);
                     }
                     buffer.drop(heap, rid);
                 }
@@ -598,10 +533,10 @@ fn review_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
             code = clivcsout.refused(heap, io, "proposal", "the review is not a record of a proposal", "bad-argument");
             buffer.drop(heap, record);
         } else {
-            let (status, rid) = stored_as(heap, io, vcs, scratch, id, record, previous, now);
+            let (status, rid) = vcschain.stored_as(heap, io, vcs, scratch, 1, id, record, previous, now);
             code = status;
             if status == 0 {
-                var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "review"), 1, false, "head"), head);
+                var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 1, "review"), 1, false, "head"), head);
                 doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
                 borrow rid as &ib in {
                     doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "record"), buffer.bytes(ib));
@@ -612,7 +547,7 @@ fn review_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
                 } else {
                     doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "signed"), "false");
                 }
-                code = emit(heap, io, doc);
+                code = vcschain.emit(heap, io, doc);
             }
             buffer.drop(heap, rid);
         }
@@ -787,7 +722,7 @@ fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
     if errno != 0 {
         code = clivcsout.io_refused(heap, io, "proposal", "the approvers could not be written", "", errno);
     } else {
-        var doc = doc_start(heap, "require");
+        var doc = vcschain.doc_start(heap, 1, "require");
         doc = vcsrepo.member(heap, doc, 1, false, "approvers");
         var any = false;
         var distinct = false;
@@ -824,7 +759,7 @@ fn require_on[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         borrow rtext as &rb in {
             doc = key_list(heap, vcsrepo.member(heap, doc, 1, false, "reviewers"), buffer.bytes(rb));
         }
-        code = emit(heap, io, doc);
+        code = vcschain.emit(heap, io, doc);
     }
     buffer.drop(heap, rtext);
     buffer.drop(heap, text);
@@ -941,12 +876,12 @@ fn merge_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Arg
         } else if ms != 0 {
             code = clivcsout.answered(heap, io, "proposal", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ms, errno: me }, "");
         } else {
-            var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "merge"), 1, false, "base"), base);
+            var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 1, "merge"), 1, false, "base"), base);
             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "branch"), branch);
             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "head"), head);
             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
             doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "working_copy"), "not updated");
-            code = emit(heap, io, doc);
+            code = vcschain.emit(heap, io, doc);
         }
         buffer.drop(heap, current);
     }
@@ -964,9 +899,9 @@ fn decision_entry[&h, &l](heap: &!h Heap, out: buffer.Buffer, first: bool, line:
     b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "decision"), vcschain.word(line, 2));
     b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "head"), vcschain.word(line, 4));
     b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "id"), vcschain.word(line, 0));
-    b = nullable(heap, vcsrepo.member(heap, b, 3, false, "key"), vcschain.undashed(vcschain.word(line, 7)));
-    b = nullable(heap, vcsrepo.member(heap, b, 3, false, "reason"), vcschain.undashed(vcschain.word(line, 6)));
-    b = nullable(heap, vcsrepo.member(heap, b, 3, false, "seen"), vcschain.undashed(vcschain.word(line, 5)));
+    b = vcschain.nullable(heap, vcsrepo.member(heap, b, 3, false, "key"), vcschain.undashed(vcschain.word(line, 7)));
+    b = vcschain.nullable(heap, vcsrepo.member(heap, b, 3, false, "reason"), vcschain.undashed(vcschain.word(line, 6)));
+    b = vcschain.nullable(heap, vcsrepo.member(heap, b, 3, false, "seen"), vcschain.undashed(vcschain.word(line, 5)));
     b = vcsrepo.member(heap, b, 3, false, "stale");
     if stale {
         b = buffer.append(heap, b, "true");
@@ -986,7 +921,7 @@ fn review_entry[&h, &l](heap: &!h Heap, out: buffer.Buffer, first: bool, line: &
     b = buffer.push(heap, jsonwrite.newline(heap, b, 2), byte_of(123));
     b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, true, "head"), vcschain.word(line, 4));
     b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "id"), vcschain.word(line, 0));
-    b = nullable(heap, vcsrepo.member(heap, b, 3, false, "key"), vcschain.undashed(vcschain.word(line, 7)));
+    b = vcschain.nullable(heap, vcsrepo.member(heap, b, 3, false, "key"), vcschain.undashed(vcschain.word(line, 7)));
     b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 3, false, "severity"), vcschain.word(line, 2));
     b = vcsrepo.member(heap, b, 3, false, "stale");
     if stale {
@@ -1020,7 +955,7 @@ fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [
     let f = facts(lines);
     let merged = at_head(heap, vcs, lines, f);
     let opened = vcschain.line_at(lines, f.open_at);
-    var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc_start(heap, "show"), 1, false, "base"), vcschain.word(opened, 3));
+    var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 1, "show"), 1, false, "base"), vcschain.word(opened, 3));
     doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "blocking"), f.blocking);
     doc = vcsrepo.member(heap, doc, 1, false, "decisions");
     var any = false;
@@ -1052,7 +987,7 @@ fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [
         doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "next"), next_step(lines, f));
     }
     doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "records"), count);
-    doc = nullable(heap, vcsrepo.member(heap, doc, 1, false, "request"), vcschain.undashed(vcschain.word(opened, 5)));
+    doc = vcschain.nullable(heap, vcsrepo.member(heap, doc, 1, false, "request"), vcschain.undashed(vcschain.word(opened, 5)));
     doc = vcsrepo.member(heap, doc, 1, false, "reviews");
     var shown = false;
     var fresh = true;
@@ -1084,7 +1019,7 @@ fn show_on[&h, &i, &d, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, id: &p [
     }
     doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "target"), vcschain.word(opened, 2));
     doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "updates"), f.updates);
-    return emit(heap, io, doc);
+    return vcschain.emit(heap, io, doc);
 }
 
 // `proposal list [--target BRANCH] [--open]`: the proposals of the store, by id.
@@ -1107,7 +1042,7 @@ fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
         }
     }
     let only_open = clivcsout.flagged(args, "--open");
-    var doc = doc_start(heap, "list");
+    var doc = vcschain.doc_start(heap, 1, "list");
     doc = vcsrepo.member(heap, doc, 1, false, "proposals");
     let listing = vcsstore.list_refs(heap, vcs, "proposals");
     let (names, ls, le) = vcsstore.parts(listing);
@@ -1178,7 +1113,7 @@ fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &
     } else {
         doc = buffer.append(heap, doc, "[]");
     }
-    return emit(heap, io, doc);
+    return vcschain.emit(heap, io, doc);
 }
 
 // `proposal open|update|body|decide|show|list ...`, in the repository whose store is `vcs`.
@@ -1243,7 +1178,7 @@ pub fn proposal_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args
             let (lines, count, broken) = vcschain.pieces(vcschain.load(heap, vcs, sc, 1, id));
             borrow lines as &lb in {
                 borrow broken as &bk in {
-                    code = gone(heap, io, id, count, buffer.bytes(lb), buffer.bytes(bk));
+                    code = vcschain.gone(heap, io, 1, id, count, buffer.bytes(lb), buffer.bytes(bk));
                     if code < 0 {
                         code = 0;
                         if what == 2 {

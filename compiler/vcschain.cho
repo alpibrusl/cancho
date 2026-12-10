@@ -14,11 +14,14 @@ module selfhost.vcschain;
 
 import std.buffer;
 import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
 import selfhost.jsonread;
 import selfhost.jsonwrite;
 import selfhost.vcsattest;
 import selfhost.vcschange;
 import selfhost.vcsobj;
+import selfhost.vcsrepo;
 import selfhost.vcsstore;
 
 // ---- the records -------------------------------------------------------------------------------------------------------------
@@ -520,6 +523,80 @@ pub fn store[&h, &d, &s, &p, &r, &v](heap: &!h Heap, vcs: &d Dir, scratch: &!s [
     }
     buffer.drop(heap, name);
     return vcsstore.Object { bytes: id, status: code, errno: errno };
+}
+
+// ---- what the commands of both families share ---------------------------------------------------------------------------------
+
+// `{"action": A, "command": "proposal"` (or `"issue"`), the start of every answer.
+pub fn doc_start[&h, &a](heap: &!h Heap, family: int, action: &a [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 512), byte_of(123));
+    b = vcsrepo.quoted(heap, vcsrepo.member(heap, b, 1, true, "action"), action);
+    b = vcsrepo.member(heap, b, 1, false, "command");
+    return vcsrepo.quoted(heap, b, owner_name(family));
+}
+
+// `"ok": true` and the closing brace; the document is printed and dropped. The exit status, 0.
+pub fn emit[&h, &i](heap: &!h Heap, io: &!i Io, doc: buffer.Buffer) -> [heap, io_write] int {
+    let b = buffer.append(heap, jsonwrite.newline(heap, buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "ok"), "true"), 0), "}\n");
+    borrow b as &bb in {
+        buffer.write(io, bb);
+    }
+    buffer.drop(heap, b);
+    return 0;
+}
+
+// The string `text`, or `null` when it is empty.
+pub fn nullable[&h, &t](heap: &!h Heap, out: buffer.Buffer, text: &t [byte]) -> [heap] buffer.Buffer {
+    if len(text) == 0 {
+        return buffer.append(heap, out, "null");
+    }
+    return vcsrepo.quoted(heap, out, text);
+}
+
+// What a chain that is not there, or whose records are broken, is refused as: the exit status, or -1 when there is nothing wrong.
+pub fn gone[&h, &i, &d, &l, &w](heap: &!h Heap, io: &!i Io, family: int, id: &d [byte], count: int, lines: &l [byte], broken: &w [byte]) -> [heap, io_write] int {
+    if len(broken) > 0 {
+        return clivcsout.refused(heap, io, owner_name(family), broken, "chain-broken");
+    }
+    if count == 0 {
+        if family == 2 {
+            return clivcsout.refused_with(heap, io, "issue", "there is no issue with this id", "issue-not-found", "id", id);
+        }
+        return clivcsout.refused_with(heap, io, "proposal", "there is no proposal with this id", "proposal-not-found", "id", id);
+    }
+    return 0 - 1;
+}
+
+// The text `--NAME` gives stored as a blob: its id, or empty when the option is not there. The status is 0 or the store's.
+pub fn blob_of[&h, &a, &d, &s](heap: &!h Heap, args: &a Args, vcs: &d Dir, scratch: &!s [int], key: &static [byte], now: int) -> [heap, args, dir_read, dir_write, file_write] vcsstore.Object {
+    let (at, off) = opts.named(args, key);
+    if at < 0 {
+        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+    }
+    return vcsstore.put(heap, vcs, scratch, "blob", opts.value_of(args, at, off), now);
+}
+
+// The record `record` closed with `}` (the caller's), stored (`store`), and what it answers: 0 for the new record's id, or the exit status of the refusal printed. `previous` is empty for an `open`.
+pub fn stored_as[&h, &i, &d, &s, &p, &v](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], family: int, owner: &p [byte], record: buffer.Buffer, previous: &v [byte], now: int) -> [heap, io_write, dir_read, dir_write, file_read, file_write] (int, buffer.Buffer) {
+    var stored = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+    borrow record as &rb in {
+        let (old, os, oe) = vcsstore.parts(stored);
+        buffer.drop(heap, old);
+        stored = store(heap, vcs, scratch, family, owner, buffer.bytes(rb), previous, now);
+    }
+    buffer.drop(heap, record);
+    let (id, status, errno) = vcsstore.parts(stored);
+    if status == 0 {
+        return (0, id);
+    }
+    if status == 14 {
+        buffer.drop(heap, id);
+        if family == 2 {
+            return (clivcsout.refused(heap, io, "issue", "the issue has a newer record than the one this was made against: read it again", "ref-moved"), buffer.empty(heap, 0));
+        }
+        return (clivcsout.refused(heap, io, "proposal", "the proposal has a newer record than the one this was made against: read it again", "ref-moved"), buffer.empty(heap, 0));
+    }
+    return (clivcsout.answered(heap, io, owner_name(family), vcsstore.Object { bytes: id, status: status, errno: errno }, ""), buffer.empty(heap, 0));
 }
 
 // ---- verify ------------------------------------------------------------------------------------------------------------------
