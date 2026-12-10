@@ -1120,12 +1120,13 @@ history says what was decided. `show` after a merge says `merged` and the change
 
 Refusal tags built: `review-open`, `review-required`, `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`.
 
-## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(designed, not built)*
+## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(slice 1 built: the object and its commands; `status` and states are not)*
 
 An issue on GitHub is closed by a person ticking a box, which says nothing about the code. `docs/vcs-agent-first.md` P4 says
 the alternative: an issue is **done when a named proof holds at the head**, not when someone closes it. This section says
-what an issue is in the store, what a proof is, and what `issue status` answers. Nothing here is built; section 26.8 says in
-what slices, and 26.7 what it does not claim.
+what an issue is in the store, what a proof is, and what `issue status` answers. Section 26.8 says in
+what slices it is built (slice 1 is: the chain, `open`, `amend`, `withdraw`, `show`, `list`, the proof parser, `verify`, `log --issue`
+by prefix; `status` is not), and 26.7 what it does not claim.
 
 **What exists, read 2026-12-10.**
 
@@ -1255,14 +1256,26 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
 
 ### 26.8 Slices, and what each measures
 
-1. The object: the record kinds, `issue open|amend|withdraw|show|list`, `verify` of every chain (as `vcsproposal.check_all`),
-   and the predicate parser; `log --issue ID` by prefix. The chain reader and writer of `vcsproposal.cho` is **moved to a
-   module both use** (the two have the same record layout, the same signed-tail check and the same load loop) rather than
-   copied: the duplication test (`tests/commands/duplication.sh`) refuses a second copy. **Measures:** the size of a record
-   (a proposal's `open` is 301 bytes), and `verify` of 200 issues.
+1. **Built.** The object: the record kinds, `issue open|amend|withdraw|show|list`, `verify` of every chain (`vcschain.check_family`,
+   `verify` counts `objects.issue`), the predicate parser; `log --issue ID` by prefix. The chain reader and writer of
+   `vcsproposal.cho` was **moved to a module both use**, `vcschain.cho`, with the family (proposal, issue) as a parameter:
+   the two have the same record layout, the same signed-tail check and the same load loop, and the duplication test
+   (`tests/commands/duplication.sh`) refuses a second copy. The proposal tests print what they printed before the move.
+   **Measured** (2026-12-10, Linux x86-64): an `open` with a source (`gh:o/r#1`) is **233 bytes** (a proposal's is 301); `verify` of a
+   store with 200 issues and 402 blobs takes **12 ms**, `issue list` of the 200 takes 8 ms (both as processes, the start included).
+   **Where it differs from 26.1 to 26.4, corrected here:**
+   * `list` prints each issue's `id`, `records` and `state`, and that state is only `open` or `withdrawn` (not withdrawn);
+     `--open` hides the withdrawn ones; `--done` and `--branch` come with `status` (slice 2), because they need the walk.
+   * A command takes the **whole id** (64 digits); only `log --issue` takes a prefix, 4 to 63 digits of `0-9a-f`, matched against an
+     intent `issue` that is itself 64 digits. Any other `issue` text matches exactly, as before.
+   * `show` prints the title, the body (`null` if none), the source, the proof as lines, and `proofs`, every proof the chain
+     held (`open` and each `amend`, newest first, as blob, record and time), and `withdrawn` (the reason) when it is.
+   * A predicate's name is letters, digits and `_ - . :` (the `:` is for `test:NAME`), at most 64 bytes; a key is 64 hex digits.
+     `--proof` repeated is read as a gate's `--arg` is (`vcsgate.collect`, now taking the word to start from).
+   * `amend` with no `--proof` writes an empty proof: the issue then has no proof (`no-proof`, slice 2).
 2. `issue status`: the walk, the five states, `--depth`. **Measures:** `status` over a history of 200 and of 2000 changes
    (the measurement above: 27 ms for the whole store of 201), and that `stale` is reported for the change after a proof.
 3. `issue list` with states; the Forge intake reading it; a note in section 25 for the `merge` rule (26.6) if it is wanted.
 
-Refusal tags, none built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
+Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.

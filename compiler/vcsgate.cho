@@ -174,11 +174,11 @@ fn valid_env[&e](entry: &e [byte]) -> [] bool {
     return !(eq >= 5 && bytes.equal(entry[0..5], "DYLD_"));
 }
 
-// The values of every `--KEY` option among the words, in order, one to a line (each is the next word when it has no `=`); `bad` when one holds a newline or a NUL.
-fn collect[&h, &a, &k](heap: &!h Heap, args: &a Args, key: &k [byte]) -> [heap, args] (buffer.Buffer, bool) {
+// The values of every `--KEY` option among the words from the one at `from`, in order, one to a line (each is the next word when it has no `=`); `bad` when one holds a newline or a NUL.
+pub fn collect[&h, &a, &k](heap: &!h Heap, args: &a Args, key: &k [byte], from: int) -> [heap, args] (buffer.Buffer, bool) {
     var out = buffer.empty(heap, 64);
     var ok = true;
-    var n = 3;
+    var n = from;
     while n < arg_count(args) {
         let word = arg(args, n);
         let eq = bytes.find(word, "=");
@@ -237,8 +237,8 @@ fn set_in[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d
     if !plain_name(gate_name) {
         return clivcsout.refused(heap, io, "gate", "a gate's name is letters, digits, `_`, `-` and `.`", "bad-argument");
     }
-    let (extra, args_ok) = collect(heap, args, "--arg");
-    let (env, env_ok) = collect(heap, args, "--env");
+    let (extra, args_ok) = collect(heap, args, "--arg", 3);
+    let (env, env_ok) = collect(heap, args, "--env", 3);
     var bad = !args_ok || !env_ok;
     borrow env as &eb in {
         var at = 0;

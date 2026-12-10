@@ -34,6 +34,7 @@ import selfhost.vcsattempt;
 import selfhost.vcsclaim;
 import selfhost.vcsshare;
 import selfhost.vcsgate;
+import selfhost.vcsissue;
 import selfhost.vcsproposal;
 import selfhost.vcsgrant;
 import selfhost.vcsblame;
@@ -1754,7 +1755,7 @@ fn import_prepare[&h, &i, &a, &f, &c](heap: &!h Heap, io: &!i Io, args: &a Args,
 // Whether `cancho vcs SUB` is this module's: `init`, `show`, `branch`, `status` and `restore` are; `log` is unless `--store` is named or no repository is in reach of the current directory (the Rust command's rule: `Repo::exists_at(".")`).
 pub fn routes[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock) -> [heap, err_write, args, fs_read(""), exec(""), clock, poll, dir_read, dir_write, file_read] bool {
     let sub = arg(args, 2);
-    if bytes.equal(sub, "init") || bytes.equal(sub, "show") || bytes.equal(sub, "branch") || bytes.equal(sub, "status") || bytes.equal(sub, "restore") || bytes.equal(sub, "switch") || bytes.equal(sub, "apply") || bytes.equal(sub, "record") || bytes.equal(sub, "revert") || bytes.equal(sub, "diff") || bytes.equal(sub, "blame") || bytes.equal(sub, "verify") || bytes.equal(sub, "unlock") || bytes.equal(sub, "attest") || bytes.equal(sub, "attestations") || bytes.equal(sub, "keys") || bytes.equal(sub, "replay") || bytes.equal(sub, "cat") || bytes.equal(sub, "tree") || bytes.equal(sub, "claim") || bytes.equal(sub, "push") || bytes.equal(sub, "pull") || bytes.equal(sub, "gate") || bytes.equal(sub, "proposal") {
+    if bytes.equal(sub, "init") || bytes.equal(sub, "show") || bytes.equal(sub, "branch") || bytes.equal(sub, "status") || bytes.equal(sub, "restore") || bytes.equal(sub, "switch") || bytes.equal(sub, "apply") || bytes.equal(sub, "record") || bytes.equal(sub, "revert") || bytes.equal(sub, "diff") || bytes.equal(sub, "blame") || bytes.equal(sub, "verify") || bytes.equal(sub, "unlock") || bytes.equal(sub, "attest") || bytes.equal(sub, "attestations") || bytes.equal(sub, "keys") || bytes.equal(sub, "replay") || bytes.equal(sub, "cat") || bytes.equal(sub, "tree") || bytes.equal(sub, "claim") || bytes.equal(sub, "push") || bytes.equal(sub, "pull") || bytes.equal(sub, "gate") || bytes.equal(sub, "proposal") || bytes.equal(sub, "issue") {
         return true;
     }
     if bytes.equal(sub, "import-git") || bytes.equal(sub, "export-git") {
@@ -1860,6 +1861,9 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
     } else if bytes.equal(verb, "proposal") {
         which = 25;
         name = "proposal";
+    } else if bytes.equal(verb, "issue") {
+        which = 26;
+        name = "issue";
     } else if bytes.equal(verb, "push") || bytes.equal(verb, "pull") {
         which = 23;
         name = "pull";
@@ -1958,6 +1962,8 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                                 code = vcsgate.gate_in(heap, io, args, vd, options, exec, clock);
                                             } else if which == 25 {
                                                 code = vcsproposal.proposal_in(heap, io, args, vd, options, clock);
+                                            } else if which == 26 {
+                                                code = vcsissue.issue_in(heap, io, args, vd, options, clock);
                                             } else if which == 23 {
                                                 code = vcsshare.share_in(heap, io, args, fs, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 11 {
