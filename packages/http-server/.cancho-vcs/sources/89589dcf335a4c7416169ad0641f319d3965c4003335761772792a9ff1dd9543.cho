@@ -2,12 +2,9 @@ edition 5;
 
 // `http.server` -- the server loop, as a package (`docs/http-server.md`).
 //
-// What `examples/api/api.cho` carried alongside its routes: accepting, reading,
-// parsing, framing (a length or chunked), pipelining, back-pressure on a client
-// that does not read, an idle timeout. What it does *not* carry is anything
-// about what a request means -- no routes, no JSON, no handler. The
-// application's loop calls `wait`, then `next` until it answers `-1`, answering
-// each request with `respond`:
+// What `examples/api/api.cho` carried alongside its routes: accepting, reading, parsing, framing (a length or chunked), pipelining, back-pressure on a
+// client that does not read, an idle timeout. What it does *not* carry is anything about what a request means -- no routes, no JSON, no handler. The
+// application's loop calls `wait`, then `next` until it answers `-1`, answering each request with `respond` (`open_at_most` for fewer connections):
 //
 //     var srv = server.open(heap, poller, listener, size, chunk, idle);
 //     while true {
@@ -51,24 +48,27 @@ fn max_connections() -> [] int {
     return 1024;
 }
 
-// How much input buffer all the connections may hold together: 256 MiB, so a
-// bigger per-connection buffer means fewer connections rather than more memory.
+// How much input buffer all the connections may hold together: 256 MiB, so a bigger per-connection buffer means fewer connections rather than more memory.
 fn input_budget() -> [] int {
     return 268435456;
 }
 
-// What one connection may have waiting to be sent. One whole answer and a
-// little more; a connection that cannot even do that is closed.
+// What one connection may have waiting to be sent. One whole answer and a little more; a connection that cannot even do that is closed.
 fn output_size() -> [] int {
     return 65536;
 }
 
-// How many connections fit: `max_connections`, or what the budget allows at
-// this buffer size if that is fewer.
-fn connection_limit(size: int) -> [] int {
+// How many connections fit: `max` (taken as 1 below 1, and as `max_connections` above it), or what the budget allows at this buffer size if that is fewer.
+fn connection_limit(size: int, max: int) -> [] int {
     var limit = input_budget() / size;
     if limit > max_connections() {
         limit = max_connections();
+    }
+    if limit > max {
+        limit = max;
+    }
+    if limit < 1 {
+        limit = 1;
     }
     return limit;
 }
@@ -625,8 +625,7 @@ fn enqueue[&c](core: &!c Core, k: int) -> [] int {
     return 0;
 }
 
-// Take every connection waiting on the listener, up to the limit: each goes
-// in the table, is made non-blocking, and is watched for input under the token
+// Take every connection waiting on the listener, up to the limit: each goes in the table, is made non-blocking, and is watched for input under the token
 // `slot + 1` (the listener is token 0).
 fn accept_all[&h, &l, &c](heap: &!h Heap, conn: conns.Table, listener: &!l Listener, core: &!c Core, now: int) -> [heap, conn_accept, poll] conns.Table {
     var table = conn;
@@ -1208,15 +1207,17 @@ fn sweep_timers[&t, &c](tab: &!t conns.Table, core: &!c Core) -> [] int {
 // The interface
 // ---------------------------------------------------------------------
 
-// A server for connections on `listener` (already listening and non-blocking),
-// waited on through `poller`, which it owns from now on. `size` is each
-// connection's input buffer -- a request, head and body together, must fit in
-// it -- and the number of connections that fit shrinks with it so the buffers
-// together never pass 256 MiB. `chunk` is a limit on how many bytes one write
-// is handed (0: none), and `idle` how many seconds a connection may go without
+// A server for connections on `listener` (already listening and non-blocking), waited on through `poller`, which it owns from now on. `size` is each
+// connection's input buffer -- a request, head and body together, must fit in it -- and the number of connections that fit shrinks with it so the buffers
+// together never pass 256 MiB. `chunk` is a limit on how many bytes one write is handed (0: none), and `idle` how many seconds a connection may go without
 // progress -- a byte read, a byte sent -- before it is closed.
 pub fn open[&h, &l](heap: &!h Heap, poller: Poller, listener: &!l Listener, size: int, chunk: int, idle: int) -> [heap] Server {
-    let limit = connection_limit(size);
+    return open_at_most(heap, poller, listener, size, chunk, idle, max_connections());
+}
+
+// `open` with at most `max` connections at once (section 15): memory is `max * (size + 65536)` and a little.
+pub fn open_at_most[&h, &l](heap: &!h Heap, poller: Poller, listener: &!l Listener, size: int, chunk: int, idle: int, max: int) -> [heap] Server {
+    let limit = connection_limit(size, max);
     var p = poller;
     borrow mut p as &!pw in {
         poller_add_listener(pw, listener, 0);
@@ -1722,10 +1723,7 @@ pub fn open_bytes[&h](heap: &!h Heap, size: int, out: int, idle: int, max: int) 
     }
     match poller_new() {
         Polling::Ok(p) => {
-            var limit = connection_limit(size);
-            if max < limit {
-                limit = max;
-            }
+            let limit = connection_limit(size, max);
             let core = Core { poller: p, events: box_slice(heap, 2, 0), state: box_slice(heap, stride() * limit, 0), bufs: box_slice(heap, limit * size, byte_of(0)), pends: box_slice(heap, limit * out, byte_of(0)), parsed: box_slice(heap, http.slots(64), 0), decoded: box_slice(heap, size, byte_of(0)), ready: box_slice(heap, limit, 0), limit: limit, size: size, chunk: 0, idle: idle, nready: 0, cursor: 0, cur: 0 - 1, last_sweep: 0, foreign: box_slice(heap, 2, 0), nforeign: 0, fed: 1, osize: out, nlive: 0, scan: 0, lim: 0, maxb: 0, piece: 0, head_ms: 0, body_ms: 0, now: 0, last_tick: 0 - 50 };
             return Opening::Ok(Server { tab: conns.empty(heap, 1), core: core });
         }

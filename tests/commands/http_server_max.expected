@@ -1,0 +1,55 @@
+== two connections are answered, a third is closed while they are open
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 4
+< Connection: keep-alive
+= /one
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 4
+< Connection: keep-alive
+= /two
+ends 3: yes
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 10
+< Connection: keep-alive
+= /one-again
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 10
+< Connection: keep-alive
+= /two-again
+== when one of the two goes, the next connection is answered
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 4
+< Connection: keep-alive
+= /one
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 4
+< Connection: keep-alive
+= /two
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 6
+< Connection: keep-alive
+= /three
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 10
+< Connection: keep-alive
+= /two-again
+== a max of 0 is taken as 1: one connection is answered, a second is closed
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 4
+< Connection: keep-alive
+= /one
+ends 2: yes
+< HTTP/1.1 200 OK
+< Content-Type: application/json
+< Content-Length: 10
+< Connection: keep-alive
+= /one-again
