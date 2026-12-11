@@ -44,9 +44,9 @@ step 1: vcs lock --store <root>/packages/http-response/.cancho-vcs -o out.lock -
 == a store of packages/, all: http-server/.cancho-vcs
 step 1: vcs lock --store <root>/packages/http-server/.cancho-vcs -o out.lock --all
   exit 0
-  out: 86 lines, 2064232230 1362
+  out: 87 lines, 924724078 1382
   err: (nothing)
-  file ./out.lock 436619807 24345
+  file ./out.lock 3486936429 24632
 == a store of packages/, all: net-connect/.cancho-vcs
 step 1: vcs lock --store <root>/packages/net-connect/.cancho-vcs -o out.lock --all
   exit 0

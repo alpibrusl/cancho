@@ -971,7 +971,7 @@ server-wide count of streams (the application keeps its own table).
 
 `open` takes `connection_limit(size)` connections: `input_budget() / size` (256 MiB of input buffers in all), at most `max_connections()`, 1,024. It allocates every one up front: `size` bytes of
 input and `output_size()`, 64 KiB, of answer room each. At the usual `size` of 16 KiB that is 1,024 × 80 KiB = **80 MiB before the first connection**, whatever the program will serve. The
-byte-fed `open_bytes` already takes a `max` (section 11); the socket server has no way to ask for fewer. Found by building cancho-web's `examples/users_pg` as a cancho-os program file: the
+byte-fed `open_bytes` already takes a `max` (section 11); the socket server has no way to ask for fewer. Found by building cancho-web's `users_pg` example as a cancho-os program file: the
 program traps in `server.open` (its allocation passes the end of the heap), with a block of 64 MB and with one of 512 MB alike, since the heap's end is the link's, not the block's.
 
 ### 15.2 The change
@@ -1002,5 +1002,5 @@ program traps in `server.open` (its allocation passes the end of the heap), with
 * **Mutants**, each killed by the test named: the `max` not applied (`http_server_max`: the third connection is answered); `open` limited to 2 (`http_server_upload`); a `max` below 1 not raised to 1
   (`http_server_max`: nothing is answered with a `max` of 0). The other script tests (`http_server`, `http_server_upload`, `http_server_stream`, `api`) print what they printed.
 * **The store** is republished and `--check` passes; the other packages' stores did not change. `examples/api/server.lock`, `tests/programs/server_hold.lock` and `server_stream.lock` are re-pinned.
-* **On the board**: cancho-web's `examples/users_pg`, built as a cancho-os program file with `open_at_most(..., 64)` against this store, nothing patched, serves its API in QEMU `virt` with its
+* **On the board**: cancho-web's `users_pg` example, built as a cancho-os program file with `open_at_most(..., 64)` against this store, nothing patched, serves its API in QEMU `virt` with its
   database in cancho-db on another machine (create, list, delete, a 422 for a bad body). With `open`, the same program trapped in it.
