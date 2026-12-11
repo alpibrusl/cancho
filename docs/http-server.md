@@ -961,3 +961,34 @@ the locks of `examples/api`, `server_hold` and the new `server_stream` pinned.
 
 TLS in front of a socket server (the byte-fed path is for that); framing for the application (a helper that writes a chunk may come, once two applications write the same one); HTTP/2; a
 server-wide count of streams (the application keeps its own table).
+
+## 15. A socket server with fewer connections (`open_at_most`)
+
+> **Status: design** (2026-12-11), before any code. Asked for by cancho-os (`docs/loaded-programs.md`): a program file loaded on the board has a heap of 48 MB, fixed when it is linked
+> (`board/program.ld`), and `server.open` cannot be called in it.
+
+### 15.1 What stops it, read from the source
+
+`open` takes `connection_limit(size)` connections: `input_budget() / size` (256 MiB of input buffers in all), at most `max_connections()`, 1,024. It allocates every one up front: `size` bytes of
+input and `output_size()`, 64 KiB, of answer room each. At the usual `size` of 16 KiB that is 1,024 × 80 KiB = **80 MiB before the first connection**, whatever the program will serve. The
+byte-fed `open_bytes` already takes a `max` (section 11); the socket server has no way to ask for fewer. Found by building cancho-web's `examples/users_pg` as a cancho-os program file: the
+program traps in `server.open` (its allocation passes the end of the heap), with a block of 64 MB and with one of 512 MB alike, since the heap's end is the link's, not the block's.
+
+### 15.2 The change
+
+* **`open_at_most(heap, poller, listener, size, chunk, idle, max)`**: `open` with at most `max` connections at once. The limit is `connection_limit(size)` or `max`, whichever is fewer; a `max`
+  below 1 is taken as 1. Memory is `max * (size + 65536)` and a little, allocated here, as `open`'s is.
+* **`open` is `open_at_most(..., max_connections())`**, so it allocates and behaves exactly as before.
+* `connection_limit` takes the `max` itself, and `open_bytes` uses it instead of its own two lines; `open_bytes`' `max < 1` is still refused with 22, as before.
+* Nothing else changes: a connection that comes when the table is full is closed at once (`accept_all`), as it is at 1,024 today. The effect rows do not change, so no consumer's authority does.
+* `server.cho` stays at 2,000 lines: the lines `open_bytes` loses pay for the new entry.
+
+### 15.3 Gates (fixed before the code)
+
+1. **A program and a script that fail first**, `tests/programs/server_max.cho` and `tests/commands/http_server_max.sh`: a server opened with `open_at_most(..., 2)`. Two kept-alive connections are
+   answered; a third is closed at once with no answer while they stay open; when one of the two closes, a new connection is answered. On `main` the program does not build.
+2. **The existing script tests of `http.server` pass unchanged** (`http_server`, `http_server_upload`, `http_server_stream`): `open` is unchanged.
+3. **Mutants of the new code**, each killed: the `max` not applied (the third connection is answered); `max` applied to `open` (an existing test or the byte-fed tests see too few connections);
+   a `max` below 1 not raised to 1 (nothing is ever answered).
+4. The store is republished (`scripts/publish_packages.py`), `--check` passes, and the locks that pin `packages/http-server` are re-pinned; `scripts/files-budget.cho` passes.
+5. **On the board**: cancho-web's `users_pg`, built as a cancho-os program file with `open_at_most(..., 64)` and nothing patched, serves its API in QEMU `virt` (cancho-os `docs/db.md`).
