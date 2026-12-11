@@ -1120,13 +1120,13 @@ history says what was decided. `show` after a merge says `merged` and the change
 
 Refusal tags built: `review-open`, `review-required`, `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`.
 
-## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(slice 1 built: the object and its commands; `status` and states are not)*
+## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(slices 1 and 2 built: the object, its commands and `status`; `list` with states and the Forge intake are not)*
 
 An issue on GitHub is closed by a person ticking a box, which says nothing about the code. `docs/vcs-agent-first.md` P4 says
 the alternative: an issue is **done when a named proof holds at the head**, not when someone closes it. This section says
 what an issue is in the store, what a proof is, and what `issue status` answers. Section 26.8 says in
-what slices it is built (slice 1 is: the chain, `open`, `amend`, `withdraw`, `show`, `list`, the proof parser, `verify`, `log --issue`
-by prefix; `status` is not), and 26.7 what it does not claim.
+what slices it is built (slice 1: the chain, `open`, `amend`, `withdraw`, `show`, `list`, the proof parser, `verify`, `log --issue`
+by prefix; slice 2: `status`), and 26.7 what it does not claim.
 
 **What exists, read 2026-12-10.**
 
@@ -1181,8 +1181,8 @@ gate NAME            # the head change has an attestation of gate NAME that ende
 gate NAME KEY        # the same, and a link of NAME in that chain is signed by KEY (64 digits)
 ```
 
-The two forms are what `vcsattest.examined` answers; nothing new is read. "A named test passes" is `gate test:NAME`, a name
-the person who writes the test's runner gives the attestation (`attest --gate test:NAME --status 0`); "a named check passes" is
+The two forms are what `vcsattest.examined` answers; nothing new is read. "A named test passes" is `gate test-NAME`, a name
+the person who writes the test's runner gives the attestation (`attest --gate test-NAME --status 0`); "a named check passes" is
 `gate check` (the built-in one) or any other name. There is no `run` predicate: **`status` never runs anything.** To prove, one
 runs the gate that exists (`gate run BRANCH --change REV`, section 24) or a test runner and `attest`; the proof is then in the
 chain and `status` reads it. This keeps `status` at the cost of reading (26.3), and keeps "who ran what, with which command and
@@ -1270,12 +1270,20 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
      intent `issue` that is itself 64 digits. Any other `issue` text matches exactly, as before.
    * `show` prints the title, the body (`null` if none), the source, the proof as lines, and `proofs`, every proof the chain
      held (`open` and each `amend`, newest first, as blob, record and time), and `withdrawn` (the reason) when it is.
-   * A predicate's name is letters, digits and `_ - . :` (the `:` is for `test:NAME`), at most 64 bytes; a key is 64 hex digits.
+   * A predicate's name is letters, digits, `-` and `_`, at most 64 bytes, **as an attested gate's name is** (`attest --gate` refuses a
+     `:`, so the `test:NAME` of 26.2 could never have been written: it is `test-NAME`); a key is 64 hex digits.
      `--proof` repeated is read as a gate's `--arg` is (`vcsgate.collect`, now taking the word to start from).
    * `amend` with no `--proof` writes an empty proof: the issue then has no proof (`no-proof`, slice 2).
-2. `issue status`: the walk, the five states, `--depth`. **Measures:** `status` over a history of 200 and of 2000 changes
-   (the measurement above: 27 ms for the whole store of 201), and that `stale` is reported for the change after a proof.
-3. `issue list` with states; the Forge intake reading it; a note in section 25 for the `merge` rule (26.6) if it is wanted.
+2. **Built.** `issue status ID [--branch B | --change REV] [--depth N]`: the five states, read from the attestations along the first
+   parents (`vcsattest.examined` per change and predicate); nothing is run. The head is `--change`, else `--branch`, else `HEAD`;
+   `--depth` is 1 to 4096 changes, default 200, and counts the head as the first. `done` also says `since`, `stale` says
+   `proved_at` and `distance`, `open` and `stale` say `failing` and `held`. **Measured** (2026-12-10, Linux x86-64, a history of 2000
+   changes, one passing attestation of the proof's gate on change 1800, as processes): `status` at the default depth 13 ms; a walk
+   of the whole history to depth 4096 with no proof anywhere 79 ms; 100 changes back to a proof 62 ms with the revision named by
+   `~1900`; `stale` is reported for the change after a proof (test `vcs_issue_status`). **Corrected here:** a gate name is letters,
+   digits, `-` and `_` (see slice 1), and when the walk ends at `--depth` with no change holding the proof the state is `open`, as 26.3
+   says, though a proof may be further back: `--depth` says how far to look.
+3. `issue list` with states (`--open`, `--done`, `--branch`); the Forge intake reading it; a note in section 25 for the `merge` rule (26.6) if it is wanted.
 
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.

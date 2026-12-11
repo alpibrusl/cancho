@@ -2,9 +2,9 @@
 {
   "action": "open",
   "command": "issue",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
-  "proof": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
-  "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
+  "proof": "8274c71da3ebe3ee6df44c7d1ee771213aea5aedcbc16a355f198aafafe7d8bf",
+  "record": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "signed": false,
   "ok": true
 }
@@ -85,16 +85,16 @@ exit 1
   "action": "show",
   "command": "issue",
   "body": "the file must say two",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "proof": [
-    "gate test:f",
+    "gate test-f",
     "gate check 2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
   ],
   "proofs": [
     {
-      "blob": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+      "blob": "8274c71da3ebe3ee6df44c7d1ee771213aea5aedcbc16a355f198aafafe7d8bf",
       "kind": "open",
-      "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "record": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
       "time": 300
     }
   ],
@@ -111,7 +111,7 @@ exit 0
   "command": "issue",
   "issues": [
     {
-      "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
       "records": 1,
       "state": "open"
     },
@@ -128,9 +128,9 @@ exit 0
 {
   "action": "amend",
   "command": "issue",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
-  "proof": "c84193c2eed83be9597f16855adbc9012a38ea6d2c443b39e239351d4544cdea",
-  "record": "c93f9b750c4ff648686548b6703b8a97695f28d11a2f1fd8e7861c12d6617631",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
+  "proof": "c755c91a75ddcc92fcb93830d3fa5205eaf6cba8f4597d1123d965085894f2cf",
+  "record": "5578e6567c7e524cb4eb27fd1a3eae178e48564ffa805b4053156200952330cd",
   "signed": false,
   "ok": true
 }
@@ -140,21 +140,21 @@ exit 0
   "action": "show",
   "command": "issue",
   "body": "the file must say two",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "proof": [
-    "gate test:g"
+    "gate test-g"
   ],
   "proofs": [
     {
-      "blob": "c84193c2eed83be9597f16855adbc9012a38ea6d2c443b39e239351d4544cdea",
+      "blob": "c755c91a75ddcc92fcb93830d3fa5205eaf6cba8f4597d1123d965085894f2cf",
       "kind": "amend",
-      "record": "c93f9b750c4ff648686548b6703b8a97695f28d11a2f1fd8e7861c12d6617631",
+      "record": "5578e6567c7e524cb4eb27fd1a3eae178e48564ffa805b4053156200952330cd",
       "time": 400
     },
     {
-      "blob": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+      "blob": "8274c71da3ebe3ee6df44c7d1ee771213aea5aedcbc16a355f198aafafe7d8bf",
       "kind": "open",
-      "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "record": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
       "time": 300
     }
   ],
@@ -169,9 +169,9 @@ exit 0
 {
   "action": "amend",
   "command": "issue",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "proof": "",
-  "record": "ccb03e67496bbe12424fa33d6ea31f7f73c2503467ae3b8ee960ab2f4a7fc6c5",
+  "record": "e2497a11ce6eb7450755e479f06391d0c39bc849da3485e25a1deee57ec244e6",
   "signed": false,
   "ok": true
 }
@@ -190,9 +190,9 @@ exit 1
 {
   "action": "amend",
   "command": "issue",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "proof": "d619e1aa165a03e68a632b3f8470d3f75f7f6468d62b4f078ba6f7e1cfe199e8",
-  "record": "ab1b813395fd98b7ff206e4a5242916d4cb170f98bcfaa962bb92e6f61638e58",
+  "record": "868264de1efc277f2ade457c138c7e1190acafbcfa815773c15b0d04229696a2",
   "signed": true,
   "ok": true
 }
@@ -211,9 +211,9 @@ exit 1
 {
   "action": "withdraw",
   "command": "issue",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "reason": "c1644748e42e9c543d49864a5a840bdb02dc8bac34ac98aa0d1415c62923f682",
-  "record": "4c852a3661de19a1d72695f4a4c74d5427cc5c11d0c5a6474875c78fd3c2f635",
+  "record": "f7a725dde68e763ccfaa97124b9873973e25ca5834977591b744931242b1ff3a",
   "signed": false,
   "ok": true
 }
@@ -224,7 +224,7 @@ exit 0
   "ok": false,
   "refused": {
     "message": "a withdrawn issue takes no record",
-    "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+    "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
     "tag": "issue-closed"
   }
 }
@@ -234,7 +234,7 @@ exit 1
   "action": "show",
   "command": "issue",
   "body": "the file must say two",
-  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "id": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
   "proof": [
     "gate check"
   ],
@@ -242,25 +242,25 @@ exit 1
     {
       "blob": "d619e1aa165a03e68a632b3f8470d3f75f7f6468d62b4f078ba6f7e1cfe199e8",
       "kind": "amend",
-      "record": "ab1b813395fd98b7ff206e4a5242916d4cb170f98bcfaa962bb92e6f61638e58",
+      "record": "868264de1efc277f2ade457c138c7e1190acafbcfa815773c15b0d04229696a2",
       "time": 500
     },
     {
       "blob": "",
       "kind": "amend",
-      "record": "ccb03e67496bbe12424fa33d6ea31f7f73c2503467ae3b8ee960ab2f4a7fc6c5",
+      "record": "e2497a11ce6eb7450755e479f06391d0c39bc849da3485e25a1deee57ec244e6",
       "time": 401
     },
     {
-      "blob": "c84193c2eed83be9597f16855adbc9012a38ea6d2c443b39e239351d4544cdea",
+      "blob": "c755c91a75ddcc92fcb93830d3fa5205eaf6cba8f4597d1123d965085894f2cf",
       "kind": "amend",
-      "record": "c93f9b750c4ff648686548b6703b8a97695f28d11a2f1fd8e7861c12d6617631",
+      "record": "5578e6567c7e524cb4eb27fd1a3eae178e48564ffa805b4053156200952330cd",
       "time": 400
     },
     {
-      "blob": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+      "blob": "8274c71da3ebe3ee6df44c7d1ee771213aea5aedcbc16a355f198aafafe7d8bf",
       "kind": "open",
-      "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "record": "584401454ac16a3c54dc3ceb74fc221a64ec9fb997f043d1e4dc3b94a7bf97d6",
       "time": 300
     }
   ],
@@ -312,7 +312,7 @@ exit 1
   "command": "issue",
   "ok": false,
   "refused": {
-    "message": "`issue` takes open, amend, withdraw, show or list",
+    "message": "`issue` takes open, amend, withdraw, show, status or list",
     "tag": "bad-argument"
   }
 }
@@ -322,19 +322,19 @@ exit 1
   "command": "issue",
   "ok": false,
   "refused": {
-    "message": "an action of `issue` is open, amend, withdraw, show or list",
+    "message": "an action of `issue` is open, amend, withdraw, show, status or list",
     "tag": "bad-argument"
   }
 }
 exit 1
 == I9 log --issue by the whole id, by a prefix, by free text, by a prefix that is too short
         "prompt": "for the issue"
--- b116cf3b
+-- 58440145
         "prompt": "for the issue"
--- b116cf3b
+-- 58440145
         "prompt": "for an outside one"
 -- 7
--- b11
+-- 584
 == I8 verify
     "issue": 6,
   "ok": true,

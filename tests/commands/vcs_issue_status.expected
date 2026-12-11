@@ -1,0 +1,279 @@
+== S1 nothing holds
+{
+  "action": "status",
+  "command": "issue",
+  "at": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "failing": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "held": [],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S1 one holds
+{
+  "action": "status",
+  "command": "issue",
+  "at": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "failing": [
+    "gate test-b"
+  ],
+  "held": [
+    "gate test-a"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S1 one failed, one passed
+{
+  "action": "status",
+  "command": "issue",
+  "at": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "failing": [
+    "gate test-b"
+  ],
+  "held": [
+    "gate test-a"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S1 both
+{
+  "action": "status",
+  "command": "issue",
+  "at": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "held": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "none",
+  "since": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "state": "done",
+  "ok": true
+}
+exit 0
+== S2 a change after the proof
+{
+  "action": "status",
+  "command": "issue",
+  "at": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "distance": 1,
+  "failing": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "held": [],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "proved_at": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "state": "stale",
+  "ok": true
+}
+exit 0
+== S2 proved again at the new head
+{
+  "action": "status",
+  "command": "issue",
+  "at": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "held": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "none",
+  "since": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "state": "done",
+  "ok": true
+}
+exit 0
+== S3 the earlier change
+{
+  "action": "status",
+  "command": "issue",
+  "at": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "held": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "none",
+  "since": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "state": "done",
+  "ok": true
+}
+exit 0
+== S3 the first change
+{
+  "action": "status",
+  "command": "issue",
+  "at": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "failing": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "held": [],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S3 depth 1 at the head
+{
+  "action": "status",
+  "command": "issue",
+  "at": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "held": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "none",
+  "since": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "state": "done",
+  "ok": true
+}
+exit 0
+== S3 stale, within depth
+{
+  "action": "status",
+  "command": "issue",
+  "at": "fadceaabd23fbb2ca7988ae35a945b27bb17722d89954e0a46bd8bd89ffa5807",
+  "distance": 1,
+  "failing": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "held": [],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "proved_at": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "state": "stale",
+  "ok": true
+}
+exit 0
+== S3 stale, past depth
+{
+  "action": "status",
+  "command": "issue",
+  "at": "fadceaabd23fbb2ca7988ae35a945b27bb17722d89954e0a46bd8bd89ffa5807",
+  "failing": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "held": [],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S4 passed but not signed
+{
+  "action": "status",
+  "command": "issue",
+  "at": "fadceaabd23fbb2ca7988ae35a945b27bb17722d89954e0a46bd8bd89ffa5807",
+  "failing": [
+    "gate test-k 2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "held": [],
+  "id": "c9aa3ea75d4c26639db5fcd9b5c8db643bc86f72453ca5ce9f68ee2e53cbdc49",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S4 signed
+{
+  "action": "status",
+  "command": "issue",
+  "at": "fadceaabd23fbb2ca7988ae35a945b27bb17722d89954e0a46bd8bd89ffa5807",
+  "held": [
+    "gate test-k 2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "id": "c9aa3ea75d4c26639db5fcd9b5c8db643bc86f72453ca5ce9f68ee2e53cbdc49",
+  "next": "none",
+  "since": "fadceaabd23fbb2ca7988ae35a945b27bb17722d89954e0a46bd8bd89ffa5807",
+  "state": "done",
+  "ok": true
+}
+exit 0
+== S5 a proof that does not hold
+{
+  "action": "status",
+  "command": "issue",
+  "at": "fadceaabd23fbb2ca7988ae35a945b27bb17722d89954e0a46bd8bd89ffa5807",
+  "failing": [
+    "gate test-c"
+  ],
+  "held": [],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "prove",
+  "state": "open",
+  "ok": true
+}
+exit 0
+== S5 no proof
+{
+  "action": "status",
+  "command": "issue",
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "amend",
+  "state": "no-proof",
+  "ok": true
+}
+exit 0
+== S5 withdrawn
+{
+  "action": "status",
+  "command": "issue",
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "none",
+  "reason": "a duplicate",
+  "state": "withdrawn",
+  "ok": true
+}
+exit 0
+== S6 a depth that is none
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`--depth` is 1 to 4096 changes",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 a revision that is none
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`nothere` names no change, branch or tag",
+    "tag": "bad-revision"
+  }
+}
+exit 1
+== S6 an id that is not there
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "there is no issue with this id",
+    "id": "0000000000000000000000000000000000000000000000000000000000000000",
+    "tag": "issue-not-found"
+  }
+}
+exit 1

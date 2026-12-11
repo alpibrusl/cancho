@@ -184,7 +184,7 @@ fn resolve_one[&h, &d, &s, &n](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
 }
 
 // The first parent of the change `id`, in `bytes`; 18 if it has none.
-fn first_parent[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+pub fn first_parent[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
     let got = vcsstore.get(heap, vcs, scratch, "change", id);
     let vcsstore.Object { bytes, status, errno } = got;
     if status != 0 {
