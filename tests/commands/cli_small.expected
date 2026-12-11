@@ -2,23 +2,23 @@ ok the_command_line_in_cancho_writes_the_agent_guidelines
 --help: exit 0 out 698953731 err 4294967295 file 
 -h: exit 0 out 698953731 err 4294967295 file 
 help: exit 0 out 698953731 err 4294967295 file 
-introspect: exit 0 out 4211877588 err 4294967295 file 
-introspect --output json: exit 0 out 4268815696 err 4294967295 file 
-introspect --output=table: exit 0 out 528105944 err 4294967295 file 
-introspect --output text: exit 0 out 4211877588 err 4294967295 file 
-introspect extra --output=json: exit 0 out 4268815696 err 4294967295 file 
-skill: exit 0 out 3821809275 err 4294967295 file 
-skill --output json: exit 0 out 3863777744 err 4294967295 file 
-skill --output=table: exit 0 out 3821809275 err 4294967295 file 
-skill out.md: exit 0 out 2426419078 err 4294967295 file 3821809275
-skill --output json out.md: exit 0 out 1998083844 err 4294967295 file 3821809275
-skill --output table out.md: exit 0 out 2426419078 err 4294967295 file 3821809275
-skill out.md --output text: exit 0 out 2426419078 err 4294967295 file 3821809275
+introspect: exit 0 out 631565546 err 4294967295 file 
+introspect --output json: exit 0 out 1331345175 err 4294967295 file 
+introspect --output=table: exit 0 out 2620259296 err 4294967295 file 
+introspect --output text: exit 0 out 631565546 err 4294967295 file 
+introspect extra --output=json: exit 0 out 1331345175 err 4294967295 file 
+skill: exit 0 out 1840340194 err 4294967295 file 
+skill --output json: exit 0 out 3724953862 err 4294967295 file 
+skill --output=table: exit 0 out 1840340194 err 4294967295 file 
+skill out.md: exit 0 out 2426419078 err 4294967295 file 1840340194
+skill --output json out.md: exit 0 out 1364972819 err 4294967295 file 1840340194
+skill --output table out.md: exit 0 out 2426419078 err 4294967295 file 1840340194
+skill out.md --output text: exit 0 out 2426419078 err 4294967295 file 1840340194
 introspect --output: exit 2 out 4294967295 err 3433042590 file 
 introspect --output bogus: exit 2 out 4294967295 err 4167471359 file 
 skill --output=bogus: exit 2 out 4294967295 err 4167471359 file 
 skill --output: exit 2 out 4294967295 err 3433042590 file 
-skill --output json QUOTED: exit 0 out 897478299 err 4294967295 file 3821809275
+skill --output json QUOTED: exit 0 out 1405524865 err 4294967295 file 1840340194
 ok the_command_line_in_cancho_answers_help_and_the_command_tree_like_cancho
 ok the_command_line_in_cancho_reads_a_path_with_dot_dot_like_cancho
 exit 1
