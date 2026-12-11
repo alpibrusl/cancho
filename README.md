@@ -42,7 +42,7 @@ never touches
 
 `split(world)` is the only place a program gets authority, and it gets all of it, once. `greet` says `[io_write]` because it was handed a borrowed `&!i Io`; a function nothing was given cannot print. More in [`examples/tour.cho`](examples/tour.cho), and `cancho agent-guidelines` prints [`AGENTS.md`](AGENTS.md), the one page for writing cancho.
 
-**Status: 0.1.0, pre-1.0.** Built from a committed seed with `clang` alone, and it reproduces itself byte for byte. Linux (x86-64, aarch64) and macOS (Apple silicon), LLVM only. Not a usable language yet: it is still growing, and a dependency is a hash. What exists and how each part is checked is in [`docs/status.md`](docs/status.md); the roadmap says what is next.
+**Status: 0.1.2, pre-1.0.** Built from a committed seed with `clang` alone, and it reproduces itself byte for byte. Linux (x86-64, aarch64) and macOS (Apple silicon), with LLVM by default and its own backend (`--backend native`). It is still growing, and a dependency is a hash. What exists and how each part is checked is in [`docs/status.md`](docs/status.md); the roadmap says what is next.
 
 ## Install
 
@@ -55,10 +55,8 @@ One file of about 1.2 MB in `~/.local/bin`, checked against its published sha256
 
 ### On a Raspberry Pi
 
-Two different things, and only the first is known to work.
-
-- **The compiler, on a Pi running Linux.** A Pi 4 or Pi 5 with the 64-bit Raspberry Pi OS is Linux on aarch64, which the release is built for. `sudo apt install clang`, then the install line above. The 32-bit OS has no build.
-- **A program with no Linux under it.** `cancho build --target aarch64-none-elf --emit obj` writes an object with no libc in it ([`docs/freestanding.md`](docs/freestanding.md)), and hardware is reached through two capabilities, [`Mmio`](docs/mmio.md) and [`Cpu`](docs/cpu.md). [cancho-os](https://github.com/alpibrusl/cancho-os) is a kernel built this way; its README has the steps to put it on a Pi 4's SD card. It has booted one real Pi 4 (one board, one card, one day of sessions; its README says what was seen there) and boots in QEMU as a Pi 3 and as QEMU's `virt` machine on every change. The target is on `main` and is not in release 0.1.1: build the compiler from a checkout with `sh scripts/build-standalone.sh --out DIR --rev $(git rev-parse HEAD)`, which needs only `clang`.
+- **The compiler, on a Pi running Linux.** A Pi 4 or Pi 5 with the 64-bit Raspberry Pi OS is Linux on aarch64, which the release is built for. `sudo apt install clang`, then the install line above.
+- **A program with no Linux under it.** `cancho build --target aarch64-none-elf --emit obj` writes an object with no libc in it ([`docs/freestanding.md`](docs/freestanding.md)), and hardware is reached through two capabilities, [`Mmio`](docs/mmio.md) and [`Cpu`](docs/cpu.md). [cancho-os](https://github.com/alpibrusl/cancho-os) is a kernel built this way; it runs on a Pi 4 and a Pi 5, and its README has the steps for a card.
 
 ## Deliberately not here
 
@@ -105,6 +103,6 @@ Exit codes: `0` success, `1` refused with a located diagnostic, `2` the command 
 
 ## Docs
 
-[alpibrusl.github.io/cancho](https://alpibrusl.github.io/cancho/): the language, the ecosystem and every design document, one per page; the same files read on GitHub from [`docs/README.md`](docs/README.md). [`CONTRIBUTING.md`](CONTRIBUTING.md) is the gate and how a slice is done. Design lands in `docs/` before the code, and a claim that turns out wrong is corrected in place.
+[alpibrusl.github.io/cancho](https://alpibrusl.github.io/cancho/): what cancho is, and [the guide](https://alpibrusl.github.io/cancho/guide.html) with every design document, one per page; the same files read on GitHub from [`docs/README.md`](docs/README.md). [`CONTRIBUTING.md`](CONTRIBUTING.md) is the gate and how a slice is done. Design lands in `docs/` before the code, and a claim that turns out wrong is corrected in place.
 
 Licence EUPL-1.2, copyright Alpibru S.L. ([`LICENSE`](LICENSE)); every package under `packages/` carries its own copy.

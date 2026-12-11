@@ -5,10 +5,18 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "site/**"
       - "book.toml"
       - "AGENTS.md"
       - "CONTRIBUTING.md"
       - "README.md"
+      - ".github/workflows/pages.yml"
+  # A pull request builds the site and keeps it as an artifact to look at; only main deploys.
+  pull_request:
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "book.toml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -40,12 +48,36 @@ jobs:
       - name: Build the book
         run: mdbook build
 
+      # The site's first page is site/index.html, the landing page. mdBook writes the book's first chapter, docs/README.md (the
+      # guide), as index.html; it moves to guide.html, and every link the book has to index.html (the sidebar, the chapter
+      # before) is pointed there, so every other page keeps its address.
+      - name: The landing page first, the guide at guide.html
+        run: |
+          mv book/index.html book/guide.html
+          find book -type f \( -name '*.html' -o -name '*.js' \) -print0 | xargs -0 perl -pi -e 's{href="((?:\.\./)*)index\.html}{href="$1guide.html}g; s{"((?:\.\./)*)index\.html([#"])}{"$1guide.html$2}g'
+          cp site/index.html book/index.html
+          grep -q 'A systems language where reaching the world takes a capability' book/index.html
+          grep -q 'The guide' book/guide.html
+          if grep -rlE '(href=|")(\.\./)*index\.html' book --include='*.html' --include='*.js' | grep -v '^book/index.html$'; then
+            echo "a link to index.html is left in the book (above)" >&2; exit 1
+          fi
+
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: book
 
+      - name: Keep the site to look at (pull requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: book
+          retention-days: 7
+
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:

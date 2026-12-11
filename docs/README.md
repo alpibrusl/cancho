@@ -1,6 +1,6 @@
 # The guide
 
-`README.md` is the first page: what cancho is, how to install it, what is built and what is not. This is where the depth lives: what the
+`README.md` is the first page: what cancho is and how to install it. This is where the depth lives: what the
 language is, why it's built this way, what exists, and an index of
 every design document. History — what shipped when, and what each
 slice found, including corrections — is [`ROADMAP.md`](ROADMAP.md).
@@ -18,28 +18,9 @@ edited — `ROADMAP.md` says which.
 
 - **To write cancho on one:** a Pi 4 or Pi 5 with the 64-bit Raspberry Pi OS is Linux on aarch64. Install `clang` and run the install
   line of the first page.
-- **To run cancho with no Linux under it:** [`freestanding.md`](freestanding.md) is the target, [`mmio.md`](mmio.md) and
-  [`cpu.md`](cpu.md) are how a program reaches hardware. [cancho-os](https://github.com/alpibrusl/cancho-os) is the kernel that asked
-  for them, and its README has the steps for a Pi 4's SD card. It boots in QEMU on every change, and one real Pi 4 has run it.
-
----
-
-## Where this came from
-
-cancho began as the lower-level sibling of **Lex**, a high-level, interpreted
-language, and took its worldview from it: ownership and authority as one
-system, defined behaviour, a canonical content-addressable syntax tree. That
-is history. cancho stands on its own now: it has its own compiler, its own
-standard library, its own packages and its own tools (`cancho authority`,
-`cancho-vcs`, the products listed in the repositories of this organisation),
-and it depends on nothing from Lex or from `lex-os`, the agent runtime Lex had.
-If a runtime that confines a program to what its authority report says is
-needed, it is built in cancho, from the report the compiler already writes.
-
-The documents that compared the two ([`vcs.md`](vcs.md),
-[`under-a-grant.md`](under-a-grant.md), [`related-work.md`](related-work.md))
-are kept as the record of what was measured and decided; they are not a plan
-to integrate with Lex.
+- **To run cancho with no Linux under it:** [`freestanding.md`](freestanding.md) is the target (`--target aarch64-none-elf`),
+  [`mmio.md`](mmio.md) and [`cpu.md`](cpu.md) are how a program reaches hardware. [cancho-os](https://github.com/alpibrusl/cancho-os)
+  is the kernel built this way: it runs on a Pi 4 and a Pi 5, and boots in QEMU on every change.
 
 ---
 
@@ -75,22 +56,19 @@ combines:
 | **Memory** | Arenas, a general heap with recursive types, boxed slices, growable buffers | [`heap.md`](heap.md), [`boxed-slices.md`](boxed-slices.md) |
 | **Types** | `int` `byte` `bool` `float` (and `f32` from edition 6), structs, enums with exhaustive `match`, tuples, generics with `[T: val]` bounds | [`floating-point.md`](floating-point.md), [`tuples.md`](tuples.md) |
 | **Defined behaviour** | Checked arithmetic that traps, left-to-right evaluation, every C hole named and closed | [`defined-behaviour.md`](defined-behaviour.md) |
-| **Threads** | Compiler-provided `spawn`/`join`, never crossing the C ABI; one pointer-width payload today; atomics designed, not built | [`threads.md`](threads.md), [`atomics.md`](atomics.md) |
-| [`thread-payloads.md`](thread-payloads.md) | Threads that carry more than one value: what `threads.md` §2's single-leaf slice left | design |
+| **Threads** | Compiler-provided `spawn`/`join`, never crossing the C ABI; one pointer-width payload | [`threads.md`](threads.md) |
 | **Program identity** | `cancho ids` — per-declaration content hashes, checked against golden fixtures | [`canonical-ast.md`](canonical-ast.md), [`hash-stability.md`](hash-stability.md) |
 | **A content-addressed op log** | `cancho vcs publish`/`log` — every declaration as a typed, gated operation | [`vcs.md`](vcs.md), [`vcs-publish.md`](vcs-publish.md) |
 | **Compile time** | Pure calls on constant arguments folded; `static` items whose bodies run during compilation | [`compile-time-data.md`](compile-time-data.md) |
 | **I/O** | The console in three directions, file handles as linear resources, bulk reads and writes, a `Net` capability for sockets | [`file-handles.md`](file-handles.md), [`bulk-io.md`](bulk-io.md), [`net.md`](net.md) |
-| [`large-files.md`](large-files.md) | Files larger than memory: `file_size`, `file_read_at`, and whether to map | design; nothing built |
 | **Refusals** | Every rule carries a stable tag; `check --output json` reports every independent one as data | [`agent-errors.md`](agent-errors.md), [`refusals-by-example.md`](refusals-by-example.md) |
 | **Standard library** | Written in cancho, including shortest round-trip float printing and a UTF-8 decoder | [`standard-library.md`](standard-library.md) |
-| **One backend** | LLVM, through `clang`, for Linux (x86-64, aarch64) and macOS (Apple silicon). Cranelift and WebAssembly left with the Rust build ([`removing-rust.md`](removing-rust.md) D2) | [`llvm-backend.md`](llvm-backend.md), [`standalone-cancho.md`](standalone-cancho.md) |
-| [`wasm.md`](wasm.md) | A `wasm32-wasip1` target through the LLVM backend | retired with the Rust build (2026-11-19) |
+| **Two backends** | LLVM through `clang`, the default, for Linux (x86-64, aarch64) and macOS (Apple silicon); and cancho's own (`--backend native`), with no clang and no LLVM, which builds the compiler itself on all three | [`llvm-backend.md`](llvm-backend.md), [`native-backend.md`](native-backend.md), [`native-x64.md`](native-x64.md) |
+| **No system under it** | `--target aarch64-none-elf`: an object with no libc; hardware through the `Mmio` and `Cpu` capabilities | [`freestanding.md`](freestanding.md), [`mmio.md`](mmio.md), [`cpu.md`](cpu.md) |
 | **A compiler that builds itself** | The compiler is written in cancho, built from a committed seed of LLVM IR with `clang` alone, and reproduces itself byte for byte; no Rust in the build or the gate | [`seed.md`](seed.md), [`standalone-cancho.md`](standalone-cancho.md), [`removing-rust.md`](removing-rust.md), [`gate.md`](gate.md) |
-| **Packages** | Eleven in `packages/` (TLS 1.3 client and server, X.509, secp256k1, HTTP client and server, sockets), resolved by hash, closure included | [`compiler-pin.md`](compiler-pin.md) | Pinning the compiler by release version (`cancho = "0.1.1"`) as well as by commit; how `-dev` builds keep a version pin exact; the slices to move the sibling repositories | design, not built |
-| [`package-system.md`](package-system.md) |
+| **Packages** | Eleven in `packages/` (TLS 1.3 client and server, X.509, secp256k1, HTTP client and server, sockets), resolved by hash, closure included; a project pins the compiler by commit or by release | [`package-system.md`](package-system.md), [`compiler-pin.md`](compiler-pin.md) |
 
-What is **not** there yet, and why, is [`ROADMAP.md`](ROADMAP.md).
+What shipped when is [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
@@ -242,7 +220,7 @@ there first.
   `val` means something different from this one.
 - **The object-capability model** (E, *Robust Composition*) and
   **Capsicum** — no ambient authority.
-- **Lex** — where the worldview came from (history; cancho no longer depends on it).
+- **Lex** — a high-level, interpreted language cancho began beside, and took its worldview from: ownership and authority as one system, defined behaviour, a canonical syntax tree. cancho depends on nothing from it; [`vcs.md`](vcs.md), [`under-a-grant.md`](under-a-grant.md) and [`related-work.md`](related-work.md) keep what was measured between the two.
 
 **The competitor is WASI, not Rust.** For running code you did not write,
 WebAssembly with WASI enforces authority at run time, by trying. cancho
@@ -264,7 +242,7 @@ cost. What each project contributed, traced to the document that used it:
 | Metaprogramming | Hygienic deterministic `comptime` — **no** textual or proc macros | Macros break stable content-addressing |
 | Generics | Monomorphised | Zero-cost, matches Rust's codegen |
 | FFI | Explicit, capability-gated | C's effects must not be invisible |
-| Backend | LLVM through `clang` (Cranelift retired with the Rust build) | Reuse; own backend only if zero-C becomes a goal |
+| Backend | LLVM through `clang` by default; cancho's own for AArch64 and x86-64 | Reuse first; its own where no clang may be (a board, a kernel) |
 
 Taken from Lex's design, long ago: examples-as-tests, `[budget]`, effect declarations as
 the function's contract.
@@ -275,10 +253,6 @@ the function's contract.
   specialisation, no borrow checker. Chasing Rust's *power* means inheriting
   Rust's implementation cost and abandoning totality — the failure mode this
   design exists to avoid.
-- **Not self-hosting-first.** The compiler started in Rust, as a starting
-  point, not an end-state. It was moved into cancho stage by stage, with the
-  Rust compiler as the check at each one, and the Rust was deleted in 2026-11
-  ([`removing-rust.md`](removing-rust.md), [`self-hosting.md`](self-hosting.md)).
 
 ---
 
@@ -288,7 +262,7 @@ Linearity and effects are erased at compile time; generics monomorphise.
 The gap to C is a backend question, not a price of ownership: Rust sits
 within 4% of C on the same kernels
 ([`against-c-and-rust.md`](against-c-and-rust.md)), and once the overflow
-trap and a vectorising backend (LLVM, the only backend now) are
+trap and a vectorising backend (LLVM, the default) are
 both in place, this language measures statistically indistinguishable
 from C on the one kernel checked directly against it.
 
@@ -308,6 +282,7 @@ compiler/      the compiler and the `cancho` command line, in cancho: lexer, par
                checker (its rules are in rules.cho), authority and identity, the LLVM
                emitter (emit.cho), the CLI (cli*.cho), the op-log store (vcs*.cho);
                cancho.files lists what the standalone binary is built from
+compiler/native/   cancho's own backend: the AArch64 and x86-64 code generators, ELF and Mach-O
 compiler/runtime/  the runtime as LLVM IR text, made into runtime.cho by regen.cho
 std/           the standard library, in cancho
 seed/          the committed seed: the compiler's LLVM IR, per target, and its sha256
@@ -357,7 +332,7 @@ not repeated here; a doc's own header carries its own detail.
 | [`shadowing.md`](shadowing.md) | Shadowing: allowed exactly when the binding is dead | settled and built |
 | [`standard-input.md`](standard-input.md) | `getchar`: a second label on `Io`, not a new capability; `read_bytes` (edition 9): the bulk read behind the same label, 73x `getchar` on macOS | settled and built |
 | [`modules.md`](modules.md) | `module`/`import`/`pub`; a module is a namespace, not a trust boundary | settled and built |
-| [`private-constructors.md`](private-constructors.md) | `pub opaque` types: construction, destructuring and field access stay inside the declaring module; asked for by cancho-quantum | proposed — measured holes and cost counts; nothing built |
+| [`private-constructors.md`](private-constructors.md) | `pub opaque` types: construction, destructuring and field access stay inside the declaring module; asked for by cancho-quantum | proposed — measured holes and cost counts |
 | [`standard-library.md`](standard-library.md) | What belongs in `std`, and how a function earns its way in | written and built |
 | [`mode-polymorphism.md`](mode-polymorphism.md) | `[T: val]` bounds | settled and built — found a leak and a double free |
 | [`collections.md`](collections.md) | Which collections hold a resource, and why it's about shape | settled and built |
@@ -380,10 +355,10 @@ not repeated here; a doc's own header carries its own detail.
 | [`signals.md`](signals.md) | `Signals`/`SignalWatch` (edition 6): knowing you were asked to stop without `Ffi("libc")` -- a capability narrowed to the signals it claims, so the authority report names them and stays bounded; a bitmask `signals_pending`, a handle the `Poller` waits on, and `signals_close` for "a second signal kills at once" | built on both backends: `signalfd` on Linux, measured; `kqueue` `EVFILT_SIGNAL` on macOS, written and **not run** |
 | [`conn-peer.md`](conn-peer.md) | The other end of a connection: `conn_peer(&Conn, &![byte])` (`getpeername`, 19 bytes, no effect row, not authority), `std.addr` (`Peer`, canonical text, parse, IPv4-mapped normalised, a /32 and /64 key) and `std.conns.peer`; asked at call time, not stored at `accept`; the socket peer, not an identity (PROXY protocol out of scope) | built on both backends; `examples/tls_echo` logs it and bounds by it (#367); Linux and macOS arm64 run, x86-64 is CI's; WASI refuses it |
 | [`directory-handles.md`](directory-handles.md) | `Dir` (edition 6): a path opened beneath a directory one component at a time, following no link -- the fix for a symlink inside a narrowed prefix or a tool's `--root` reading outside it (#227, gap L6). `open_dir`, `dir_enter`, `dir_open_read`, `dir_close`, and `std.dirs` for a whole path; measured against `openat2` | slices 1 and 2 built on both backends (read beneath; create, append, rename, remove, sync beneath); `cancho-tools` on top is slice 3; slice 4 (edition 7) is `dir_rename_new`, the rename that never replaces a name, with the filesystems measured |
-| [`directory-links.md`](directory-links.md) | Design (nothing built): `dir_rmdir`, `dir_symlink` and `dir_readlink` (#684, #685), the two primitives that stop seven `cancho vcs` commands in the compiler in cancho; the kernel's answers measured on Linux, a cut `readlink` refused, and the label of `dir_symlink` left to the owner. |
-| [`vcs-routing.md`](vcs-routing.md) | Design (nothing built): routing `cancho vcs init`, `log`, `show`, `branch` and `status` through `cli.cho`; measured: `vcs log` in a repository answers the manifest log with success; the bootstrap rule orders the slices (a split of `vcsrepo.cho`, then a reseed before `status`). |
+| [`directory-links.md`](directory-links.md) | Design: `dir_rmdir`, `dir_symlink` and `dir_readlink` (#684, #685), the two primitives that stop seven `cancho vcs` commands in the compiler in cancho; the kernel's answers measured on Linux, a cut `readlink` refused, and the label of `dir_symlink` left to the owner. |
+| [`vcs-routing.md`](vcs-routing.md) | Design: routing `cancho vcs init`, `log`, `show`, `branch` and `status` through `cli.cho`; measured: `vcs log` in a repository answers the manifest log with success; the bootstrap rule orders the slices (a split of `vcsrepo.cho`, then a reseed before `status`). |
 | [`vcs-worktree.md`](vcs-worktree.md) | Built and measured on Linux (`vcsworktree.cho`, 27 checks against Rust `restore`; Darwin not run): slice 3b, `materialize` and `remove_path` in cancho (`vcsworktree.cho`); one owner decision (where the temporary file of a write lives, since `dir_rename` cannot cross directories); checked against Rust `restore`. |
-| [`vcs-merge.md`](vcs-merge.md) | Design (nothing built): a structural merge by declaration of N variants against a base (#520); measured: `git merge` of `ids.txt` conflicts on neighbouring declarations that did not collide (§2) |
+| [`vcs-merge.md`](vcs-merge.md) | Design: a structural merge by declaration of N variants against a base (#520); measured: `git merge` of `ids.txt` conflicts on neighbouring declarations that did not collide (§2) |
 | [`processes.md`](processes.md) | `Exec` (edition 7): starting a program without `Ffi("libc")` -- a capability narrowed to a path prefix of the programs it may start, a linear `Child` that must be reaped, `Pipe` ends the parent cannot leak, an exact environment and descriptor set, and the `Poller` waiting on both (#237, cancho-tools#10) | slices 0 to 6 built: close-on-exec everywhere, the capability with children and channels, the `Poller` watching both, `std.process.capture` (#271, #274, #275, #276), and the MCP server that uses them (cancho-tools#17); slice 5, the two prerequisites of a `run` tool: a child's working directory (`exec_spawn_in`, §4.10) and `capture_both` (§7.2); letting go of a child for a job-starting server -- `exec_spawn_detached`, `child_pid`, `child_release` and the `exec_detached` label (edition 9, §4.11, #524); stopping what a detached worker started -- `child_kill_group`, which `capture` uses on its kill paths (edition 9, §4.12, #533); asking whether a path is inside a bound by the rule the operations trap on -- `exec_covers` and `fs_covers` (edition 9, §4.13, #535); a bound chosen at deployment -- `Dir` for `Fs`, and `exec_spawn_under` for `Exec`, with the label `exec_under` (edition 9, §4.14, #534). Slices 0 to 6 are built, and the status line says which is which (#536) |
 | [`directory-listing.md`](directory-listing.md) | Listing a directory and a file's status on a `Dir` handle rather than a path (#222, gaps L2 and L3): `dir_list`, `dir_next`, `dir_list_close`, `dir_stat`, and `std.dirs.list` sorted bytewise; the `dirent`/`stat` layout table for three targets; measured cost per entry | slices 1 and 2 built on both backends (`dir_list`, `dir_next`, `dir_list_close`, `std.dirs.list`; `dir_stat`); the `list` tool is slice 3 |
 | [`foreign-authority.md`](foreign-authority.md) | What a program that calls C can reach, symbol by symbol: `Ffi("libc,libssl")` is a set of libraries (one capability, lent narrower), the report lists every reachable foreign symbol as `scope:symbol` (`unbounded_by`, one a line, so a CI pin diffs an added symbol), and a foreign function must borrow exactly one `Ffi` | built on both backends; **closes a hole**: an `extern fn` with no capability was accepted, ran a shell and reported `bounded: true`. Symbol-level rows and capabilities weighed and declined; the `statx` argument shape and `\x` found, pinned, not fixed |
@@ -425,26 +400,26 @@ not repeated here; a doc's own header carries its own detail.
 | [`gpu.md`](gpu.md) | Whether cancho can run on a GPU, and whether `lex-gpu` should exist | measured; decided |
 | [`line-reading.md`](line-reading.md) | Whether `std` needs a line reader | measured — no; found and fixed a silent truncation bug |
 | [`agent-errors.md`](agent-errors.md) | Refusals a machine can read: stable rule tags, `check --output json` | settled and built |
-| [`diagnostic-messages.md`](diagnostic-messages.md) | The specific refusal message in the compiler in cancho (383 of 384 corpus messages are the rule's sentence there) | design, not built |
+| [`diagnostic-messages.md`](diagnostic-messages.md) | The specific refusal message in the compiler in cancho (383 of 384 corpus messages are the rule's sentence there) | design |
 | [`refusals-by-example.md`](refusals-by-example.md) | A walkthrough of 13 refusals, one rule tag per chapter: the refused program, what the compiler says, the correction; checked by a test | built |
 | [`freestanding.md`](freestanding.md) | A program with no system under it: `--target aarch64-none-elf`, `--emit ll`, and a runtime with no libc (regions from the memory the link names). What a kernel written in cancho needed, measured on one | built |
-| [`bare-system.md`](bare-system.md) | A system lent for a block: how a program written for arguments, files and streams is built into a kernel that supplies them (the tools of cancho-tools in cancho-os) | design, not built (#857) |
+| [`bare-system.md`](bare-system.md) | A system lent for a block: how a program written for arguments, files and streams is built into a kernel that supplies them (the tools of cancho-tools in cancho-os) | design (#857) |
 | [`mmio.md`](mmio.md) | The memory of the machine by address, as a capability: `Mmio("0x3f201000..0x3f201048")` holds those addresses and no others, `narrow` cuts it into pieces that share none, six builtins read and write through it (edition 13). Measured on a kernel: its foreign functions that take an address go from 6 to 0, and its report lists every address it touches. Recorded a hole it found in the other capabilities, which [`capability-literals.md`](capability-literals.md) closed | built |
 | [`capability-literals.md`](capability-literals.md) | A capability narrowed to a literal is its own type: `Fs("/tmp/a/b")` no longer passes where `Fs("/tmp/a")` is wanted (it did, and the callee then read outside what it was lent). The same literal in both directions, `("")` is what `split` gives, a builtin takes any, and the one coercion is an `Ffi` lent to a function that wants some of its libraries. Measured: no program of the repository stops checking, the compiler checks itself in the same time. Recorded that a function passed as a value still evaded it, which [`function-signatures.md`](function-signatures.md) closed | built |
 | [`function-signatures.md`](function-signatures.md) | A function named where a `fn(...)` type is wanted is compared with it: the same number of parameters, the same row as a set of labels, the parameters and the result unified with no coercion, its region parameters solved by the type, and its `where` clauses held of the regions that solved them. The checker written in cancho compared nothing (a `fn(bool)` passed for a `fn(int)` and ran), which reopened the hole of `capability-literals.md` through a function value. `spawn`'s payload is held to the function's parameter. The rule is the Rust front end's, read from the history. Measured: no program of the repository stops checking | built |
 | [`cpu.md`](cpu.md) | The processor's system registers as a capability: `cpu_read(cpu, "midr_el1")`, `cpu_write`, `cpu_do` (edition 14), the register a string literal that is the argument of the label, so a row lists each register a function reaches, exactly; and `cpu_run_el0` (edition 15), which runs a program at EL0 and comes back at its exception. Measured on a kernel: its foreign functions go from 5 to 0 and its report from `UNBOUNDED` to bounded | built |
 | [`native-backend.md`](native-backend.md) | A backend of cancho's own (epic #840): machine code and images with no clang and no linker, by reading the LLVM text the compiler already writes. The decisions, the subset of that text measured on 459 modules (171 forms; wider than first counted in six places), LLVM's data layout measured, what is refused, and `--backend llvm\|native` | **the contract (`scripts/ll-census.cho`, `tests/native/subset.txt`), the flag and the reader (`compiler/native/`, section 10) are built; no code generator is** |
 | [`native-x64.md`](native-x64.md) | The second processor of the native backend (N14, #855): the x86-64 encoder (45 forms, 97.89 % of clang's instructions for the compiler by mnemonic, held to `llvm-mc`), the code generator with every value in memory, System V calls and x86-64's relocations, and the list of what decision D2 got wrong | **built: `--backend native` builds programs for Linux on x86-64, stage `native` of the gate runs there, and the compiler builds itself with it to a fixed point**; registers and the clean-ups are AArch64's only |
-| [`native-macho.md`](native-macho.md) | The third system of the native backend (N15, #856): Mach-O relocatable objects for AArch64 and Apple's variant of the calling convention (arguments past the named ones on the stack, stack arguments at their own size, `x18` never written, the leading underscore), measured against clang's object for macOS | **designed**; nothing it writes has run on a Mac yet |
+| [`native-macho.md`](native-macho.md) | The third system of the native backend (N15, #856): Mach-O relocatable objects for AArch64 and Apple's variant of the calling convention (arguments past the named ones on the stack, stack arguments at their own size, `x18` never written, the leading underscore), measured against clang's object for macOS | built; objects written, read and linked on Linux |
 | [`native-ciphers.md`](native-ciphers.md) | The hardware ciphers through the native backend (after epic #840, candidate 1 of `native-gap.md`): `crypto_aarch64_*.ll` and `crypto_x86_64.ll`, the AES, GHASH and SHA-256 that use the processor's instructions, read and lowered by the native backend instead of left out; vectors in their slots, `v16` to `v18` (`xmm0` to `xmm3`) the generator's, and the encoder's forms of the Cryptographic Extension and of AES-NI, `pclmulqdq` and SHA held to the assemblers | **built for AArch64** (Linux run in qemu, macOS objects written): the 16 operations that use the instructions from 16.1 to 2.32 times LLVM's time; **and for x86-64**, `crypto_x86_64.ll` (AES-NI, `pclmulqdq`, SHA, `cpuid`), measured natively: 86.4 to 6.03 times; every other object the same bytes |
 | [`native-link.md`](native-link.md) | The self-build with no linker installed (N16, #917): what the system's linker adds to a hosted native program, the C library's functions the compiler and the runtime call, a dynamic, a static and no C library measured against each other, and the choice: a PIE against the installed `libc.so.6`, written from the backend's own object with a `_start` of its own | **built**: `cancho build --backend native --link own` writes the executable on Linux with no linker; stage `native` and the self-build run with none installed (CI, linux-aarch64); the default of `--backend native` on Linux (`-l`/`-L` and macOS: the system's linker); since section 13 only what `main` reaches is in the program |
 | [`native-wide.md`](native-wide.md) | Wide arithmetic and the field code through the native backend (candidate 2 of `native-gap.md`): the software cryptography counted by instructions per primitive against clang on both machines; the 128-bit product of two words and the pairs of words kept in memory around `mac`, and rotations that are calls | **built for both machines** (AArch64 measured in qemu): `mac` from 56 instructions to 14 on AArch64 and 124 to 51 on x86-64; X25519 4.7 and 8.1 times clang's instructions (were 9.2 and 14.2); SHA-384 and ChaCha20 unchanged, their rotations are calls the inliner does not copy |
-| [`standalone-cancho.md`](standalone-cancho.md) | A `cancho` built by cancho: what the command line in cancho lacks (measured), the decisions for the first standalone release, the slices, installing | built; release 0.1.0 |
+| [`standalone-cancho.md`](standalone-cancho.md) | A `cancho` built by cancho: what the command line in cancho lacks (measured), the decisions for the first standalone release, the slices, installing | built; every release since 0.1.0 |
 | [`seed.md`](seed.md) | The seed: building the compiler in cancho with no Rust: what is committed, how it is written and checked, how often it is renewed | built |
 | [`structured-ingest.md`](structured-ingest.md) | The AST as JSON and back: `cancho print --output json` and `cancho ingest`, the ingest path an agent writes | built |
 | [`tty.md`](tty.md) | `Tty`, the serial-port capability (#422 T1): both measured termios ABIs, the surface, the labels — design |
-| [`camera.md`](camera.md) | Camera: a capability for video capture devices (#647, T1) | design; nothing built |
-| [`audio.md`](audio.md) | Audio: capabilities for sound capture and playback (#660, T1) | design; nothing built |
+| [`camera.md`](camera.md) | Camera: a capability for video capture devices (#647, T1) | design |
+| [`audio.md`](audio.md) | Audio: capabilities for sound capture and playback (#660, T1) | design |
 | [`crc.md`](crc.md) | `std.crc`: CRC-16/XMODEM, CRC-32/IEEE and two CRC-64s (XZ, and Redis's Jones), and the two-halves design | built |
 | [`flate.md`](flate.md) | `std.flate`: DEFLATE, gzip and zlib in cancho (moved from cancho-tools' `archive`; the second asker is `cancho vcs`), with what was measured | built |
 | [`linalg.md`](linalg.md) | `std.linalg`: dot, axpy, gemv, gemm, Cholesky, LU with pivoting and Householder least squares on flat row-major slices; measured against numpy | built |
@@ -453,13 +428,13 @@ not repeated here; a doc's own header carries its own detail.
 | [`agent-tools.md`](agent-tools.md) | A tool genuinely shaped for an agent's own loop | built (`examples/seek/`) |
 | [`agent-toolbox.md`](agent-toolbox.md) | Whether a *set* of unix-like tools in cancho, with a JSON contract, rule-tagged errors with repair hints and a compiler-derived authority, is worth building — and the protocol that would say so | design; the probes it rests on are run and recorded, nothing is built. Found: `Fs` extent cannot be static (`narrow` takes a literal), no directory listing or regex, `sha256` traps past 64 KiB, a failed `stdout` write is invisible, and lex-os reads a cancho `net_out` label as *no network*; corrects `bulk-io.md` §3.3 and `agent-tools.md` §1 |
 | [`aliasing.md`](aliasing.md) | Whether `&!` should mean Rust's `&mut` | measured — no |
-| [`same-place-twice.md`](same-place-twice.md) | Refusing one `res` referent (or one `&!`) named twice in a call, without refusing in-place updates of data; asked for by cancho-quantum; corrects `aliasing.md` §2's count | proposed — a probe over 188 programs; nothing built |
-| [`capability-budget.md`](capability-budget.md) | A numeric budget on a capability (a quantum `Qpu(backend, shots)`) for #612, asked for by cancho-quantum: what `cancho authority` prints for a count (measured: nothing, a loop of 3 and of 7 print the same), narrowing a number (a ratchet, with a sum rule for splits), what the compiler can refuse (a literal over the bound) and what only a counter and a supervisor can; the honest claim is a declared bound, not a proof | proposed — nothing built |
+| [`same-place-twice.md`](same-place-twice.md) | Refusing one `res` referent (or one `&!`) named twice in a call, without refusing in-place updates of data; asked for by cancho-quantum; corrects `aliasing.md` §2's count | proposed — a probe over 188 programs |
+| [`capability-budget.md`](capability-budget.md) | A numeric budget on a capability (a quantum `Qpu(backend, shots)`) for #612, asked for by cancho-quantum: what `cancho authority` prints for a count (measured: nothing, a loop of 3 and of 7 print the same), narrowing a number (a ratchet, with a sum rule for splits), what the compiler can refuse (a literal over the bound) and what only a counter and a supervisor can; the honest claim is a declared bound, not a proof | proposed |
 | [`check-cost.md`](check-cost.md) | The price of every check this language emits | measured — corrects `overflow-cost.md` and `gpu.md` |
 | [`poison.md`](poison.md) | A per-lane flag instead of a trap, on a vector ISA | measured — depends on the check |
 | [`backend-limits.md`](backend-limits.md) | What Cranelift can and cannot be asked for | an audit, checked against source (Cranelift is retired) |
 | [`device-backends.md`](device-backends.md) | The device verbs' backend walk: what both Rust backends had to agree on for the camera and audio verbs | a record; the Rust backends are deleted |
-| [`llvm-backend.md`](llvm-backend.md) | The LLVM backend, and how it was built | **complete; the only backend** |
+| [`llvm-backend.md`](llvm-backend.md) | The LLVM backend, and how it was built | **complete; the default backend** |
 | [`effect-polymorphism.md`](effect-polymorphism.md) | Whether an effect row can be polymorphic | a documented no, counted by reading |
 | [`hash-stability.md`](hash-stability.md) | How often a content hash actually moves | measured — the plateau `vcs.md` needed |
 | [`stability-exemptions.md`](stability-exemptions.md) | The plateau rule as a checked property: every historical `.cho` revision that fails today's compiler, by rule, with a reason and a count; `scripts/history.py --explain` and the `stability-plateau` CI job fail on any increase | built; measured baseline 210 revisions, 140 failing (67%) |
@@ -498,7 +473,7 @@ not repeated here; a doc's own header carries its own detail.
 | [`mlkem.md`](mlkem.md) | Ready for post-quantum: `std.keccak` and `std.mlkem` (ML-KEM-768, FIPS 203), the hybrid group X25519MLKEM768 in `packages/tls` (client and server, with a setting to require it and an accessor to show it), and `mlkem768x25519-sha256` in cancho-ssh; who needs which operation, the constant-time rules, the gates, the slices, and five decisions for a person. Reopens `tls-parity.md` §6.9 | all seven slices built: `keccak.md`, `mlkem-results.md`, `mlkem-audit.md`, cancho-ssh's exchange, the TLS server's hybrid (`tls-server.md` §14), the TLS client's and the setting (`tls-parity.md` §7). The matrix with the group runs in CI on an OpenSSL that has it (3.5.5). Chrome, rustls and four public services have been its peers since #980. Not independently reviewed; no real board has run the hybrid |
 | [`mlkem-results.md`](mlkem-results.md) | `std.mlkem` as built: key from a 64-byte seed, encapsulation, decapsulation, pure, in 2,080 words the caller gives; what NIST's samples, Wycheproof, CCTV and Go's accumulated hash show, what they could not (the draft's vectors, the expanded key), the differential, the mutants, the cost. Slice 2 of `mlkem.md` | built, used by nothing; every vector equal, 0 differences from pyca in 50,000 checks a backend, 80 of 80 mutants killed and one argued; audited for constant time since (`mlkem-audit.md`); not independently reviewed |
 | [`mlkem-audit.md`](mlkem-audit.md) | The constant-time audit of `std.mlkem`: Valgrind with the secrets undefined (0 reports in encapsulation and decapsulation, the matrix's sampling alone where the whole seed is secret), no division on two architectures and two backends, the native backend's trace the same for four secrets, a timing test of 100,000 samples a test; each with a control that fails. Found: the overflow checks were jumps on secrets, so the module's arithmetic on secrets is wrapping. Not checked: LLVM's AArch64 code dynamically, the stack | run; not an independent review |
-| [`mldsa.md`](mldsa.md) | Post-quantum signatures: `std.mldsa` (ML-DSA-44/65/87, FIPS 204), verifying it in `packages/x509` and the TLS client (0x0904 to 0x0906, `draft-ietf-tls-mldsa`), signing with it in the TLS server, and `ssh-mldsa44-ed25519` (the composite OpenSSH 10.6 enabled) in cancho-ssh; composite certificates (RFC 10073) later. What the sizes do to cancho's limits, measured with OpenSSL 4.1; who needs which operation, the constant-time rules for signing, the judges, seven slices, five decisions for a person. `mlkem.md` §9's "document of its own" | a design, no code; the five decisions taken as proposed (2026-12-07) |
+| [`mldsa.md`](mldsa.md) | Post-quantum signatures: `std.mldsa` (ML-DSA-44/65/87, FIPS 204), verifying it in `packages/x509` and the TLS client (0x0904 to 0x0906, `draft-ietf-tls-mldsa`), signing with it in the TLS server, and `ssh-mldsa44-ed25519` (the composite OpenSSH 10.6 enabled) in cancho-ssh; composite certificates (RFC 10073) later. What the sizes do to cancho's limits, measured with OpenSSL 4.1; who needs which operation, the constant-time rules for signing, the judges, seven slices, five decisions for a person. `mlkem.md` §9's "document of its own" | a design; the five decisions taken as proposed (2026-12-07) |
 | [`x509.md`](x509.md) | `packages/x509`: a strict DER reader and an X.509 v3 parser, the pure TLS client's certificates | built; not independently reviewed |
 | [`rsa.md`](rsa.md) | `std.bigmod` (Montgomery arithmetic to 4,096 bits) and `std.rsa` (PKCS#1 v1.5 and PSS verification) | built; not independently reviewed |
 | [`ecdsa.md`](ecdsa.md) | `std.ecdsa` (P-256 and P-384 verification, DER and raw signatures) on `std.bigmod`'s new register API | built; not independently reviewed |
