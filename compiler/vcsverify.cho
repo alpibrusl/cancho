@@ -19,7 +19,7 @@ import selfhost.jsonread;
 import selfhost.jsonwrite;
 import selfhost.vcsapply;
 import selfhost.vcsattest;
-import selfhost.vcsproposal;
+import selfhost.vcschain;
 import selfhost.vcschange;
 import selfhost.vcsobj;
 import selfhost.vcsrepo;
@@ -448,14 +448,17 @@ fn check_kind[&h, &d, &s, &k](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], f
 
 // ---- the command -------------------------------------------------------------------------------------------------------------
 
-// The `objects` member: the three counts, and how many attestations and proposal records the chains hold when there are any.
-fn counts_member[&h](heap: &!h Heap, out: buffer.Buffer, levels: int, blobs: int, trees: int, changes: int, attestations: int, proposals: int) -> [heap] buffer.Buffer {
+// The `objects` member: the three counts, and how many attestations, proposal records and issue records the chains hold when there are any.
+fn counts_member[&h](heap: &!h Heap, out: buffer.Buffer, levels: int, blobs: int, trees: int, changes: int, attestations: int, proposals: int, issues: int) -> [heap] buffer.Buffer {
     var b = buffer.push(heap, out, byte_of(123));
     if attestations > 0 {
         b = buffer.push_nat(heap, vcsrepo.member(heap, b, levels + 1, true, "attestation"), attestations);
     }
     b = buffer.push_nat(heap, vcsrepo.member(heap, b, levels + 1, attestations == 0, "blob"), blobs);
     b = buffer.push_nat(heap, vcsrepo.member(heap, b, levels + 1, false, "change"), changes);
+    if issues > 0 {
+        b = buffer.push_nat(heap, vcsrepo.member(heap, b, levels + 1, false, "issue"), issues);
+    }
     if proposals > 0 {
         b = buffer.push_nat(heap, vcsrepo.member(heap, b, levels + 1, false, "proposal"), proposals);
     }
@@ -555,13 +558,18 @@ pub fn verify_command[&h, &d, &p, &s](heap: &!h Heap, vcs: &d Dir, vcspath: &p [
     }
     // The attestations: every chain, and every ref that asks for a signature (`vcsattest.cho`).
     let (first_problems, attestations) = vcsattest.check_all(heap, vcs, scratch);
-    // The proposals (`vcsproposal.cho`): every chain, read and checked; their problems are chains that are broken too.
-    let (proposal_problems, proposals) = vcsproposal.check_all(heap, vcs, scratch);
+    // The proposals (`vcsproposal.cho`) and the issues (`vcsissue.cho`): every chain, read and checked; their problems are chains that are broken too.
+    let (proposal_problems, proposals) = vcschain.check_family(heap, vcs, scratch, 1);
+    let (issue_problems, issues) = vcschain.check_family(heap, vcs, scratch, 2);
     var chain_problems = first_problems;
     borrow proposal_problems as &ppb in {
         chain_problems = buffer.append(heap, chain_problems, buffer.bytes(ppb));
     }
     buffer.drop(heap, proposal_problems);
+    borrow issue_problems as &ipb in {
+        chain_problems = buffer.append(heap, chain_problems, buffer.bytes(ipb));
+    }
+    buffer.drop(heap, issue_problems);
     borrow chain_problems as &cp in {
         let lines = buffer.bytes(cp);
         var at = 0;
@@ -633,7 +641,7 @@ pub fn verify_command[&h, &d, &p, &s](heap: &!h Heap, vcs: &d Dir, vcspath: &p [
         borrow message as &mb in {
             b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), buffer.bytes(mb));
         }
-        b = counts_member(heap, vcsrepo.member(heap, b, 2, false, "objects"), 2, blobs, trees, changes, attestations, proposals);
+        b = counts_member(heap, vcsrepo.member(heap, b, 2, false, "objects"), 2, blobs, trees, changes, attestations, proposals, issues);
         b = buffer.push(heap, vcsrepo.member(heap, b, 2, false, "problems"), byte_of(91));
         borrow items as &ib in {
             b = buffer.append(heap, b, buffer.bytes(ib));
@@ -677,7 +685,7 @@ pub fn verify_command[&h, &d, &p, &s](heap: &!h Heap, vcs: &d Dir, vcspath: &p [
         b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(93));
     }
     buffer.drop(heap, locks);
-    b = counts_member(heap, vcsrepo.member(heap, b, 1, false, "objects"), 1, blobs, trees, changes, attestations, proposals);
+    b = counts_member(heap, vcsrepo.member(heap, b, 1, false, "objects"), 1, blobs, trees, changes, attestations, proposals, issues);
     b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "ok"), "true");
     b = buffer.push_nat(heap, vcsrepo.member(heap, b, 1, false, "refs"), refs);
     b = buffer.append(heap, vcsrepo.member(heap, b, 1, false, "sound"), "true");

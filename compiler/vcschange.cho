@@ -512,6 +512,31 @@ pub fn intent_is[&j, &x, &k, &q](jm: &!j [int], src: &x [byte], name: &k [byte],
     return decoded_matches(jm, src, field(jm, src, field(jm, src, jm[1], "intent"), name), query, true);
 }
 
+// Whether the change has an intent whose string `name` is the id of an object (64 digits) that starts with `query`, 4 to 63 digits of 0-9 a-f: an issue is named by a prefix of its id (#896).
+pub fn intent_prefix[&j, &x, &k, &q](jm: &!j [int], src: &x [byte], name: &k [byte], query: &q [byte]) -> [] bool {
+    let id = field(jm, src, field(jm, src, jm[1], "intent"), name);
+    if len(query) < 4 || len(query) > 63 || !is_text(jm, id) {
+        return false;
+    }
+    var at = 0;
+    while at < len(query) {
+        let c = int_of(query[at]);
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) {
+            return false;
+        }
+        at = at + 1;
+    }
+    let base = jsonread.scratch0(jm);
+    if jsonread.decode_into(jm, src, id, base) != 64 {
+        return false;
+    }
+    at = 0;
+    while at < len(query) && jm[base + at] == lc.at(query, at) {
+        at = at + 1;
+    }
+    return at == len(query);
+}
+
 // How many items the list `name` (`decls`, `edits`, `attestations`) has; 0 when absent.
 pub fn list_count[&j, &x, &k](jm: &!j [int], src: &x [byte], name: &k [byte]) -> [] int {
     let id = field(jm, src, jm[1], name);

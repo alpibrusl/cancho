@@ -650,7 +650,7 @@ fn log_one[&h, &d, &s, &i, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scra
                         ok = vcschange.intent_is(m, src, "session", session);
                     }
                     if ok && mask / 4 % 2 == 1 {
-                        ok = vcschange.intent_is(m, src, "issue", issue);
+                        ok = vcschange.intent_is(m, src, "issue", issue) || vcschange.intent_prefix(m, src, "issue", issue);
                     }
                     if ok && mask / 8 % 2 == 1 {
                         ok = vcschange.author_has(m, src, author);

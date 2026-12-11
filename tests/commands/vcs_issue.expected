@@ -1,0 +1,345 @@
+== I1 open
+{
+  "action": "open",
+  "command": "issue",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+  "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== I1 open without a proof
+{
+  "action": "open",
+  "command": "issue",
+  "id": "b77ff508d7bcada2b3f0ed481c261e4a90e4a06e833be37c26281247b1815a15",
+  "proof": "",
+  "record": "b77ff508d7bcada2b3f0ed481c261e4a90e4a06e833be37c26281247b1815a15",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== I2 no title
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`issue open` takes `--title TEXT`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== I2 a line that is no predicate
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "not a predicate: run make",
+    "tag": "proof-invalid"
+  }
+}
+exit 1
+== I2 a predicate with a name that cannot be
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "not a predicate: gate a b c",
+    "tag": "proof-invalid"
+  }
+}
+exit 1
+== I2 a key that is not 64 digits
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "not a predicate: gate check abc",
+    "tag": "proof-invalid"
+  }
+}
+exit 1
+== I2 a source that cannot be written
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "the record is not one of an issue: a source is letters, digits and `: / # . _ -`, at most 128 bytes",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== I2 a key that is not there
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "there is no such key in this repository",
+    "tag": "key-not-found"
+  }
+}
+exit 1
+== I3 show
+{
+  "action": "show",
+  "command": "issue",
+  "body": "the file must say two",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": [
+    "gate test:f",
+    "gate check 2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"
+  ],
+  "proofs": [
+    {
+      "blob": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+      "kind": "open",
+      "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "time": 300
+    }
+  ],
+  "records": 1,
+  "source": "gh:alpibrusl/cancho#1",
+  "state": "open",
+  "title": "f.txt says two",
+  "ok": true
+}
+exit 0
+== I3 list
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "records": 1,
+      "state": "open"
+    },
+    {
+      "id": "b77ff508d7bcada2b3f0ed481c261e4a90e4a06e833be37c26281247b1815a15",
+      "records": 1,
+      "state": "open"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== I4 amend
+{
+  "action": "amend",
+  "command": "issue",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": "c84193c2eed83be9597f16855adbc9012a38ea6d2c443b39e239351d4544cdea",
+  "record": "c93f9b750c4ff648686548b6703b8a97695f28d11a2f1fd8e7861c12d6617631",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== I4 show after amend
+{
+  "action": "show",
+  "command": "issue",
+  "body": "the file must say two",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": [
+    "gate test:g"
+  ],
+  "proofs": [
+    {
+      "blob": "c84193c2eed83be9597f16855adbc9012a38ea6d2c443b39e239351d4544cdea",
+      "kind": "amend",
+      "record": "c93f9b750c4ff648686548b6703b8a97695f28d11a2f1fd8e7861c12d6617631",
+      "time": 400
+    },
+    {
+      "blob": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+      "kind": "open",
+      "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "time": 300
+    }
+  ],
+  "records": 2,
+  "source": "gh:alpibrusl/cancho#1",
+  "state": "open",
+  "title": "f.txt says two",
+  "ok": true
+}
+exit 0
+== I4 amend to nothing
+{
+  "action": "amend",
+  "command": "issue",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": "",
+  "record": "ccb03e67496bbe12424fa33d6ea31f7f73c2503467ae3b8ee960ab2f4a7fc6c5",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== I4 amend with a bad line
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "not a predicate: gate",
+    "tag": "proof-invalid"
+  }
+}
+exit 1
+== I5 amend signed
+{
+  "action": "amend",
+  "command": "issue",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": "d619e1aa165a03e68a632b3f8470d3f75f7f6468d62b4f078ba6f7e1cfe199e8",
+  "record": "ab1b813395fd98b7ff206e4a5242916d4cb170f98bcfaa962bb92e6f61638e58",
+  "signed": true,
+  "ok": true
+}
+exit 0
+== I6 withdraw without a reason
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`issue withdraw` takes `--reason TEXT`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== I6 withdraw
+{
+  "action": "withdraw",
+  "command": "issue",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "reason": "c1644748e42e9c543d49864a5a840bdb02dc8bac34ac98aa0d1415c62923f682",
+  "record": "4c852a3661de19a1d72695f4a4c74d5427cc5c11d0c5a6474875c78fd3c2f635",
+  "signed": false,
+  "ok": true
+}
+exit 0
+== I6 amend after withdraw
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "a withdrawn issue takes no record",
+    "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+    "tag": "issue-closed"
+  }
+}
+exit 1
+== I6 show a withdrawn issue
+{
+  "action": "show",
+  "command": "issue",
+  "body": "the file must say two",
+  "id": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+  "proof": [
+    "gate check"
+  ],
+  "proofs": [
+    {
+      "blob": "d619e1aa165a03e68a632b3f8470d3f75f7f6468d62b4f078ba6f7e1cfe199e8",
+      "kind": "amend",
+      "record": "ab1b813395fd98b7ff206e4a5242916d4cb170f98bcfaa962bb92e6f61638e58",
+      "time": 500
+    },
+    {
+      "blob": "",
+      "kind": "amend",
+      "record": "ccb03e67496bbe12424fa33d6ea31f7f73c2503467ae3b8ee960ab2f4a7fc6c5",
+      "time": 401
+    },
+    {
+      "blob": "c84193c2eed83be9597f16855adbc9012a38ea6d2c443b39e239351d4544cdea",
+      "kind": "amend",
+      "record": "c93f9b750c4ff648686548b6703b8a97695f28d11a2f1fd8e7861c12d6617631",
+      "time": 400
+    },
+    {
+      "blob": "65233f76065adc34883e18c57ce1bf4e8874fe1cbc5e4450f9223f71ecc4a1d8",
+      "kind": "open",
+      "record": "b116cf3bc9870fbca8db3d69c6afbab4a4c8504b2becf94b9713f5e8b28f83e5",
+      "time": 300
+    }
+  ],
+  "records": 5,
+  "source": "gh:alpibrusl/cancho#1",
+  "state": "withdrawn",
+  "title": "f.txt says two",
+  "withdrawn": "a duplicate",
+  "ok": true
+}
+exit 0
+== I6 list --open
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "b77ff508d7bcada2b3f0ed481c261e4a90e4a06e833be37c26281247b1815a15",
+      "records": 1,
+      "state": "open"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== I7 an id that is not an id
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "an issue is named by the 64 digits of its id",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== I7 an id that is not there
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "there is no issue with this id",
+    "id": "0000000000000000000000000000000000000000000000000000000000000000",
+    "tag": "issue-not-found"
+  }
+}
+exit 1
+== I7 no action
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`issue` takes open, amend, withdraw, show or list",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== I7 an action that is none
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "an action of `issue` is open, amend, withdraw, show or list",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== I9 log --issue by the whole id, by a prefix, by free text, by a prefix that is too short
+        "prompt": "for the issue"
+-- b116cf3b
+        "prompt": "for the issue"
+-- b116cf3b
+        "prompt": "for an outside one"
+-- 7
+-- b11
+== I8 verify
+    "issue": 6,
+  "ok": true,
+  "sound": true,
+== I8 verify after a record is changed
+        "tag": "chain-broken"
+    "tag": "chain-broken"
+  "ok": false,

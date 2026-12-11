@@ -148,6 +148,7 @@ vcsassemble.cho
 vcsattempt.cho
 vcsattest.cho
 vcsblame.cho
+vcschain.cho
 vcschange.cho
 vcsclaim.cho
 vcsdecl.cho
@@ -160,6 +161,7 @@ vcsgitout.cho
 vcsgitput.cho
 vcsgitw.cho
 vcsgrant.cho
+vcsissue.cho
 vcsmerge.cho
 vcsmergegate.cho
 vcsmultimerge.cho

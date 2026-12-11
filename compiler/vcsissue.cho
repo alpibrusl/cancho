@@ -1,0 +1,569 @@
+edition 12;
+module selfhost.vcsissue;
+
+// `issue open|amend|withdraw|show|list` (#896, docs/vcs-cli.md section 26): an issue is a chain of records under `issues/ID`, built and read by `vcschain.cho` as a proposal's is. What an issue is DONE by is a proof, a few lines of
+// predicates (`gate NAME [KEY]`) that a later slice reads from the attestations of the head; nothing here makes an issue done and nothing here runs anything.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonread;
+import selfhost.jsonwrite;
+import selfhost.vcsattest;
+import selfhost.vcschain;
+import selfhost.vcsclaim;
+import selfhost.vcsgate;
+import selfhost.vcsobj;
+import selfhost.vcsrepo;
+import selfhost.vcsstore;
+
+// Whether `line` is a predicate: `gate NAME` or `gate NAME KEY`, NAME letters, digits and `_ - . :` (at most 64), KEY the 64 hex digits of a public key; at most 128 bytes.
+pub fn predicate_ok[&l](line: &l [byte]) -> [] bool {
+    if len(line) > 128 || !bytes.starts_with(line, "gate ") {
+        return false;
+    }
+    let name = vcschain.word(line, 1);
+    let key = vcschain.word(line, 2);
+    var want = 5 + len(name);
+    if len(key) > 0 {
+        want = want + len(key) + 1;
+    }
+    if len(name) == 0 || len(name) > 64 || want != len(line) {
+        return false;
+    }
+    var k = 0;
+    while k < len(name) {
+        let c = int_of(name[k]);
+        if !(c >= 48 && c <= 58 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 45 || c == 46 || c == 95) {
+            return false;
+        }
+        k = k + 1;
+    }
+    return len(key) == 0 || vcsattest.is_hex(key, 64);
+}
+
+// The `--proof` lines of the words from `from`, one to a line, and the first that is not a predicate (empty when all are; `too many` past 32).
+fn proof_of[&h, &a](heap: &!h Heap, args: &a Args, from: int) -> [heap, args] (buffer.Buffer, buffer.Buffer, bool) {
+    let (lines, ok) = vcsgate.collect(heap, args, "--proof", from);
+    var bad = buffer.empty(heap, 0);
+    var wrong = !ok;
+    if !ok {
+        bad = buffer.append(heap, bad, "a proof line holds a newline or is too long");
+    }
+    var count = 0;
+    borrow lines as &lb in {
+        let text = buffer.bytes(lb);
+        var at = 0;
+        while at < len(text) {
+            let line = vcschain.line_at(text, at);
+            count = count + 1;
+            if !wrong && !predicate_ok(line) {
+                wrong = true;
+                bad = buffer.append(heap, buffer.append(heap, bad, "not a predicate: "), line);
+            }
+            at = at + len(line) + 1;
+        }
+    }
+    if count > 32 && !wrong {
+        wrong = true;
+        bad = buffer.append(heap, bad, "a proof has at most 32 lines");
+    }
+    return (lines, bad, wrong);
+}
+
+// The proof text stored as a blob, its id (empty when there is no proof).
+fn proof_blob[&h, &d, &s, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], lines: &p [byte], now: int) -> [heap, dir_read, dir_write, file_write] vcsstore.Object {
+    if len(lines) == 0 {
+        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+    }
+    return vcsstore.put(heap, vcs, scratch, "blob", lines, now);
+}
+
+// The record made of `fields` (sealed with `--key NAME` when given), checked to be one, and stored after `previous`: the exit status (0 stored) and the new record's id. `signed` says whether a key sealed it.
+fn write_in[&h, &i, &a, &d, &s, &p, &f, &v, &k](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], owner: &p [byte], kind: &k [byte], fields: &f [byte], previous: &v [byte], time: int, now: int) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] (int, buffer.Buffer, bool) {
+    let body = vcschain.record_body(heap, 2, owner, kind, fields, previous, time);
+    var record = buffer.empty(heap, 0);
+    var key_status = 0;
+    var signed = false;
+    let (kat, koff) = opts.named(args, "--key");
+    if kat >= 0 {
+        signed = true;
+        let seeded = vcsattest.seed_of(heap, vcs, opts.value_of(args, kat, koff));
+        let (seed, ss, se) = vcsstore.parts(seeded);
+        if ss != 0 {
+            key_status = ss;
+            buffer.drop(heap, body);
+        } else {
+            borrow seed as &sb in {
+                buffer.drop(heap, record);
+                record = vcsattest.sealed(heap, body, buffer.bytes(sb));
+            }
+        }
+        buffer.drop(heap, seed);
+    } else {
+        buffer.drop(heap, record);
+        record = buffer.push(heap, body, byte_of(125));
+    }
+    if key_status != 0 {
+        buffer.drop(heap, record);
+        return (clivcsout.refused(heap, io, "issue", "there is no such key in this repository", vcsattest.tag(key_status)), buffer.empty(heap, 0), false);
+    }
+    var state = 2;
+    borrow record as &cb in {
+        let jm = box_slice(heap, jsonread.size_for(buffer.bytes(cb)), 0);
+        borrow mut jm as &!w in {
+            state = vcschain.read(heap, contents(w), buffer.bytes(cb), 2);
+        }
+        unbox_slice(heap, jm);
+    }
+    if state != 0 && state != 1 {
+        buffer.drop(heap, record);
+        return (clivcsout.refused(heap, io, "issue", "the record is not one of an issue: a source is letters, digits and `: / # . _ -`, at most 128 bytes", "bad-argument"), buffer.empty(heap, 0), false);
+    }
+    let (status, id) = vcschain.stored_as(heap, io, vcs, scratch, 2, owner, record, previous, now);
+    return (status, id, signed);
+}
+
+// `, "record": ID, "signed": B` and the end of an answer of a write.
+fn written[&h, &i, &r](heap: &!h Heap, io: &!i Io, doc: buffer.Buffer, id: &r [byte], signed: bool) -> [heap, io_write] int {
+    var out = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "record"), id);
+    if signed {
+        out = buffer.append(heap, vcsrepo.member(heap, out, 1, false, "signed"), "true");
+    } else {
+        out = buffer.append(heap, vcsrepo.member(heap, out, 1, false, "signed"), "false");
+    }
+    return vcschain.emit(heap, io, out);
+}
+
+// `issue open --title T [--body TEXT] [--proof LINE].. [--source S] [--key NAME]`: the issue is named by its first record.
+fn open_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], from: int, time: int, now: int) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    let (tat, toff) = opts.named(args, "--title");
+    if tat < 0 || len(opts.value_of(args, tat, toff)) == 0 {
+        return clivcsout.refused(heap, io, "issue", "`issue open` takes `--title TEXT`", "bad-argument");
+    }
+    let (proof, bad, wrong) = proof_of(heap, args, from);
+    var code = 0;
+    if wrong {
+        borrow bad as &bb in {
+            code = clivcsout.refused(heap, io, "issue", buffer.bytes(bb), "proof-invalid");
+        }
+        buffer.drop(heap, proof);
+        buffer.drop(heap, bad);
+        return code;
+    }
+    buffer.drop(heap, bad);
+    let titled = vcsstore.put(heap, vcs, scratch, "blob", opts.value_of(args, tat, toff), now);
+    let (title, ts, te) = vcsstore.parts(titled);
+    if ts != 0 {
+        code = clivcsout.answered(heap, io, "issue", vcsstore.Object { bytes: title, status: ts, errno: te }, "");
+        buffer.drop(heap, proof);
+        return code;
+    }
+    let bodied = vcschain.blob_of(heap, args, vcs, scratch, "--body", now);
+    let (body, bs, be) = vcsstore.parts(bodied);
+    if bs != 0 {
+        code = clivcsout.answered(heap, io, "issue", vcsstore.Object { bytes: buffer.empty(heap, 0), status: bs, errno: be }, "");
+    } else {
+        var proved = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+        borrow proof as &pb in {
+            let (old, os, oe) = vcsstore.parts(proved);
+            buffer.drop(heap, old);
+            proved = proof_blob(heap, vcs, scratch, buffer.bytes(pb), now);
+        }
+        let (blob, ps, pe) = vcsstore.parts(proved);
+        if ps != 0 {
+            code = clivcsout.answered(heap, io, "issue", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ps, errno: pe }, "");
+        } else {
+            var source = opts.value_of(args, 0, 0)[0..0];
+            let (sat, soff) = opts.named(args, "--source");
+            if sat >= 0 {
+                source = opts.value_of(args, sat, soff);
+            }
+            var fields = buffer.empty(heap, 256);
+            borrow title as &tb in {
+                borrow body as &yb in {
+                    borrow blob as &kb in {
+                        fields = vcschain.str_field(heap, fields, "title", buffer.bytes(tb));
+                        fields = vcschain.str_field(heap, fields, "body", buffer.bytes(yb));
+                        fields = vcschain.str_field(heap, fields, "proof", buffer.bytes(kb));
+                        fields = vcschain.str_field(heap, fields, "source", source);
+                        borrow fields as &fb in {
+                            let (status, id, signed) = write_in(heap, io, args, vcs, scratch, "", "open", buffer.bytes(fb), "", time, now);
+                            code = status;
+                            if status == 0 {
+                                var doc = vcschain.doc_start(heap, 2, "open");
+                                borrow id as &ib in {
+                                    doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), buffer.bytes(ib));
+                                    doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "proof"), buffer.bytes(kb));
+                                    code = written(heap, io, doc, buffer.bytes(ib), signed);
+                                }
+                            }
+                            buffer.drop(heap, id);
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, fields);
+        }
+        buffer.drop(heap, blob);
+    }
+    buffer.drop(heap, body);
+    buffer.drop(heap, title);
+    buffer.drop(heap, proof);
+    return code;
+}
+
+// Whether the chain `lines` (newest first) has a `withdraw`.
+fn withdrawn[&l](lines: &l [byte]) -> [] bool {
+    var at = 0;
+    while at < len(lines) {
+        let line = vcschain.line_at(lines, at);
+        if bytes.equal(vcschain.word(line, 1), "withdraw") {
+            return true;
+        }
+        at = at + len(line) + 1;
+    }
+    return false;
+}
+
+// The proof blob id the chain `lines` holds now: the newest `amend`'s, else the `open`'s; empty when there is none.
+fn proof_id[&l](lines: &l [byte]) -> [] &l [byte] {
+    var at = 0;
+    while at < len(lines) {
+        let line = vcschain.line_at(lines, at);
+        let kind = vcschain.word(line, 1);
+        if bytes.equal(kind, "amend") || bytes.equal(kind, "open") {
+            return vcschain.undashed(vcschain.word(line, 4));
+        }
+        at = at + len(line) + 1;
+    }
+    return lines[0..0];
+}
+
+// `issue amend ID [--proof LINE].. [--key NAME]` (the whole new set) and `issue withdraw ID --reason TEXT [--key NAME]`.
+fn change_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int], id: &p [byte], lines: &l [byte], amend: bool, from: int, time: int, now: int) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    if withdrawn(lines) {
+        return clivcsout.refused_with(heap, io, "issue", "a withdrawn issue takes no record", "issue-closed", "id", id);
+    }
+    var code = 0;
+    var fields = buffer.empty(heap, 128);
+    var made = buffer.empty(heap, 0);
+    if amend {
+        let (proof, bad, wrong) = proof_of(heap, args, from);
+        if wrong {
+            borrow bad as &bb in {
+                code = clivcsout.refused(heap, io, "issue", buffer.bytes(bb), "proof-invalid");
+            }
+        } else {
+            var proved = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+            borrow proof as &pb in {
+                let (old, os, oe) = vcsstore.parts(proved);
+                buffer.drop(heap, old);
+                proved = proof_blob(heap, vcs, scratch, buffer.bytes(pb), now);
+            }
+            let (blob, ps, pe) = vcsstore.parts(proved);
+            if ps != 0 {
+                code = clivcsout.answered(heap, io, "issue", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ps, errno: pe }, "");
+            }
+            borrow blob as &kb in {
+                fields = vcschain.str_field(heap, fields, "proof", buffer.bytes(kb));
+                made = buffer.append(heap, made, buffer.bytes(kb));
+            }
+            buffer.drop(heap, blob);
+        }
+        buffer.drop(heap, bad);
+        buffer.drop(heap, proof);
+    } else {
+        let (rat, roff) = opts.named(args, "--reason");
+        if rat < 0 || len(opts.value_of(args, rat, roff)) == 0 {
+            code = clivcsout.refused(heap, io, "issue", "`issue withdraw` takes `--reason TEXT`", "bad-argument");
+        } else {
+            let put = vcsstore.put(heap, vcs, scratch, "blob", opts.value_of(args, rat, roff), now);
+            let (blob, rs, re) = vcsstore.parts(put);
+            if rs != 0 {
+                code = clivcsout.answered(heap, io, "issue", vcsstore.Object { bytes: buffer.empty(heap, 0), status: rs, errno: re }, "");
+            } else {
+                borrow blob as &kb in {
+                    fields = vcschain.str_field(heap, fields, "reason", buffer.bytes(kb));
+                    made = buffer.append(heap, made, buffer.bytes(kb));
+                }
+            }
+            buffer.drop(heap, blob);
+        }
+    }
+    if code == 0 {
+        var kind = "withdraw";
+        if amend {
+            kind = "amend";
+        }
+        let previous = vcschain.word(vcschain.line_at(lines, 0), 0);
+        borrow fields as &fb in {
+            let (status, rid, signed) = write_in(heap, io, args, vcs, scratch, id, kind, buffer.bytes(fb), previous, time, now);
+            code = status;
+            if status == 0 {
+                var doc = vcsrepo.quoted(heap, vcsrepo.member(heap, vcschain.doc_start(heap, 2, kind), 1, false, "id"), id);
+                borrow made as &mb in {
+                    if amend {
+                        doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "proof"), buffer.bytes(mb));
+                    } else {
+                        doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "reason"), buffer.bytes(mb));
+                    }
+                    borrow rid as &ib in {
+                        code = written(heap, io, doc, buffer.bytes(ib), signed);
+                    }
+                }
+            }
+            buffer.drop(heap, rid);
+        }
+    }
+    buffer.drop(heap, fields);
+    buffer.drop(heap, made);
+    return code;
+}
+
+// The text of the blob `id` (empty when there is none or it is not there).
+fn blob_text[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    if len(id) == 0 {
+        return buffer.empty(heap, 0);
+    }
+    let got = vcsstore.get(heap, vcs, scratch, "blob", id);
+    let (text, gs, ge) = vcsstore.parts(got);
+    if gs != 0 {
+        buffer.drop(heap, text);
+        return buffer.empty(heap, 0);
+    }
+    return text;
+}
+
+// `"NAME": [..]` of the lines of `text`, one string each.
+fn lines_member[&h, &t](heap: &!h Heap, out: buffer.Buffer, name: &static [byte], text: &t [byte]) -> [heap] buffer.Buffer {
+    var doc = vcsrepo.member(heap, out, 1, false, name);
+    if len(text) == 0 {
+        return buffer.append(heap, doc, "[]");
+    }
+    doc = buffer.push(heap, doc, byte_of(91));
+    var at = 0;
+    var first = true;
+    while at < len(text) {
+        let line = vcschain.line_at(text, at);
+        if !first {
+            doc = buffer.push(heap, doc, byte_of(44));
+        }
+        first = false;
+        doc = jsonwrite.string(heap, jsonwrite.newline(heap, doc, 2), line);
+        at = at + len(line) + 1;
+    }
+    return buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
+}
+
+// `issue show ID`: the records, the proof as it is now and the ones before it, the source.
+fn show_on[&h, &i, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], id: &p [byte], count: int, lines: &l [byte]) -> [heap, io_write, dir_read, dir_write, file_read] int {
+    var first = 0;
+    var at = 0;
+    while at < len(lines) {
+        let line = vcschain.line_at(lines, at);
+        first = at;
+        at = at + len(line) + 1;
+    }
+    let open_line = vcschain.line_at(lines, first);
+    var doc = vcsrepo.member(heap, vcschain.doc_start(heap, 2, "show"), 1, false, "body");
+    let body = blob_text(heap, vcs, scratch, vcschain.undashed(vcschain.word(open_line, 3)));
+    borrow body as &bb in {
+        doc = vcschain.nullable(heap, doc, buffer.bytes(bb));
+    }
+    buffer.drop(heap, body);
+    doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "id"), id);
+    let proof = blob_text(heap, vcs, scratch, proof_id(lines));
+    borrow proof as &pb in {
+        doc = lines_member(heap, doc, "proof", buffer.bytes(pb));
+    }
+    buffer.drop(heap, proof);
+    doc = vcsrepo.member(heap, doc, 1, false, "proofs");
+    var any = false;
+    var row = 0;
+    while row < len(lines) {
+        let line = vcschain.line_at(lines, row);
+        let kind = vcschain.word(line, 1);
+        if bytes.equal(kind, "open") || bytes.equal(kind, "amend") {
+            if !any {
+                doc = buffer.push(heap, doc, byte_of(91));
+            } else {
+                doc = buffer.push(heap, doc, byte_of(44));
+            }
+            any = true;
+            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(123));
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, true, "blob"), vcschain.undashed(vcschain.word(line, 4)));
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, false, "kind"), kind);
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, false, "record"), vcschain.word(line, 0));
+            doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 3, false, "time"), vcsclaim.nat_of(vcschain.word(line, 8)));
+            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(125));
+        }
+        row = row + len(line) + 1;
+    }
+    if any {
+        doc = buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
+    } else {
+        doc = buffer.append(heap, doc, "[]");
+    }
+    doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 1, false, "records"), count);
+    doc = vcschain.nullable(heap, vcsrepo.member(heap, doc, 1, false, "source"), vcschain.undashed(vcschain.word(open_line, 5)));
+    let title = blob_text(heap, vcs, scratch, vcschain.word(open_line, 2));
+    var reason = buffer.empty(heap, 0);
+    var at2 = 0;
+    while at2 < len(lines) {
+        let line = vcschain.line_at(lines, at2);
+        if bytes.equal(vcschain.word(line, 1), "withdraw") {
+            buffer.drop(heap, reason);
+            reason = blob_text(heap, vcs, scratch, vcschain.word(line, 2));
+        }
+        at2 = at2 + len(line) + 1;
+    }
+    if withdrawn(lines) {
+        doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"withdrawn\"");
+    } else {
+        doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"open\"");
+    }
+    borrow title as &tb in {
+        doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "title"), buffer.bytes(tb));
+    }
+    borrow reason as &rb in {
+        if withdrawn(lines) {
+            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 1, false, "withdrawn"), buffer.bytes(rb));
+        }
+    }
+    buffer.drop(heap, title);
+    buffer.drop(heap, reason);
+    return vcschain.emit(heap, io, doc);
+}
+
+// `issue list [--open]`: the issues of the store, by id (`--open`: those not withdrawn).
+fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int]) -> [heap, io_write, args, dir_read, dir_write, file_read] int {
+    let only_open = clivcsout.flagged(args, "--open");
+    var doc = vcsrepo.member(heap, vcschain.doc_start(heap, 2, "list"), 1, false, "issues");
+    let listing = vcsstore.list_refs(heap, vcs, "issues");
+    let (names, ls, le) = vcsstore.parts(listing);
+    var any = false;
+    borrow names as &nb in {
+        let text = buffer.bytes(nb);
+        var at = 0;
+        while ls == 0 && at < len(text) {
+            var end = at;
+            while end < len(text) && text[end] != byte_of(10) {
+                end = end + 1;
+            }
+            let sp = bytes.find(text[at..end], " ");
+            if sp > 7 {
+                let id = text[at + 7..at + sp];
+                let (lines, count, broken) = vcschain.pieces(vcschain.load(heap, vcs, scratch, 2, id));
+                var sound = count > 0;
+                borrow broken as &bk in {
+                    sound = sound && len(buffer.bytes(bk)) == 0;
+                }
+                if sound {
+                    borrow lines as &lb in {
+                        let gone = withdrawn(buffer.bytes(lb));
+                        if !(only_open && gone) {
+                            if !any {
+                                doc = buffer.push(heap, doc, byte_of(91));
+                            } else {
+                                doc = buffer.push(heap, doc, byte_of(44));
+                            }
+                            any = true;
+                            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(123));
+                            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, true, "id"), id);
+                            doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 3, false, "records"), count);
+                            if gone {
+                                doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"withdrawn\"");
+                            } else {
+                                doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"open\"");
+                            }
+                            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(125));
+                        }
+                    }
+                }
+                buffer.drop(heap, lines);
+                buffer.drop(heap, broken);
+            }
+            at = end + 1;
+        }
+    }
+    buffer.drop(heap, names);
+    if any {
+        doc = buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
+    } else {
+        doc = buffer.append(heap, doc, "[]");
+    }
+    return vcschain.emit(heap, io, doc);
+}
+
+// `issue open|amend|withdraw|show|list ...`, in the repository whose store is `vcs`.
+pub fn issue_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, clock: &k Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
+    if options.positionals == 0 {
+        return clivcsout.refused(heap, io, "issue", "`issue` takes open, amend, withdraw, show or list", "bad-argument");
+    }
+    let verb = arg(args, options.rev_at);
+    var what = 0;
+    if bytes.equal(verb, "open") {
+        what = 1;
+    } else if bytes.equal(verb, "amend") {
+        what = 2;
+    } else if bytes.equal(verb, "withdraw") {
+        what = 3;
+    } else if bytes.equal(verb, "show") {
+        what = 4;
+    } else if bytes.equal(verb, "list") {
+        what = 5;
+    }
+    if what == 0 {
+        return clivcsout.refused(heap, io, "issue", "an action of `issue` is open, amend, withdraw, show or list", "bad-argument");
+    }
+    if (what == 1 || what == 5) && options.positionals != 1 || what != 1 && what != 5 && options.positionals != 2 {
+        return clivcsout.refused(heap, io, "issue", "`issue open` and `issue list` take no id; the other actions take the id of an issue", "bad-argument");
+    }
+    let now = clock_unix_ms(clock) / 1000;
+    var time = now;
+    let (time_at, time_off) = opts.named(args, "--time");
+    if time_at >= 0 {
+        time = vcsclaim.nat_of(opts.value_of(args, time_at, time_off));
+        if time < 0 {
+            return clivcsout.refused(heap, io, "issue", "`--time` is a number of seconds, not negative", "bad-argument");
+        }
+    }
+    var id = opts.value_of(args, 0, 0)[0..0];
+    if what != 1 && what != 5 {
+        id = arg(args, options.name_at);
+        if !vcsobj.is_id(id) {
+            return clivcsout.refused(heap, io, "issue", "an issue is named by the 64 digits of its id", "bad-argument");
+        }
+    }
+    var code = 0;
+    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+    borrow mut scratch as &!sw in {
+        let sc = contents(sw);
+        let from = options.rev_at + 1;
+        if what == 1 {
+            code = open_in(heap, io, args, vcs, sc, from, time, now);
+        } else if what == 5 {
+            code = list_in(heap, io, args, vcs, sc);
+        } else {
+            let (lines, count, broken) = vcschain.pieces(vcschain.load(heap, vcs, sc, 2, id));
+            borrow lines as &lb in {
+                borrow broken as &bk in {
+                    code = vcschain.gone(heap, io, 2, id, count, buffer.bytes(lb), buffer.bytes(bk));
+                    if code < 0 {
+                        if what == 4 {
+                            code = show_on(heap, io, vcs, sc, id, count, buffer.bytes(lb));
+                        } else {
+                            code = change_on(heap, io, args, vcs, sc, id, buffer.bytes(lb), what == 2, from, time, now);
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, lines);
+            buffer.drop(heap, broken);
+        }
+    }
+    unbox_slice(heap, scratch);
+    return code;
+}
