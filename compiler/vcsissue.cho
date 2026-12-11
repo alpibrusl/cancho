@@ -443,58 +443,100 @@ fn show_on[&h, &i, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scra
     return vcschain.emit(heap, io, doc);
 }
 
-// `issue list [--open]`: the issues of the store, by id (`--open`: those not withdrawn).
+// `issue list [--open | --done] [--branch B | --change REV] [--depth N]`: the issues of the store, by id, each with its state at the head (26.3; one walk per issue, at most `--depth` changes). `--open` shows those neither done nor withdrawn, `--done` those done.
 fn list_in[&h, &i, &a, &d, &s](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, scratch: &!s [int]) -> [heap, io_write, args, dir_read, dir_write, file_read] int {
     let only_open = clivcsout.flagged(args, "--open");
+    let only_done = clivcsout.flagged(args, "--done");
+    if only_open && only_done {
+        return clivcsout.refused(heap, io, "issue", "`--open` and `--done` do not go together", "bad-argument");
+    }
+    var limit = 200;
+    let (dat, doff) = opts.named(args, "--depth");
+    if dat >= 0 {
+        limit = vcsclaim.nat_of(opts.value_of(args, dat, doff));
+        if limit < 1 || limit > 4096 {
+            return clivcsout.refused(heap, io, "issue", "`--depth` is 1 to 4096 changes", "bad-argument");
+        }
+    }
+    var spec = opts.value_of(args, 0, 0)[0..0];
+    let (cat, coff) = opts.named(args, "--change");
+    let (bat, boff) = opts.named(args, "--branch");
+    var named = true;
+    if cat >= 0 {
+        spec = opts.value_of(args, cat, coff);
+    } else if bat >= 0 {
+        spec = opts.value_of(args, bat, boff);
+    } else {
+        spec = "HEAD";
+        named = false;
+    }
+    let resolved = vcsrepo.resolve(heap, vcs, scratch, spec);
+    let (head, hs, he) = vcsstore.parts(resolved);
+    if hs != 0 && named {
+        return clivcsout.answered(heap, io, "issue", vcsstore.Object { bytes: head, status: hs, errno: he }, spec);
+    }
+    var head_id = buffer.empty(heap, 64);
+    if hs == 0 {
+        borrow head as &hb in {
+            head_id = buffer.append(heap, head_id, buffer.bytes(hb));
+        }
+    }
+    buffer.drop(heap, head);
     var doc = vcsrepo.member(heap, vcschain.doc_start(heap, 2, "list"), 1, false, "issues");
     let listing = vcsstore.list_refs(heap, vcs, "issues");
     let (names, ls, le) = vcsstore.parts(listing);
     var any = false;
     borrow names as &nb in {
-        let text = buffer.bytes(nb);
-        var at = 0;
-        while ls == 0 && at < len(text) {
-            var end = at;
-            while end < len(text) && text[end] != byte_of(10) {
-                end = end + 1;
-            }
-            let sp = bytes.find(text[at..end], " ");
-            if sp > 7 {
-                let id = text[at + 7..at + sp];
-                let (lines, count, broken) = vcschain.pieces(vcschain.load(heap, vcs, scratch, 2, id));
-                var sound = count > 0;
-                borrow broken as &bk in {
-                    sound = sound && len(buffer.bytes(bk)) == 0;
+        borrow head_id as &ab in {
+            let text = buffer.bytes(nb);
+            var at = 0;
+            while ls == 0 && at < len(text) {
+                var end = at;
+                while end < len(text) && text[end] != byte_of(10) {
+                    end = end + 1;
                 }
-                if sound {
-                    borrow lines as &lb in {
-                        let gone = withdrawn(buffer.bytes(lb));
-                        if !(only_open && gone) {
-                            if !any {
-                                doc = buffer.push(heap, doc, byte_of(91));
-                            } else {
-                                doc = buffer.push(heap, doc, byte_of(44));
+                let sp = bytes.find(text[at..end], " ");
+                if sp > 7 {
+                    let id = text[at + 7..at + sp];
+                    let (lines, count, broken) = vcschain.pieces(vcschain.load(heap, vcs, scratch, 2, id));
+                    var sound = count > 0;
+                    borrow broken as &bk in {
+                        sound = sound && len(buffer.bytes(bk)) == 0;
+                    }
+                    if sound {
+                        borrow lines as &lb in {
+                            let state = state_of(heap, vcs, scratch, buffer.bytes(lb), buffer.bytes(ab), limit);
+                            var shown = true;
+                            if only_open && (state == 1 || state == 5) {
+                                shown = false;
                             }
-                            any = true;
-                            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(123));
-                            doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, true, "id"), id);
-                            doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 3, false, "records"), count);
-                            if gone {
-                                doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"withdrawn\"");
-                            } else {
-                                doc = buffer.append(heap, vcsrepo.member(heap, doc, 3, false, "state"), "\"open\"");
+                            if only_done && state != 1 {
+                                shown = false;
                             }
-                            doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(125));
+                            if shown {
+                                if !any {
+                                    doc = buffer.push(heap, doc, byte_of(91));
+                                } else {
+                                    doc = buffer.push(heap, doc, byte_of(44));
+                                }
+                                any = true;
+                                doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(123));
+                                doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, true, "id"), id);
+                                doc = buffer.push_nat(heap, vcsrepo.member(heap, doc, 3, false, "records"), count);
+                                doc = vcsrepo.quoted(heap, vcsrepo.member(heap, doc, 3, false, "state"), state_word(state));
+                                doc = buffer.push(heap, jsonwrite.newline(heap, doc, 2), byte_of(125));
+                            }
                         }
                     }
+                    buffer.drop(heap, lines);
+                    buffer.drop(heap, broken);
                 }
-                buffer.drop(heap, lines);
-                buffer.drop(heap, broken);
+                at = end + 1;
             }
-            at = end + 1;
         }
     }
     buffer.drop(heap, names);
+    buffer.drop(heap, head_id);
     if any {
         doc = buffer.push(heap, jsonwrite.newline(heap, doc, 1), byte_of(93));
     } else {
@@ -527,6 +569,113 @@ fn asked[&h, &d, &s, &c, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], ch
         at = at + len(line) + 1;
     }
     return (held, failing, all);
+}
+
+// The proof `proof` asked at `head` and along its first parents, at most `limit` changes: what holds and what fails at the head, the oldest change of the unbroken run that ends at the head where all hold (`since`), else the newest change where all hold (`proved`) and how many changes back it is, and whether all hold at the head.
+fn walked[&h, &d, &s, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], head: buffer.Buffer, proof: &p [byte], limit: int) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer, buffer.Buffer, buffer.Buffer, bool, int) {
+    var cur = head;
+    var held = buffer.empty(heap, 0);
+    var failing = buffer.empty(heap, 0);
+    var all_at_head = false;
+    var since = buffer.empty(heap, 0);
+    var proved = buffer.empty(heap, 0);
+    var distance = 0;
+    var step = 0;
+    var going = true;
+    while going && step < limit {
+        var here = false;
+        borrow cur as &cb in {
+            let (h1, f1, all) = asked(heap, vcs, scratch, buffer.bytes(cb), proof);
+            here = all;
+            if step == 0 {
+                buffer.drop(heap, held);
+                buffer.drop(heap, failing);
+                held = h1;
+                failing = f1;
+                all_at_head = all;
+            } else {
+                buffer.drop(heap, h1);
+                buffer.drop(heap, f1);
+            }
+            if here && all_at_head {
+                buffer.drop(heap, since);
+                since = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(cb));
+            } else if here && !all_at_head {
+                buffer.drop(heap, proved);
+                proved = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(cb));
+                distance = step;
+                going = false;
+            } else if all_at_head {
+                going = false;
+            }
+        }
+        if going {
+            var parent = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
+            borrow cur as &cb in {
+                let (old, os, oe) = vcsstore.parts(parent);
+                buffer.drop(heap, old);
+                parent = vcsrepo.first_parent(heap, vcs, scratch, buffer.bytes(cb));
+            }
+            let (pid, ps, pe) = vcsstore.parts(parent);
+            buffer.drop(heap, cur);
+            cur = pid;
+            if ps != 0 {
+                going = false;
+            }
+        }
+        step = step + 1;
+    }
+    buffer.drop(heap, cur);
+    return (held, failing, since, proved, all_at_head, distance);
+}
+
+// The word of a state of `state_of`.
+fn state_word(state: int) -> [] &static [byte] {
+    if state == 1 {
+        return "done";
+    }
+    if state == 2 {
+        return "stale";
+    }
+    if state == 4 {
+        return "no-proof";
+    }
+    if state == 5 {
+        return "withdrawn";
+    }
+    return "open";
+}
+
+// The state of the chain `lines` with the head `head` (empty: there is no change yet) asked to `limit` changes: 1 done, 2 stale, 3 open, 4 no-proof, 5 withdrawn.
+fn state_of[&h, &d, &s, &l, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], lines: &l [byte], head: &g [byte], limit: int) -> [heap, dir_read, dir_write, file_read] int {
+    if withdrawn(lines) {
+        return 5;
+    }
+    let proof = blob_text(heap, vcs, scratch, proof_id(lines));
+    var state = 3;
+    borrow proof as &pb in {
+        if len(buffer.bytes(pb)) == 0 {
+            state = 4;
+        } else if len(head) > 0 {
+            let start = buffer.append(heap, buffer.empty(heap, 64), head);
+            let (held, failing, since, proved, all, distance) = walked(heap, vcs, scratch, start, buffer.bytes(pb), limit);
+            if all {
+                state = 1;
+            } else {
+                borrow proved as &pv in {
+                    if len(buffer.bytes(pv)) > 0 {
+                        state = 2;
+                    }
+                }
+            }
+            buffer.drop(heap, held);
+            buffer.drop(heap, failing);
+            buffer.drop(heap, since);
+            buffer.drop(heap, proved);
+        }
+    }
+    buffer.drop(heap, proof);
+    return state;
 }
 
 // `issue status ID [--branch B | --change REV] [--depth N]` (section 26.3): done, stale, open, no-proof or withdrawn, read from the attestations along the first parents of the head, never by running anything.
@@ -587,59 +736,24 @@ fn status_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
     borrow head as &hb0 in {
         head_id = buffer.append(heap, head_id, buffer.bytes(hb0));
     }
-    var cur = head;
     var held = buffer.empty(heap, 0);
     var failing = buffer.empty(heap, 0);
-    var all_at_head = false;
     var since = buffer.empty(heap, 0);
     var proved = buffer.empty(heap, 0);
+    var all_at_head = false;
     var distance = 0;
-    var step = 0;
-    var going = true;
-    while going && step < limit {
-        var here = false;
-        borrow cur as &cb in {
-            borrow proof as &pb in {
-                let (h1, f1, all) = asked(heap, vcs, scratch, buffer.bytes(cb), buffer.bytes(pb));
-                here = all;
-                if step == 0 {
-                    buffer.drop(heap, held);
-                    buffer.drop(heap, failing);
-                    held = h1;
-                    failing = f1;
-                    all_at_head = all;
-                } else {
-                    buffer.drop(heap, h1);
-                    buffer.drop(heap, f1);
-                }
-            }
-            if here && all_at_head {
-                buffer.drop(heap, since);
-                since = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(cb));
-            } else if here && !all_at_head {
-                buffer.drop(heap, proved);
-                proved = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(cb));
-                distance = step;
-                going = false;
-            } else if all_at_head {
-                going = false;
-            }
-        }
-        if going {
-            var parent = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
-            borrow cur as &cb in {
-                let (old, os, oe) = vcsstore.parts(parent);
-                buffer.drop(heap, old);
-                parent = vcsrepo.first_parent(heap, vcs, scratch, buffer.bytes(cb));
-            }
-            let (pid, ps, pe) = vcsstore.parts(parent);
-            buffer.drop(heap, cur);
-            cur = pid;
-            if ps != 0 {
-                going = false;
-            }
-        }
-        step = step + 1;
+    borrow proof as &pw in {
+        let (h1, f1, s1, p1, a1, d1) = walked(heap, vcs, scratch, head, buffer.bytes(pw), limit);
+        buffer.drop(heap, held);
+        buffer.drop(heap, failing);
+        buffer.drop(heap, since);
+        buffer.drop(heap, proved);
+        held = h1;
+        failing = f1;
+        since = s1;
+        proved = p1;
+        all_at_head = a1;
+        distance = d1;
     }
     var found = false;
     borrow proved as &vb in {
@@ -680,7 +794,6 @@ fn status_on[&h, &i, &a, &d, &s, &p, &l](heap: &!h Heap, io: &!i Io, args: &a Ar
     } else {
         doc = buffer.append(heap, vcsrepo.member(heap, doc, 1, false, "state"), "\"open\"");
     }
-    buffer.drop(heap, cur);
     buffer.drop(heap, head_id);
     buffer.drop(heap, proof);
     buffer.drop(heap, held);

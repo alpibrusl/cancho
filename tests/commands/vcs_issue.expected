@@ -118,7 +118,7 @@ exit 0
     {
       "id": "b77ff508d7bcada2b3f0ed481c261e4a90e4a06e833be37c26281247b1815a15",
       "records": 1,
-      "state": "open"
+      "state": "no-proof"
     }
   ],
   "ok": true
@@ -280,7 +280,7 @@ exit 0
     {
       "id": "b77ff508d7bcada2b3f0ed481c261e4a90e4a06e833be37c26281247b1815a15",
       "records": 1,
-      "state": "open"
+      "state": "no-proof"
     }
   ],
   "ok": true

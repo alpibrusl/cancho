@@ -146,6 +146,22 @@ exit 0
   "ok": true
 }
 exit 0
+== S3 the branch
+{
+  "action": "status",
+  "command": "issue",
+  "at": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "held": [
+    "gate test-a",
+    "gate test-b"
+  ],
+  "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+  "next": "none",
+  "since": "f0d267b48e06d61a807f9a5517b0d9adfb7e225ecbb90f529869c9eecf52d942",
+  "state": "done",
+  "ok": true
+}
+exit 0
 == S3 stale, within depth
 {
   "action": "status",
@@ -274,6 +290,124 @@ exit 1
     "message": "there is no issue with this id",
     "id": "0000000000000000000000000000000000000000000000000000000000000000",
     "tag": "issue-not-found"
+  }
+}
+exit 1
+== S7 list
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "355e849b48a27d46d4318eba803a3b342aeebf4a5c04ecee5e8b9d37d38ff947",
+      "records": 1,
+      "state": "no-proof"
+    },
+    {
+      "id": "3fdafa9b41bc0a7f82d52ef117aff33a4f8046883c1b02fdf85f527442288c86",
+      "records": 1,
+      "state": "open"
+    },
+    {
+      "id": "951eeb327a114b63ab6c7bfce747ae34c23a2bc6cf99805945c421f67ea987e6",
+      "records": 4,
+      "state": "withdrawn"
+    },
+    {
+      "id": "c9aa3ea75d4c26639db5fcd9b5c8db643bc86f72453ca5ce9f68ee2e53cbdc49",
+      "records": 1,
+      "state": "done"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== S7 list --done
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "c9aa3ea75d4c26639db5fcd9b5c8db643bc86f72453ca5ce9f68ee2e53cbdc49",
+      "records": 1,
+      "state": "done"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== S7 list --open
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "355e849b48a27d46d4318eba803a3b342aeebf4a5c04ecee5e8b9d37d38ff947",
+      "records": 1,
+      "state": "no-proof"
+    },
+    {
+      "id": "3fdafa9b41bc0a7f82d52ef117aff33a4f8046883c1b02fdf85f527442288c86",
+      "records": 1,
+      "state": "open"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== S7 list at an earlier change
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [],
+  "ok": true
+}
+exit 0
+== S7 list with a depth of 1
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "c9aa3ea75d4c26639db5fcd9b5c8db643bc86f72453ca5ce9f68ee2e53cbdc49",
+      "records": 1,
+      "state": "done"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== S7 --open and --done
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`--open` and `--done` do not go together",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S7 list on a branch
+{
+  "action": "list",
+  "command": "issue",
+  "issues": [
+    {
+      "id": "c9aa3ea75d4c26639db5fcd9b5c8db643bc86f72453ca5ce9f68ee2e53cbdc49",
+      "records": 1,
+      "state": "done"
+    }
+  ],
+  "ok": true
+}
+exit 0
+== S7 a revision that is none
+{
+  "command": "issue",
+  "ok": false,
+  "refused": {
+    "message": "`nothere` names no change, branch or tag",
+    "tag": "bad-revision"
   }
 }
 exit 1
