@@ -1120,7 +1120,7 @@ history says what was decided. `show` after a merge says `merged` and the change
 
 Refusal tags built: `review-open`, `review-required`, `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`.
 
-## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(slices 1 and 2 built: the object, its commands and `status`; `list` with states and the Forge intake are not)*
+## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(built: the object, its commands, `status` and `list` with states; the Forge intake, which is in another repository, is not)*
 
 An issue on GitHub is closed by a person ticking a box, which says nothing about the code. `docs/vcs-agent-first.md` P4 says
 the alternative: an issue is **done when a named proof holds at the head**, not when someone closes it. This section says
@@ -1283,7 +1283,16 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
    `~1900`; `stale` is reported for the change after a proof (test `vcs_issue_status`). **Corrected here:** a gate name is letters,
    digits, `-` and `_` (see slice 1), and when the walk ends at `--depth` with no change holding the proof the state is `open`, as 26.3
    says, though a proof may be further back: `--depth` says how far to look.
-3. `issue list` with states (`--open`, `--done`, `--branch`); the Forge intake reading it; a note in section 25 for the `merge` rule (26.6) if it is wanted.
+3. **Built** (the part in this repository). `issue list [--open | --done] [--branch B | --change REV] [--depth N]`: each issue of the
+   store with its state at the head (`vcsissue.state_of`, the same walk as `status`, `walked`). `--open` shows the issues neither
+   done nor withdrawn (slice 1 hid only the withdrawn: corrected), `--done` the done ones, both together are refused
+   `bad-argument`; a bad `--branch` or `--change` is refused `bad-revision`, and in a store with no change yet every issue with a
+   proof is `open`. **Measured** (2026-12-10, Linux x86-64, 201 issues, a history of 2000 changes, none of the proofs attested, the
+   worst case): `list` at the default depth 0.74 s, at depth 4096 7.1 s. That is the cost the design said (one walk per issue, so
+   bounded by `--depth` and the count): about 3.7 ms per issue per 100 changes walked. The walk reads the attestation chain of each
+   change once per issue and predicate; reading each change's chain once for all issues is the obvious saving and is **not built**
+   (follow-up). **Not built:** the Forge intake reading `issue list` and `issue show`, and the note for a `merge` rule (26.6): the
+   first is alpibrusl/cancho-forge's to do, the second is not wanted yet.
 
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.

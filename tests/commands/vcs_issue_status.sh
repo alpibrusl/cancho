@@ -47,6 +47,7 @@ sv "S2 proved again at the new head" issue status "$ID"
 sv "S3 the earlier change" issue status "$ID" --change HEAD~1
 sv "S3 the first change" issue status "$ID" --change HEAD~2
 sv "S3 depth 1 at the head" issue status "$ID" --depth 1
+sv "S3 the branch" issue status "$ID" --branch main --depth 1
 printf 'four\n' > a/f.txt
 q a record --all --time 500 --author "$AUTH" --intent-prompt fourth
 sv "S3 stale, within depth" issue status "$ID" --depth 2
@@ -69,3 +70,15 @@ sv "S5 withdrawn" issue status "$ID"
 sv "S6 a depth that is none" issue status "$ID2" --depth 0
 sv "S6 a revision that is none" issue status "$ID2" --change nothere
 sv "S6 an id that is not there" issue status 0000000000000000000000000000000000000000000000000000000000000000
+
+# S7: the list, each issue with its state at the head.
+(cd a && "$cancho" vcs issue open --title "no proof yet" --time 800 --output json > ../open3.txt)
+(cd a && "$cancho" vcs issue open --title "never proved" --proof "gate test-z" --time 810 --output json > ../open4.txt)
+sv "S7 list" issue list
+sv "S7 list --done" issue list --done
+sv "S7 list --open" issue list --open
+sv "S7 list at an earlier change" issue list --change HEAD~2 --done
+sv "S7 list with a depth of 1" issue list --depth 1 --done
+sv "S7 --open and --done" issue list --open --done
+sv "S7 list on a branch" issue list --branch main --done
+sv "S7 a revision that is none" issue list --branch nothere

@@ -154,10 +154,10 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
             } else if command == 25 && (bytes.equal(key, "--target") || bytes.equal(key, "--head") || bytes.equal(key, "--request") || bytes.equal(key, "--decision") || bytes.equal(key, "--public") || bytes.equal(key, "--signature") || bytes.equal(key, "--key") || bytes.equal(key, "--reason") || bytes.equal(key, "--time") || bytes.equal(key, "--approver") || bytes.equal(key, "--expect") || bytes.equal(key, "--text") || bytes.equal(key, "--path") || bytes.equal(key, "--decl") || bytes.equal(key, "--severity") || bytes.equal(key, "--reviewer")) {
                 // The proposals' (#895), read from the words themselves (`opts.named`, `vcsproposal.cho`).
                 takes = 7;
-            } else if command == 26 && (bytes.equal(key, "--title") || bytes.equal(key, "--body") || bytes.equal(key, "--proof") || bytes.equal(key, "--source") || bytes.equal(key, "--key") || bytes.equal(key, "--reason") || bytes.equal(key, "--time") || bytes.equal(key, "--depth") || bytes.equal(key, "--change")) {
+            } else if command == 26 && (bytes.equal(key, "--title") || bytes.equal(key, "--body") || bytes.equal(key, "--proof") || bytes.equal(key, "--source") || bytes.equal(key, "--key") || bytes.equal(key, "--reason") || bytes.equal(key, "--time") || bytes.equal(key, "--depth") || bytes.equal(key, "--change") || bytes.equal(key, "--branch")) {
                 // The issues' (#896), read from the words themselves (`opts.named`, `vcsissue.cho`).
                 takes = 7;
-            } else if command == 26 && bytes.equal(key, "--open") {
+            } else if command == 26 && (bytes.equal(key, "--open") || bytes.equal(key, "--done")) {
                 takes = 6;
             } else if command == 25 && (bytes.equal(key, "--open") || bytes.equal(key, "--distinct") || bytes.equal(key, "--clear")) {
                 takes = 6;
