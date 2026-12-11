@@ -964,7 +964,7 @@ server-wide count of streams (the application keeps its own table).
 
 ## 15. A socket server with fewer connections (`open_at_most`)
 
-> **Status: design** (2026-12-11), before any code. Asked for by cancho-os (`docs/loaded-programs.md`): a program file loaded on the board has a heap of 48 MB, fixed when it is linked
+> **Status: BUILT** (2026-12-11, section 15.4); designed first. Asked for by cancho-os (`docs/loaded-programs.md`): a program file loaded on the board has a heap of 48 MB, fixed when it is linked
 > (`board/program.ld`), and `server.open` cannot be called in it.
 
 ### 15.1 What stops it, read from the source
@@ -992,3 +992,15 @@ program traps in `server.open` (its allocation passes the end of the heap), with
    a `max` below 1 not raised to 1 (nothing is ever answered).
 4. The store is republished (`scripts/publish_packages.py`), `--check` passes, and the locks that pin `packages/http-server` are re-pinned; `scripts/files-budget.cho` passes.
 5. **On the board**: cancho-web's `users_pg`, built as a cancho-os program file with `open_at_most(..., 64)` and nothing patched, serves its API in QEMU `virt` (cancho-os `docs/db.md`).
+
+### 15.4 As built
+
+* **`open_at_most`** is as section 15.2 says; `open` calls it with `max_connections()`, and `open_bytes` takes its limit from the same `connection_limit(size, max)`. `server.cho` is 1,998 lines.
+* **The test** (`tests/commands/http_server_max.sh`, `tests/programs/server_max.cho`, three sections): with a `max` of 2, two kept-alive connections are answered and a third is ended with no
+  answer while they stay open, and both are answered again after it; when one of the two closes, the next connection is answered; with a `max` of 0, one connection is answered and a second
+  is ended. On `main` the program did not build.
+* **Mutants**, each killed by the test named: the `max` not applied (`http_server_max`: the third connection is answered); `open` limited to 2 (`http_server_upload`); a `max` below 1 not raised to 1
+  (`http_server_max`: nothing is answered with a `max` of 0). The other script tests (`http_server`, `http_server_upload`, `http_server_stream`, `api`) print what they printed.
+* **The store** is republished and `--check` passes; the other packages' stores did not change. `examples/api/server.lock`, `tests/programs/server_hold.lock` and `server_stream.lock` are re-pinned.
+* **On the board**: cancho-web's `examples/users_pg`, built as a cancho-os program file with `open_at_most(..., 64)` against this store, nothing patched, serves its API in QEMU `virt` with its
+  database in cancho-db on another machine (create, list, delete, a 422 for a bad body). With `open`, the same program trapped in it.
