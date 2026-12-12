@@ -1,0 +1,198 @@
+== C1 a pass runs the program
+{
+  "branch": "main",
+  "change": "<id>",
+  "command": "record",
+  "dry_run": false,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "two"
+  },
+  "ok": true,
+  "parents": [
+  ],
+  "recorded": true,
+  ],
+  "unchanged": false
+}
+exit 0
+runs: 1
+== C1 another tree runs it again
+{
+  "branch": "main",
+  "change": "<id>",
+  "command": "record",
+  "dry_run": false,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "three"
+  },
+  "ok": true,
+  "parents": [
+  ],
+  "recorded": true,
+  ],
+  "unchanged": false
+}
+exit 0
+runs: 2
+== C2 a revert to the tree of the second change is served
+{
+  "change": "<id>",
+  "command": "revert",
+  "dry_run": false,
+  "ok": true,
+  "reverted": "67f7b0873c1bc86d855c56cee322f308512e190fe7ac269b21f23d9486828e53",
+  ],
+  "unchanged": false
+}
+exit 0
+runs: 2
+== C2 the reverted change has its own passing attestation
+      "gate": "tests",
+      "status": 0,
+== C3 gate run on that change is served
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 2
+== C3 gate run --force starts the program
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 3
+== C4 a failure is refused
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "tests",
+    "change": "<id>",
+    "status": 1,
+    "output": "<id>",
+    "tail": "",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+runs: 4
+== C4 and run again, not served
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "tests",
+    "change": "<id>",
+    "status": 1,
+    "output": "<id>",
+    "tail": "",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+runs: 5
+== C5 another declaration is another key: the program runs
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 6
+== C5 and the same one again is served
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 6
+== C6 a damaged cache line is not trusted
+== C6 the program runs
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 7
+== C6 the line is written again, and serves
+== C6 served
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "main",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 7
+== C7 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 11,
+    "blob": 5,
+    "change": 6,
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0

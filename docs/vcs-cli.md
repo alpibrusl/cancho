@@ -832,7 +832,7 @@ cheap "has this object" in the store, so a push reads and rehashes each object i
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
 
-## 24. A branch gate that runs a command (#899) *(slices 1a and 1b built: `gate set|show|clear|run`, and `record`, `revert` and `replay` run the gate before the branch moves)*
+## 24. A branch gate that runs a command (#899) *(slices 1a, 1b and 2a built: `gate set|show|clear|run`, `record`, `revert` and `replay` run the gate before the branch moves, and a pass is cached; `mode merge` and the move checks are not built)*
 
 Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
 commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
@@ -919,10 +919,16 @@ that list that moves a branch is a hole, and the list is written down for that r
 The key is **(tree id, gate name, command, `env`, compiler)**. An attestation whose change has the same tree, whose
 record has the same command and compiler and `status` 0 and whose gate is the same name satisfies a gate without
 running it: a `revert` that returns to a tree already attested, or a merge whose result equals one side. The index is
-`gates/cache/KEY`, one line naming the attestation; it is **derived** (the attestations are the truth, as in section 3: a
+`gatecache/KEY` (**corrected when built:** not `gates/cache/`, which would collide with a branch named `cache`), one line naming the attestation; it is **derived** (the attestations are the truth, as in section 3: a
 cache that disagrees is deleted, not trusted). Only passes are served; a failure is run again. A gate that passes once and
 fails the next time (a flaky test) is cached as a pass; `--force` and the key's `compiler` field are the only ways out, and
 this is said here and not hidden: the store records what ran, it does not decide that the command is deterministic.
+
+**As built (slice 2a, `vcsgate.run_core`).** `KEY` is the id of the text of the tree, the whole declaration of the gate (name, program, arguments, environment, timeout, output bound: a
+change to any is another key, which is stricter than the list above) and the compiler. A hit is served only when the attestation the line names is still a sound record with status 0, of
+the same gate, of a change whose tree is the tree asked for; any other line (damaged, stale, of another tree) is ignored and the program runs, and a pass writes the line again.
+**A served gate is not a missing attestation:** the new change gets an attestation of its own that repeats the cached one (same command, same output blob), so a later check "this change
+has a passing record" (`mode merge`) holds for it. `gate run --force` ignores the cache; a failure is never written to it.
 
 ### 24.5 What a refusal carries
 
@@ -958,8 +964,11 @@ of slice 1.
    **Measured** *(2026-12-09, Linux x86-64, a tree of 122 files, one file changed, five runs each)*: `record` without a gate 6 to 7 ms; with a gate of `/bin/true` 18 to 23 ms. A gate
    costs about 12 to 16 ms over the record: writing the tree out and starting the program, as in 1a; the program's own time is added to that. **Not done:** `replay` has no
    transcript of its own for a gated branch (it shares the `store` step with `record` and `revert`, which have).
-2. `mode merge`, the move check on the other commands of 24.3's list, the cache; **measured:** a repeated gate costs a
-   read, not a run.
+2a. **Built** (`vcs_gate_cache`): the cache of 24.4 and `gate run --force`. **Measured** *(2026-12-12, Linux x86-64, as processes)*: a gate of `sleep 1` takes **1018 ms** in `record` and `gate run --force`
+   (1009 ms), and **7 ms** in a `revert` to a tree already attested and **5 ms** in `gate run` on it: a repeated gate costs a read and an attestation, not a run. A gate of `/bin/true` costs
+   12 ms in `record` and 5 ms served, so the cache pays from the first millisecond the program takes beyond starting. The transcript counts the program's starts (it appends to a file
+   outside the store): a pass runs it once, a revert to the same tree 0 times, `--force` once, a failure each time, another declaration once, a damaged line once and then 0.
+2b. `mode merge` and the move check on the other commands of 24.3's list (not built).
 3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).
 
 ### 24.7 What this does not do
