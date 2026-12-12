@@ -21,6 +21,7 @@ import std.bytes;
 import std.process;
 import selfhost.clivcsopts as opts;
 import selfhost.clivcsout;
+import selfhost.jsonread;
 import selfhost.jsonwrite;
 import selfhost.vcsattest;
 import selfhost.vcsclaim;
@@ -486,7 +487,7 @@ fn run_in[&h, &i, &a, &d, &x, &c, &b, &t](heap: &!h Heap, io: &!i Io, args: &a A
         buffer.drop(heap, spec);
         if code == 0 {
             borrow change as &cb in {
-                code = run_change(heap, io, vcs, s, exec, clock, branch, text, buffer.bytes(cb), now);
+                code = run_change(heap, io, vcs, s, exec, clock, branch, text, buffer.bytes(cb), now, clivcsout.flagged(args, "--force"));
             }
         }
         buffer.drop(heap, change);
@@ -495,9 +496,9 @@ fn run_in[&h, &i, &a, &d, &x, &c, &b, &t](heap: &!h Heap, io: &!i Io, args: &a A
     return code;
 }
 
-// The gate `text` run on the change `change`, its result stored as an attestation of the change: how the program ended (`ended`; 5 when the declaration is not one this version wrote, 6 when
+// The gate `text` run on the change `change` (always run: `run_core` is what asks the cache), its result stored as an attestation of the change: how the program ended (`ended`; 5 when the declaration is not one this version wrote, 6 when
 // the change has no tree here), its status, the milliseconds it took, the blob that holds its output, the attestation, and the tail of its output.
-pub fn run_core[&h, &d, &s, &x, &c, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, text: &t [byte], change: &g [byte], now: int) -> [heap, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] (int, int, int, buffer.Buffer, buffer.Buffer, buffer.Buffer) {
+fn run_fresh[&h, &d, &s, &x, &c, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, text: &t [byte], change: &g [byte], now: int) -> [heap, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] (int, int, int, buffer.Buffer, buffer.Buffer, buffer.Buffer) {
     let gate = value_in(text, "name");
     let program = value_in(text, "exec");
     let timeout = vcsclaim.nat_of(value_in(text, "timeout"));
@@ -607,6 +608,173 @@ pub fn run_core[&h, &d, &s, &x, &c, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch
     return (kind, status, started, out_id, att_id, tail);
 }
 
+// ---- the cache (section 24.4) ------------------------------------------------------------------------------------------------
+
+// The key of the cache for the gate `text` on the tree `tree`: the id of the text of the tree, the declaration and the compiler, so a changed declaration or compiler is another key.
+fn cache_key[&h, &s, &t, &x](heap: &!h Heap, scratch: &!s [int], tree: &t [byte], text: &x [byte]) -> [heap] buffer.Buffer {
+    var material = buffer.append(heap, buffer.empty(heap, len(text) + 160), tree);
+    material = buffer.append(heap, buffer.push(heap, material, byte_of(10)), text);
+    let by = vcsattest.compiler(heap);
+    borrow by as &bb in {
+        material = buffer.append(heap, buffer.push(heap, material, byte_of(10)), buffer.bytes(bb));
+    }
+    buffer.drop(heap, by);
+    var id = buffer.empty(heap, 64);
+    borrow material as &mb in {
+        id = vcsobj.object_id(heap, scratch, "blob", buffer.bytes(mb), id);
+    }
+    buffer.drop(heap, material);
+    return id;
+}
+
+// The attestation the cache names for `key`, when it is still a passing record of a change with the tree `tree`: its output blob and its command, else both empty. The index is derived: a line that no longer
+// holds is not trusted and not served.
+fn cache_hit[&h, &d, &s, &k, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], key: &k [byte], tree: &t [byte], gate: &g [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer) {
+    var out = buffer.empty(heap, 0);
+    var command = buffer.empty(heap, 0);
+    var named = buffer.empty(heap, 0);
+    match vcsstore.walk(vcs, "gatecache", false) {
+        DirOpened::Ok(c0) => {
+            var cd = c0;
+            borrow cd as &cr in {
+                let read = vcsstore.read_text(heap, cr, key);
+                let (text, rs, re) = vcsstore.parts(read);
+                buffer.drop(heap, named);
+                named = text;
+            }
+            dir_close(cd);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    var trimmed = false;
+    borrow named as &nb in {
+        trimmed = len(buffer.bytes(nb)) == 65 && vcsobj.is_id(buffer.bytes(nb)[0..64]);
+        if trimmed {
+            let got = vcsstore.get(heap, vcs, scratch, "attestation", buffer.bytes(nb)[0..64]);
+            let (record, gs, ge) = vcsstore.parts(got);
+            if gs == 0 {
+                borrow record as &rb in {
+                    let src = buffer.bytes(rb);
+                    let jm = box_slice(heap, jsonread.size_for(src), 0);
+                    borrow mut jm as &!w in {
+                        let m = contents(w);
+                        let state = vcsattest.read(m, src);
+                        if (state == 0 || state == 1) && vcsattest.count(m, src, "status") == 0 && bytes.equal(vcsattest.part(m, src, "gate"), gate) {
+                            let at = vcsrestore.tree_of(heap, vcs, scratch, vcsattest.part(m, src, "change"));
+                            let (atree, ats, ate) = vcsstore.parts(at);
+                            var same = false;
+                            borrow atree as &ab in {
+                                same = bytes.equal(buffer.bytes(ab), tree);
+                            }
+                            if ats == 0 && same {
+                                buffer.drop(heap, out);
+                                out = buffer.append(heap, buffer.empty(heap, 64), vcsattest.part(m, src, "output"));
+                                buffer.drop(heap, command);
+                                command = buffer.append(heap, buffer.empty(heap, 64), vcsattest.part(m, src, "command"));
+                            }
+                            buffer.drop(heap, atree);
+                        }
+                    }
+                    unbox_slice(heap, jm);
+                }
+            }
+            buffer.drop(heap, record);
+        }
+    }
+    buffer.drop(heap, named);
+    return (out, command);
+}
+
+// The attestation `att` kept as the answer for `key`.
+fn cache_keep[&h, &d, &k, &a](heap: &!h Heap, vcs: &d Dir, key: &k [byte], att: &a [byte]) -> [heap, dir_read, dir_write, file_write] int {
+    var errno = 0;
+    var line = buffer.push(heap, buffer.append(heap, buffer.empty(heap, 72), att), byte_of(10));
+    match vcsstore.walk(vcs, "gatecache", true) {
+        DirOpened::Ok(c0) => {
+            var cd = c0;
+            borrow cd as &cr in {
+                borrow line as &lb in {
+                    errno = vcsstore.put_whole(heap, cr, key, buffer.bytes(lb));
+                }
+            }
+            dir_close(cd);
+        }
+        DirOpened::Failed(e) => {
+            errno = e;
+        }
+    }
+    buffer.drop(heap, line);
+    return errno;
+}
+
+// The gate `text` on the change `change`, as `run_fresh` gives it, unless `force` is false and the cache holds a pass of the same declaration and compiler on the same tree: then the program is not started, a new
+// attestation of this change repeats the cached one (same command, same output blob), and the answer is a pass in 0 milliseconds. Only a pass is kept; a failure is run again.
+pub fn run_core[&h, &d, &s, &x, &c, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, text: &t [byte], change: &g [byte], now: int, force: bool) -> [heap, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] (int, int, int, buffer.Buffer, buffer.Buffer, buffer.Buffer) {
+    let tree_got = vcsrestore.tree_of(heap, vcs, scratch, change);
+    let (tree, ts, te) = vcsstore.parts(tree_got);
+    if ts != 0 {
+        buffer.drop(heap, tree);
+        return run_fresh(heap, vcs, scratch, exec, clock, text, change, now);
+    }
+    var key = buffer.empty(heap, 0);
+    borrow tree as &tb in {
+        buffer.drop(heap, key);
+        key = cache_key(heap, scratch, buffer.bytes(tb), text);
+    }
+    var served_out = buffer.empty(heap, 0);
+    var served_att = buffer.empty(heap, 0);
+    var served = false;
+    if !force {
+        borrow tree as &tb in {
+            borrow key as &kb in {
+                let (out, command) = cache_hit(heap, vcs, scratch, buffer.bytes(kb), buffer.bytes(tb), value_in(text, "name"));
+                var have = false;
+                borrow out as &hb in {
+                    have = buffer.size(hb) > 0;
+                }
+                if have {
+                    borrow out as &ob in {
+                        borrow command as &cb in {
+                            let signed = vcsattest.add(heap, vcs, scratch, change, value_in(text, "name"), buffer.bytes(cb), 0, buffer.bytes(ob), now, "", now);
+                            let (aid, as0, ae0) = vcsstore.parts(signed);
+                            if as0 == 0 {
+                                served = true;
+                                buffer.drop(heap, served_out);
+                                buffer.drop(heap, served_att);
+                                served_out = buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(ob));
+                                served_att = aid;
+                            } else {
+                                buffer.drop(heap, aid);
+                            }
+                        }
+                    }
+                }
+                buffer.drop(heap, out);
+                buffer.drop(heap, command);
+            }
+        }
+    }
+    if served {
+        buffer.drop(heap, key);
+        buffer.drop(heap, tree);
+        return (0, 0, 0, served_out, served_att, buffer.empty(heap, 0));
+    }
+    buffer.drop(heap, served_out);
+    buffer.drop(heap, served_att);
+    let (rk, rs, rms, rout, ratt, rtail) = run_fresh(heap, vcs, scratch, exec, clock, text, change, now);
+    if rk == 0 && rs == 0 {
+        borrow key as &kb in {
+            borrow ratt as &ab in {
+                let kept = cache_keep(heap, vcs, buffer.bytes(kb), buffer.bytes(ab));
+            }
+        }
+    }
+    buffer.drop(heap, key);
+    buffer.drop(heap, tree);
+    return (rk, rs, rms, rout, ratt, rtail);
+}
+
 // The refusal of a gate that did not pass, packed for a command that moves a branch to print (`said`): the kind, the gate, the change, the status, the output's blob and the tail, each
 // followed by a NUL.
 pub fn refusal_packed[&h, &g, &c, &o, &t](heap: &!h Heap, kind: int, gate: &g [byte], change: &c [byte], status: int, output: &o [byte], tail: &t [byte]) -> [heap] buffer.Buffer {
@@ -644,8 +812,8 @@ pub fn said[&h, &i, &m, &p](heap: &!h Heap, io: &!i Io, command: &m [byte], pack
 }
 
 // The gate `text` of `branch` run on the change `change` and its answer, for `gate run`.
-fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, branch: &b [byte], text: &t [byte], change: &g [byte], now: int) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
-    let (kind, status, started, out_id, att_id, tail) = run_core(heap, vcs, scratch, exec, clock, text, change, now);
+fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vcs: &d Dir, scratch: &!s [int], exec: &x Exec(""), clock: &c Clock, branch: &b [byte], text: &t [byte], change: &g [byte], now: int, force: bool) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
+    let (kind, status, started, out_id, att_id, tail) = run_core(heap, vcs, scratch, exec, clock, text, change, now, force);
     var code = 0;
     let gate = value_in(text, "name");
     borrow out_id as &ib in {

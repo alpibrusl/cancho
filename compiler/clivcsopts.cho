@@ -166,7 +166,7 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                 takes = 6;
             } else if command == 25 && (bytes.equal(key, "--open") || bytes.equal(key, "--distinct") || bytes.equal(key, "--clear")) {
                 takes = 6;
-            } else if command == 22 && bytes.equal(key, "--force") {
+            } else if (command == 22 || command == 24) && bytes.equal(key, "--force") {
                 takes = 6;
             } else if command == 18 && bytes.equal(key, "--seed-file") {
                 takes = 7;

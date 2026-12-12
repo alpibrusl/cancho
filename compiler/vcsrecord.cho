@@ -915,7 +915,7 @@ fn store[&h, &r, &d, &s, &t, &q, &c, &i, &b, &e, &x, &y, &g, &z, &ar, &xe, &ce](
     var gate_packed = buffer.empty(heap, 0);
     if code == 0 && gated_branch {
         borrow gate_text as &gtb2 in {
-            let (gk, gs, gms, goid, gaid, gtail) = vcsgate.run_core(heap, vcs, scratch, exec, clock, buffer.bytes(gtb2), change_id, now + k + 3);
+            let (gk, gs, gms, goid, gaid, gtail) = vcsgate.run_core(heap, vcs, scratch, exec, clock, buffer.bytes(gtb2), change_id, now + k + 3, false);
             if !(gk == 0 && gs == 0) {
                 borrow goid as &gob in {
                     borrow gtail as &gtl in {
