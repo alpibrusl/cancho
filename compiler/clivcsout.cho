@@ -86,7 +86,7 @@ pub fn answered[&h, &i, &c, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], 
         borrow doc as &db in {
             buffer.write(io, db);
         }
-    } else if status == 50 {
+    } else if status == 50 || status == 105 {
         borrow doc as &db in {
             buffer.write(io, db);
         }

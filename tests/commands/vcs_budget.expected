@@ -455,7 +455,7 @@ exit 1
   "command": "verify",
   "locks": [],
   "objects": {
-    "blob": 26,
+    "blob": 27,
     "change": 16,
     "issue": 2,
     "tree": 16
@@ -473,7 +473,7 @@ exit 0
   "refused": {
     "message": "2 problem(s); first: \"the budget budgets/issue/41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5 is not sound: its record is not one, its signature does not hold, or its key is not a budgeter\"",
     "objects": {
-      "blob": 26,
+      "blob": 27,
       "change": 16,
       "issue": 2,
       "tree": 16
@@ -497,7 +497,7 @@ exit 1
   "command": "verify",
   "locks": [],
   "objects": {
-    "blob": 26,
+    "blob": 27,
     "change": 16,
     "issue": 2,
     "tree": 16
