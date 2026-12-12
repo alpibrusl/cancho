@@ -143,7 +143,7 @@ json - 423986802-407 tests/accept/connect_a_refused_address.cho
 json - 4251567896-359 tests/accept/wrapping_arithmetic.cho
 json - 4270003758-447 tests/accept/borrowed_fields.cho
 json - 448609788-696 examples/fetch/fetch.cho packages/net-sockets/sockets.cho packages/net-connect/connect.cho packages/http-response/response.cho
-json - 3370800731-2597 examples/api/api.cho packages/http-server/server.cho
+json - 2301785139-2597 examples/api/api.cho packages/http-server/server.cho
 json - 526131049-428 tests/accept/spawn_owned_net.cho
 json - 527297890-298 tests/accept/copy_within.cho
 json - 531402881-481 tests/accept/narrow_many_net.cho
@@ -262,7 +262,7 @@ json wasm32-wasip1 3046041691-677 tests/accept/process_release.cho
 json wasm32-wasip1 3057624203-454 tests/accept/copy_within.cho
 json wasm32-wasip1 306104858-1377 examples/tour.cho
 json wasm32-wasip1 3080393743-979 examples/cut/cut.cho
-json wasm32-wasip1 928895519-2929 examples/api/api.cho packages/http-server/server.cho
+json wasm32-wasip1 917139604-2929 examples/api/api.cho packages/http-server/server.cho
 json wasm32-wasip1 3118633708-777 tests/accept/crc_check_values.cho
 json wasm32-wasip1 3130956785-524 tests/accept/deref_roundtrip.cho
 json wasm32-wasip1 3133980056-757 examples/decay.cho
@@ -359,7 +359,7 @@ prose - 1394796078-174 tests/accept/spawn_row.cho
 prose - 1439653677-844 tests/accept/math_floats.cho
 prose - 1494391779-210 tests/accept/socket_names_are_edition_five.cho
 prose - 1594500489-424 tests/accept/narrowed_capability.cho
-prose - 3034063862-2315 examples/api/api.cho packages/http-server/server.cho
+prose - 2264227334-2315 examples/api/api.cho packages/http-server/server.cho
 prose - 1627446842-259 examples/base64/base64.cho
 prose - 1632875349-299 examples/seek/seek.cho
 prose - 1639707809-231 tests/accept/borrowed_fields.cho
@@ -631,7 +631,7 @@ prose wasm32-wasi 3445211571-350 tests/accept/bytes_library.cho
 prose wasm32-wasi 3451084816-306 tests/accept/static_data.cho
 prose wasm32-wasi 3457623723-290 tests/accept/float_of_bits.cho
 prose wasm32-wasi 3457623723-290 tests/accept/floating_point.cho
-prose wasm32-wasi 3668956211-2610 examples/api/api.cho packages/http-server/server.cho
+prose wasm32-wasi 1550342284-2610 examples/api/api.cho packages/http-server/server.cho
 prose wasm32-wasi 3489860052-303 tests/accept/enums.cho
 prose wasm32-wasi 3504953738-559 tests/accept/crc_check_values.cho
 prose wasm32-wasi 3600665995-592 tests/accept/spawn_owned_net.cho

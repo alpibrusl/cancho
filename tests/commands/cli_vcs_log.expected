@@ -32,7 +32,7 @@ step 1: vcs log --store <root>/packages/http-response/.cancho-vcs
 == store http-server/.cancho-vcs
 step 1: vcs log --store <root>/packages/http-server/.cancho-vcs
   exit 0
-  out: 86 lines, 869935026 14620
+  out: 87 lines, 2663602589 14790
   err: (nothing)
 == store net-connect/.cancho-vcs
 step 1: vcs log --store <root>/packages/net-connect/.cancho-vcs

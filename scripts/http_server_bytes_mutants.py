@@ -34,7 +34,7 @@ MUTANTS = [
     ("open_bytes: a size of 0 accepted", "    if size < 1 || out < least_output() || max < 1 {", "    if size < 0 || out < least_output() || max < 1 {"),
     ("open_bytes: an output room under 512 accepted", "    if size < 1 || out < least_output() || max < 1 {", "    if size < 1 || out < 0 || max < 1 {"),
     ("open_bytes: no connections accepted", "    if size < 1 || out < least_output() || max < 1 {", "    if size < 1 || out < least_output() || max < 0 {"),
-    ("open_bytes: the limit is the larger of the two", "            if max < limit {\n                limit = max;", "            if max > limit {\n                limit = max;"),
+    ("open_bytes: the limit is the larger of the two", "    if limit > max {\n        limit = max;", "    if limit < max {\n        limit = max;"),
     ("open_bytes: the output room is the socket server's", 'fed: 1, osize: out,', 'fed: 1, osize: 65536,'),
     ('open_bytes: not marked byte-fed', 'fed: 1, osize: out,', 'fed: 0, osize: out,'),
     # ---- attach ----
