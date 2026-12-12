@@ -1,0 +1,510 @@
+== S1 no budgeters
+{
+  "action": "allow",
+  "command": "budget",
+  "budgeters": [],
+  "ok": true
+}
+exit 0
+== S1 the key is not listed
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "the key is not one of the budgeters: `budget allow KEY`",
+    "tag": "budget-not-allowed"
+  }
+}
+exit 1
+== S1 allow
+{
+  "action": "allow",
+  "command": "budget",
+  "budgeters": ["2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"],
+  "ok": true
+}
+exit 0
+== S1 allow twice
+{
+  "action": "allow",
+  "command": "budget",
+  "budgeters": ["2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12"],
+  "ok": true
+}
+exit 0
+== S1 the other key is not listed
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "the key is not one of the budgeters: `budget allow KEY`",
+    "tag": "budget-not-allowed"
+  }
+}
+exit 1
+== S1 set
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "tokens",
+  "limit": "1000",
+  "ok": true
+}
+exit 0
+== S1 show, nothing spent
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "branch main",
+  "unit": "tokens",
+  "limit": "1000",
+  "spent": "0",
+  "skipped": 0,
+  "unrecorded": 0,
+  "remaining": "1000",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S2 tokens over three changes
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "branch main",
+  "unit": "tokens",
+  "limit": "1000",
+  "spent": "165",
+  "skipped": 0,
+  "unrecorded": 1,
+  "remaining": "835",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S3 calls
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "calls",
+  "limit": "10",
+  "ok": true
+}
+exit 0
+== S3 calls spent
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "branch main",
+  "unit": "calls",
+  "limit": "10",
+  "spent": "3",
+  "skipped": 0,
+  "unrecorded": 2,
+  "remaining": "7",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S3 cost in eur
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "cost:eur",
+  "limit": "2.25",
+  "ok": true
+}
+exit 0
+== S3 cost in eur spent: the usd one is skipped, the others are unrecorded
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "branch main",
+  "unit": "cost:eur",
+  "limit": "2.25",
+  "spent": "2.25",
+  "skipped": 1,
+  "unrecorded": 3,
+  "remaining": "0.00",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S3 cost in usd
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "cost:usd",
+  "limit": "9.9",
+  "ok": true
+}
+exit 0
+== S3 cost in usd spent
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "branch main",
+  "unit": "cost:usd",
+  "limit": "9.9",
+  "spent": "2.25",
+  "skipped": 2,
+  "unrecorded": 3,
+  "remaining": "7.65",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S6 no scope
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "`budget set` takes a scope, `issue ID` or `branch NAME`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 a unit that is none
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "a unit is `tokens`, `calls` or `cost:PRICES`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 a limit that is not a number
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "a limit is a whole number of at most 18 digits, or for a cost a decimal of at most 32 bytes",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 a limit that is too long
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "a limit is a whole number of at most 18 digits, or for a cost a decimal of at most 32 bytes",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 a table with a space
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "a unit is `tokens`, `calls` or `cost:PRICES`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 no such key
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "there is no such key in this repository",
+    "tag": "key-not-found"
+  }
+}
+exit 1
+== S6 no such branch
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "the branch is not there, or has no change yet",
+    "name": "nope",
+    "tag": "bad-revision"
+  }
+}
+exit 1
+== S6 an issue that is not an id
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "an issue is named by the 64 digits of its id",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 an issue that does not exist
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "there is no such issue",
+    "id": "0000000000000000000000000000000000000000000000000000000000000000",
+    "tag": "issue-not-found"
+  }
+}
+exit 1
+== S6 show with no budget
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "there is no budget on this scope",
+    "name": "other",
+    "tag": "budget-not-found"
+  }
+}
+exit 1
+== S6 an action that is none
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "an action of `budget` is allow, set, show, list or clear",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S6 a key that is not a key
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "`budget allow` takes a public key: 64 digits",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S5 list
+{
+  "action": "list",
+  "command": "budget",
+  "budgets": [{
+      "scope": "branch main",
+      "unit": "cost:usd",
+      "limit": "9.9",
+      "spent": "2.25",
+      "skipped": 2,
+      "unrecorded": 3,
+      "remaining": "7.65",
+      "over": false}],
+  "ok": true
+}
+exit 0
+== S5 clear by a key that is not listed
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "the key is not one of the budgeters: `budget allow KEY`",
+    "tag": "budget-not-allowed"
+  }
+}
+exit 1
+== S5 clear
+{
+  "action": "clear",
+  "command": "budget",
+  "ok": true
+}
+exit 0
+== S5 list, none
+{
+  "action": "list",
+  "command": "budget",
+  "budgets": [],
+  "ok": true
+}
+exit 0
+== S5 clear again
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "there is no budget on this scope",
+    "name": "main",
+    "tag": "budget-not-found"
+  }
+}
+exit 1
+== S4 an issue budget in tokens
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "tokens",
+  "limit": "500",
+  "ok": true
+}
+exit 0
+== S4 spent: 140 and 20 and 7 are counted, 5000 is another issue's, the change without usage is unrecorded
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+  "unit": "tokens",
+  "limit": "500",
+  "spent": "167",
+  "skipped": 0,
+  "unrecorded": 1,
+  "remaining": "333",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S4 the same issue in calls
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "calls",
+  "limit": "5",
+  "ok": true
+}
+exit 0
+== S4 calls: only the attempt says
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+  "unit": "calls",
+  "limit": "5",
+  "spent": "2",
+  "skipped": 0,
+  "unrecorded": 3,
+  "remaining": "3",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S5 a raise keeps what was spent before it
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "calls",
+  "limit": "6",
+  "ok": true
+}
+exit 0
+== S5 shown after the raise
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+  "unit": "calls",
+  "limit": "6",
+  "spent": "2",
+  "skipped": 0,
+  "unrecorded": 3,
+  "remaining": "4",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S5 list: one record to a scope
+{
+  "action": "list",
+  "command": "budget",
+  "budgets": [{
+      "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+      "unit": "calls",
+      "limit": "6",
+      "spent": "2",
+      "skipped": 0,
+      "unrecorded": 3,
+      "remaining": "4",
+      "over": false}],
+  "ok": true
+}
+exit 0
+== S7 a limit in eur
+{
+  "action": "set",
+  "command": "budget",
+  "unit": "cost:eur",
+  "limit": "99999999999999999999999999999.99",
+  "ok": true
+}
+exit 0
+== S7 a carry, and 32 bytes
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "issue f9552c17822714c16931470ba7963ea0eae6dbcfd22fa0897ab79a24017e3a52",
+  "unit": "cost:eur",
+  "limit": "99999999999999999999999999999.99",
+  "spent": "10000000000000000000000000000.99",
+  "skipped": 0,
+  "unrecorded": 0,
+  "remaining": "89999999999999999999999999999.00",
+  "over": false,
+  "ok": true
+}
+exit 0
+== S7 past 32 bytes is refused, not rounded
+{
+  "command": "budget",
+  "ok": false,
+  "refused": {
+    "message": "a sum passes 32 bytes",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== S8 verify with budgets
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 26,
+    "change": 16,
+    "issue": 2,
+    "tree": 16
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== S8 verify when the key is no budgeter
+{
+  "command": "verify",
+  "ok": false,
+  "refused": {
+    "message": "2 problem(s); first: \"the budget budgets/issue/41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5 is not sound: its record is not one, its signature does not hold, or its key is not a budgeter\"",
+    "objects": {
+      "blob": 26,
+      "change": 16,
+      "issue": 2,
+      "tree": 16
+    },
+    "problems": [
+      {
+        "object": "the budget budgets/issue/41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5 is not sound: its record is not one, its signature does not hold, or its key is not a budgeter",
+        "tag": "chain-broken"
+      },
+      {
+        "object": "the budget budgets/issue/f9552c17822714c16931470ba7963ea0eae6dbcfd22fa0897ab79a24017e3a52 is not sound: its record is not one, its signature does not hold, or its key is not a budgeter",
+        "tag": "chain-broken"
+      }
+    ],
+    "tag": "chain-broken"
+  }
+}
+exit 1
+== S8 verify again
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 26,
+    "change": 16,
+    "issue": 2,
+    "tree": 16
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
