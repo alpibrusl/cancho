@@ -1,0 +1,505 @@
+edition 12;
+module selfhost.vcsbudgetsum;
+
+// vcsbudgetsum.cho -- what is summed for a budget (#907, `docs/vcs-cli.md` section 27): the usage a change recorded (section 19), added as exact decimal text, over the changes of a scope.
+//
+//   decimal_ok(text, whole) -> whether `text` is a whole number of at most 18 digits (`whole`) or a decimal of at most 32 bytes: digits, and at most one `.` with a digit on both sides
+//   add(heap, a, b) -> (a + b, passes_32_bytes), as text; the fractions keep their digits (`0.50 + 0.50` is `1.00`)
+//   compare(a, b) -> -1, 0 or 1
+//   branch(heap, vcs, scratch, tip, since, unit, prices) -> (total, skipped, unrecorded, status): the first parents from `tip` back to, and not including, `since`
+//   issue(heap, vcs, scratch, id, unit, prices) -> (total, skipped, unrecorded, status): every change of every head and attempt whose intent `issue` is `id` or a prefix of it, once
+//
+// A `unit` is 0 `tokens`, 1 `calls`, 2 `cost` (of the price table `prices`). A change that records no usage of the unit is `unrecorded`; a cost in another table, or that is not of its form, is `skipped`.
+
+import std.buffer;
+import std.bytes;
+import selfhost.jsonread;
+import selfhost.vcschange;
+import selfhost.vcsstore;
+
+// Whether `text` is a whole number of at most 18 digits (`whole`), or a decimal of at most 32 bytes.
+pub fn decimal_ok[&t](text: &t [byte], whole: bool) -> [] bool {
+    if len(text) == 0 || len(text) > 32 || whole && len(text) > 18 {
+        return false;
+    }
+    var dots = 0;
+    var k = 0;
+    while k < len(text) {
+        if text[k] == byte_of(46) {
+            dots = dots + 1;
+            if whole || k == 0 || k + 1 == len(text) {
+                return false;
+            }
+        } else if int_of(text[k]) < 48 || int_of(text[k]) > 57 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return dots <= 1;
+}
+
+fn int_len[&t](text: &t [byte]) -> [] int {
+    let d = bytes.find(text, ".");
+    if d < 0 {
+        return len(text);
+    }
+    return d;
+}
+
+fn frac_len[&t](text: &t [byte]) -> [] int {
+    let d = bytes.find(text, ".");
+    if d < 0 {
+        return 0;
+    }
+    return len(text) - d - 1;
+}
+
+// The digit of `text` (integer part `ti` digits, fraction `tf`) at place `p` counted from the last digit of a numeral with `cf` fraction digits: 0 where the text has none.
+fn digit_of[&t](text: &t [byte], ti: int, tf: int, cf: int, p: int) -> [] int {
+    if p < cf {
+        let j = cf - 1 - p;
+        if j < tf {
+            return int_of(text[ti + 1 + j]) - 48;
+        }
+        return 0;
+    }
+    let q = p - cf;
+    if q < ti {
+        return int_of(text[ti - 1 - q]) - 48;
+    }
+    return 0;
+}
+
+// `a + b` as text, and whether the sum passes 32 bytes.
+pub fn add[&h, &a, &b](heap: &!h Heap, a: &a [byte], b: &b [byte]) -> [heap] (buffer.Buffer, bool) {
+    let ai = int_len(a);
+    let af = frac_len(a);
+    let bi = int_len(b);
+    let bf = frac_len(b);
+    var cf = af;
+    if bf > cf {
+        cf = bf;
+    }
+    var ci = ai;
+    if bi > ci {
+        ci = bi;
+    }
+    let n = ci + cf;
+    var out = buffer.empty(heap, 40);
+    region r {
+        let sum = alloc_slice[r](n + 1, byte_of(48));
+        var carry = 0;
+        var p = 0;
+        while p < n {
+            let d = digit_of(a, ai, af, cf, p) + digit_of(b, bi, bf, cf, p) + carry;
+            if d >= 10 {
+                sum[n - p] = byte_of(d - 10 + 48);
+                carry = 1;
+            } else {
+                sum[n - p] = byte_of(d + 48);
+                carry = 0;
+            }
+            p = p + 1;
+        }
+        sum[0] = byte_of(48 + carry);
+        var from = 0;
+        while from < ci && sum[from] == byte_of(48) {
+            from = from + 1;
+        }
+        out = buffer.append(heap, out, sum[from..ci + 1]);
+        if cf > 0 {
+            out = buffer.push(heap, out, byte_of(46));
+            out = buffer.append(heap, out, sum[ci + 1..n + 1]);
+        }
+    }
+    var over = false;
+    borrow out as &ob in {
+        over = buffer.size(ob) > 32;
+    }
+    return (out, over);
+}
+
+// -1, 0 or 1 as `a` is less than, equal to, or more than `b`.
+pub fn compare[&a, &b](a: &a [byte], b: &b [byte]) -> [] int {
+    let ai = int_len(a);
+    let af = frac_len(a);
+    let bi = int_len(b);
+    let bf = frac_len(b);
+    var cf = af;
+    if bf > cf {
+        cf = bf;
+    }
+    var ci = ai;
+    if bi > ci {
+        ci = bi;
+    }
+    var p = ci + cf;
+    while p > 0 {
+        p = p - 1;
+        let x = digit_of(a, ai, af, cf, p);
+        let y = digit_of(b, bi, bf, cf, p);
+        if x > y {
+            return 1;
+        }
+        if x < y {
+            return 0 - 1;
+        }
+    }
+    return 0;
+}
+
+// `a - b` as text when `a` is not less than `b`, the fractions of the longer one kept; `0` otherwise.
+pub fn minus[&h, &a, &b](heap: &!h Heap, a: &a [byte], b: &b [byte]) -> [heap] buffer.Buffer {
+    if compare(a, b) < 0 {
+        return buffer.append(heap, buffer.empty(heap, 4), "0");
+    }
+    let ai = int_len(a);
+    let af = frac_len(a);
+    let bi = int_len(b);
+    let bf = frac_len(b);
+    var cf = af;
+    if bf > cf {
+        cf = bf;
+    }
+    var ci = ai;
+    if bi > ci {
+        ci = bi;
+    }
+    let n = ci + cf;
+    var out = buffer.empty(heap, 40);
+    region r {
+        let diff = alloc_slice[r](n + 1, byte_of(48));
+        var borrowed = 0;
+        var p = 0;
+        while p < n {
+            var d = digit_of(a, ai, af, cf, p) - digit_of(b, bi, bf, cf, p) - borrowed;
+            if d < 0 {
+                d = d + 10;
+                borrowed = 1;
+            } else {
+                borrowed = 0;
+            }
+            diff[n - p] = byte_of(d + 48);
+            p = p + 1;
+        }
+        var from = 0;
+        while from < ci && diff[from] == byte_of(48) {
+            from = from + 1;
+        }
+        out = buffer.append(heap, out, diff[from..ci + 1]);
+        if cf > 0 {
+            out = buffer.push(heap, out, byte_of(46));
+            out = buffer.append(heap, out, diff[ci + 1..n + 1]);
+        }
+    }
+    return out;
+}
+
+// `total` and `value` added; `total` is consumed. The second answer is whether the sum passes 32 bytes.
+fn plus[&h, &v](heap: &!h Heap, total: buffer.Buffer, value: &v [byte]) -> [heap] (buffer.Buffer, bool) {
+    var sum = buffer.empty(heap, 0);
+    var over = false;
+    borrow total as &tb in {
+        let (s, o) = add(heap, buffer.bytes(tb), value);
+        buffer.drop(heap, sum);
+        sum = s;
+        over = o;
+    }
+    buffer.drop(heap, total);
+    return (sum, over);
+}
+
+// The text of the number or string member `id` of the parsed change, `kind` its JSON kind; empty when it is of another kind.
+fn member_text[&j, &x](jm: &!j [int], src: &x [byte], id: int, number: bool) -> [] &x [byte] {
+    if id < 0 {
+        return src[0..0];
+    }
+    if number && jsonread.kind(jm, id) == jsonread.k_int() {
+        return src[jsonread.start(jm, id)..jsonread.end(jm, id)];
+    }
+    if !number && jsonread.kind(jm, id) == jsonread.k_string() {
+        return src[jsonread.start(jm, id) + 1..jsonread.end(jm, id) - 1];
+    }
+    return src[0..0];
+}
+
+// The usage of the parsed change `src` for the unit, added to `total`: the total, and 0 counted, 1 skipped, 2 unrecorded (no usage of the unit), 3 the total passes 32 bytes.
+pub fn counted[&h, &j, &x, &p](heap: &!h Heap, total: buffer.Buffer, jm: &!j [int], src: &x [byte], unit: int, prices: &p [byte]) -> [heap] (buffer.Buffer, int) {
+    let intent = vcschange.field(jm, src, jm[1], "intent");
+    let uid = vcschange.field(jm, src, intent, "usage");
+    if uid < 0 || jsonread.kind(jm, uid) != jsonread.k_object() {
+        return (total, 2);
+    }
+    if unit == 2 {
+        let cid = vcschange.field(jm, src, uid, "cost");
+        if cid < 0 {
+            return (total, 2);
+        }
+        let value = member_text(jm, src, cid, false);
+        let table = member_text(jm, src, vcschange.field(jm, src, uid, "prices"), false);
+        if len(table) == 0 || !bytes.equal(table, prices) || !decimal_ok(value, false) {
+            return (total, 1);
+        }
+        let (sum, over) = plus(heap, total, value);
+        if over {
+            return (sum, 3);
+        }
+        return (sum, 0);
+    }
+    var names = 2;
+    if unit == 1 {
+        names = 1;
+    }
+    var found = 0;
+    var bad = false;
+    var k = 0;
+    while k < names {
+        var name = "input_tokens";
+        if unit == 1 {
+            name = "calls";
+        } else if k == 1 {
+            name = "output_tokens";
+        }
+        let id = vcschange.field(jm, src, uid, name);
+        if id >= 0 {
+            found = found + 1;
+            if !decimal_ok(member_text(jm, src, id, true), true) {
+                bad = true;
+            }
+        }
+        k = k + 1;
+    }
+    if found == 0 {
+        return (total, 2);
+    }
+    if bad {
+        return (total, 1);
+    }
+    var t = total;
+    var over = false;
+    k = 0;
+    while k < names {
+        var name = "input_tokens";
+        if unit == 1 {
+            name = "calls";
+        } else if k == 1 {
+            name = "output_tokens";
+        }
+        let id = vcschange.field(jm, src, uid, name);
+        if id >= 0 {
+            let (sum, o) = plus(heap, t, member_text(jm, src, id, true));
+            t = sum;
+            if o {
+                over = true;
+            }
+        }
+        k = k + 1;
+    }
+    if over {
+        return (t, 3);
+    }
+    return (t, 0);
+}
+
+// One change: its usage added when `issue` is empty (a branch walk) or when its intent `issue` is `issue` or a prefix of it (4 digits at least). Answers the total, the class (0 counted, 1 skipped, 2 unrecorded, 3 over 32 bytes,
+// 4 not of the issue), the first parent (empty when there is none) and a status (0, or the read's).
+fn visit[&h, &d, &s, &i, &q, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte], total: buffer.Buffer, unit: int, prices: &p [byte], issue: &q [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, buffer.Buffer, int) {
+    let got = vcsstore.get(heap, vcs, scratch, "change", id);
+    let (data, status, errno) = vcsstore.parts(got);
+    var t = total;
+    var class = 4;
+    var parent = buffer.empty(heap, 64);
+    var code = status;
+    if status == 0 {
+        borrow data as &db in {
+            let src = buffer.bytes(db);
+            let jm = box_slice(heap, jsonread.size_for(src), 0);
+            borrow mut jm as &!w in {
+                let m = contents(w);
+                if vcschange.read(m, src) != 0 {
+                    code = 3;
+                } else {
+                    let named = vcschange.intent_part(m, src, "issue");
+                    if len(issue) == 0 || len(named) >= 4 && len(named) <= len(issue) && bytes.starts_with(issue, named) {
+                        let (sum, c) = counted(heap, t, m, src, unit, prices);
+                        t = sum;
+                        class = c;
+                    }
+                    if vcschange.parent_count(m, src) > 0 {
+                        parent = buffer.append(heap, parent, vcschange.parent(m, src, 0));
+                    }
+                }
+            }
+            unbox_slice(heap, jm);
+        }
+    }
+    buffer.drop(heap, data);
+    return (t, class, parent, code);
+}
+
+// The ids of `chain` seen: whether the 64 digits `id` are one of those of `seen` (placed one after the other).
+fn seen_in[&s, &i](seen: &s [byte], id: &i [byte]) -> [] bool {
+    var at = 0;
+    while at < len(seen) {
+        let hit = bytes.find(seen[at..len(seen)], id);
+        if hit < 0 {
+            return false;
+        }
+        if (at + hit) % 64 == 0 {
+            return true;
+        }
+        at = at + hit + 1;
+    }
+    return false;
+}
+
+// What the totals of a walk are: skipped and unrecorded counted from the classes.
+fn tally(class: int, skipped: int, unrecorded: int) -> [] (int, int) {
+    if class == 1 {
+        return (skipped + 1, unrecorded);
+    }
+    if class == 2 {
+        return (skipped, unrecorded + 1);
+    }
+    return (skipped, unrecorded);
+}
+
+// The first parents from `tip` back to and not including `since` (empty: back to the first change), summed. The status is 0, 3 (a change that is not one) or the store's, or 30 when a sum passes 32 bytes.
+pub fn branch[&h, &d, &s, &t, &c, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], tip: &t [byte], since: &c [byte], unit: int, prices: &p [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, int, int) {
+    var total = buffer.append(heap, buffer.empty(heap, 40), "0");
+    var cur = buffer.append(heap, buffer.empty(heap, 64), tip);
+    var skipped = 0;
+    var unrecorded = 0;
+    var status = 0;
+    var more = true;
+    while status == 0 && more {
+        var stop = false;
+        borrow cur as &cb in {
+            stop = bytes.equal(buffer.bytes(cb), since);
+        }
+        if stop {
+            more = false;
+        } else {
+            var next = buffer.empty(heap, 0);
+            var class = 0;
+            var why = 0;
+            borrow cur as &cb in {
+                let (t2, cl, parent, w) = visit(heap, vcs, scratch, buffer.bytes(cb), total, unit, prices, "");
+                total = t2;
+                class = cl;
+                buffer.drop(heap, next);
+                next = parent;
+                why = w;
+            }
+            buffer.drop(heap, cur);
+            cur = next;
+            borrow cur as &nb in {
+                more = buffer.size(nb) == 64;
+            }
+            status = why;
+            if class == 3 {
+                status = 30;
+            }
+            let (sk, un) = tally(class, skipped, unrecorded);
+            skipped = sk;
+            unrecorded = un;
+        }
+    }
+    buffer.drop(heap, cur);
+    return (total, skipped, unrecorded, status);
+}
+
+// The heads and the attempts, as `NAME ID` lines.
+fn chains[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 0);
+    var status = 0;
+    var k = 0;
+    while k < 2 {
+        var prefix = "heads";
+        if k == 1 {
+            prefix = "attempts";
+        }
+        let listing = vcsstore.list_refs(heap, vcs, prefix);
+        let (text, ls, le) = vcsstore.parts(listing);
+        if ls != 0 {
+            status = ls;
+        }
+        borrow text as &tb in {
+            out = buffer.append(heap, out, buffer.bytes(tb));
+        }
+        buffer.drop(heap, text);
+        k = k + 1;
+    }
+    return (out, status);
+}
+
+// Every change of every head and attempt that names the issue `issue` (the whole 64 digits), once: a chain is walked until it meets a change an earlier chain walked.
+pub fn issue[&h, &d, &s, &q, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], issue: &q [byte], unit: int, prices: &p [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, int, int) {
+    var total = buffer.append(heap, buffer.empty(heap, 40), "0");
+    var skipped = 0;
+    var unrecorded = 0;
+    let (listing, ls) = chains(heap, vcs);
+    var status = ls;
+    var prior = buffer.empty(heap, 0);
+    borrow listing as &lb in {
+        let text = buffer.bytes(lb);
+        var at = 0;
+        while status == 0 && at < len(text) {
+            var end = at;
+            while end < len(text) && text[end] != byte_of(10) {
+                end = end + 1;
+            }
+            let sp = bytes.find(text[at..end], " ");
+            var mine = buffer.empty(heap, 0);
+            if sp >= 0 && end - at - sp - 1 == 64 {
+                var cur = buffer.append(heap, buffer.empty(heap, 64), text[at + sp + 1..end]);
+                var more = true;
+                while status == 0 && more {
+                    var known = false;
+                    borrow cur as &cb in {
+                        borrow prior as &pb in {
+                            known = seen_in(buffer.bytes(pb), buffer.bytes(cb));
+                        }
+                    }
+                    if known {
+                        more = false;
+                    } else {
+                        var next = buffer.empty(heap, 0);
+                        var class = 0;
+                        var why = 0;
+                        borrow cur as &cb in {
+                            mine = buffer.append(heap, mine, buffer.bytes(cb));
+                            let (t2, cl, parent, w) = visit(heap, vcs, scratch, buffer.bytes(cb), total, unit, prices, issue);
+                            total = t2;
+                            class = cl;
+                            buffer.drop(heap, next);
+                            next = parent;
+                            why = w;
+                        }
+                        buffer.drop(heap, cur);
+                        cur = next;
+                        borrow cur as &nb in {
+                            more = buffer.size(nb) == 64;
+                        }
+                        status = why;
+                        if class == 3 {
+                            status = 30;
+                        }
+                        let (sk, un) = tally(class, skipped, unrecorded);
+                        skipped = sk;
+                        unrecorded = un;
+                    }
+                }
+                buffer.drop(heap, cur);
+            }
+            borrow mine as &mb in {
+                prior = buffer.append(heap, prior, buffer.bytes(mb));
+            }
+            buffer.drop(heap, mine);
+            at = end + 1;
+        }
+    }
+    buffer.drop(heap, listing);
+    buffer.drop(heap, prior);
+    return (total, skipped, unrecorded, status);
+}

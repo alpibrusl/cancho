@@ -1297,12 +1297,12 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.
 
-## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(designed, not built)*
+## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(slice 1 built: the object and the sums; `record` does not refuse yet)*
 
 Section 19 stores what a change cost, in the change's intent. A **budget** is the other half: a person says how much may be
 spent on an issue or a branch, and `record` refuses the change whose recorded usage would take the total over it. The budget
 belongs with the work, in the store, not in one tool's journal (today Forge keeps its spend ceilings in its own journal, and
-any other agent tool would have to repeat them). Nothing here is built; 27.7 says in what slices.
+any other agent tool would have to repeat them). 27.7 says in what slices; slice 1 (`budget allow|set|show|list|clear`, the sums, `verify`) is built and `record` does not refuse yet.
 
 **What exists, read 2026-12-11.** A change's intent may hold `usage` (section 19): `input_tokens`, `output_tokens`, `calls`
 (whole numbers, at most 18 digits) and `cost` (text, `D` or `D.D`, at most 32 bytes) with `prices` (the name of its table).
@@ -1371,7 +1371,12 @@ limit by writing a record, unless its key is in `budgeters`; and `budget set` by
 **`budget-not-allowed`**. The limit this does not hold: whoever can write `.cancho/vcs` can write `budgeters`, the same limit as
 `keys/required` (section 11) and a gate (section 24.1); a policy carried by a signed parent change is the stronger form, not built.
 
-A raise and a lowering are both a `set` by a listed key; `budget clear SCOPE --key NAME` deletes the ref (the log keeps it).
+A raise and a lowering are both a `set` by a listed key; `budget clear SCOPE --key NAME` deletes the ref (the log keeps it). **Corrected
+when built:** a `set` over a budget that exists **keeps its `since`**, so a raise does not forget what was spent before it (the first
+reading, that `since` is the tip at every `set`, would have made a raise a reset); to start a count again, `clear` and `set`. `clear`
+too needs a listed key. A `--time N` (seconds) may be given to `set` and `clear`, as it is to the other commands, so a test is exact.
+`verify` reads every budget: a record that is not byte for byte what `set` writes, a signature that does not hold, or a key that is
+no longer a budgeter is a `chain-broken` problem.
 
 ### 27.4 What `record` refuses
 
@@ -1392,11 +1397,13 @@ changes of the scope.
 
 | command | what it does |
 |---|---|
-| `budget allow KEY` / `budget allow --list` | adds a key to `budgeters`; lists them |
-| `budget set SCOPE --unit U --limit L --key NAME` | writes the signed record; refuses `budget-not-allowed`, `bad-argument` (a scope that is none, a unit, a limit not of its form) |
+| `budget allow KEY` / `budget allow --list` | adds a key to `budgeters` (the file `.cancho/vcs/budgeters`, one key to a line); lists them |
+| `budget set SCOPE --unit U --limit L --key NAME` | writes the signed record; refuses `budget-not-allowed`, `bad-argument` (a scope that is none, a unit, a limit not of its form: a whole number of at most 18 digits for `tokens` and `calls`, a decimal of at most 32 bytes for a cost; PRICES is 1 to 64 letters, digits, `-`, `_`, `.`), `issue-not-found`, `bad-revision` (a branch with no change), `ref-moved` |
 | `budget show SCOPE` | the record, and `spent`, `skipped`, `unrecorded`, `remaining` read now |
 | `budget list` | every budget, by scope, each with `spent` and `remaining` (one walk each, bounded as 27.4) |
-| `budget clear SCOPE --key NAME` | the ref is deleted; the log keeps it |
+| `budget clear SCOPE --key NAME` | the ref is deleted; the log keeps it; `budget-not-found` when there is none |
+
+A sum that would pass 32 bytes is refused `bad-argument` by `show` and `list` (nothing is rounded); a record that is not sound is `budget-invalid`.
 
 ### 27.6 What this does not claim
 
@@ -1411,12 +1418,20 @@ changes of the scope.
 
 ### 27.7 Slices, and what each measures
 
-1. The object: `budget allow|set|show|list|clear`, the signed record, `budget-not-allowed`, the sums of 27.1 (`tokens`, `calls`,
+1. **Built** (`vcsbudget.cho`, `vcsbudgetsum.cho`, test `vcs_budget`). The object: `budget allow|set|show|list|clear`, the signed record, `budget-not-allowed`, the sums of 27.1 (`tokens`, `calls`,
    `cost:PRICES` with exact decimal addition), `verify` of the budget refs. **Measures:** the size of a record, `show` over a
    branch of 2000 changes and over an issue with 200 changes and 50 attempts, and that decimal addition is exact on the
-   corner cases (a carry, 32 bytes, two tables).
+   corner cases (a carry, 32 bytes, two tables). **Measured** *(2026-12-12, Linux x86-64, as processes)*: a record of a branch scope
+   is **360 bytes** in the store (the 217-byte signed tail is most of it); `budget show branch main` over **2000 changes** with usage
+   takes **32 ms** (0.016 ms a change, a third of the 0.05 ms measured above, because only the intent's usage is read and nothing is
+   printed per change), and `budget show issue ID` over **200 changes that name the issue and 50 attempts** on a branch of 2000
+   changes takes **37 ms** (the chains are walked until they meet a change an earlier chain walked, so the 2000 are walked once).
+   `0.99 + 0.01 + 9999999999999999999999999999.99` is `10000000000000000000000000000.99` (32 bytes, exact), and one more
+   29-digit cost passes 32 bytes and is refused, not rounded; two price tables are two sums (`skipped` says how many changes
+   were of the other). The test also shows an attempt counted once, a change that names the issue by a 12-digit prefix counted, and
+   one that names another issue not counted.
 2. `record` and `record --attempt` refuse with `budget-exhausted` (27.4): both scopes, `this`, `skipped`, `unrecorded`,
    replays and reverts untouched. **Measures:** the added time of `record` on a 2000-change branch with and without a budget.
 3. A lock for the issue-budget race (27.6), and `log` summing usage with `--sum`, if the first two show they are wanted.
 
-Refusal tags, none built: `budget-exhausted`, `budget-not-allowed`.
+Refusal tags: built `budget-not-allowed`, `budget-not-found`, `budget-invalid`; not built `budget-exhausted` (slice 2).
