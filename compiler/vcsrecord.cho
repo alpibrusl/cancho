@@ -28,6 +28,7 @@ import selfhost.stdsource;
 import selfhost.vcsapply;
 import selfhost.vcsattempt;
 import selfhost.vcsattest;
+import selfhost.vcsbudget;
 import selfhost.vcschange;
 import selfhost.vcsdecl;
 import selfhost.vcsgate;
@@ -1012,6 +1013,13 @@ pub fn changed[&h, &i, &r, &d, &s, &t, &p, &q, &e, &b, &a, &m, &n, &u, &w, &x, &
         }
         buffer.drop(heap, refname);
     }
+    // A budget the change would take over its limit (#907): refused before the gate runs, nothing is stored.
+    let asked = vcsbudget.ask(heap, vcs, scratch, branch, has_branch && how != 4, issue, usage);
+    let (budget_doc, budget_status, budget_errno) = vcsstore.parts(asked);
+    if budget_status != 0 {
+        return vcsstore.Object { bytes: budget_doc, status: budget_status, errno: budget_errno };
+    }
+    buffer.drop(heap, budget_doc);
     var checked = buffer.empty(heap, 0);
     // What the gate said when it refused an attempt (`how` 4): the path, a NUL, the rule's tag, a NUL, its sentence. The attempt is kept all the same.
     var refused_text = buffer.empty(heap, 0);

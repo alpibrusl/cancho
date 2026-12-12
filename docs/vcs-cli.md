@@ -1297,12 +1297,12 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.
 
-## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(slice 1 built: the object and the sums; `record` does not refuse yet)*
+## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(slices 1 and 2 built: the object, the sums, and `record` refusing; the lock and `log --sum` are not)*
 
 Section 19 stores what a change cost, in the change's intent. A **budget** is the other half: a person says how much may be
 spent on an issue or a branch, and `record` refuses the change whose recorded usage would take the total over it. The budget
 belongs with the work, in the store, not in one tool's journal (today Forge keeps its spend ceilings in its own journal, and
-any other agent tool would have to repeat them). 27.7 says in what slices; slice 1 (`budget allow|set|show|list|clear`, the sums, `verify`) is built and `record` does not refuse yet.
+any other agent tool would have to repeat them). 27.7 says in what slices; slice 1 (`budget allow|set|show|list|clear`, the sums, `verify`) and slice 2 (`record` refusing) are built.
 
 **What exists, read 2026-12-11.** A change's intent may hold `usage` (section 19): `input_tokens`, `output_tokens`, `calls`
 (whole numbers, at most 18 digits) and `cost` (text, `D` or `D.D`, at most 32 bytes) with `prices` (the name of its table).
@@ -1389,6 +1389,12 @@ asked; the first over is the one named. A change with no usage adds 0 and is **n
 over: refusing it would stop the person who has to record the note that explains the overspend, and 27.1 says what an agent that
 omits usage does. `replay` and `revert` record no usage and are not refused.
 
+**Built (slice 2, `vcsbudget.ask`, called by `vcsrecord.changed` before the gate runs):** the refusal is the tag `budget-exhausted` with the
+members above; it is asked also under `--dry-run`, which then says what the record would; a change with no `--usage-*` is not asked at all;
+a budget whose record is not sound, or whose key is no longer a budgeter, refuses **`budget-invalid`** (it fails closed: an unsound budget
+must not switch itself off); an issue is found among the budgets by the prefix the intent names (the first match); the branch's budget is
+not asked for an attempt, which is on no branch (27.1). `replay` and `revert` pass no usage and are never asked.
+
 The ask reads one ref per budget (a scope with no budget costs the one miss) and walks as 27.2 says. Because `since` bounds the
 branch walk and an issue's walk is the changes that name it, the cost is the 0.05 ms a change measured above, paid on the
 changes of the scope.
@@ -1430,8 +1436,11 @@ A sum that would pass 32 bytes is refused `bad-argument` by `show` and `list` (n
    29-digit cost passes 32 bytes and is refused, not rounded; two price tables are two sums (`skipped` says how many changes
    were of the other). The test also shows an attempt counted once, a change that names the issue by a 12-digit prefix counted, and
    one that names another issue not counted.
-2. `record` and `record --attempt` refuse with `budget-exhausted` (27.4): both scopes, `this`, `skipped`, `unrecorded`,
-   replays and reverts untouched. **Measures:** the added time of `record` on a 2000-change branch with and without a budget.
+2. **Built** (test `vcs_budget_record`). `record` and `record --attempt` refuse with `budget-exhausted` (27.4): both scopes, `this`, `skipped`, `unrecorded`,
+   replays and reverts untouched. **Measured** *(2026-12-12, Linux x86-64, as processes, the 20 records after 1980 changes with usage)*: a `record` with
+   no budget takes **5 ms**, with a branch budget set at the first change **32 ms**: **27 ms more** at 2000 changes, which is `budget show`'s
+   walk (0.016 ms a change) and grows with the changes since `since`; a budget set at the tip walks nothing. A branch that is long-lived and
+   budgeted should have the budget set again by `clear` and `set`, which starts the count at the new tip.
 3. A lock for the issue-budget race (27.6), and `log` summing usage with `--sum`, if the first two show they are wanted.
 
-Refusal tags: built `budget-not-allowed`, `budget-not-found`, `budget-invalid`; not built `budget-exhausted` (slice 2).
+Refusal tags, all built: `budget-exhausted`, `budget-not-allowed`, `budget-not-found`, `budget-invalid`.

@@ -60,7 +60,7 @@ written it, and what did it cost".
   (`vcs-cli.md` §18). It is given by whoever runs `record`; a grant a person signs is #895.
 * **Exists too (#897):** the usage: `record --usage-input N ..` stores tokens, calls, the caller's cost and the name of its price
   table in the intent (`vcs-cli.md` §19); `log` does not sum it yet.
-* **Missing:** a budget the store enforces (#907, `docs/vcs-cli.md` section 27): the signed record per issue or branch and its sums are built (`budget set|show`, slice 1); `record` refusing as `budget-exhausted` is not yet.
+* **Missing:** a lock on the issue budget (#907 slice 3: two branches recording at once can each pass an issue budget by one change, `docs/vcs-cli.md` 27.6) and `log --sum`; the budget itself (a signed record per issue or branch, refused by `record` as `budget-exhausted`) is built.
 
 ### P4. Done is proven, not declared
 

@@ -110,9 +110,11 @@ for cost in 0.99 0.01 9999999999999999999999999999.99; do
 done
 sv "S7 a limit in eur" budget set issue "$ID2" --unit cost:eur --limit 99999999999999999999999999999.99 --key boss --time 2200
 sv "S7 a carry, and 32 bytes" budget show issue "$ID2"
+q a budget clear issue "$ID2" --key boss --time 2300
 n=$((n + 100))
 printf 'cost big\n' > a/f.txt
 q a record --all --time $n --author "$AUTH" --intent-prompt big --intent-issue "$ID2" --usage-cost 99999999999999999999999999999 --usage-prices eur
+q a budget set issue "$ID2" --unit cost:eur --limit 5 --key boss --time 2400
 sv "S7 past 32 bytes is refused, not rounded" budget show issue "$ID2"
 
 # S8 verify reads every budget: sound while its key is a budgeter, a problem when the key is not.
