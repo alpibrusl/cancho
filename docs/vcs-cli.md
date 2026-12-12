@@ -832,7 +832,7 @@ cheap "has this object" in the store, so a push reads and rehashes each object i
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
 
-## 24. A branch gate that runs a command (#899) *(slices 1a, 1b and 2a built: `gate set|show|clear|run`, `record`, `revert` and `replay` run the gate before the branch moves, and a pass is cached; `mode merge` and the move checks are not built)*
+## 24. A branch gate that runs a command (#899) *(slices 1a, 1b, 2a and 2b built: `gate set|show|clear|run`, `record`, `revert` and `replay` run the gate before the branch moves, a pass is cached, and `mode merge` is checked at every move of the branch; `merge`, `push` and `pull` do not yet run a missing gate)*
 
 Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
 commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
@@ -881,7 +881,7 @@ without it the bound is `Exec("")` and the authority report says so.
 (replacing the file) and read back by `gate show BRANCH`; `gate clear BRANCH` removes it. The keys are `name`, `exec` (an absolute path, checked at `set`), `arg` (once per
 argument), `env` (once per variable), `timeout` (1 to 86,400 seconds, default 600), `output` (1 to 67,108,864 bytes, default 1,048,576) and `mode record`. A branch with a gate has
 a name of letters, digits, `_`, `-` and `.`: no `/`, so a gate is one file. An `env` named `LD_*` or `DYLD_*` is refused `bad-argument` at `set` (the loader would run code the
-declaration did not name, `docs/processes.md` §4.3), and no value holds a newline. `mode merge` is not accepted yet.
+declaration did not name, `docs/processes.md` §4.3), and no value holds a newline. `--mode record|merge` (default `record`) is written as the `mode` line; any other value is `bad-argument`.
 
 ### 24.2 How its authority is bounded, and what is not
 
@@ -903,8 +903,14 @@ what the program could have done.
 * `mode record`: `record` (and `revert`) writes the change, runs the gate in a scratch copy of the new tree, stores the
   attestation, and only then moves the ref. This is the order section 11 uses for signatures, so a kill between the two
   leaves an attestation of a change no ref names: garbage, not a wrong head.
-* `mode merge`: `record` does not run it; the ref moves to a change **only if** its chain holds a passing attestation of
-  that gate, and `merge` (and `push`, `pull` when the receiving ref is gated) runs it on the result when missing. This is
+* `mode merge` **(built, slice 2b)**: `record` does not run it; the ref moves to a change **only if** the gate of that name
+  has passed it: `gate run` on a pass writes `.cancho/vcs/gatepass/CHANGE` (the gate's name), and `vcsstore.update_ref`
+  (status 106, `gate-not-attested`) asks for it when the ref is `heads/B` and `gates/B` says `mode merge`. So `record`
+  and `revert` on the branch are refused, and so is every command that moves it by `update_ref`: `branch create`,
+  `switch --create`, `push`, `pull`, `import-git` and the raw `ref-cas`. `proposal merge` (`update_ref_approved`) asks the
+  attestation itself (`gate-not-passed`, section 22). **Not built:** `merge`, `push` and `pull` running a missing gate on the
+  result (they refuse instead); the marker is the store's note of an attestation, not the attestation, so a gate renamed
+  or redeclared under the same name keeps the passes of the old one until `gate clear`. This is
   R2's asynchronous form: an agent records on `attempts/…` (no gate, §20), `gate run REV` runs it where it is cheap to
   wait, and the move onto `main` is the check.
 * `gate run [REV] [--branch B] [--force]` runs it by hand and records it; `--force` ignores the cache (24.4).
@@ -939,7 +945,7 @@ All three also record an attestation, so that "this change failed this gate" is 
 | `gate-run-failed` | the command exited non-zero or by a signal | `gate`, `status`, `output` (blob id), `tail` (last 20 lines, at most 2,048 bytes) | the exit status, or 128 plus the signal |
 | `gate-run-timeout` | the deadline passed | `gate`, `timeout`, `output` | 124 |
 | `gate-unavailable` | the program could not be started or the scratch tree not written | `gate`, `path` | 127 |
-| `gate-not-attested` | a gated ref would move to a change with no passing record of the gate | `gate`, `change`, `ref` | none written |
+| `gate-not-attested` **(built, 2b)** | a ref whose gate is in `mode merge` would move to a change that gate has not passed | none (the store's status 106 carries the tag and a message; the fields `gate`, `change` and `ref` are not built) | none written |
 
 `gate-failed` stays the tag of the built-in check. A gate with `TooMuch` is `gate-run-failed` with `status` 125 and
 `output` holding what was kept; it is not a pass. No tag is a panic, and each is reached by a case in the transcript test
@@ -968,7 +974,9 @@ of slice 1.
    (1009 ms), and **7 ms** in a `revert` to a tree already attested and **5 ms** in `gate run` on it: a repeated gate costs a read and an attestation, not a run. A gate of `/bin/true` costs
    12 ms in `record` and 5 ms served, so the cache pays from the first millisecond the program takes beyond starting. The transcript counts the program's starts (it appends to a file
    outside the store): a pass runs it once, a revert to the same tree 0 times, `--force` once, a failure each time, another declaration once, a damaged line once and then 0.
-2b. `mode merge` and the move check on the other commands of 24.3's list (not built).
+2b. **Built** (`vcs_gate_merge`): `gate set --mode merge`, the `gatepass` marker, and the check in `vcsstore.update_ref` (the list of movers is 24.3's). **Measured**
+   *(2026-12-12, Linux x86-64, as processes)*: `branch create` takes about **3 ms** onto a merge-gated branch and about **4 ms** onto an ungated one: the check is one directory open and one file read, below what the process measures.
+   The transcript has 4 `gate-not-attested` refusals (a record, a branch onto an unattested change, one after a failed gate, a pass of another gate), a pass that lets the branch move, a failing gate that does not, and a record-mode gate that is not asked.
 3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).
 
 ### 24.7 What this does not do

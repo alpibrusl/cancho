@@ -68,6 +68,9 @@ pub fn tag(status: int) -> [] &static [byte] {
     if status == 84 {
         return "proposal-required";
     }
+    if status == 106 {
+        return "gate-not-attested";
+    }
     return "";
 }
 
@@ -630,10 +633,63 @@ fn proposal_required[&h, &d, &n](heap: &!h Heap, vcs: &d Dir, name: &n [byte]) -
     return required;
 }
 
-// `moved_ref` for every caller but `proposal merge`: a branch with approvers is not moved by it (84).
+// The value of the first line `KEY VALUE` of `text` whose key is `key`, else nothing (the lines of `gates/BRANCH`).
+pub fn rule_value[&t, &k](text: &t [byte], key: &k [byte]) -> [] &t [byte] {
+    var at = 0;
+    while at < len(text) {
+        let stop = bytes.find(text[at..len(text)], "\n");
+        var end = len(text);
+        if stop >= 0 {
+            end = at + stop;
+        }
+        let blank = bytes.find(text[at..end], " ");
+        if blank >= 0 && bytes.equal(text[at..at + blank], key) {
+            return text[at + blank + 1..end];
+        }
+        at = end + 1;
+    }
+    return text[0..0];
+}
+
+// Whether the ref `name` is a branch whose gate is in `merge` mode and `new` has no pass of it (`gatepass/NEW`, written by `gate run` on a pass): status 106 `gate-not-attested` is what a move to it answers.
+fn gate_unattested[&h, &d, &n, &m](heap: &!h Heap, vcs: &d Dir, name: &n [byte], new: &m [byte]) -> [heap, dir_read, dir_write, file_read] bool {
+    if len(name) <= 6 || !bytes.starts_with(name, "heads/") || !vcsobj.is_id(new) {
+        return false;
+    }
+    let text = rules_text(heap, vcs, "gates", name[6..len(name)]);
+    var bad = false;
+    borrow text as &tb in {
+        if bytes.equal(rule_value(buffer.bytes(tb), "mode"), "merge") {
+            bad = true;
+            match walk(vcs, "gatepass", false) {
+                DirOpened::Ok(p0) => {
+                    var pd = p0;
+                    borrow pd as &pr in {
+                        let read = read_text(heap, pr, new);
+                        let (said, status, errno) = parts(read);
+                        borrow said as &sb in {
+                            bad = status != 0 || !bytes.equal(buffer.bytes(sb), rule_value(buffer.bytes(tb), "name"));
+                        }
+                        buffer.drop(heap, said);
+                    }
+                    dir_close(pd);
+                }
+                DirOpened::Failed(e) => {
+                }
+            }
+        }
+    }
+    buffer.drop(heap, text);
+    return bad;
+}
+
+// `moved_ref` for every caller but `proposal merge`: a branch with approvers is not moved by it (84), nor a branch with a merge-mode gate to a change that gate has not passed (106).
 pub fn update_ref[&h, &d, &n, &w, &m, &t](heap: &!h Heap, vcs: &d Dir, name: &n [byte], expect: int, want: &w [byte], new: &m [byte], note: &t [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] Object {
     if proposal_required(heap, vcs, name) {
         return Object { bytes: buffer.empty(heap, 0), status: 84, errno: 0 };
+    }
+    if gate_unattested(heap, vcs, name, new) {
+        return Object { bytes: buffer.empty(heap, 0), status: 106, errno: 0 };
     }
     return moved_ref(heap, vcs, name, expect, want, new, note, now);
 }

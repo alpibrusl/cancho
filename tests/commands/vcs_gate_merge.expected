@@ -1,0 +1,139 @@
+== M1 a bad mode
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "`--mode` is `record` (the gate runs on every `record`) or `merge` (a branch moves only to a change the gate passed)",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== M1 a merge-mode gate
+{
+  "command": "gate",
+  "ok": true,
+  "action": "set",
+  "branch": "main",
+  "gate": "tests",
+  "exec": "/bin/sh",
+  "args": <args>,
+  "env": [],
+  "timeout": 10,
+  "output": 1048576,
+  "mode": "merge"
+}
+exit 0
+== M2 record on the branch is refused and runs no gate
+{
+  "command": "record",
+  "ok": false,
+  "refused": {
+    "message": "this branch's gate is in merge mode: it moves only to a change the gate passed (`gate run`)",
+    "tag": "gate-not-attested"
+  }
+}
+exit 1
+runs: 0
+== M3 an attempt is not held
+{
+  "attempt": {"change":"dc12bbe51b172ec9f692b28ef744c2f33e83f65c77535b84a0cb171c4895b5d9","number":1,"ref":"attempts/t1/1","task":"t1"},
+  "command": "record",
+  "ok": true,
+  "outcome": "open"
+}
+exit 0
+runs: 0
+attempt change found: yes
+== M4 a branch is not created on an unattested change
+{
+  "command": "branch",
+  "ok": false,
+  "refused": {
+    "message": "this branch's gate is in merge mode: it moves only to a change the gate passed (`gate run`)",
+    "tag": "gate-not-attested"
+  }
+}
+exit 1
+== M5 the gate passes the change
+{
+  "command": "gate",
+  "ok": true,
+  "action": "run",
+  "branch": "rel",
+  "gate": "tests",
+  "change": "<id>",
+  "status": 0,
+  "attestation": "<id>",
+  "output": "<id>",
+  "milliseconds": <n>
+}
+exit 0
+runs: 1
+== M5 the branch is created on it
+{
+  "branch": "rel",
+  "change": "<id>",
+  "command": "branch",
+  "created": true,
+  "ok": true
+}
+exit 0
+== M6 a failing gate
+{
+  "command": "gate",
+  "ok": false,
+  "refused": {
+    "message": "the gate's program did not end with status 0: see `tail`, and `output` holds all of it",
+    "gate": "tests",
+    "change": "<id>",
+    "status": 1,
+    "output": "<id>",
+    "tail": "",
+    "tag": "gate-run-failed"
+  }
+}
+exit 1
+== M6 the branch is still refused
+{
+  "command": "branch",
+  "ok": false,
+  "refused": {
+    "message": "this branch's gate is in merge mode: it moves only to a change the gate passed (`gate run`)",
+    "tag": "gate-not-attested"
+  }
+}
+exit 1
+== M7 a pass of another gate does not stand in
+{
+  "command": "branch",
+  "ok": false,
+  "refused": {
+    "message": "this branch's gate is in merge mode: it moves only to a change the gate passed (`gate run`)",
+    "tag": "gate-not-attested"
+  }
+}
+exit 1
+== M8 a record-mode gate is not asked at a move
+{
+  "branch": "plain",
+  "change": "<id>",
+  "command": "branch",
+  "created": true,
+  "ok": true
+}
+exit 0
+== M9 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 2,
+    "blob": 4,
+    "change": 4,
+  },
+  "ok": true,
+  "refs": 3,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
