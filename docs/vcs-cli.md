@@ -1296,3 +1296,127 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
 
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.
+
+## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(designed, not built)*
+
+Section 19 stores what a change cost, in the change's intent. A **budget** is the other half: a person says how much may be
+spent on an issue or a branch, and `record` refuses the change whose recorded usage would take the total over it. The budget
+belongs with the work, in the store, not in one tool's journal (today Forge keeps its spend ceilings in its own journal, and
+any other agent tool would have to repeat them). Nothing here is built; 27.7 says in what slices.
+
+**What exists, read 2026-12-11.** A change's intent may hold `usage` (section 19): `input_tokens`, `output_tokens`, `calls`
+(whole numbers, at most 18 digits) and `cost` (text, `D` or `D.D`, at most 32 bytes) with `prices` (the name of its table).
+`record --attempt TASK` (section 20) keeps a change that is on no branch; `replay` copies none of the usage (it was paid
+for once). Nothing sums usage: section 19 left it to this section. An intent's `issue` is free text (section 26.1), an id
+or prefix when it names an issue of the store.
+
+**Measured** *(2026-12-11, Linux x86-64, a store of 2000 changes on one branch, as processes)*: reading every change of the
+branch and filtering by its intent (`log --issue 7 --limit 100000`) takes **99 ms**, about 0.05 ms a change; printing the
+same changes (`log`) takes 835 ms, which is the output and not the walk. So summing usage by walking the branch costs well
+under a millisecond a change, and a sum over 2000 changes is a tenth of a second, which is paid by each `record` that has a
+budget to check (27.4). A history of tens of thousands of changes is not measured: 27.1 bounds the walk so it need not be.
+
+### 27.1 What is counted, and what is not
+
+A budget has a **unit**, one of:
+
+| unit | the total is | counted from a change's usage |
+|---|---|---|
+| `tokens` | whole number | `input_tokens + output_tokens`, a missing one as 0 |
+| `calls` | whole number | `calls` |
+| `cost:PRICES` | decimal text | `cost`, **only** when the change's `prices` is `PRICES` |
+
+* **Only usage a caller recorded is counted.** A change with no `usage`, or without the member the unit needs, adds nothing.
+  The store cannot know what a model call cost; it holds the number the caller wrote (section 19). A budget is therefore a
+  **bound on recorded usage, not on spend**: an agent that records no usage evades it, and the answer of `budget show` says
+  `unrecorded` (how many changes in the scope say nothing of the unit) next to `spent`, so the evasion is visible and not
+  hidden. Making usage mandatory for a scope is **not designed here** (it would stop a person recording by hand).
+* **A cost is summed only inside one price table.** A change whose `prices` differs from the budget's `PRICES`, or that has a
+  `cost` and no table, is **not added** and is counted in `skipped`. Two tables are two units: the store does not convert.
+* **Decimal text is added exactly**, digit by digit, as text, with no floating point (section 19: the store has none in a
+  change). The sum and the limit are compared as decimals; a limit and a total keep at most 32 bytes, so a change whose
+  addition would pass that is refused `bad-argument`, not rounded.
+* **Replays count nothing** (section 19: no usage), so a replay never counts twice. **Reverts** record none.
+* **Attempts count** (section 20): an attempt is a change that was paid for, refused or not, so it is in the total of its
+  **issue** (below). An attempt is on no branch, so it is **not** in a branch's total: the branch's budget bounds what was
+  recorded onto it, and the work spent on attempts that were never promoted is the issue's budget's to bound. Stated, because
+  a branch budget alone does not bound what an agent spends trying.
+
+### 27.2 The scope, and what is summed for it
+
+| scope | written | the total is |
+|---|---|---|
+| `issue ID` | an issue of the store (section 26), the whole 64-digit id | every change whose intent `issue` is `ID` or a prefix of it (26.1), on any branch, **and every attempt** whose intent says so, counted once |
+| `branch NAME` | a branch (letters, digits, `_ - . /`) | every change on the branch's first parents from its tip back to `since` |
+
+`since` is the branch's tip **when the budget was set**, so a budget on a long-lived branch bounds what is spent from then, and
+the walk is as long as the work since, not as long as the history (27.4 measures it). An issue's budget has no `since`: it is
+the whole issue, found by the intent's `issue` field, which means **a change that names no issue is outside every issue
+budget** (section 26.1 says that field is not checked). It is the same evasion as unrecorded usage and is stated, not closed.
+
+### 27.3 The object, and who may set it
+
+A budget is **one record per scope**, stored as a blob and held by the ref `budgets/issue/ID` or `budgets/branch/NAME`; the
+ref's log keeps every earlier record (as a claim's does, section 22), so a raise or a lowering is history, not a rewrite.
+
+```
+{"budget":"issue ID","unit":"tokens","limit":"500000","since":C,"time":N,"key":PUB,"signature":SIG}
+```
+
+`limit` is text (a whole number, or a decimal for a cost), `since` the branch tip at the time (empty for an issue). The record
+is **signed**, as a decision is (section 25.3), and it is **not valid unsigned**: a person sets a budget with
+`budget set SCOPE --unit U --limit L --key NAME`, and the signer must be listed in the file `budgeters` (a list of keys, written
+by `budget allow KEY`, as `approvers/BRANCH` is written by `proposal require`). So the agent that is bounded cannot raise its own
+limit by writing a record, unless its key is in `budgeters`; and `budget set` by a key that is not listed is refused
+**`budget-not-allowed`**. The limit this does not hold: whoever can write `.cancho/vcs` can write `budgeters`, the same limit as
+`keys/required` (section 11) and a gate (section 24.1); a policy carried by a signed parent change is the stronger form, not built.
+
+A raise and a lowering are both a `set` by a listed key; `budget clear SCOPE --key NAME` deletes the ref (the log keeps it).
+
+### 27.4 What `record` refuses
+
+`record` (and `record --attempt`), when a budget applies to the change it is about to store, adds the usage of this change to the
+total of its scope and **refuses with `budget-exhausted`** when the sum is **over** the limit (equal is allowed); nothing is
+stored and the branch does not move. The refusal carries `scope`, `unit`, `limit`, `spent` (before this change), `this` (what
+this change adds), `skipped` and `unrecorded`. Which budgets apply: the branch's (the branch `record` moves), and the issue's
+(the intent's `--intent-issue`, when it names an issue that has a budget by its whole id or by a prefix that is one). Both are
+asked; the first over is the one named. A change with no usage adds 0 and is **not** refused, even if the scope is already
+over: refusing it would stop the person who has to record the note that explains the overspend, and 27.1 says what an agent that
+omits usage does. `replay` and `revert` record no usage and are not refused.
+
+The ask reads one ref per budget (a scope with no budget costs the one miss) and walks as 27.2 says. Because `since` bounds the
+branch walk and an issue's walk is the changes that name it, the cost is the 0.05 ms a change measured above, paid on the
+changes of the scope.
+
+### 27.5 Commands
+
+| command | what it does |
+|---|---|
+| `budget allow KEY` / `budget allow --list` | adds a key to `budgeters`; lists them |
+| `budget set SCOPE --unit U --limit L --key NAME` | writes the signed record; refuses `budget-not-allowed`, `bad-argument` (a scope that is none, a unit, a limit not of its form) |
+| `budget show SCOPE` | the record, and `spent`, `skipped`, `unrecorded`, `remaining` read now |
+| `budget list` | every budget, by scope, each with `spent` and `remaining` (one walk each, bounded as 27.4) |
+| `budget clear SCOPE --key NAME` | the ref is deleted; the log keeps it |
+
+### 27.6 What this does not claim
+
+* **It is a bound on recorded usage.** An agent that records no usage, or records a low one, is not stopped (27.1).
+* **It does not meter.** The store learns of spend at `record`, after the model calls were made: a change may take a scope
+  over the limit by one change's usage before the next is refused. The refusal is of the **next** record, not of the spend.
+* **A signed record is believed as far as `budgeters` is** (27.3), and `budgeters` is a file of the store.
+* **Two agents recording at once** each see the total before the other: the branch's compare-and-swap (section 5) makes one
+  `ref-moved`, so a branch budget is not passed by a race; an **issue** budget can be, by one change per racing agent, because
+  two branches are two refs. Closing that needs a lock on the budget, which is **not designed here**.
+* **Money is the caller's number** in the table's unit (section 19). Nothing here knows a price.
+
+### 27.7 Slices, and what each measures
+
+1. The object: `budget allow|set|show|list|clear`, the signed record, `budget-not-allowed`, the sums of 27.1 (`tokens`, `calls`,
+   `cost:PRICES` with exact decimal addition), `verify` of the budget refs. **Measures:** the size of a record, `show` over a
+   branch of 2000 changes and over an issue with 200 changes and 50 attempts, and that decimal addition is exact on the
+   corner cases (a carry, 32 bytes, two tables).
+2. `record` and `record --attempt` refuse with `budget-exhausted` (27.4): both scopes, `this`, `skipped`, `unrecorded`,
+   replays and reverts untouched. **Measures:** the added time of `record` on a 2000-change branch with and without a budget.
+3. A lock for the issue-budget race (27.6), and `log` summing usage with `--sum`, if the first two show they are wanted.
+
+Refusal tags, none built: `budget-exhausted`, `budget-not-allowed`.
