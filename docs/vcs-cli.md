@@ -832,7 +832,7 @@ cheap "has this object" in the store, so a push reads and rehashes each object i
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
 
-## 24. A branch gate that runs a command (#899) *(slices 1a and 1b built: `gate set|show|clear|run`, and `record`, `revert` and `replay` run the gate before the branch moves)*
+## 24. A branch gate that runs a command (#899) *(slices 1a, 1b and 2a built: `gate set|show|clear|run`, `record`, `revert` and `replay` run the gate before the branch moves, and a pass is cached; `mode merge` and the move checks are not built)*
 
 Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
 commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
@@ -919,10 +919,16 @@ that list that moves a branch is a hole, and the list is written down for that r
 The key is **(tree id, gate name, command, `env`, compiler)**. An attestation whose change has the same tree, whose
 record has the same command and compiler and `status` 0 and whose gate is the same name satisfies a gate without
 running it: a `revert` that returns to a tree already attested, or a merge whose result equals one side. The index is
-`gates/cache/KEY`, one line naming the attestation; it is **derived** (the attestations are the truth, as in section 3: a
+`gatecache/KEY` (**corrected when built:** not `gates/cache/`, which would collide with a branch named `cache`), one line naming the attestation; it is **derived** (the attestations are the truth, as in section 3: a
 cache that disagrees is deleted, not trusted). Only passes are served; a failure is run again. A gate that passes once and
 fails the next time (a flaky test) is cached as a pass; `--force` and the key's `compiler` field are the only ways out, and
 this is said here and not hidden: the store records what ran, it does not decide that the command is deterministic.
+
+**As built (slice 2a, `vcsgate.run_core`).** `KEY` is the id of the text of the tree, the whole declaration of the gate (name, program, arguments, environment, timeout, output bound: a
+change to any is another key, which is stricter than the list above) and the compiler. A hit is served only when the attestation the line names is still a sound record with status 0, of
+the same gate, of a change whose tree is the tree asked for; any other line (damaged, stale, of another tree) is ignored and the program runs, and a pass writes the line again.
+**A served gate is not a missing attestation:** the new change gets an attestation of its own that repeats the cached one (same command, same output blob), so a later check "this change
+has a passing record" (`mode merge`) holds for it. `gate run --force` ignores the cache; a failure is never written to it.
 
 ### 24.5 What a refusal carries
 
@@ -958,8 +964,11 @@ of slice 1.
    **Measured** *(2026-12-09, Linux x86-64, a tree of 122 files, one file changed, five runs each)*: `record` without a gate 6 to 7 ms; with a gate of `/bin/true` 18 to 23 ms. A gate
    costs about 12 to 16 ms over the record: writing the tree out and starting the program, as in 1a; the program's own time is added to that. **Not done:** `replay` has no
    transcript of its own for a gated branch (it shares the `store` step with `record` and `revert`, which have).
-2. `mode merge`, the move check on the other commands of 24.3's list, the cache; **measured:** a repeated gate costs a
-   read, not a run.
+2a. **Built** (`vcs_gate_cache`): the cache of 24.4 and `gate run --force`. **Measured** *(2026-12-12, Linux x86-64, as processes)*: a gate of `sleep 1` takes **1018 ms** in `record` and `gate run --force`
+   (1009 ms), and **7 ms** in a `revert` to a tree already attested and **5 ms** in `gate run` on it: a repeated gate costs a read and an attestation, not a run. A gate of `/bin/true` costs
+   12 ms in `record` and 5 ms served, so the cache pays from the first millisecond the program takes beyond starting. The transcript counts the program's starts (it appends to a file
+   outside the store): a pass runs it once, a revert to the same tree 0 times, `--force` once, a failure each time, another declaration once, a damaged line once and then 0.
+2b. `mode merge` and the move check on the other commands of 24.3's list (not built).
 3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).
 
 ### 24.7 What this does not do
@@ -1120,13 +1129,13 @@ history says what was decided. `show` after a merge says `merged` and the change
 
 Refusal tags built: `review-open`, `review-required`, `proposal-required`, `proposal-closed`, `proposal-not-accepted`, `proposal-base-moved`, `proposal-not-fast-forward`, `self-approval`, `gate-not-passed`. Not built: `approver-not-accepted`.
 
-## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(slice 1 built: the object and its commands; `status` and states are not)*
+## 26. Issues: a typed intent whose *done* is a proof at the head (#896) *(built: the object, its commands, `status` and `list` with states; the Forge intake, which is in another repository, is not)*
 
 An issue on GitHub is closed by a person ticking a box, which says nothing about the code. `docs/vcs-agent-first.md` P4 says
 the alternative: an issue is **done when a named proof holds at the head**, not when someone closes it. This section says
 what an issue is in the store, what a proof is, and what `issue status` answers. Section 26.8 says in
-what slices it is built (slice 1 is: the chain, `open`, `amend`, `withdraw`, `show`, `list`, the proof parser, `verify`, `log --issue`
-by prefix; `status` is not), and 26.7 what it does not claim.
+what slices it is built (slice 1: the chain, `open`, `amend`, `withdraw`, `show`, `list`, the proof parser, `verify`, `log --issue`
+by prefix; slice 2: `status`), and 26.7 what it does not claim.
 
 **What exists, read 2026-12-10.**
 
@@ -1181,8 +1190,8 @@ gate NAME            # the head change has an attestation of gate NAME that ende
 gate NAME KEY        # the same, and a link of NAME in that chain is signed by KEY (64 digits)
 ```
 
-The two forms are what `vcsattest.examined` answers; nothing new is read. "A named test passes" is `gate test:NAME`, a name
-the person who writes the test's runner gives the attestation (`attest --gate test:NAME --status 0`); "a named check passes" is
+The two forms are what `vcsattest.examined` answers; nothing new is read. "A named test passes" is `gate test-NAME`, a name
+the person who writes the test's runner gives the attestation (`attest --gate test-NAME --status 0`); "a named check passes" is
 `gate check` (the built-in one) or any other name. There is no `run` predicate: **`status` never runs anything.** To prove, one
 runs the gate that exists (`gate run BRANCH --change REV`, section 24) or a test runner and `attest`; the proof is then in the
 chain and `status` reads it. This keeps `status` at the cost of reading (26.3), and keeps "who ran what, with which command and
@@ -1270,12 +1279,177 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
      intent `issue` that is itself 64 digits. Any other `issue` text matches exactly, as before.
    * `show` prints the title, the body (`null` if none), the source, the proof as lines, and `proofs`, every proof the chain
      held (`open` and each `amend`, newest first, as blob, record and time), and `withdrawn` (the reason) when it is.
-   * A predicate's name is letters, digits and `_ - . :` (the `:` is for `test:NAME`), at most 64 bytes; a key is 64 hex digits.
+   * A predicate's name is letters, digits, `-` and `_`, at most 64 bytes, **as an attested gate's name is** (`attest --gate` refuses a
+     `:`, so the `test:NAME` of 26.2 could never have been written: it is `test-NAME`); a key is 64 hex digits.
      `--proof` repeated is read as a gate's `--arg` is (`vcsgate.collect`, now taking the word to start from).
    * `amend` with no `--proof` writes an empty proof: the issue then has no proof (`no-proof`, slice 2).
-2. `issue status`: the walk, the five states, `--depth`. **Measures:** `status` over a history of 200 and of 2000 changes
-   (the measurement above: 27 ms for the whole store of 201), and that `stale` is reported for the change after a proof.
-3. `issue list` with states; the Forge intake reading it; a note in section 25 for the `merge` rule (26.6) if it is wanted.
+2. **Built.** `issue status ID [--branch B | --change REV] [--depth N]`: the five states, read from the attestations along the first
+   parents (`vcsattest.examined` per change and predicate); nothing is run. The head is `--change`, else `--branch`, else `HEAD`;
+   `--depth` is 1 to 4096 changes, default 200, and counts the head as the first. `done` also says `since`, `stale` says
+   `proved_at` and `distance`, `open` and `stale` say `failing` and `held`. **Measured** (2026-12-10, Linux x86-64, a history of 2000
+   changes, one passing attestation of the proof's gate on change 1800, as processes): `status` at the default depth 13 ms; a walk
+   of the whole history to depth 4096 with no proof anywhere 79 ms; 100 changes back to a proof 62 ms with the revision named by
+   `~1900`; `stale` is reported for the change after a proof (test `vcs_issue_status`). **Corrected here:** a gate name is letters,
+   digits, `-` and `_` (see slice 1), and when the walk ends at `--depth` with no change holding the proof the state is `open`, as 26.3
+   says, though a proof may be further back: `--depth` says how far to look.
+3. **Built** (the part in this repository). `issue list [--open | --done] [--branch B | --change REV] [--depth N]`: each issue of the
+   store with its state at the head (`vcsissue.state_of`, the same walk as `status`, `walked`). `--open` shows the issues neither
+   done nor withdrawn (slice 1 hid only the withdrawn: corrected), `--done` the done ones, both together are refused
+   `bad-argument`; a bad `--branch` or `--change` is refused `bad-revision`, and in a store with no change yet every issue with a
+   proof is `open`. **Measured** (2026-12-10, Linux x86-64, 201 issues, a history of 2000 changes, none of the proofs attested, the
+   worst case): `list` at the default depth 0.74 s, at depth 4096 7.1 s. That is the cost the design said (one walk per issue, so
+   bounded by `--depth` and the count): about 3.7 ms per issue per 100 changes walked. The walk reads the attestation chain of each
+   change once per issue and predicate; reading each change's chain once for all issues is the obvious saving and is **not built**
+   (follow-up). **Not built:** the Forge intake reading `issue list` and `issue show`, and the note for a `merge` rule (26.6): the
+   first is alpibrusl/cancho-forge's to do, the second is not wanted yet.
 
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.
+
+## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(slices 1 and 2 built: the object, the sums, and `record` refusing; the lock and `log --sum` are not)*
+
+Section 19 stores what a change cost, in the change's intent. A **budget** is the other half: a person says how much may be
+spent on an issue or a branch, and `record` refuses the change whose recorded usage would take the total over it. The budget
+belongs with the work, in the store, not in one tool's journal (today Forge keeps its spend ceilings in its own journal, and
+any other agent tool would have to repeat them). 27.7 says in what slices; slice 1 (`budget allow|set|show|list|clear`, the sums, `verify`) and slice 2 (`record` refusing) are built.
+
+**What exists, read 2026-12-11.** A change's intent may hold `usage` (section 19): `input_tokens`, `output_tokens`, `calls`
+(whole numbers, at most 18 digits) and `cost` (text, `D` or `D.D`, at most 32 bytes) with `prices` (the name of its table).
+`record --attempt TASK` (section 20) keeps a change that is on no branch; `replay` copies none of the usage (it was paid
+for once). Nothing sums usage: section 19 left it to this section. An intent's `issue` is free text (section 26.1), an id
+or prefix when it names an issue of the store.
+
+**Measured** *(2026-12-11, Linux x86-64, a store of 2000 changes on one branch, as processes)*: reading every change of the
+branch and filtering by its intent (`log --issue 7 --limit 100000`) takes **99 ms**, about 0.05 ms a change; printing the
+same changes (`log`) takes 835 ms, which is the output and not the walk. So summing usage by walking the branch costs well
+under a millisecond a change, and a sum over 2000 changes is a tenth of a second, which is paid by each `record` that has a
+budget to check (27.4). A history of tens of thousands of changes is not measured: 27.1 bounds the walk so it need not be.
+
+### 27.1 What is counted, and what is not
+
+A budget has a **unit**, one of:
+
+| unit | the total is | counted from a change's usage |
+|---|---|---|
+| `tokens` | whole number | `input_tokens + output_tokens`, a missing one as 0 |
+| `calls` | whole number | `calls` |
+| `cost:PRICES` | decimal text | `cost`, **only** when the change's `prices` is `PRICES` |
+
+* **Only usage a caller recorded is counted.** A change with no `usage`, or without the member the unit needs, adds nothing.
+  The store cannot know what a model call cost; it holds the number the caller wrote (section 19). A budget is therefore a
+  **bound on recorded usage, not on spend**: an agent that records no usage evades it, and the answer of `budget show` says
+  `unrecorded` (how many changes in the scope say nothing of the unit) next to `spent`, so the evasion is visible and not
+  hidden. Making usage mandatory for a scope is **not designed here** (it would stop a person recording by hand).
+* **A cost is summed only inside one price table.** A change whose `prices` differs from the budget's `PRICES`, or that has a
+  `cost` and no table, is **not added** and is counted in `skipped`. Two tables are two units: the store does not convert.
+* **Decimal text is added exactly**, digit by digit, as text, with no floating point (section 19: the store has none in a
+  change). The sum and the limit are compared as decimals; a limit and a total keep at most 32 bytes, so a change whose
+  addition would pass that is refused `bad-argument`, not rounded.
+* **Replays count nothing** (section 19: no usage), so a replay never counts twice. **Reverts** record none.
+* **Attempts count** (section 20): an attempt is a change that was paid for, refused or not, so it is in the total of its
+  **issue** (below). An attempt is on no branch, so it is **not** in a branch's total: the branch's budget bounds what was
+  recorded onto it, and the work spent on attempts that were never promoted is the issue's budget's to bound. Stated, because
+  a branch budget alone does not bound what an agent spends trying.
+
+### 27.2 The scope, and what is summed for it
+
+| scope | written | the total is |
+|---|---|---|
+| `issue ID` | an issue of the store (section 26), the whole 64-digit id | every change whose intent `issue` is `ID` or a prefix of it (26.1), on any branch, **and every attempt** whose intent says so, counted once |
+| `branch NAME` | a branch (letters, digits, `_ - . /`) | every change on the branch's first parents from its tip back to `since` |
+
+`since` is the branch's tip **when the budget was set**, so a budget on a long-lived branch bounds what is spent from then, and
+the walk is as long as the work since, not as long as the history (27.4 measures it). An issue's budget has no `since`: it is
+the whole issue, found by the intent's `issue` field, which means **a change that names no issue is outside every issue
+budget** (section 26.1 says that field is not checked). It is the same evasion as unrecorded usage and is stated, not closed.
+
+### 27.3 The object, and who may set it
+
+A budget is **one record per scope**, stored as a blob and held by the ref `budgets/issue/ID` or `budgets/branch/NAME`; the
+ref's log keeps every earlier record (as a claim's does, section 22), so a raise or a lowering is history, not a rewrite.
+
+```
+{"budget":"issue ID","unit":"tokens","limit":"500000","since":C,"time":N,"key":PUB,"signature":SIG}
+```
+
+`limit` is text (a whole number, or a decimal for a cost), `since` the branch tip at the time (empty for an issue). The record
+is **signed**, as a decision is (section 25.3), and it is **not valid unsigned**: a person sets a budget with
+`budget set SCOPE --unit U --limit L --key NAME`, and the signer must be listed in the file `budgeters` (a list of keys, written
+by `budget allow KEY`, as `approvers/BRANCH` is written by `proposal require`). So the agent that is bounded cannot raise its own
+limit by writing a record, unless its key is in `budgeters`; and `budget set` by a key that is not listed is refused
+**`budget-not-allowed`**. The limit this does not hold: whoever can write `.cancho/vcs` can write `budgeters`, the same limit as
+`keys/required` (section 11) and a gate (section 24.1); a policy carried by a signed parent change is the stronger form, not built.
+
+A raise and a lowering are both a `set` by a listed key; `budget clear SCOPE --key NAME` deletes the ref (the log keeps it). **Corrected
+when built:** a `set` over a budget that exists **keeps its `since`**, so a raise does not forget what was spent before it (the first
+reading, that `since` is the tip at every `set`, would have made a raise a reset); to start a count again, `clear` and `set`. `clear`
+too needs a listed key. A `--time N` (seconds) may be given to `set` and `clear`, as it is to the other commands, so a test is exact.
+`verify` reads every budget: a record that is not byte for byte what `set` writes, a signature that does not hold, or a key that is
+no longer a budgeter is a `chain-broken` problem.
+
+### 27.4 What `record` refuses
+
+`record` (and `record --attempt`), when a budget applies to the change it is about to store, adds the usage of this change to the
+total of its scope and **refuses with `budget-exhausted`** when the sum is **over** the limit (equal is allowed); nothing is
+stored and the branch does not move. The refusal carries `scope`, `unit`, `limit`, `spent` (before this change), `this` (what
+this change adds), `skipped` and `unrecorded`. Which budgets apply: the branch's (the branch `record` moves), and the issue's
+(the intent's `--intent-issue`, when it names an issue that has a budget by its whole id or by a prefix that is one). Both are
+asked; the first over is the one named. A change with no usage adds 0 and is **not** refused, even if the scope is already
+over: refusing it would stop the person who has to record the note that explains the overspend, and 27.1 says what an agent that
+omits usage does. `replay` and `revert` record no usage and are not refused.
+
+**Built (slice 2, `vcsbudget.ask`, called by `vcsrecord.changed` before the gate runs):** the refusal is the tag `budget-exhausted` with the
+members above; it is asked also under `--dry-run`, which then says what the record would; a change with no `--usage-*` is not asked at all;
+a budget whose record is not sound, or whose key is no longer a budgeter, refuses **`budget-invalid`** (it fails closed: an unsound budget
+must not switch itself off); an issue is found among the budgets by the prefix the intent names (the first match); the branch's budget is
+not asked for an attempt, which is on no branch (27.1). `replay` and `revert` pass no usage and are never asked.
+
+The ask reads one ref per budget (a scope with no budget costs the one miss) and walks as 27.2 says. Because `since` bounds the
+branch walk and an issue's walk is the changes that name it, the cost is the 0.05 ms a change measured above, paid on the
+changes of the scope.
+
+### 27.5 Commands
+
+| command | what it does |
+|---|---|
+| `budget allow KEY` / `budget allow --list` | adds a key to `budgeters` (the file `.cancho/vcs/budgeters`, one key to a line); lists them |
+| `budget set SCOPE --unit U --limit L --key NAME` | writes the signed record; refuses `budget-not-allowed`, `bad-argument` (a scope that is none, a unit, a limit not of its form: a whole number of at most 18 digits for `tokens` and `calls`, a decimal of at most 32 bytes for a cost; PRICES is 1 to 64 letters, digits, `-`, `_`, `.`), `issue-not-found`, `bad-revision` (a branch with no change), `ref-moved` |
+| `budget show SCOPE` | the record, and `spent`, `skipped`, `unrecorded`, `remaining` read now |
+| `budget list` | every budget, by scope, each with `spent` and `remaining` (one walk each, bounded as 27.4) |
+| `budget clear SCOPE --key NAME` | the ref is deleted; the log keeps it; `budget-not-found` when there is none |
+
+A sum that would pass 32 bytes is refused `bad-argument` by `show` and `list` (nothing is rounded); a record that is not sound is `budget-invalid`.
+
+### 27.6 What this does not claim
+
+* **It is a bound on recorded usage.** An agent that records no usage, or records a low one, is not stopped (27.1).
+* **It does not meter.** The store learns of spend at `record`, after the model calls were made: a change may take a scope
+  over the limit by one change's usage before the next is refused. The refusal is of the **next** record, not of the spend.
+* **A signed record is believed as far as `budgeters` is** (27.3), and `budgeters` is a file of the store.
+* **Two agents recording at once** each see the total before the other: the branch's compare-and-swap (section 5) makes one
+  `ref-moved`, so a branch budget is not passed by a race; an **issue** budget can be, by one change per racing agent, because
+  two branches are two refs. Closing that needs a lock on the budget, which is **not designed here**.
+* **Money is the caller's number** in the table's unit (section 19). Nothing here knows a price.
+
+### 27.7 Slices, and what each measures
+
+1. **Built** (`vcsbudget.cho`, `vcsbudgetsum.cho`, test `vcs_budget`). The object: `budget allow|set|show|list|clear`, the signed record, `budget-not-allowed`, the sums of 27.1 (`tokens`, `calls`,
+   `cost:PRICES` with exact decimal addition), `verify` of the budget refs. **Measures:** the size of a record, `show` over a
+   branch of 2000 changes and over an issue with 200 changes and 50 attempts, and that decimal addition is exact on the
+   corner cases (a carry, 32 bytes, two tables). **Measured** *(2026-12-12, Linux x86-64, as processes)*: a record of a branch scope
+   is **360 bytes** in the store (the 217-byte signed tail is most of it); `budget show branch main` over **2000 changes** with usage
+   takes **32 ms** (0.016 ms a change, a third of the 0.05 ms measured above, because only the intent's usage is read and nothing is
+   printed per change), and `budget show issue ID` over **200 changes that name the issue and 50 attempts** on a branch of 2000
+   changes takes **37 ms** (the chains are walked until they meet a change an earlier chain walked, so the 2000 are walked once).
+   `0.99 + 0.01 + 9999999999999999999999999999.99` is `10000000000000000000000000000.99` (32 bytes, exact), and one more
+   29-digit cost passes 32 bytes and is refused, not rounded; two price tables are two sums (`skipped` says how many changes
+   were of the other). The test also shows an attempt counted once, a change that names the issue by a 12-digit prefix counted, and
+   one that names another issue not counted.
+2. **Built** (test `vcs_budget_record`). `record` and `record --attempt` refuse with `budget-exhausted` (27.4): both scopes, `this`, `skipped`, `unrecorded`,
+   replays and reverts untouched. **Measured** *(2026-12-12, Linux x86-64, as processes, the 20 records after 1980 changes with usage)*: a `record` with
+   no budget takes **5 ms**, with a branch budget set at the first change **32 ms**: **27 ms more** at 2000 changes, which is `budget show`'s
+   walk (0.016 ms a change) and grows with the changes since `since`; a budget set at the tip walks nothing. A branch that is long-lived and
+   budgeted should have the budget set again by `clear` and `set`, which starts the count at the new tip.
+3. A lock for the issue-budget race (27.6), and `log` summing usage with `--sum`, if the first two show they are wanted.
+
+Refusal tags, all built: `budget-exhausted`, `budget-not-allowed`, `budget-not-found`, `budget-invalid`.

@@ -27,7 +27,7 @@ q a record --all --time 100 --author "$AUTH" --intent-prompt base
 printf '4242424242424242424242424242424242424242424242424242424242424242\n' > seed.txt
 q a keys new agent --seed-file ../seed.txt
 
-iv "I1 open" issue open --title "f.txt says two" --body "the file must say two" --proof "gate test:f" --proof "gate check $KEY" --source gh:alpibrusl/cancho#1 --time 300
+iv "I1 open" issue open --title "f.txt says two" --body "the file must say two" --proof "gate test-f" --proof "gate check $KEY" --source gh:alpibrusl/cancho#1 --time 300
 ID=$(sed -n 's/.*"id": "\([0-9a-f]*\)".*/\1/p' a/../out.txt | head -1)
 iv "I1 open without a proof" issue open --title "later" --time 301
 iv "I2 no title" issue open --time 302
@@ -39,7 +39,7 @@ iv "I2 a key that is not there" issue open --title t --key nobody --time 307
 
 iv "I3 show" issue show "$ID"
 iv "I3 list" issue list
-iv "I4 amend" issue amend "$ID" --proof "gate test:g" --time 400
+iv "I4 amend" issue amend "$ID" --proof "gate test-g" --time 400
 iv "I4 show after amend" issue show "$ID"
 iv "I4 amend to nothing" issue amend "$ID" --time 401
 iv "I4 amend with a bad line" issue amend "$ID" --proof "gate" --time 402

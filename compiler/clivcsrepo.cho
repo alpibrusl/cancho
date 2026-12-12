@@ -34,6 +34,7 @@ import selfhost.vcsattempt;
 import selfhost.vcsclaim;
 import selfhost.vcsshare;
 import selfhost.vcsgate;
+import selfhost.vcsbudget;
 import selfhost.vcsissue;
 import selfhost.vcsproposal;
 import selfhost.vcsgrant;
@@ -1549,7 +1550,7 @@ fn branch_create[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, 
         } else {
             borrow full as &fb in {
                 borrow id as &ib in {
-                    let name = args_name(args, options);
+                    let name = arg(args, options.name_at);
                     let existing = vcsstore.read_ref(heap, vcs, buffer.bytes(fb));
                     let (have, es, ee) = vcsstore.parts(existing);
                     var same = false;
@@ -1588,11 +1589,6 @@ fn branch_create[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, 
     return code;
 }
 
-// The branch name the command was given, as written (the second word).
-fn args_name[&a](args: &a Args, options: opts.Options) -> [args] &a [byte] {
-    return arg(args, options.name_at);
-}
-
 // `branch delete NAME --expect REV`.
 fn branch_delete[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, clock: &c Clock) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
     let named = branch_ref(heap, io, args, options);
@@ -1603,7 +1599,7 @@ fn branch_delete[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, 
     }
     var code = 0;
     var finished = false;
-    let name = args_name(args, options);
+    let name = arg(args, options.name_at);
     // The checked-out branch cannot be deleted.
     let heads = vcsrepo.head_ref(heap, vcs);
     let (headref, hs, he) = vcsstore.parts(heads);
@@ -1755,7 +1751,7 @@ fn import_prepare[&h, &i, &a, &f, &c](heap: &!h Heap, io: &!i Io, args: &a Args,
 // Whether `cancho vcs SUB` is this module's: `init`, `show`, `branch`, `status` and `restore` are; `log` is unless `--store` is named or no repository is in reach of the current directory (the Rust command's rule: `Repo::exists_at(".")`).
 pub fn routes[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock) -> [heap, err_write, args, fs_read(""), exec(""), clock, poll, dir_read, dir_write, file_read] bool {
     let sub = arg(args, 2);
-    if bytes.equal(sub, "init") || bytes.equal(sub, "show") || bytes.equal(sub, "branch") || bytes.equal(sub, "status") || bytes.equal(sub, "restore") || bytes.equal(sub, "switch") || bytes.equal(sub, "apply") || bytes.equal(sub, "record") || bytes.equal(sub, "revert") || bytes.equal(sub, "diff") || bytes.equal(sub, "blame") || bytes.equal(sub, "verify") || bytes.equal(sub, "unlock") || bytes.equal(sub, "attest") || bytes.equal(sub, "attestations") || bytes.equal(sub, "keys") || bytes.equal(sub, "replay") || bytes.equal(sub, "cat") || bytes.equal(sub, "tree") || bytes.equal(sub, "claim") || bytes.equal(sub, "push") || bytes.equal(sub, "pull") || bytes.equal(sub, "gate") || bytes.equal(sub, "proposal") || bytes.equal(sub, "issue") {
+    if bytes.equal(sub, "init") || bytes.equal(sub, "show") || bytes.equal(sub, "branch") || bytes.equal(sub, "status") || bytes.equal(sub, "restore") || bytes.equal(sub, "switch") || bytes.equal(sub, "apply") || bytes.equal(sub, "record") || bytes.equal(sub, "revert") || bytes.equal(sub, "diff") || bytes.equal(sub, "blame") || bytes.equal(sub, "verify") || bytes.equal(sub, "unlock") || bytes.equal(sub, "attest") || bytes.equal(sub, "attestations") || bytes.equal(sub, "keys") || bytes.equal(sub, "replay") || bytes.equal(sub, "cat") || bytes.equal(sub, "tree") || bytes.equal(sub, "claim") || bytes.equal(sub, "push") || bytes.equal(sub, "pull") || bytes.equal(sub, "gate") || bytes.equal(sub, "proposal") || bytes.equal(sub, "issue") || bytes.equal(sub, "budget") {
         return true;
     }
     if bytes.equal(sub, "import-git") || bytes.equal(sub, "export-git") {
@@ -1864,6 +1860,9 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
     } else if bytes.equal(verb, "issue") {
         which = 26;
         name = "issue";
+    } else if bytes.equal(verb, "budget") {
+        which = 27;
+        name = "budget";
     } else if bytes.equal(verb, "push") || bytes.equal(verb, "pull") {
         which = 23;
         name = "pull";
@@ -1964,6 +1963,8 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                                 code = vcsproposal.proposal_in(heap, io, args, vd, options, clock);
                                             } else if which == 26 {
                                                 code = vcsissue.issue_in(heap, io, args, vd, options, clock);
+                                            } else if which == 27 {
+                                                code = vcsbudget.budget_in(heap, io, args, vd, options, clock);
                                             } else if which == 23 {
                                                 code = vcsshare.share_in(heap, io, args, fs, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 11 {

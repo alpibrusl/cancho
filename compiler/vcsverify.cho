@@ -19,6 +19,7 @@ import selfhost.jsonread;
 import selfhost.jsonwrite;
 import selfhost.vcsapply;
 import selfhost.vcsattest;
+import selfhost.vcsbudget;
 import selfhost.vcschain;
 import selfhost.vcschange;
 import selfhost.vcsobj;
@@ -570,6 +571,11 @@ pub fn verify_command[&h, &d, &p, &s](heap: &!h Heap, vcs: &d Dir, vcspath: &p [
         chain_problems = buffer.append(heap, chain_problems, buffer.bytes(ipb));
     }
     buffer.drop(heap, issue_problems);
+    let (budget_problems, budgets) = vcsbudget.check_all(heap, vcs, scratch);
+    borrow budget_problems as &bpb in {
+        chain_problems = buffer.append(heap, chain_problems, buffer.bytes(bpb));
+    }
+    buffer.drop(heap, budget_problems);
     borrow chain_problems as &cp in {
         let lines = buffer.bytes(cp);
         var at = 0;

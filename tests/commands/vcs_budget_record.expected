@@ -1,0 +1,330 @@
+== R1 within the limit
+{
+  "branch": "main",
+  "change": "8466adc1d47c25c127cf4fe9f35064c48abefb1c85bb3c3e7b48613cba6accde",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "two",
+    "usage": {"input_tokens":60,"output_tokens":20}
+  },
+  "ok": true,
+  "parents": [
+    "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "9aa22dbd4ce4f947b2c677bd98ae67c9f10fccfb233338477cd8f20d819c8403",
+  "unchanged": false
+}
+exit 0
+== R1 up to the limit is allowed
+{
+  "branch": "main",
+  "change": "251b59dc4fe89d634910b788567d4b8333557c214024d8b10c9a139b4c845afa",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "three",
+    "usage": {"output_tokens":20}
+  },
+  "ok": true,
+  "parents": [
+    "8466adc1d47c25c127cf4fe9f35064c48abefb1c85bb3c3e7b48613cba6accde"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "7023ad7e4db08d378ecd3cb16986cdc121f01e3ceb782329de6b4d8f0a7465b9",
+  "unchanged": false
+}
+exit 0
+changes: 3
+== R1 one over is refused
+{
+  "ok": false,
+  "refused": {
+    "message": "this change would take the budget over its limit",
+    "tag": "budget-exhausted",
+    "scope": "branch main",
+    "unit": "tokens",
+    "limit": "100",
+    "spent": "100",
+    "this": "1",
+    "skipped": 0,
+    "unrecorded": 0
+  }
+}
+exit 1
+changes: 3
+== R2 no usage is not refused
+{
+  "branch": "main",
+  "change": "e4c8b6ea0a4b7df34808a3f302fb06988f1d6d8fa7ab1cf67a02507d8a92e7ed",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "four-note"
+  },
+  "ok": true,
+  "parents": [
+    "251b59dc4fe89d634910b788567d4b8333557c214024d8b10c9a139b4c845afa"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "5eeab508fba0f83546bddde7b02a323e5d7d1aa0ea91fd3c6cac28e066347ff0",
+  "unchanged": false
+}
+exit 0
+== R2 a usage of the calls the unit does not count adds nothing
+{
+  "branch": "main",
+  "change": "0d7ab70472f534aa51a670d474813ae8e0d8dbaa7d691d75a239ac962a7b0e3f",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "five",
+    "usage": {"calls":9}
+  },
+  "ok": true,
+  "parents": [
+    "e4c8b6ea0a4b7df34808a3f302fb06988f1d6d8fa7ab1cf67a02507d8a92e7ed"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "47941af1c27d9ad50a2239567d8b5b6e8d9e628c91ea26b93dab7d5696a51df4",
+  "unchanged": false
+}
+exit 0
+== R4 dry run says the same
+{
+  "ok": false,
+  "refused": {
+    "message": "this change would take the budget over its limit",
+    "tag": "budget-exhausted",
+    "scope": "branch main",
+    "unit": "tokens",
+    "limit": "100",
+    "spent": "100",
+    "this": "5",
+    "skipped": 0,
+    "unrecorded": 2
+  }
+}
+exit 1
+== R3 an issue budget by its id
+{
+  "branch": "main",
+  "change": "fe02ec53bf24cb00eb2d5034cb3e1dc200b2282ae0af7f6c74a45cf82a527251",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "issue": "41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+    "prompt": "six",
+    "usage": {"input_tokens":30}
+  },
+  "ok": true,
+  "parents": [
+    "0d7ab70472f534aa51a670d474813ae8e0d8dbaa7d691d75a239ac962a7b0e3f"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "8025b8cc3893b719f31b7cf7aa2c1db48a4b5abc8d3d175e20c24c526c598744",
+  "unchanged": false
+}
+exit 0
+== R3 by a prefix of the id: over
+{
+  "ok": false,
+  "refused": {
+    "message": "this change would take the budget over its limit",
+    "tag": "budget-exhausted",
+    "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+    "unit": "tokens",
+    "limit": "50",
+    "spent": "30",
+    "this": "21",
+    "skipped": 0,
+    "unrecorded": 0
+  }
+}
+exit 1
+== R3 another issue is not asked
+{
+  "branch": "main",
+  "change": "63acb8da99a5b40b7ae57fcf0ef5da643b6e434f96c33766d7d43d381be3421b",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "issue": "other",
+    "prompt": "seven",
+    "usage": {"input_tokens":5000}
+  },
+  "ok": true,
+  "parents": [
+    "fe02ec53bf24cb00eb2d5034cb3e1dc200b2282ae0af7f6c74a45cf82a527251"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "07aa66f92a14dedc6eb1e98e09a097f4d67c6cc9ab92237727bf7ccacb84ac7a",
+  "unchanged": false
+}
+exit 0
+== R3 an attempt counts against the issue
+{
+  "ok": false,
+  "refused": {
+    "message": "this change would take the budget over its limit",
+    "tag": "budget-exhausted",
+    "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+    "unit": "tokens",
+    "limit": "50",
+    "spent": "30",
+    "this": "21",
+    "skipped": 0,
+    "unrecorded": 0
+  }
+}
+exit 1
+== R3 an attempt within it
+{
+  "attempt": {"change":"202692be54112aea4e33ccaab5430aebea58f4aad7182bac514cdb3eac5393cb","number":1,"ref":"attempts/try-one/1","task":"try-one"},
+  "ok": true,
+  "outcome": "open"
+}
+exit 0
+== R3 the issue spent
+{
+  "action": "show",
+  "command": "budget",
+  "scope": "issue 41237904a18b3ce91ce368c23094c063510173390b2f1c74a60d8c632bc68bd5",
+  "unit": "tokens",
+  "limit": "50",
+  "spent": "50",
+  "skipped": 0,
+  "unrecorded": 0,
+  "remaining": "0",
+  "over": false,
+  "ok": true
+}
+exit 0
+== R6 a cost in usd adds nothing to eur
+{
+  "branch": "main",
+  "change": "b9d414daf2b56fb7ab455950d0e068b7040308da4838804e7184359b46296026",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "nine",
+    "usage": {"cost":"50.00","prices":"usd"}
+  },
+  "ok": true,
+  "parents": [
+    "63acb8da99a5b40b7ae57fcf0ef5da643b6e434f96c33766d7d43d381be3421b"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "06ae937e05503d3bf160bd46c291baa3be93c9db964212af42e81bbe97b869d8",
+  "unchanged": false
+}
+exit 0
+== R6 eur up to the limit
+{
+  "branch": "main",
+  "change": "c24c4c55d10b5f2e972466a974ad23429e74df98ab77618af3fc65681a26c072",
+  "decls": [],
+  "dry_run": false,
+  "edits": 1,
+  "gate": {
+    "checked": [],
+    "ran": true
+  },
+  "intent": {
+    "prompt": "ten",
+    "usage": {"cost":"1.00","prices":"eur"}
+  },
+  "ok": true,
+  "parents": [
+    "b9d414daf2b56fb7ab455950d0e068b7040308da4838804e7184359b46296026"
+  ],
+  "recorded": true,
+  "touched": [
+    "f.txt"
+  ],
+  "tree": "ecd52a259b58b5e24ffb570cd6d91d46dd139fe5a4bf1bb436407f4b355b26a5",
+  "unchanged": false
+}
+exit 0
+== R6 eur over
+{
+  "ok": false,
+  "refused": {
+    "message": "this change would take the budget over its limit",
+    "tag": "budget-exhausted",
+    "scope": "branch main",
+    "unit": "cost:eur",
+    "limit": "1.00",
+    "spent": "1.00",
+    "this": "0.01",
+    "skipped": 1,
+    "unrecorded": 0
+  }
+}
+exit 1
+== R5 a budget whose key is no budgeter refuses
+{
+  "ok": false,
+  "refused": {
+    "message": "the budget on this scope is not sound: its record is not one, its signature does not hold, or its key is not a budgeter",
+    "tag": "budget-invalid"
+  }
+}
+exit 1

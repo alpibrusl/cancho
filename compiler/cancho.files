@@ -148,6 +148,8 @@ vcsassemble.cho
 vcsattempt.cho
 vcsattest.cho
 vcsblame.cho
+vcsbudget.cho
+vcsbudgetsum.cho
 vcschain.cho
 vcschange.cho
 vcsclaim.cho
