@@ -822,7 +822,7 @@ Both are **fast-forward only**: a push or pull that would drop a change is refus
 says what the pusher believes the remote branch is (`absent` for none): the CAS then holds the caller's view, not just the store's, so an agent that
 read the remote an hour ago cannot overwrite what was pushed since. Without it the push expects what it read a moment earlier, which still makes a
 race between two pushers safe: **exactly one wins, the other gets `ref-moved`, and nothing is overwritten silently.** Both answer
-`{"branch", "command", "from", "ok", "remote", "to", "copied": {"blobs", "changes", "trees"}}`; `--time T` pins the time of the ref log line, as for `record`.
+`{"branch", "command", "from", "ok", "remote", "to", "copied": {"attestations", "blobs", "changes", "trees"}}`; `--time T` pins the time of the ref log line, as for `record`.
 
 **`pull` moves the ref, not the files.** When BRANCH is the checked-out branch the answer says `"working_copy": "stale"`; `restore .` brings the
 files, and `status` reports the difference until it does. Materialising is left, so `pull` never touches a working copy that holds edits.
@@ -832,7 +832,7 @@ cheap "has this object" in the store, so a push reads and rehashes each object i
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
 chain beside it does not), `clone`, `fetch` with remote-tracking refs, named remotes (`remote add`), the HTTP remote, and materialising on `pull`.
 
-## 24. A branch gate that runs a command (#899) *(slices 1a, 1b, 2a and 2b built: `gate set|show|clear|run`, `record`, `revert` and `replay` run the gate before the branch moves, a pass is cached, and `mode merge` is checked at every move of the branch; `merge`, `push` and `pull` do not yet run a missing gate)*
+## 24. A branch gate that runs a command (#899) *(slices 1a, 1b, 2a, 2b and 3a built: `gate set|show|clear|run`, `record`, `revert` and `replay` run the gate before the branch moves, a pass is cached, and `mode merge` is checked at every move of the branch; `push` and `pull` carry the attestation chains and the pass; `merge`, `push` and `pull` do not run a missing gate; a policy carried by the parent change is not built)*
 
 Section 3 says a branch moves only to a change whose tree passes the branch's gate, and section 8 R2 left the heavier
 commands open. Today the gate is `cancho check` over the touched `.cho` files; "the tests pass" is CI's word, which a
@@ -909,7 +909,7 @@ what the program could have done.
   and `revert` on the branch are refused, and so is every command that moves it by `update_ref`: `branch create`,
   `switch --create`, `push`, `pull`, `import-git` and the raw `ref-cas`. `proposal merge` (`update_ref_approved`) asks the
   attestation itself (`gate-not-passed`, section 22). **Not built:** `merge`, `push` and `pull` running a missing gate on the
-  result (they refuse instead); the marker is the store's note of an attestation, not the attestation, so a gate renamed
+  result (they refuse instead; `push` and `pull` do carry a pass that exists, slice 3a); the marker is the store's note of an attestation, not the attestation, so a gate renamed
   or redeclared under the same name keeps the passes of the old one until `gate clear`. This is
   R2's asynchronous form: an agent records on `attempts/…` (no gate, §20), `gate run REV` runs it where it is cheap to
   wait, and the move onto `main` is the check.
@@ -977,7 +977,14 @@ of slice 1.
 2b. **Built** (`vcs_gate_merge`): `gate set --mode merge`, the `gatepass` marker, and the check in `vcsstore.update_ref` (the list of movers is 24.3's). **Measured**
    *(2026-12-12, Linux x86-64, as processes)*: `branch create` takes about **3 ms** onto a merge-gated branch and about **4 ms** onto an ungated one: the check is one directory open and one file read, below what the process measures.
    The transcript has 4 `gate-not-attested` refusals (a record, a branch onto an unattested change, one after a failed gate, a pass of another gate), a pass that lets the branch move, a failing gate that does not, and a record-mode gate that is not asked.
-3. A policy carried by the parent change (24.1's stronger form), and attestation exchange for `push` (#1014).
+3a. **Built** (`vcs_share_attest`; #1014): `push` and `pull` copy the attestation chain of every change moved (`attest/CHANGE` and its objects, each with the output blob it names) when the receiving store has **no**
+   chain for that change, and set the chain's ref last; a chain the receiver already has is neither merged nor replaced, so a gate run on both sides keeps two chains. When the receiving branch's gate is in `merge`
+   mode and the chain of the new head holds a passing record of the gate of that name (`vcsattest.examined`), `gatepass/HEAD` is written before the ref moves, so a pass travels with the change; otherwise the move is
+   refused `gate-not-attested`. The document says how many attestations were copied (`copied.attestations`, 0 when none). **This trusts the sender's record as far as the store trusts an unsigned one (section 11):**
+   a sender can write any chain; a receiver that wants more requires signed changes (`keys require`). **Measured** *(2026-12-13, Linux x86-64, as processes)*: a first push of 303 changes (no attestations) takes
+   **342 ms** against **317 ms** without the chain step (0.08 ms a change, one ref read each), and a push of one more change over them **16 ms** against **18 ms**. The transcript has a push that copies 2 chains
+   onto a merge-gated branch and notes the pass, the same push again (0), a push of unattested changes and a push of another gate's pass (both refused `gate-not-attested`), and a pull that notes the pass.
+3b. A policy carried by the parent change (24.1's stronger form): **not built**; it needs a decision on where the policy lives in the tree and how a root change is gated, and is left open on #899.
 
 ### 24.7 What this does not do
 

@@ -17,38 +17,8 @@ import selfhost.clivcsout;
 import selfhost.jsonwrite;
 import selfhost.vcsobj;
 import selfhost.vcsrepo;
+import selfhost.vcsshareatt as shareatt;
 import selfhost.vcsstore;
-
-// Whether the store `vcs` has the object `id` of kind `kind`.
-fn has[&h, &d, &s, &k, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], kind: &k [byte], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] bool {
-    let got = vcsstore.get(heap, vcs, scratch, kind, id);
-    let (data, status, errno) = vcsstore.parts(got);
-    buffer.drop(heap, data);
-    return status == 0;
-}
-
-// The object `id` of kind `kind` copied from `from` into `to`: the status and errno.
-fn copy_one[&h, &f, &t, &s, &k, &i](heap: &!h Heap, from: &f Dir, to: &t Dir, scratch: &!s [int], kind: &k [byte], id: &i [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int) {
-    let got = vcsstore.get(heap, from, scratch, kind, id);
-    let (data, gs, ge) = vcsstore.parts(got);
-    if gs != 0 {
-        buffer.drop(heap, data);
-        return (gs, ge);
-    }
-    var status = 0;
-    var errno = 0;
-    borrow data as &db in {
-        let put = vcsstore.put(heap, to, scratch, kind, buffer.bytes(db), now);
-        let (pid, ps, pe) = vcsstore.parts(put);
-        buffer.drop(heap, pid);
-        if ps != 0 {
-            status = ps;
-            errno = pe;
-        }
-    }
-    buffer.drop(heap, data);
-    return (status, errno);
-}
 
 // The blobs of the tree `tree_id` that `to` lacks, copied: the status, the errno and how many were copied.
 fn copy_blobs[&h, &f, &t, &s, &i](heap: &!h Heap, from: &f Dir, to: &t Dir, scratch: &!s [int], tree_id: &i [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int, int) {
@@ -69,8 +39,8 @@ fn copy_blobs[&h, &f, &t, &s, &i](heap: &!h Heap, from: &f Dir, to: &t Dir, scra
         }
         while at >= 0 && status == 0 {
             let blob = vcsobj.entry_blob(tree, at);
-            if !has(heap, to, scratch, "blob", blob) {
-                let (cs, ce) = copy_one(heap, from, to, scratch, "blob", blob, now);
+            if !shareatt.holds(heap, to, scratch, "blob", blob) {
+                let (cs, ce) = shareatt.copy_object(heap, from, to, scratch, "blob", blob, now);
                 if cs != 0 {
                     status = cs;
                     errno = ce;
@@ -97,7 +67,7 @@ fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir, sc
     while at + 64 <= len(ids) && status == 0 {
         let id = ids[at..at + 64];
         at = at + 64;
-        if !has(heap, to, scratch, "change", id) {
+        if !shareatt.holds(heap, to, scratch, "change", id) {
             let found = vcsrepo.tree_id_of(heap, from, scratch, id);
             let (tid, ts, te) = vcsstore.parts(found);
             if ts != 0 {
@@ -111,8 +81,8 @@ fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir, sc
                         status = bs;
                         errno = be;
                     } else {
-                        if !has(heap, to, scratch, "tree", buffer.bytes(tb)) {
-                            let (xs, xe) = copy_one(heap, from, to, scratch, "tree", buffer.bytes(tb), now);
+                        if !shareatt.holds(heap, to, scratch, "tree", buffer.bytes(tb)) {
+                            let (xs, xe) = shareatt.copy_object(heap, from, to, scratch, "tree", buffer.bytes(tb), now);
                             if xs != 0 {
                                 status = xs;
                                 errno = xe;
@@ -121,7 +91,7 @@ fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir, sc
                             }
                         }
                         if status == 0 {
-                            let (cs, ce) = copy_one(heap, from, to, scratch, "change", id, now);
+                            let (cs, ce) = shareatt.copy_object(heap, from, to, scratch, "change", id, now);
                             if cs != 0 {
                                 status = cs;
                                 errno = ce;
@@ -138,12 +108,14 @@ fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir, sc
     return (status, errno, changes, trees, blobs);
 }
 
-// The document of a move: `{"branch", "command", "copied": {blobs, changes, trees}, "from", "ok", "remote", "to"}` and `"working_copy": "stale"` when the local branch is checked out.
-fn said[&h, &i, &c, &b, &p, &f, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, stale: bool) -> [heap, io_write] int {
+// The document of a move: `{"branch", "command", "copied": {attestations, blobs, changes, trees}, "from", "ok", "remote", "to"}` and `"working_copy": "stale"` when the local branch is checked out.
+fn said[&h, &i, &c, &b, &p, &f, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, atts: int, stale: bool) -> [heap, io_write] int {
     var o = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, true, "branch"), branch);
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "command"), command);
-    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "copied"), "{\"blobs\":");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "copied"), "{\"attestations\":");
+    o = buffer.push_nat(heap, o, atts);
+    o = buffer.append(heap, o, ",\"blobs\":");
     o = buffer.push_nat(heap, o, blobs);
     o = buffer.append(heap, o, ",\"changes\":");
     o = buffer.push_nat(heap, o, changes);
@@ -208,7 +180,7 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
                 } else if given && !(bytes.equal(want, "absent") && ds == 2 || ds == 0 && bytes.equal(didt, want)) {
                     code = moved(heap, io, command, ref, didt, want);
                 } else if ds == 0 && bytes.equal(didt, sidt) {
-                    code = said(heap, io, command, branch, path, didt, sidt, 0, 0, 0, false);
+                    code = said(heap, io, command, branch, path, didt, sidt, 0, 0, 0, 0, false);
                 } else {
                     let walked = vcsrepo.history(heap, src, s, sidt);
                     let (ids, hs, he) = vcsstore.parts(walked);
@@ -220,8 +192,17 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
                             code = clivcsout.refused_with(heap, io, command, "the destination branch has changes the source lacks: a move is a fast-forward only", "remote-diverged", "current", didt);
                         } else {
                             let (cs, ce, changes, trees, blobs) = copy_closure(heap, src, dst, s, idst, now);
-                            if cs != 0 {
-                                code = failed(heap, io, command, cs, ce);
+                            var atts = 0;
+                            var ast = cs;
+                            var ae = ce;
+                            if cs == 0 {
+                                let (xs, xe, xn) = shareatt.carry(heap, src, dst, s, idst, branch, sidt, now);
+                                ast = xs;
+                                ae = xe;
+                                atts = xn;
+                            }
+                            if ast != 0 {
+                                code = failed(heap, io, command, ast, ae);
                             } else {
                                 var expect = vcsstore.expect_id();
                                 if ds == 2 {
@@ -257,7 +238,7 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
                                         }
                                         buffer.drop(heap, hr);
                                     }
-                                    code = said(heap, io, command, branch, path, didt, sidt, changes, trees, blobs, stale);
+                                    code = said(heap, io, command, branch, path, didt, sidt, changes, trees, blobs, atts, stale);
                                 }
                             }
                         }

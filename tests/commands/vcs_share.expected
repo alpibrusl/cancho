@@ -2,7 +2,7 @@
 {
   "branch": "main",
   "command": "push",
-  "copied": {"blobs":1,"changes":1,"trees":1},
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
   "from": null,
   "ok": true,
   "remote": "../b",
@@ -28,7 +28,7 @@ exit 0
 {
   "branch": "main",
   "command": "push",
-  "copied": {"blobs":0,"changes":0,"trees":0},
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
   "from": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
   "ok": true,
   "remote": "../b",
@@ -52,7 +52,7 @@ exit 1
 {
   "branch": "main",
   "command": "push",
-  "copied": {"blobs":1,"changes":1,"trees":1},
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
   "from": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
   "ok": true,
   "remote": "../b",
@@ -121,7 +121,7 @@ exit 1
 {
   "branch": "main",
   "command": "pull",
-  "copied": {"blobs":3,"changes":3,"trees":3},
+  "copied": {"attestations":0,"blobs":3,"changes":3,"trees":3},
   "from": null,
   "ok": true,
   "remote": "../a",
@@ -158,7 +158,7 @@ exit 0
 {
   "branch": "main",
   "command": "pull",
-  "copied": {"blobs":0,"changes":0,"trees":0},
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
   "from": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
   "ok": true,
   "remote": "../a",
@@ -303,7 +303,7 @@ exit 0
 {
   "branch": "main",
   "command": "push",
-  "copied": {"blobs":0,"changes":0,"trees":0},
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
   "from": null,
   "ok": true,
   "remote": "../e",

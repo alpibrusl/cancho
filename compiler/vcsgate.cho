@@ -692,7 +692,7 @@ fn cache_hit[&h, &d, &s, &k, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [
 }
 
 // A pass of the gate `gate` on `change` noted (`gatepass/CHANGE`): what a merge-mode branch asks of a move (`vcsstore.update_ref`).
-fn pass_keep[&h, &d, &c, &g](heap: &!h Heap, vcs: &d Dir, change: &c [byte], gate: &g [byte]) -> [heap, dir_read, dir_write, file_write] int {
+pub fn pass_keep[&h, &d, &c, &g](heap: &!h Heap, vcs: &d Dir, change: &c [byte], gate: &g [byte]) -> [heap, dir_read, dir_write, file_write] int {
     var errno = 0;
     match vcsstore.walk(vcs, "gatepass", true) {
         DirOpened::Ok(c0) => {
