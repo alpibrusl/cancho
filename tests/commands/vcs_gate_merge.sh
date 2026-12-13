@@ -26,7 +26,7 @@ mkdir a
 printf 'one\n' > a/f.txt
 q a init
 q a record --all --time 100 --author "$AUTH" --intent-prompt base
-vin a "M1 a bad mode" gate set main --exec /bin/true --name tests --mode never
+vin a "M1 a bad mode" gate set main --exec /bin/sh --arg -c --arg true --name tests --mode never
 vin a "M1 a merge-mode gate" gate set main --exec /bin/sh --arg -c --arg "echo run >> $COUNT; test \"\$(cat f.txt)\" != bad" --name tests --mode merge --timeout 10
 
 printf 'two\n' > a/f.txt
@@ -49,8 +49,8 @@ CB=$(sed -n 's/.*"change": *"\([0-9a-f]*\)".*/\1/p' quiet.txt | head -1)
 q a gate set rel2 --exec /bin/sh --arg -c --arg "echo run >> $COUNT; test \"\$(cat f.txt)\" != bad" --name tests --mode merge --timeout 10
 vin a "M6 a failing gate" gate run rel2 --change "$CB" --time 320
 vin a "M6 the branch is still refused" branch create rel2 --from "$CB"
-q a gate set rel3 --exec /bin/true --name other --mode merge
+q a gate set rel3 --exec /bin/sh --arg -c --arg true --name other --mode merge
 vin a "M7 a pass of another gate does not stand in" branch create rel3 --from "$CH"
-q a gate set plain --exec /bin/true --name p
+q a gate set plain --exec /bin/sh --arg -c --arg true --name p
 vin a "M8 a record-mode gate is not asked at a move" branch create plain --from "$CH"
 vin a "M9 verify" verify

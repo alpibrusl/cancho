@@ -26,25 +26,25 @@ for r in a b c d e; do
   q $r record --all --time 100 --author "$AUTH" --intent-prompt base
 done
 # The stores record the same base (same author, time and content), so they start from one change.
-q a gate set main --exec /bin/true --name tests --timeout 10
+q a gate set main --exec /bin/sh --arg -c --arg true --name tests --timeout 10
 printf 'two\n' > a/f.txt
 q a record --all --time 200 --author "$AUTH" --intent-prompt two
 printf 'three\n' > a/f.txt
 q a record --all --time 300 --author "$AUTH" --intent-prompt three
-q b gate set main --exec /bin/true --name tests --mode merge
+q b gate set main --exec /bin/sh --arg -c --arg true --name tests --mode merge
 vin a "A1 push onto a merge-gated branch" push ../b main
 echo "== A1 the receiving store holds the pass and the chain"
 ls b/.cancho/vcs/gatepass | wc -l | tr -d ' '
 (cd b && "$cancho" vcs attestations main --output json | grep -c '"status": 0')
 vin a "A2 the same push again" push ../b main
-q c gate set main --exec /bin/true --name other
+q c gate set main --exec /bin/sh --arg -c --arg true --name other
 printf 'two\n' > c/f.txt
 q c record --all --time 200 --author "$AUTH" --intent-prompt c-two
-q d gate set main --exec /bin/true --name tests --mode merge
+q d gate set main --exec /bin/sh --arg -c --arg true --name tests --mode merge
 vin c "A3 changes with no attestation are refused" push ../d main
-q d gate set main --exec /bin/true --name other2 --mode merge
+q d gate set main --exec /bin/sh --arg -c --arg true --name other2 --mode merge
 vin a "A4 a pass of another gate does not stand in" push ../d main
-q e gate set main --exec /bin/true --name tests --mode merge
+q e gate set main --exec /bin/sh --arg -c --arg true --name tests --mode merge
 vin e "A5 pull carries them the other way" pull ../a main
 echo "== A5 the pass is noted in the puller"
 ls e/.cancho/vcs/gatepass | wc -l | tr -d ' '
