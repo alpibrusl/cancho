@@ -42,7 +42,7 @@ never touches
 
 `split(world)` is the only place a program gets authority, and it gets all of it, once. `greet` says `[io_write]` because it was handed a borrowed `&!i Io`; a function nothing was given cannot print. More in [`examples/tour.cho`](examples/tour.cho), and `cancho agent-guidelines` prints [`AGENTS.md`](AGENTS.md), the one page for writing cancho.
 
-**Status: 0.1.2, pre-1.0.** Built from a committed seed with `clang` alone, and it reproduces itself byte for byte. Linux (x86-64, aarch64) and macOS (Apple silicon), with LLVM by default and its own backend (`--backend native`). It is still growing, and a dependency is a hash. What exists and how each part is checked is in [`docs/status.md`](docs/status.md); the roadmap says what is next.
+**Status: 0.1.2, pre-1.0.** Built from a committed seed with `clang` alone, and it reproduces itself byte for byte. Linux (x86-64, aarch64) and macOS (Apple silicon), with two backends: its own (`--backend native`), which on Linux needs no clang, no LLVM and no linker, and LLVM, the default, which makes the faster programs today. Making the native ones faster is work in progress ([`docs/native-gap.md`](docs/native-gap.md) has the measurements). It is still growing, and a dependency is a hash. What exists and how each part is checked is in [`docs/status.md`](docs/status.md); the roadmap says what is next.
 
 ## Install
 
@@ -51,11 +51,11 @@ curl -fsSL https://raw.githubusercontent.com/alpibrusl/cancho/main/scripts/insta
 cancho --version
 ```
 
-One file of about 1.2 MB in `~/.local/bin`, checked against its published sha256 and the commit it reports (that detects a damaged download; it does not authenticate who published it). Building a program needs `clang` 15 or newer and `cc`; name another with `cancho build ... --clang /path/to/clang`. To work on the compiler: `scripts/gate.sh` ([`docs/status.md`](docs/status.md) section 3).
+One file of about 1.2 MB in `~/.local/bin`, checked against its published sha256 and the commit it reports (that detects a damaged download; it does not authenticate who published it). On Linux that file is all you need: `cancho run hello.cho --std --backend native` builds and runs a program. The LLVM backend, and any build on macOS, also needs `clang` 15 or newer; name another with `cancho build ... --clang /path/to/clang`. To work on the compiler: `scripts/gate.sh` ([`docs/status.md`](docs/status.md) section 3).
 
 ### On a Raspberry Pi
 
-- **The compiler, on a Pi running Linux.** A Pi 4 or Pi 5 with the 64-bit Raspberry Pi OS is Linux on aarch64, which the release is built for. `sudo apt install clang`, then the install line above.
+- **The compiler, on a Pi running Linux.** A Pi 4 or Pi 5 with the 64-bit Raspberry Pi OS is Linux on aarch64, which the release is built for. The install line above, and `--backend native` when you build; `sudo apt install clang` if you want the LLVM backend too.
 - **A program with no Linux under it.** `cancho build --target aarch64-none-elf --emit obj` writes an object with no libc in it ([`docs/freestanding.md`](docs/freestanding.md)), and hardware is reached through two capabilities, [`Mmio`](docs/mmio.md) and [`Cpu`](docs/cpu.md). [cancho-os](https://github.com/alpibrusl/cancho-os) is a kernel built this way; it runs on a Pi 4 and a Pi 5, and its README has the steps for a card.
 
 ## Deliberately not here
@@ -65,10 +65,10 @@ No garbage collector, no destructors, no exceptions. No borrow checker (borrowin
 ### The compiler's whole surface
 
 ```sh
-cancho build <file.cho>... [-o <output>] [--emit exe|obj|ll] [--std] [--target aarch64-none-elf] [-l <name>]... [-L <path>]... [--clang <path>]
+cancho build <file.cho>... [-o <output>] [--emit exe|obj|ll] [--std] [--backend llvm|native] [--target aarch64-none-elf] [-l <name>]... [-L <path>]... [--clang <path>]
 cancho check <file.cho>... [--std] [--output json]   # refuse, or say nothing
-cancho run   <file.cho>... [--std] [-l <name>]... [-L <path>]...   # build, run, exit with the program's status
-cancho test  <file.cho>... [--std] [-l <name>]... [-L <path>]...   # run every `fn test_*`, one process each; exit 4 if one failed
+cancho run   <file.cho>... [--std] [--backend llvm|native] [-l <name>]... [-L <path>]...   # build, run, exit with the program's status
+cancho test  <file.cho>... [--std] [--backend llvm|native] [-l <name>]... [-L <path>]...   # run every `fn test_*`, one process each; exit 4 if one failed
 cancho satisfy <contract.cho> <candidate.cho> [--std]   # a contract's tests call the candidate; the verdict names the SigId
 cancho ids   <file.cho>... [--std]    # each declaration's content hash
 cancho ids   <file.cho>... [--std] --edges   # as JSON: what each declaration refers to, its file, lines and signature
