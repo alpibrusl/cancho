@@ -871,6 +871,15 @@ fn store[&h, &r, &d, &s, &t, &q, &c, &i, &b, &e, &x, &y, &g, &z, &ar, &xe, &ce](
     if has_branch && !attempt {
         buffer.drop(heap, gate_text);
         gate_text = vcsgate.declared(heap, vcs, branch);
+        // A merge-mode gate does not run on `record` (it asks its pass when the branch moves).
+        var merge_only = false;
+        borrow gate_text as &mtb in {
+            merge_only = vcsgate.merge_mode(buffer.bytes(mtb));
+        }
+        if merge_only {
+            buffer.drop(heap, gate_text);
+            gate_text = buffer.empty(heap, 0);
+        }
     }
     var gated_branch = false;
     borrow gate_text as &gtb in {

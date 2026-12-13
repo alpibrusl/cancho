@@ -73,20 +73,12 @@ pub fn declared[&h, &d, &b](heap: &!h Heap, vcs: &d Dir, branch: &b [byte]) -> [
 
 // The value of the first line `KEY VALUE` of `text` whose key is `key`, else nothing.
 fn value_in[&t, &k](text: &t [byte], key: &k [byte]) -> [] &t [byte] {
-    var at = 0;
-    while at < len(text) {
-        let stop = bytes.find(text[at..len(text)], "\n");
-        var end = len(text);
-        if stop >= 0 {
-            end = at + stop;
-        }
-        let blank = bytes.find(text[at..end], " ");
-        if blank >= 0 && bytes.equal(text[at..at + blank], key) {
-            return text[at + blank + 1..end];
-        }
-        at = end + 1;
-    }
-    return text[0..0];
+    return vcsstore.rule_value(text, key);
+}
+
+// Whether the declaration `text` is of a gate in `merge` mode: it does not run on `record`, and the branch moves only to a change it passed (`gate-not-attested`).
+pub fn merge_mode[&t](text: &t [byte]) -> [] bool {
+    return bytes.equal(value_in(text, "mode"), "merge");
 }
 
 // Every value of the lines whose key is `key`, each followed by a NUL when `nul`, else by a newline.
@@ -277,7 +269,20 @@ fn set_in[&h, &i, &a, &d, &b](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d
     }
     text = buffer.push(heap, buffer.push_nat(heap, buffer.append(heap, text, "timeout "), timeout), byte_of(10));
     text = buffer.push(heap, buffer.push_nat(heap, buffer.append(heap, text, "output "), limit), byte_of(10));
-    text = buffer.append(heap, text, "mode record\n");
+    var mode = "record";
+    let (m_at, m_off) = opts.named(args, "--mode");
+    if m_at >= 0 {
+        let given = opts.value_of(args, m_at, m_off);
+        if bytes.equal(given, "merge") {
+            mode = "merge";
+        } else if !bytes.equal(given, "record") {
+            buffer.drop(heap, text);
+            buffer.drop(heap, extra);
+            buffer.drop(heap, env);
+            return clivcsout.refused(heap, io, "gate", "`--mode` is `record` (the gate runs on every `record`) or `merge` (a branch moves only to a change the gate passed)", "bad-argument");
+        }
+    }
+    text = buffer.push(heap, buffer.append(heap, buffer.append(heap, text, "mode "), mode), byte_of(10));
     buffer.drop(heap, extra);
     buffer.drop(heap, env);
     var errno = 0;
@@ -686,6 +691,24 @@ fn cache_hit[&h, &d, &s, &k, &t, &g](heap: &!h Heap, vcs: &d Dir, scratch: &!s [
     return (out, command);
 }
 
+// A pass of the gate `gate` on `change` noted (`gatepass/CHANGE`): what a merge-mode branch asks of a move (`vcsstore.update_ref`).
+fn pass_keep[&h, &d, &c, &g](heap: &!h Heap, vcs: &d Dir, change: &c [byte], gate: &g [byte]) -> [heap, dir_read, dir_write, file_write] int {
+    var errno = 0;
+    match vcsstore.walk(vcs, "gatepass", true) {
+        DirOpened::Ok(c0) => {
+            var cd = c0;
+            borrow cd as &cr in {
+                errno = vcsstore.put_whole(heap, cr, change, gate);
+            }
+            dir_close(cd);
+        }
+        DirOpened::Failed(e) => {
+            errno = e;
+        }
+    }
+    return errno;
+}
+
 // The attestation `att` kept as the answer for `key`.
 fn cache_keep[&h, &d, &k, &a](heap: &!h Heap, vcs: &d Dir, key: &k [byte], att: &a [byte]) -> [heap, dir_read, dir_write, file_write] int {
     var errno = 0;
@@ -825,6 +848,8 @@ fn run_change[&h, &i, &d, &s, &x, &c, &b, &t, &g](heap: &!h Heap, io: &!i Io, vc
                     code = clivcsout.refused_with(heap, io, "gate", "that change has no tree in this store", "bad-revision", "revision", change);
                 } else if kind == 7 {
                     code = clivcsout.io_refused(heap, io, "gate", "the result could not be stored", "", 0);
+                } else if kind == 0 && status == 0 && pass_keep(heap, vcs, change, gate) != 0 {
+                    code = clivcsout.io_refused(heap, io, "gate", "the pass could not be noted", "", 0);
                 } else if kind == 0 && status == 0 {
                     var b = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
                     b = jsonwrite.string(heap, vcsrepo.member(heap, b, 1, true, "command"), "gate");
