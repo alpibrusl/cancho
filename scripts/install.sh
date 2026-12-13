@@ -90,6 +90,9 @@ echo "installed cancho $rev to $prefix/bin/cancho"
 if command -v clang >/dev/null; then
   major=$(clang --version | sed -n 's/.*clang version \([0-9]*\).*/\1/p' | head -n 1)
   case $major in ''|*[!0-9]*) ;; *) [ "$major" -ge 15 ] || echo "note: clang $major is too old for cancho (it needs 15 or newer; set CLANG to another)" >&2 ;; esac
+elif [ "$(uname -s)" = Linux ] && "$prefix/bin/cancho" --help 2>&1 | grep -q -e '--backend llvm|native'; then
+  # 0.1.2 and later: the compiler's own backend writes the executable with nothing else installed (docs/native-link.md). 0.1.1 has LLVM only.
+  echo "ready: build with --backend native, which needs nothing else (the default backend, LLVM, needs clang 15 or newer)"
 else
   echo "note: cancho needs clang 15 or newer (and cc) on PATH at build time" >&2
 fi
