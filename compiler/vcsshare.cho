@@ -16,6 +16,7 @@ import selfhost.clivcsopts as opts;
 import selfhost.clivcsout;
 import selfhost.jsonwrite;
 import selfhost.vcsobj;
+import selfhost.vcsremote;
 import selfhost.vcsrepo;
 import selfhost.vcsshareatt as shareatt;
 import selfhost.vcsstore;
@@ -256,6 +257,27 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
 
 // `push PATH BRANCH [--expect ID|absent]` and `pull PATH BRANCH`, in the repository whose store is `vcs`.
 pub fn share_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write, clock] int {
+    if bytes.equal(arg(args, 2), "remote") {
+        return vcsremote.remote_in(heap, io, args, vcs, cwd, options);
+    }
+    if options.positionals != 2 {
+        return share_to(heap, io, args, fs, vcs, cwd, options, clock, "");
+    }
+    let resolved = vcsremote.named(heap, vcs, arg(args, options.rev_at));
+    var code = 0;
+    borrow resolved as &rb in {
+        if len(buffer.bytes(rb)) > 0 {
+            code = share_to(heap, io, args, fs, vcs, cwd, options, clock, buffer.bytes(rb));
+        } else {
+            code = share_to(heap, io, args, fs, vcs, cwd, options, clock, arg(args, options.rev_at));
+        }
+    }
+    buffer.drop(heap, resolved);
+    return code;
+}
+
+// `push` and `pull` of the remote at `path` (a path, or what a name of `remote add` holds).
+fn share_to[&h, &i, &a, &f, &d, &w, &k, &q](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock, path: &q [byte]) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write, clock] int {
     let push = bytes.equal(arg(args, 2), "push");
     var command = "pull";
     if push {
@@ -264,7 +286,6 @@ pub fn share_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a
     if options.positionals != 2 {
         return clivcsout.refused(heap, io, command, "`push` and `pull` take the remote's path and a branch", "bad-argument");
     }
-    let path = arg(args, options.rev_at);
     let branch = arg(args, options.name_at);
     var ref = buffer.append(heap, buffer.empty(heap, 64), "heads/");
     ref = buffer.append(heap, ref, branch);

@@ -172,6 +172,7 @@ vcsobj.cho
 vcsproposal.cho
 vcsread.cho
 vcsrecord.cho
+vcsremote.cho
 vcsreplay.cho
 vcsrepo.cho
 vcsrestore.cho
