@@ -1,0 +1,33 @@
+== V1 two proposals from one base
+next: merge  state: open  base: start
+merge: true 
+merge: false proposal-base-moved 
+next: replay  state: open  base: start
+== V2 replay, update, decide
+next: decide  state: open  base: main
+merge: false proposal-not-accepted 
+next: merge  state: open  base: main
+merge: true 
+main is at the replayed change
+next: none  state: merged  base: one
+== V3 the target moves on
+merge: true 
+next: none  state: merged  base: one
+    "tag": "proposal-closed"
+== V4 the target moves between the decision and the merge
+merge: true 
+merge: false proposal-base-moved 
+a new decision without a replay:
+merge: false proposal-base-moved 
+next: replay  state: open  base: three
+== V5 one proposal on top of another: the target goes to where the head comes from
+merge: true 
+merge: false proposal-base-moved 
+next: decide  state: open  base: five
+merge: true 
+== V6 the bytes to sign name the base of now
+merge: true 
+1
+== verify
+  "ok": true,
+  "sound": true,

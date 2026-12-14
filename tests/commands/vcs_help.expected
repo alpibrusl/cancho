@@ -1,0 +1,57 @@
+== H1 no command, a word that is none, --help
+exit 2, 0 bytes on standard output
+`cancho vcs` has no command `nothing`
+exit 2
+exit 0
+ok no command says the help
+1
+commands: 65
+== H2 every command is taken, and answers --help
+words: 35
+ok the action of a command answers --help
+== H3 the options
+options listed: 86
+not listed: --output
+not listed: --repo
+== H4 introspect and skill
+ok skill --output json is the text of skill
+            "description": "ask for a change to land on a branch",
+            "examples": [],
+            "idempotent": false,
+            "name": "proposal open",
+            "options": [
+              {
+                "description": "--target <branch>",
+                "name": "target",
+                "required": true,
+                "type": "string"
+              },
+              {
+                "description": "--head <rev>",
+                "name": "head",
+                "required": true,
+                "type": "string"
+              },
+              {
+                "description": "--request <text>",
+                "name": "request",
+                "required": false,
+                "type": "string"
+              },
+              {
+                "description": "--time <seconds>",
+                "name": "time",
+                "required": false,
+                "type": "string"
+              }
+            ],
+            "see_also": [],
+            "subcommands": [],
+            "usage": "cancho vcs proposal open --target <branch> --head <rev> [--request <text>] [--time <seconds>]"
+== H5 an option that is none
+unknown option `--bogus`
+
+usage:
+    cancho vcs status
+        the files that differ from the change HEAD is on
+exit 2

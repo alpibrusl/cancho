@@ -1052,7 +1052,8 @@ A proposal is never rewritten and never deleted by a command; `gc` keeps what a 
 | `proposal show ID`, `proposal list [--target B] [--open]` | the proposal's state, derived from the chain: head, base, review counts, the last decision per key, evidence, `mergeable` and, when not, the tag that says why |
 | `proposal merge ID` | moves the target to the head by compare-and-swap (25.5) |
 
-`show` prints, for an agent, what to do next as it does for every refusal (section 17): `"next":"decide"|"update"|"replay"|"merge"`.
+`show` prints, for an agent, what to do next as it does for every refusal (section 17): `"next":"decide"|"update"|"replay"|"merge"`, `"open"` for a refused proposal (open a new one) and `"none"` for a merged one. It is `replay` when the head does not
+descend from where the target is, and `merge` only when the newest decision accepts on the base the target is at. Its `base` is the one the newest decision names or, before any, the one a decision made now would name (`tests/commands/vcs_proposal_moved.sh`).
 
 ### 25.3 A decision is a signature over one head
 
@@ -1093,15 +1094,18 @@ of the decision), and only if all hold; the first that does not is the refusal:
 2. No `review` item with `severity: blocking` is newer than that decision: else **`review-open`** (built in slice 3; it does not name the items). A branch with reviewers also needs a review signed by one of them since the last update: else **`review-required`**.
 3. The head passes the target's gate with a record in its chain (#899, section 24); until that is built, the built-in
    gate.
-4. The target is still at `base`: else **`proposal-base-moved`**, carrying the target's head. A head that descends from the
-   target's new head is fast-forwarded only if a decision names *that* base; otherwise the remedy is `replay HEAD --onto
-   TARGET` (section 12) or `merge`, then `proposal update`, then a new decision. **A merge never invents a tree nobody
+4. The target is still at the `base` **the decision names**: else **`proposal-base-moved`**, carrying the target's head. A
+   decision names the target's head when it is made, if the proposal's head descends from it, and else the base the proposal
+   was opened on, which no longer merges. So a head that descends from the target's new head needs only a new decision, which
+   names *that* base; any other is replayed (`replay HEAD --onto BRANCH` on a branch made at the target, section 12), then
+   `proposal update`, then a new decision. *(Corrected 2026-12-14, alpibrusl/cancho#1053: as built in slice 2, the base was
+   the one of the `open` record whatever was decided later, so a proposal whose target had moved could never merge.)* **A merge never invents a tree nobody
    decided**: that is the reason a base that moved needs a new signature. (Whether a person may sign "accepted for any
    base my merge resolves cleanly" is left out on purpose: it would sign a tree it has not seen.)
 5. `--expect` is the target's head the caller read; `ref-moved` as everywhere else.
 
 The merge writes no new change: the target moves **to the head** (a fast-forward of the proposal's own change), so the
-history says what was decided. `show` after a merge says `merged` and the change id; the chain is closed.
+history says what was decided. `show` after a merge says `merged`, and goes on saying it when the target moves on (the head is in the target's history); the chain is closed.
 
 ### 25.6 What the store does not do here
 

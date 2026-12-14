@@ -37,6 +37,7 @@ import selfhost.clitest;
 import selfhost.projfile;
 import selfhost.cliproject;
 import selfhost.clivcs;
+import selfhost.clivcshelp;
 import selfhost.clivcsrepo;
 import selfhost.clivcsmerge;
 import selfhost.clilock;
@@ -45,6 +46,37 @@ import selfhost.clipublish;
 import selfhost.clisync;
 import selfhost.clidir;
 import selfhost.version;
+
+// Whether the argument at `at` asks for help.
+fn asks_help[&a](args: &a Args, at: int) -> [args] bool {
+    return at < arg_count(args) && (bytes.equal(arg(args, at), "--help") || bytes.equal(arg(args, at), "-h"));
+}
+
+// `cancho vcs` with no command, or one that is none, and `--help` after `vcs`, after a command or after the action of one (`proposal open --help`): the exit status when it was one of these, -1 when the command is to be run.
+fn vcs_help[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args) -> [heap, io_write, err_write, args] int {
+    if arg_count(args) >= 3 && clivcshelp.known(arg(args, 2), false) {
+        if !asks_help(args, 3) && !(asks_help(args, 4) && len(arg(args, 3)) > 0 && arg(args, 3)[0] != byte_of('-')) {
+            return 0 - 1;
+        }
+        clibase.show(heap, io, clivcshelp.usage_of(heap, buffer.empty(heap, 2000), arg(args, 2)));
+        return 0;
+    }
+    if asks_help(args, 2) || arg_count(args) >= 3 && bytes.equal(arg(args, 2), "help") {
+        clibase.show(heap, io, clivcshelp.usage(heap, buffer.empty(heap, 12000)));
+        return 0;
+    }
+    if arg_count(args) >= 3 {
+        console.error_all(io, "`cancho vcs` has no command `");
+        console.error_all(io, arg(args, 2));
+        console.error_all(io, "`\n\n");
+    }
+    let text = clivcshelp.usage(heap, buffer.empty(heap, 12000));
+    borrow text as &t in {
+        console.error_all(io, buffer.bytes(t));
+    }
+    buffer.drop(heap, text);
+    return 2;
+}
 
 fn run[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock) -> [heap, io_read, io_write, err_write, args, fs_read(""), fs_write(""), dir_read, dir_write, dir_symlink, file_read, file_write, exec(""), clock, poll] int {
     if arg_count(args) >= 2 && bytes.equal(arg(args, 1), "fmt") {
@@ -55,6 +87,12 @@ fn run[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f
     }
     if arg_count(args) >= 2 && bytes.equal(arg(args, 1), "install") {
         return cliproject.install_command(heap, io, args, fs, exec, clock);
+    }
+    if arg_count(args) >= 2 && bytes.equal(arg(args, 1), "vcs") {
+        let said = vcs_help(heap, io, args);
+        if said >= 0 {
+            return said;
+        }
     }
     if arg_count(args) >= 3 && bytes.equal(arg(args, 1), "vcs") && clivcsrepo.routes(heap, io, args, fs, exec, clock) {
         return clivcsrepo.command(heap, io, args, fs, exec, clock);
