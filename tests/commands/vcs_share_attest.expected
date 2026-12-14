@@ -1,0 +1,104 @@
+== A1 push onto a merge-gated branch
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":2,"blobs":2,"changes":2,"trees":2},
+  "from": "<id>",
+  "ok": true,
+  "remote": "<path>",
+  "to": "<id>"
+}
+exit 0
+== A1 the receiving store holds the pass and the chain
+1
+1
+== A2 the same push again
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": "<id>",
+  "ok": true,
+  "remote": "<path>",
+  "to": "<id>"
+}
+exit 0
+== A3 changes with no attestation are refused
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "this branch's gate is in merge mode: it moves only to a change the gate passed (`gate run`)",
+    "tag": "gate-not-attested"
+  }
+}
+exit 1
+== A4 a pass of another gate does not stand in
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "this branch's gate is in merge mode: it moves only to a change the gate passed (`gate run`)",
+    "tag": "gate-not-attested"
+  }
+}
+exit 1
+== A5 pull carries them the other way
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":2,"blobs":2,"changes":2,"trees":2},
+  "from": "<id>",
+  "ok": true,
+  "remote": "<path>",
+  "to": "<id>",
+  "working_copy": "stale"
+}
+exit 0
+== A5 the pass is noted in the puller
+1
+== A6 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 2,
+    "blob": 4,
+    "change": 3,
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== A6 verify the receiver
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 2,
+    "blob": 4,
+    "change": 3,
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== A6 verify the puller
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "attestation": 2,
+    "blob": 4,
+    "change": 3,
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0

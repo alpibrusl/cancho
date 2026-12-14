@@ -458,7 +458,7 @@ pub fn new_key[&h, &d, &n, &s](heap: &!h Heap, vcs: &d Dir, name: &n [byte], dig
 // ---- the chain ---------------------------------------------------------------------------------------------------------------
 
 // `attest/CHANGE`: the ref that holds the last attestation of a change.
-fn chain_ref[&h, &c](heap: &!h Heap, change: &c [byte]) -> [heap] buffer.Buffer {
+pub fn chain_ref[&h, &c](heap: &!h Heap, change: &c [byte]) -> [heap] buffer.Buffer {
     return buffer.append(heap, buffer.append(heap, buffer.empty(heap, 72), "attest/"), change);
 }
 
