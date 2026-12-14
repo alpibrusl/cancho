@@ -124,6 +124,7 @@
 - [`std.ecdsa_sign`: ECDSA P-256 signing in constant time](ecdsa-sign.md)
 - [Ready for post-quantum: `std.mlkem` and the hybrid key exchange](mlkem.md)
 - [`std.keccak`: SHA-3 and SHAKE](keccak.md)
+- [`std.zstd`: Zstandard](zstd.md)
 - [`std.mlkem`: ML-KEM-768, built](mlkem-results.md)
 - [`std.mlkem`: the constant-time audit](mlkem-audit.md)
 - [Post-quantum signatures: `std.mldsa` in x509, TLS and SSH](mldsa.md)
