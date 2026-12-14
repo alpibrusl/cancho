@@ -15,7 +15,7 @@ vin() {
   shift 2
   echo "== $label"
   (cd "$dir" && "$cancho" vcs "$@" --output json > ../out.txt 2>&1; echo "exit $?" >> ../out.txt)
-  sed -e 's#"remote": "[^"]*"#"remote": "<path>"#' -e 's#"\(from\|to\|change\|current\)": "[0-9a-f]*"#"\1": "<id>"#' -e 's#"args": .*#"args": <args>,#' -e 's#"\(attestation\|output\)": "[0-9a-f]*"#"\1": "<id>"#' out.txt | grep -v '^    "[0-9a-f]\{64\}"\|"tree"\|"touched"\|"decls"\|"edits"\|"milliseconds"'
+  sed -e 's#"remote": "[^"]*"#"remote": "<path>"#' -E -e 's#"(from|to|change|current|attestation|output)": "[0-9a-f]*"#"\1": "<id>"#' -e 's#"args": .*#"args": <args>,#' out.txt | grep -v -E '^    "[0-9a-f]{64}"|"tree"|"touched"|"decls"|"edits"|"milliseconds"'
 }
 q() { dir=$1; shift; (cd "$dir" && "$cancho" vcs "$@" --output json > ../quiet.txt 2>&1) || { echo "failed: $dir $*"; cat quiet.txt; }; }
 
