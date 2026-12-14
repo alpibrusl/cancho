@@ -1,0 +1,213 @@
+edition 7;
+
+// `docs/zstd.md` section 4: what `std.zstd` writes, read again. What it reads of other writers, and what it refuses, is
+// tests/commands/zstd.sh on the frames of tests/vectors/zstd.
+import std.buffer;
+import std.bytes;
+import std.test;
+import std.zstd;
+
+// `n` pseudo-random bytes of `spread` values after what `out` has.
+fn noise[&h](heap: &!h Heap, out: buffer.Buffer, n: int, spread: int, seed: int) -> [heap] buffer.Buffer {
+    var b = out;
+    var x = seed;
+    var i = 0;
+    while i < n {
+        x = x * 1103515245 + 12345 & 0x7fffffff;
+        b = buffer.push(heap, b, byte_of((x >> 16) % spread));
+        i = i + 1;
+    }
+    return b;
+}
+
+fn run_of[&h](heap: &!h Heap, out: buffer.Buffer, n: int, value: int) -> [heap] buffer.Buffer {
+    var b = out;
+    var i = 0;
+    while i < n {
+        b = buffer.push(heap, b, byte_of(value));
+        i = i + 1;
+    }
+    return b;
+}
+
+// `b[from..from + n]` after what `b` has.
+fn again[&h](heap: &!h Heap, b: buffer.Buffer, from: int, n: int) -> [heap] buffer.Buffer {
+    var out = b;
+    var i = 0;
+    while i < n {
+        var c = 0;
+        borrow out as &o in {
+            c = int_of(buffer.bytes(o)[from + i]);
+        }
+        out = buffer.push(heap, out, byte_of(c));
+        i = i + 1;
+    }
+    return out;
+}
+
+// The size of the frame of `content`, which is dropped, or -1 when the frame does not give the content back.
+fn framed[&h](heap: &!h Heap, content: buffer.Buffer) -> [heap] int {
+    var size = 0 - 1;
+    borrow content as &c in {
+        let data = buffer.bytes(c);
+        let frame = zstd.compress(heap, data);
+        borrow frame as &f in {
+            let (out, status) = zstd.decompress(heap, buffer.bytes(f), len(data));
+            borrow out as &o in {
+                if status == 0 && bytes.equal(buffer.bytes(o), data) {
+                    size = buffer.size(f);
+                }
+            }
+            buffer.drop(heap, out);
+        }
+        buffer.drop(heap, frame);
+    }
+    buffer.drop(heap, content);
+    return size;
+}
+
+pub fn test_a_frame_is_known_by_its_first_four_bytes[&h](heap: &!h Heap) -> [heap] int {
+    let frame = zstd.compress(heap, "x");
+    borrow frame as &f in {
+        let b = buffer.bytes(f);
+        test.assert(zstd.looks_like(b));
+        test.assert(!zstd.looks_like(b[0..3]));
+        test.assert(!zstd.looks_like(b[1..len(b)]));
+    }
+    buffer.drop(heap, frame);
+    return 0;
+}
+
+// Every length up to 300, of bytes that do not repeat and of two values; then the sizes about a block.
+pub fn test_what_is_written_is_read_back[&h](heap: &!h Heap) -> [heap] int {
+    var n = 0;
+    while n <= 300 {
+        test.assert(framed(heap, noise(heap, buffer.empty(heap, 8), n, 256, n + 1)) >= n);
+        test.assert(framed(heap, noise(heap, buffer.empty(heap, 8), n, 2, n + 1)) > 0);
+        n = n + 1;
+    }
+    n = 131070;
+    while n <= 131074 {
+        test.assert(framed(heap, noise(heap, buffer.empty(heap, n), n, 4, n)) > 0);
+        test.assert(framed(heap, run_of(heap, buffer.empty(heap, n), n, 7)) > 0);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The headers of a block change size at 32 and 4,096 literals and at 128 sequences.
+pub fn test_headers_at_the_sizes_where_they_grow[&h](heap: &!h Heap) -> [heap] int {
+    var lits = 24;
+    while lits < 40 {
+        let b = noise(heap, buffer.empty(heap, 256), lits, 256, 5);
+        test.assert(framed(heap, again(heap, b, 0, 24)) > 0);
+        lits = lits + 1;
+    }
+    lits = 4090;
+    while lits < 4102 {
+        let b = noise(heap, buffer.empty(heap, 8192), lits, 256, 5);
+        test.assert(framed(heap, again(heap, b, 0, 900)) < lits + 100);
+        lits = lits + 1;
+    }
+    var count = 120;
+    while count < 136 {
+        var b = noise(heap, buffer.empty(heap, 16384), 4096, 256, 9);
+        var k = 0;
+        while k < count {
+            b = again(heap, b, k * 37 % 200 * 20, 20);
+            b = buffer.push(heap, b, byte_of(k));
+            k = k + 1;
+        }
+        let size = framed(heap, b);
+        test.assert(size > 4096 && size < 4096 + count * 8);
+        count = count + 1;
+    }
+    return 0;
+}
+
+// A run is a few bytes, what does not repeat is never more than three bytes a block longer, and the same content gives a frame of the same size.
+pub fn test_sizes[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(framed(heap, buffer.empty(heap, 1)), 17);
+    test.assert_eq(framed(heap, run_of(heap, buffer.empty(heap, 1), 100000, 0)), 18);
+    test.assert_eq(framed(heap, noise(heap, buffer.empty(heap, 1), 50000, 256, 3)), 50017);
+    test.assert_eq(framed(heap, noise(heap, buffer.empty(heap, 1), 300000, 256, 3)), 300023);
+    return 0;
+}
+
+// Three bytes a block is all that is added: a match too short to pay for itself is not used, and no empty block follows a block that the content fills.
+pub fn test_a_block_that_would_not_shrink_is_left_as_it_is[&h](heap: &!h Heap) -> [heap] int {
+    let one = again(heap, noise(heap, buffer.empty(heap, 2048), 1000, 256, 21), 0, 4);
+    test.assert_eq(framed(heap, noise(heap, one, 500, 256, 22)), 1504 + 17);
+    test.assert_eq(framed(heap, noise(heap, buffer.empty(heap, 1 << 18), 131072, 256, 23)), 131072 + 17);
+    return 0;
+}
+
+// A frame of one block: `count` literals, all of the first of two symbols with a code of one bit, in four streams, and no sequences.
+fn literals[&h](heap: &!h Heap, count: int) -> [heap] buffer.Buffer {
+    let each = (count + 3) / 4;
+    let last = count - 3 * each;
+    let size = 2 + 6 + 3 * (each / 8 + 1) + last / 8 + 1;
+    var f = buffer.append(heap, buffer.empty(heap, 1 << 17), "(");
+    f = buffer.push(heap, f, byte_of(0xb5));
+    f = buffer.push(heap, f, byte_of(0x2f));
+    f = buffer.push(heap, f, byte_of(0xfd));
+    f = buffer.push(heap, f, byte_of(0x00));
+    f = buffer.push(heap, f, byte_of(0x58));
+    f = little(heap, f, 1 | 2 << 1 | 5 + size + 1 << 3, 3);
+    f = little(heap, f, 2 | 3 << 2 | count << 4 | size << 22, 5);
+    f = little(heap, f, 0x1080, 2);
+    f = little(heap, f, each / 8 + 1, 2);
+    f = little(heap, f, each / 8 + 1, 2);
+    f = little(heap, f, each / 8 + 1, 2);
+    var i = 0;
+    while i < 4 {
+        var bits = each;
+        if i == 3 {
+            bits = last;
+        }
+        f = run_of(heap, f, bits / 8, 0);
+        f = buffer.push(heap, f, byte_of(1 << bits % 8));
+        i = i + 1;
+    }
+    return buffer.push(heap, f, byte_of(0));
+}
+
+fn little[&h](heap: &!h Heap, b: buffer.Buffer, v: int, n: int) -> [heap] buffer.Buffer {
+    var out = b;
+    var i = 0;
+    while i < n {
+        out = buffer.push(heap, out, byte_of(v >> 8 * i & 255));
+        i = i + 1;
+    }
+    return out;
+}
+
+fn status_of[&h](heap: &!h Heap, frame: buffer.Buffer) -> [heap] int {
+    var why = 0;
+    borrow frame as &f in {
+        let (out, status) = zstd.decompress(heap, buffer.bytes(f), 1 << 20);
+        buffer.drop(heap, out);
+        why = status;
+    }
+    buffer.drop(heap, frame);
+    return why;
+}
+
+// 131,072 literals are the most a block may hold.
+pub fn test_the_most_literals_a_block_holds[&h](heap: &!h Heap) -> [heap] int {
+    test.assert_eq(status_of(heap, literals(heap, 1000)), 0);
+    test.assert_eq(status_of(heap, literals(heap, 131072)), 0);
+    test.assert_eq(status_of(heap, literals(heap, 131073)), 1);
+    return 0;
+}
+
+// A repeat four million bytes back is used, across blocks; one more than 8 MiB back is past the window and is not.
+pub fn test_the_window[&h](heap: &!h Heap) -> [heap] int {
+    let near = run_of(heap, noise(heap, buffer.empty(heap, 1 << 23), 65536, 256, 11), 4000000, 0);
+    let a = framed(heap, again(heap, near, 0, 65536));
+    test.assert(a > 65536 && a < 67000);
+    let far = run_of(heap, noise(heap, buffer.empty(heap, 1 << 24), 65536, 256, 11), 9000000, 0);
+    let b = framed(heap, again(heap, far, 0, 65536));
+    test.assert(b > 131072);
+    return 0;
+}

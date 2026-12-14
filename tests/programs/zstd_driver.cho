@@ -1,0 +1,211 @@
+edition 7;
+
+// `docs/zstd.md` section 4: `std.zstd` driven from standard input, so the frames of `tests/vectors/zstd`, which the reference
+// library wrote or a person built to be wrong in one way, go through one program.
+//
+// One case per line, fields separated by one space, byte strings in lowercase hex:
+//
+//     D <limit> <frame>      decompressed: the status, the bytes of content and their CRC-32
+//     C <frame>              the frame with its one block cut at every length, the block's header saying the shorter length, so
+//                            that a part of the block that was read past its end would be read past the end of the input; then
+//                            every prefix of the frame: how many of the two were read as whole. Then every byte of the frame
+//                            changed to five others, which must give a status and a content no longer than `C`'s limit
+//     W <content>            compressed: the frame in hex, for the reference library to read (by hand, not in the gate)
+import std.buffer;
+import std.bytes;
+import std.crc;
+import std.io;
+import std.zstd;
+
+fn read_stdin[&h, &i](heap: &!h Heap, io: &!i Io) -> [heap, io_read] buffer.Buffer {
+    var out = buffer.empty(heap, 1 << 20);
+    var c = getchar(io);
+    while c >= 0 {
+        out = buffer.push(heap, out, byte_of(c));
+        c = getchar(io);
+    }
+    return out;
+}
+
+fn nibble(c: int) -> [] int {
+    if c >= 97 {
+        return c - 87;
+    }
+    return c - 48;
+}
+
+fn unhex[&h, &s](heap: &!h Heap, s: &s [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(s) / 2 + 1);
+    var i = 0;
+    while i + 1 < len(s) {
+        out = buffer.push(heap, out, byte_of(nibble(int_of(s[i])) * 16 + nibble(int_of(s[i + 1]))));
+        i = i + 2;
+    }
+    return out;
+}
+
+fn number[&s](s: &s [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    while i < len(s) {
+        n = n * 10 + int_of(s[i]) - 48;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn status_of[&h, &s](heap: &!h Heap, frame: &s [byte], limit: int) -> [heap] int {
+    let (out, status) = zstd.decompress(heap, frame, limit);
+    var size = 0;
+    borrow out as &o in {
+        size = buffer.size(o);
+    }
+    buffer.drop(heap, out);
+    if size > limit {
+        return 99;
+    }
+    return status;
+}
+
+fn decompressed[&h, &i, &s](heap: &!h Heap, io: &!i Io, frame: &s [byte], limit: int) -> [heap, io_write] int {
+    let (out, status) = zstd.decompress(heap, frame, limit);
+    io.print_int(io, status);
+    if status == 0 {
+        borrow out as &o in {
+            io.space(io);
+            io.print_int(io, buffer.size(o));
+            io.space(io);
+            io.print_int(io, crc.crc32_of(buffer.bytes(o)));
+        }
+    }
+    buffer.drop(heap, out);
+    return io.newline(io);
+}
+
+// The frame `C` takes has no content size and no checksum, a window byte, and one block: its header is at 6 and its body at 9.
+fn cut[&h, &i, &s](heap: &!h Heap, io: &!i Io, frame: &s [byte]) -> [heap, io_write] int {
+    let limit = 1 << 20;
+    let copy = box_slice(heap, len(frame), byte_of(0));
+    var whole = 0;
+    borrow mut copy as &!w in {
+        let s = contents(w);
+        var i = 0;
+        while i < len(frame) {
+            s[i] = frame[i];
+            i = i + 1;
+        }
+        var keep = 0;
+        while keep < len(frame) - 9 {
+            let head = 1 | 2 << 1 | keep << 3;
+            s[6] = byte_of(head & 255);
+            s[7] = byte_of(head >> 8 & 255);
+            s[8] = byte_of(head >> 16 & 255);
+            if status_of(heap, s[0..9 + keep], limit) == 0 {
+                whole = whole + 1;
+            }
+            keep = keep + 1;
+        }
+        i = 6;
+        while i < 9 {
+            s[i] = frame[i];
+            i = i + 1;
+        }
+        i = 0;
+        while i < len(frame) {
+            if status_of(heap, s[0..i], limit) == 0 {
+                whole = whole + 1;
+            }
+            i = i + 1;
+        }
+        i = 0;
+        while i < len(frame) {
+            let was = int_of(s[i]);
+            var v = 1;
+            while v < 256 {
+                s[i] = byte_of(was ^ v);
+                if status_of(heap, s, limit) == 99 {
+                    whole = whole + 1000000;
+                }
+                v = v * 3 + 1;
+            }
+            s[i] = byte_of(was);
+            i = i + 1;
+        }
+        if status_of(heap, s, limit) != 0 {
+            whole = whole + 1000000;
+        }
+    }
+    unbox_slice(heap, copy);
+    io.print_int(io, whole);
+    return io.newline(io);
+}
+
+fn written[&h, &i, &s](heap: &!h Heap, io: &!i Io, content: &s [byte]) -> [heap, io_write] int {
+    let frame = zstd.compress(heap, content);
+    borrow frame as &f in {
+        let b = buffer.bytes(f);
+        let digits = "0123456789abcdef";
+        var i = 0;
+        while i < len(b) {
+            putchar(io, int_of(digits[int_of(b[i]) >> 4]));
+            putchar(io, int_of(digits[int_of(b[i]) & 15]));
+            i = i + 1;
+        }
+    }
+    buffer.drop(heap, frame);
+    return io.newline(io);
+}
+
+fn case[&h, &i, &s](heap: &!h Heap, io: &!i Io, line: &s [byte]) -> [heap, io_write] int {
+    let op = int_of(line[0]);
+    if op == 'D' {
+        let frame = unhex(heap, bytes.field(line, ' ', 3));
+        borrow frame as &f in {
+            decompressed(heap, io, buffer.bytes(f), number(bytes.field(line, ' ', 2)));
+        }
+        return buffer.drop(heap, frame);
+    }
+    let given = unhex(heap, bytes.field(line, ' ', 2));
+    borrow given as &g in {
+        if op == 'C' {
+            cut(heap, io, buffer.bytes(g));
+        } else {
+            written(heap, io, buffer.bytes(g));
+        }
+    }
+    return buffer.drop(heap, given);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(args);
+    release(ffi);
+    release(fs);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            let text = read_stdin(h, i);
+            borrow text as &t in {
+                let all = buffer.bytes(t);
+                var from = 0;
+                var at = 0;
+                while at < len(all) {
+                    if int_of(all[at]) == 10 {
+                        if at > from {
+                            case(h, i, all[from..at]);
+                        }
+                        from = at + 1;
+                    }
+                    at = at + 1;
+                }
+            }
+            buffer.drop(h, text);
+        }
+    }
+    release(heap);
+    release(io);
+    return 0;
+}
