@@ -626,9 +626,7 @@ unit is the price table's. A whole number has at most 18 digits; a cost at most 
 not carry it**: the work was paid for once, by the change the replay names in `origin`; a copy that carried the
 usage would count it twice in any sum. (It does carry the grant, section 18.) `revert` records none.
 
-**Not in this step:** `log` summing usage by branch, session or issue. The issue names it as what the field makes
-possible, and its done-line is `record`, `show` and a pinned test. Summing a cost that is text in a table's unit needs
-a decision (sum only within one table; decimal addition on text) that belongs with the budget of #907.
+**Summing is `log --sum` (#998, built, section 19.1):** a sum of a cost that is text in a table's unit is taken only within one price table, with the exact decimal addition of the budget (section 27).
 
 **To measure.** A record with all five (the JSON pinned, `show` printing it); with only the token counts; each bad
 form; a cost without its table; usage without an intent; a replay of a change with usage, which must have none; and a
@@ -640,7 +638,17 @@ record with a grant and usage together.
 `tests/commands/vcs_usage.sh`: U1 all five are stored and shown, `"usage": {"input_tokens":1200,"output_tokens":340,"calls":3,"cost":"0.0412","prices":"table-2026-12"}`;
 U2 two members only; U3 `twelve`, `1,5`, `1.`, a cost without its table and a table without its cost are `bad-argument`;
 U4 usage without `--intent-prompt` is `bad-argument`; U5 the replay of U1 onto `main` holds the intent and no `usage`;
-U6 a grant and usage are both in the intent. **Not built:** `log` summing usage, as said above.
+U6 a grant and usage are both in the intent.
+
+### 19.1 `log --sum` (#998) *(built)*
+
+`log [REV] [--session S] [--issue I] [--author A] [--intent P] [--path P] --sum` selects the changes as `log` does (`--limit` is not used: a sum is of all of them) and answers their usage summed, in place of the rows:
+
+```
+{"command":"log","ok":true,"sum":{"calls":10,"changes":6,"costs":[{"changes":2,"cost":"1.05","prices":"t1"},..],"over":0,"tokens":382,"unreadable":0,"with_usage":4,"without_usage":2}}
+```
+
+`tokens` is input plus output; `costs` has one total per price table (at most 16, in the order the tables are first met, newest change first), because a cost in one table's unit is not another's; `changes` of a table counts the changes that added to it. `without_usage` are the selected changes that record none (a change with only `--usage-calls` has usage: its tokens and costs are not counted, not unreadable). Sums are exact decimal text of at most 32 bytes: a change whose number would pass that is **left out of that total and counted in `over`**, and a usage member that is not of its form, or a 17th price table, is counted in `unreadable` (a count of members, not of changes). Nothing is rounded. The word is a flag and may be anywhere, last included. **Measured** *(2026-12-14, Linux x86-64, as processes)*: over a branch of **2000 changes** that all have usage, `log --sum` takes **106 ms** and `log` (every row) **96 ms**: the cost is the walk of the changes (~0.05 ms each), the sum itself is below it. Measured by `tests/commands/vcs_log_sum.sh`: a branch with two tables and changes with none; a session, an issue and an author; a selection that matches nothing; an empty repository; the 32-byte limit; 17 tables; and `--sum` as the last word.
 
 ## 20. Attempts (#904) *(built: `record --attempt` and `log --attempts`)*
 
@@ -1321,7 +1329,7 @@ or an agent named in a free-text field, and 26.1 says that field is not checked.
 Refusal tags, built: `issue-not-found`, `issue-closed` (a record after a `withdraw`), `proof-invalid`, `no-proof` is a
 state and not a refusal.
 
-## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(slices 1 and 2 built: the object, the sums, and `record` refusing; the lock and `log --sum` are not)*
+## 27. Budgets: what may be spent on an issue or a branch, enforced by `record` (#907) *(slices 1, 2 and 3a built: the object, the sums, `record` refusing, and `log --sum`; the lock for the issue-budget race is not)*
 
 Section 19 stores what a change cost, in the change's intent. A **budget** is the other half: a person says how much may be
 spent on an issue or a branch, and `record` refuses the change whose recorded usage would take the total over it. The budget
@@ -1465,6 +1473,7 @@ A sum that would pass 32 bytes is refused `bad-argument` by `show` and `list` (n
    no budget takes **5 ms**, with a branch budget set at the first change **32 ms**: **27 ms more** at 2000 changes, which is `budget show`'s
    walk (0.016 ms a change) and grows with the changes since `since`; a budget set at the tip walks nothing. A branch that is long-lived and
    budgeted should have the budget set again by `clear` and `set`, which starts the count at the new tip.
-3. A lock for the issue-budget race (27.6), and `log` summing usage with `--sum`, if the first two show they are wanted.
+3a. **Built** (`vcslogsum.cho`, test `vcs_log_sum`, #998): `log --sum`, section 19.1. It shares the sums of slice 1.
+3b. A lock for the issue-budget race (27.6): **not built**, and not designed.
 
 Refusal tags, all built: `budget-exhausted`, `budget-not-allowed`, `budget-not-found`, `budget-invalid`.

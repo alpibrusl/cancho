@@ -34,6 +34,7 @@ import selfhost.vcsattempt;
 import selfhost.vcsclaim;
 import selfhost.vcsshare;
 import selfhost.vcsgate;
+import selfhost.vcslogsum;
 import selfhost.vcsbudget;
 import selfhost.vcsissue;
 import selfhost.vcsproposal;
@@ -270,7 +271,7 @@ fn log_in[&h, &i, &a, &d, &p, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
     var code = 0;
     borrow rel as &lb in {
         borrow mut scratch as &!s in {
-            let answer = vcsrepo.log_command(heap, vcs, contents(s), spec, have, limit, mask, intent, session, issue, author, buffer.bytes(lb));
+            let answer = vcslogsum.log(heap, vcs, contents(s), args, spec, have, limit, mask, intent, session, issue, author, buffer.bytes(lb));
             let (doc, status, errno) = vcsstore.parts(answer);
             if status == 100 {
                 buffer.drop(heap, doc);

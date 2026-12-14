@@ -1,0 +1,223 @@
+edition 12;
+module selfhost.vcslogsum;
+
+// vcslogsum.cho -- `log --sum` (#998, `docs/vcs-cli.md` section 19 and 27): the usage the changes `log` selects recorded, summed. The selection is `log`'s (a revision, `--intent`, `--session`, `--issue`, `--author`, `--path`,
+// `--limit` is not used: a sum is of all of them), and the answer is the totals instead of the rows. Sums are exact decimal text (`vcsbudgetsum.cho`), at most 32 bytes; a cost is summed within its price table
+// only, so there is one total per table (at most 16).
+//
+//   log(heap, vcs, scratch, args, spec, have, limit, mask, intent, session, issue, author, path) -> `vcsrepo.log_command`'s answer, or the sum when `--sum` is among the words
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsout;
+import selfhost.jsonread;
+import selfhost.vcsbudgetsum as sums;
+import selfhost.vcschange;
+import selfhost.vcsclaim;
+import selfhost.vcsrepo;
+import selfhost.vcsstore;
+
+// The totals of `tables` (lines `TABLE TOTAL COUNT`) with the cost of the change `src` (which has one) added to the one of its price table `table` (a new line when there is none yet and fewer than 16 lines): the new
+// lines and the class of `sums.counted`: 0 counted, 1 not readable (or no room for another table), 3 the total would pass 32 bytes (it is left as it was).
+fn cost_into[&h, &j, &x, &t](heap: &!h Heap, tables: buffer.Buffer, jm: &!j [int], src: &x [byte], table: &t [byte]) -> [heap] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 64);
+    var class = 1;
+    var found = false;
+    var lines = 0;
+    borrow tables as &tb in {
+        let text = buffer.bytes(tb);
+        var at = 0;
+        while at < len(text) {
+            let end = at + bytes.find(text[at..len(text)], "\n");
+            let line = text[at..end];
+            let a = bytes.find(line, " ");
+            let b = a + 1 + bytes.find(line[a + 1..len(line)], " ");
+            lines = lines + 1;
+            var rewritten = false;
+            if bytes.equal(line[0..a], table) {
+                found = true;
+                let (t2, cls) = sums.counted(heap, buffer.append(heap, buffer.empty(heap, 40), line[a + 1..b]), jm, src, 2, table);
+                class = cls;
+                if cls == 0 {
+                    rewritten = true;
+                    out = buffer.append(heap, out, line[0..a + 1]);
+                    borrow t2 as &t2b in {
+                        out = buffer.append(heap, out, buffer.bytes(t2b));
+                    }
+                    out = buffer.push(heap, out, byte_of(32));
+                    out = buffer.push_nat(heap, out, vcsclaim.nat_of(line[b + 1..len(line)]) + 1);
+                    out = buffer.push(heap, out, byte_of(10));
+                }
+                buffer.drop(heap, t2);
+            }
+            if !rewritten {
+                out = buffer.push(heap, buffer.append(heap, out, line), byte_of(10));
+            }
+            at = end + 1;
+        }
+    }
+    buffer.drop(heap, tables);
+    if !found && len(table) > 0 && lines < 16 {
+        let (t2, cls) = sums.counted(heap, buffer.append(heap, buffer.empty(heap, 40), "0"), jm, src, 2, table);
+        class = cls;
+        if cls == 0 {
+            out = buffer.push(heap, buffer.append(heap, out, table), byte_of(32));
+            borrow t2 as &t2b in {
+                out = buffer.append(heap, out, buffer.bytes(t2b));
+            }
+            out = buffer.append(heap, out, " 1\n");
+        }
+        buffer.drop(heap, t2);
+    }
+    return (out, class);
+}
+
+// `total` with the usage of `unit` (0 tokens, 1 calls) of the change `src` added: the new total and the class of `sums.counted`. A total that would pass 32 bytes is left as it was (class 3).
+fn unit_into[&h, &j, &x](heap: &!h Heap, total: buffer.Buffer, jm: &!j [int], src: &x [byte], unit: int) -> [heap] (buffer.Buffer, int) {
+    var keep = buffer.empty(heap, 40);
+    borrow total as &tb in {
+        keep = buffer.append(heap, keep, buffer.bytes(tb));
+    }
+    let (t2, class) = sums.counted(heap, total, jm, src, unit, "");
+    if class == 3 {
+        buffer.drop(heap, t2);
+        return (keep, class);
+    }
+    buffer.drop(heap, keep);
+    return (t2, class);
+}
+
+// One more of `n` when `class` is 1 (not readable) or 3 (over 32 bytes): the two counts.
+fn bad_into(class: int, unreadable: int, over: int) -> [] (int, int) {
+    if class == 1 {
+        return (unreadable + 1, over);
+    }
+    if class == 3 {
+        return (unreadable, over + 1);
+    }
+    return (unreadable, over);
+}
+
+// The `log` answer for `spec`: the rows, or with bit 64 of `mask` (`--sum`) the sum of their usage.
+pub fn log[&h, &d, &s, &r, &p, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], args: &r Args, spec: &p [byte], have: bool, limit: int, mask: int, intent: &n [byte], session: &a [byte], issue: &b [byte], author: &c [byte], path: &e [byte]) -> [heap, dir_read, dir_write, file_read, args] vcsstore.Object {
+    if !clivcsout.flagged(args, "--sum") {
+        return vcsrepo.log_command(heap, vcs, scratch, spec, have, limit, mask, intent, session, issue, author, path);
+    }
+    let got = vcsrepo.log_ids(heap, vcs, scratch, spec, have, limit, mask);
+    let (ids, code, errno) = vcsstore.parts(got);
+    if code != 0 {
+        return vcsstore.Object { bytes: ids, status: code, errno: errno };
+    }
+    var tokens = buffer.append(heap, buffer.empty(heap, 40), "0");
+    var calls = buffer.append(heap, buffer.empty(heap, 40), "0");
+    var tables = buffer.empty(heap, 64);
+    var matched = 0;
+    var with_usage = 0;
+    var unreadable = 0;
+    var over = 0;
+    var status = 0;
+    borrow ids as &ib in {
+        let all = buffer.bytes(ib);
+        var k = 0;
+        while k * 64 + 64 <= len(all) && status == 0 {
+            let got2 = vcsstore.get(heap, vcs, scratch, "change", all[k * 64..k * 64 + 64]);
+            let (data, gs, ge) = vcsstore.parts(got2);
+            if gs != 0 {
+                status = gs;
+                buffer.drop(heap, data);
+            } else {
+                borrow data as &db in {
+                    let src = buffer.bytes(db);
+                    let jm = box_slice(heap, jsonread.size_for(src), 0);
+                    borrow mut jm as &!w in {
+                        let m = contents(w);
+                        if vcschange.read(m, src) != 0 {
+                            status = 3;
+                        } else {
+                            let (ok, why) = vcsrepo.passes(heap, vcs, scratch, m, src, mask, intent, session, issue, author, path);
+                            if why != 0 {
+                                status = why;
+                            } else if ok {
+                                matched = matched + 1;
+                                let intent_id = vcschange.field(m, src, m[1], "intent");
+                                let uid = vcschange.field(m, src, intent_id, "usage");
+                                if uid >= 0 && jsonread.kind(m, uid) == jsonread.k_object() {
+                                    with_usage = with_usage + 1;
+                                    let (t2, c0) = unit_into(heap, tokens, m, src, 0);
+                                    tokens = t2;
+                                    let (u1, o1) = bad_into(c0, unreadable, over);
+                                    let (c2, cc) = unit_into(heap, calls, m, src, 1);
+                                    calls = c2;
+                                    let (u2, o2) = bad_into(cc, u1, o1);
+                                    unreadable = u2;
+                                    over = o2;
+                                    if vcschange.field(m, src, uid, "cost") >= 0 {
+                                        let table = sums.member_text(m, src, vcschange.field(m, src, uid, "prices"), false);
+                                        let (tb2, cls) = cost_into(heap, tables, m, src, table);
+                                        tables = tb2;
+                                        let (u3, o3) = bad_into(cls, unreadable, over);
+                                        unreadable = u3;
+                                        over = o3;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    unbox_slice(heap, jm);
+                }
+                buffer.drop(heap, data);
+            }
+            k = k + 1;
+        }
+    }
+    buffer.drop(heap, ids);
+    if status != 0 {
+        buffer.drop(heap, tokens);
+        buffer.drop(heap, calls);
+        buffer.drop(heap, tables);
+        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: 0 };
+    }
+    var o = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, true, "command"), "\"log\"");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "ok"), "true");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "sum"), "{\"calls\":");
+    borrow calls as &cb in {
+        o = buffer.append(heap, o, buffer.bytes(cb));
+    }
+    o = buffer.push_nat(heap, buffer.append(heap, o, ",\"changes\":"), matched);
+    o = buffer.append(heap, o, ",\"costs\":[");
+    borrow tables as &tb in {
+        let text = buffer.bytes(tb);
+        var at = 0;
+        while at < len(text) {
+            let end = at + bytes.find(text[at..len(text)], "\n");
+            let line = text[at..end];
+            let x = bytes.find(line, " ");
+            let y = x + 1 + bytes.find(line[x + 1..len(line)], " ");
+            if at > 0 {
+                o = buffer.push(heap, o, byte_of(44));
+            }
+            o = buffer.append(heap, o, "{\"changes\":");
+            o = buffer.append(heap, o, line[y + 1..len(line)]);
+            o = buffer.append(heap, o, ",\"cost\":\"");
+            o = buffer.append(heap, o, line[x + 1..y]);
+            o = buffer.append(heap, o, "\",\"prices\":\"");
+            o = buffer.append(heap, o, line[0..x]);
+            o = buffer.append(heap, o, "\"}");
+            at = end + 1;
+        }
+    }
+    o = buffer.push_nat(heap, buffer.append(heap, o, "],\"over\":"), over);
+    o = buffer.append(heap, o, ",\"tokens\":");
+    borrow tokens as &kb in {
+        o = buffer.append(heap, o, buffer.bytes(kb));
+    }
+    o = buffer.push_nat(heap, buffer.append(heap, o, ",\"unreadable\":"), unreadable);
+    o = buffer.push_nat(heap, buffer.append(heap, o, ",\"with_usage\":"), with_usage);
+    o = buffer.push_nat(heap, buffer.append(heap, o, ",\"without_usage\":"), matched - with_usage);
+    o = buffer.append(heap, o, "}\n}\n");
+    buffer.drop(heap, tokens);
+    buffer.drop(heap, calls);
+    buffer.drop(heap, tables);
+    return vcsstore.Object { bytes: o, status: 0, errno: 0 };
+}

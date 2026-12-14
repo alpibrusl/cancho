@@ -1,0 +1,83 @@
+== L10 no change yet
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":0,"changes":0,"costs":[],"over":0,"tokens":0,"unreadable":0,"with_usage":0,"without_usage":0}
+}
+exit 0
+== L1 the branch
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":10,"changes":6,"costs":[{"changes":1,"cost":"5","prices":"t2"},{"changes":2,"cost":"1.05","prices":"t1"}],"over":0,"tokens":382,"unreadable":0,"with_usage":4,"without_usage":2}
+}
+exit 0
+== L2 one session
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":5,"changes":2,"costs":[{"changes":2,"cost":"1.05","prices":"t1"}],"over":0,"tokens":375,"unreadable":0,"with_usage":2,"without_usage":0}
+}
+exit 0
+== L3 an issue
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":5,"changes":2,"costs":[{"changes":2,"cost":"1.05","prices":"t1"}],"over":0,"tokens":375,"unreadable":0,"with_usage":2,"without_usage":0}
+}
+exit 0
+== L4 one author
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":5,"changes":3,"costs":[{"changes":1,"cost":"5","prices":"t2"}],"over":0,"tokens":7,"unreadable":0,"with_usage":2,"without_usage":1}
+}
+exit 0
+== L5 nothing matches
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":0,"changes":0,"costs":[],"over":0,"tokens":0,"unreadable":0,"with_usage":0,"without_usage":0}
+}
+exit 0
+== L9 log without --sum
+{
+  "changes": [
+    {
+      "author": "Bo <bo@example.com>",
+      "change": "56f003236013ce0a50530f94b6e1be282329c228c19c3b3902a62f588b9093e8",
+      "intent": {
+        "prompt": "b3",
+        "session": "s2",
+        "usage": {"calls":4}
+      },
+      "parents": [
+        "cf16fb1083175b41e3e86b480cdeca203b19d8776888400724c13c6dae476d6e"
+      ],
+      "subject": "b3",
+      "time": 106,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== L11 --sum as the last word, no --output
+{
+  "command": "log",
+  "ok": true,
+== L7 a cost sum that would pass 32 bytes is left out and counted in over
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":0,"changes":4,"costs":[{"changes":1,"cost":"1","prices":"t4"},{"changes":1,"cost":"99999999999999999999999999999.99","prices":"t3"}],"over":1,"tokens":0,"unreadable":0,"with_usage":3,"without_usage":1}
+}
+exit 0
+== L8 17 price tables: the 17th is unreadable
+{
+  "command": "log",
+  "ok": true,
+  "sum": {"calls":0,"changes":18,"costs":[{"changes":1,"cost":"1","prices":"p17"},{"changes":1,"cost":"1","prices":"p16"},{"changes":1,"cost":"1","prices":"p15"},{"changes":1,"cost":"1","prices":"p14"},{"changes":1,"cost":"1","prices":"p13"},{"changes":1,"cost":"1","prices":"p12"},{"changes":1,"cost":"1","prices":"p11"},{"changes":1,"cost":"1","prices":"p10"},{"changes":1,"cost":"1","prices":"p09"},{"changes":1,"cost":"1","prices":"p08"},{"changes":1,"cost":"1","prices":"p07"},{"changes":1,"cost":"1","prices":"p06"},{"changes":1,"cost":"1","prices":"p05"},{"changes":1,"cost":"1","prices":"p04"},{"changes":1,"cost":"1","prices":"p03"},{"changes":1,"cost":"1","prices":"p02"}],"over":0,"tokens":0,"unreadable":1,"with_usage":17,"without_usage":1}
+}
+exit 0
