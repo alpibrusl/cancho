@@ -67,6 +67,10 @@ constant_trap_on_a_dead_branch.cho	constant-traps	23:21	this divides by zero; th
 consume_in_loop.cho	linear-value-unconsumed	17:5	`f` is consumed inside this loop; the next iteration would use it again
 contents_escapes_its_borrow.cho	reference-escapes-region	25:16	this returns a reference into `r`, which is a `borrow` block in this function; a reference may not outlive its region
 copy_into_is_edition_five.cho	not-a-function	21:13	`copy_into` is not a function in this program
+cpu_core_start_function_by_name.cho	capability-misused	18:38	what a core runs is a function's own name, not a value that holds one
+cpu_core_start_gives_the_bound.cho	type-mismatch	17:44	expected `Mmio("0x47000000..0x47000040")`, found `Mmio("0x47000000..0x47000100")`
+cpu_core_start_is_edition_seventeen.cho	not-a-function	18:9	`cpu_core_start` is not a function in this program
+cpu_core_start_names_core.cho	capability-misused	17:27	`thread` is not what `cpu_core_start` starts: `core`
 cpu_instruction_unknown.cho	capability-misused	7:24	`eret` is not an instruction `cpu_do` performs: `wfi`, `isb` or `tlbi_vmalle1`
 cpu_is_edition_fourteen.cho	unknown-name	6:19	unknown type `Cpu`
 cpu_name_is_a_literal.cho	capability-misused	7:26	the register of `cpu_read` is written as a string literal: it is part of the instruction
@@ -341,6 +345,8 @@ self_referential_binding.cho	unknown-name	5:13	`x` is not bound here
 shadow_a_live_parameter.cho	linear-value-unconsumed	22:5	`t` still holds a `res` value; shadowing it here would put that value out of reach with its obligation undischarged. Consume it first
 shadow_over_live_res.cho	linear-value-unconsumed	27:9	`held` still holds a `res` value; shadowing it here would put that value out of reach with its obligation undischarged. Consume it first
 shadow_over_live_res_destructured.cho	linear-value-unconsumed	31:9	`left` still holds a `res` value; shadowing it here would put that value out of reach with its obligation undischarged. Consume it first
+share_every_address.cho	capability-misused	9:24	only a piece `main` cut is shared, never every address
+share_is_edition_seventeen.cho	not-a-function	11:18	`share` is not a function in this program
 signal_not_claimable.cho	signal-not-claimable	15:35	`KILL` cannot be caught: the kernel does not let a program have it. The signals a program may claim are ALRM, HUP, INT, QUIT, TERM, USR1, USR2, WINCH
 signals_other_set_parameter.cho	type-mismatch	11:18	expected `&Signals("INT,TERM")`, found `&Signals("INT")`
 slice_bound_is_not_an_int.cho	type-mismatch	20:24	expected `int`, found `bool`
@@ -411,7 +417,7 @@ ungrounded_effect_label.cho	effect-declared-not-performed	11:1	`weird` declares 
 uninferable_type_argument.cho	ambiguous-type	12:13	cannot tell what `T` is in this call to `make`; it is not determined by the arguments
 unique_borrow_of_frozen.cho	borrow-conflict	15:9	`c` is already borrowed by an enclosing `borrow`, so it cannot be borrowed uniquely here
 unknown_character.cho	unexpected-character	13:14	unexpected character `@`
-unknown_edition.cho	unknown-edition	23:1	unknown edition 17; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 and 16
+unknown_edition.cho	unknown-edition	23:1	unknown edition 18; the only editions today are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17
 unknown_escape.cho	unknown-escape	22:19	`\\q` is not an escape; a string literal takes `\\n`, `\\r`, `\\t`, `\\\\`, `\\"` and `\\0`
 unknown_type.cho	unknown-name	4:17	unknown type `i32`
 unknown_variant.cho	unknown-name	11:12	`Shape` has no variant `Blob`

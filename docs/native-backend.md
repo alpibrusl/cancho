@@ -103,7 +103,7 @@ assembly, accepted by how the string begins), plus 85 lines for what the hardwar
 | **constant expressions** | `ptrtoint (ptr getelementptr (T, ptr null, i32 1) to i64)`, the size of `T` (section 4), as an operand of `add`, `mul`, `call` · `getelementptr inbounds (...)` as the address of `load`, `atomicrmw`, `call` · `inttoptr (i64 -1 to ptr)` in an `icmp` |
 | **top level** | `define`, `declare`, a global, `%name = type {...}` (three, in `signals_darwin.ll`), `source_filename`. No `target triple`, no `target datalayout`, no `attributes`, no metadata |
 | **words of a line** | `define`: `internal`, `noreturn`, `noinline`, and the string `"no-builtins"` · a global: `private internal external common global constant unnamed_addr align` |
-| **inline assembly** | the trap (`ud2`; `udf #0xc11f`) · the value barrier of constant-time code, `asm "", "=r,0"(i64 x)` · for no system: `mrs $0, REG`, `msr REG, $0` with `isb`, `wfi`, `tlbi vmalle1` with `dsb nsh` and `isb` |
+| **inline assembly** | the trap (`ud2`; `udf #0xc11f`) · the value barrier of constant-time code, `asm "", "=r,0"(i64 x)` · for no system: `mrs $0, REG`, `msr REG, $0` with `isb`, `wfi`, `tlbi vmalle1` with `dsb nsh` and `isb` · for another core (docs/cores.md): `wfe`, `sev`, `dmb ish`, `dc cvac` with `dsb sy`, `dsb sy` with `sev`, and the start of a core (`cancho_core_enter`) |
 
 **What the epic's count did not have**, each found by the census and then in the sources:
 
@@ -596,7 +596,7 @@ the compiler write: `lowered`, or `refused` with the reason. A test fails when a
 | `llvm.smul.with.overflow` · `umul` | `mul`, `smulh`, and whether the high half is the sign of the low · `umulh` and whether it is zero |
 | `llvm.memset` | a loop of byte stores (no call: the module may have no `memset`) |
 | `llvm.sqrt` · `ctlz` · `cttz` · `ctpop` | `fsqrt` · `clz` · `rbit` and `clz` · arithmetic on pairs, fours and bytes, and a multiply (NEON has the one instruction) |
-| inline assembly | the strings the compiler writes and no other: the trap `udf #0xc11f`; the value barrier (a copy: there is no optimiser to hide from); `mrs`, `msr` and `isb` of a register `Cpu` accepts; `wfi`; `isb`; `tlbi vmalle1` with `dsb nsh` and `isb` |
+| inline assembly | the strings the compiler writes and no other: the trap `udf #0xc11f`; the value barrier (a copy: there is no optimiser to hide from); `mrs`, `msr` and `isb` of a register `Cpu` accepts; `wfi`; `isb`; `tlbi vmalle1` with `dsb nsh` and `isb`; `wfe`, `sev`, `dmb ish`, `dc cvac`, `dsb sy` (with `sev`) and the seven instructions that start another core (docs/cores.md) |
 | `insertelement shufflevector extractelement`, and any vector | refused |
 
 **Blocks and `phi`.** A `phi` has two slots. A jump to its block writes the value it has "when come to from here" into the

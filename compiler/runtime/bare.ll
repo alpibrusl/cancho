@@ -27,32 +27,11 @@ declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 @cancho_runs_waiter = global ptr null
 @cancho_args_at = global ptr null
 
-; The check every function makes first, after its frame is taken: the stack pointer (here, the address of a cell of this
-; function's own frame) below the end is a trap, why 3. One call, so that a function LLVM writes into another does not bring a
-; copy of the comparison.
-define void @cancho_stack_check() noinline {
-entry:
-  %cell = alloca i64
-  %sp = ptrtoint ptr %cell to i64
-  %end = load i64, ptr @cancho_stack_end
-  %deep = icmp ult i64 %sp, %end
-  br i1 %deep, label %over, label %room
-over:
-  store i64 3, ptr @cancho_sys_why
-  call void @cancho_trap()
-  unreachable
-room:
-  ret void
-}
+; The check every function makes first (`@cancho_stack_check`), what the allocator keeps (`@cancho_bare_state`) and where why a trap was
+; taken is written (`@cancho_why_at`) are written by the compiler after this text (`syscode.core_runtime`): in a kernel each core but the first
+; has its own (docs/cores.md), and a program for a system that keeps it apart has one.
 @cancho_bare_arena = internal global ptr null
 
-define internal ptr @cancho_bare_state() {
-entry:
-  %a = load ptr, ptr @cancho_bare_arena
-  %own = icmp eq ptr %a, null
-  %s = select i1 %own, ptr @cancho_bare_own, ptr %a
-  ret ptr %s
-}
 
 ; The next `bytes` (a multiple of 16) of the memory the link names; past its end is a trap, why 2.
 define internal ptr @cancho_bare_bump(i64 %bytes) {
@@ -79,7 +58,8 @@ entry:
   %bad = or i1 %wrapped, %over
   br i1 %bad, label %fail, label %ok
 fail:
-  store i64 2, ptr @cancho_sys_why
+  %whyat = call ptr @cancho_why_at()
+  store i64 2, ptr %whyat
   call void @cancho_trap()
   unreachable
 ok:
@@ -122,7 +102,8 @@ entry:
   %bad = or i1 %wrapped, %huge
   br i1 %bad, label %fail, label %ok
 fail:
-  store i64 2, ptr @cancho_sys_why
+  %whyat = call ptr @cancho_why_at()
+  store i64 2, ptr %whyat
   call void @cancho_trap()
   unreachable
 ok:
@@ -227,7 +208,8 @@ entry:
   %carry = extractvalue {i64, i1} %m, 1
   br i1 %carry, label %fail, label %ok
 fail:
-  store i64 2, ptr @cancho_sys_why
+  %whyat = call ptr @cancho_why_at()
+  store i64 2, ptr %whyat
   call void @cancho_trap()
   unreachable
 ok:

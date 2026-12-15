@@ -31,6 +31,7 @@ import selfhost.signatures;
 import selfhost.effects;
 import selfhost.tables;
 import selfhost.atoms;
+import selfhost.corecode;
 import selfhost.filecode;
 import selfhost.narrowing;
 import selfhost.allocs;
@@ -1574,85 +1575,6 @@ pub fn net_call[&s, &x](st: &!s [int], text: &x [byte], id: int, number: int) ->
     return ex.in_reg(ty, netcode.answer(st, ty, netcode.slots(which), netcode.call_out(st, netcode.function(which), n)));
 }
 
-// `spawn(payload, f)` and `join(t)`. The payload and what `f` returns are one value each of no more than one
-// pointer's worth: a whole number, a byte, a boolean, a reference, or a capability (nothing in the code).
-pub fn thread_call[&s, &x](st: &!s [int], text: &x [byte], id: int, spawning: bool) -> [] ex.Ex {
-    let from = ast.nstart(st, id);
-    let to = ast.nend(st, id);
-    var arg = ast.get(st, id, 6);
-    if spawning {
-        // Real concurrency entering the program's authority surface; `join` performs nothing of its own.
-        effects.perform_named(st, "conc");
-    }
-    if !spawning {
-        if ast.get(st, id, 7) != 1 {
-            return ex.skip(st, from, to);
-        }
-        let t = expr(st, text, arg);
-        if !ast.ok(st) {
-            return ex.nothing();
-        }
-        if !types.is_thread(st, t.ty) {
-            return ex.skip(st, from, to);
-        }
-        // Joining a handle named by a binding, or a `spawn` joined where it is made, ends its lease.
-        if ast.is_kind(st, arg, kinds.NK::EName) && scope.find(st, text, ast.get(st, arg, 4)) >= 0 {
-            scope.lease_join(st, scope.slot_of(st, scope.find(st, text, ast.get(st, arg, 4))));
-        } else if ast.is_kind(st, arg, kinds.NK::ECall) {
-            scope.lease_join_now(st);
-        }
-        let result = types.thread_result(st, t.ty);
-        return ex.in_reg(result, threadcode.join_thread(st, result, t.reg));
-    }
-    if ast.get(st, id, 7) != 2 {
-        return ex.skip(st, from, to);
-    }
-    let payload = expr(st, text, arg);
-    if !ast.ok(st) {
-        return ex.nothing();
-    }
-    arg = ast.next(st, arg);
-    let f = expr(st, text, arg);
-    if !ast.ok(st) {
-        return ex.nothing();
-    }
-    if !types.is_fnval(st, f.ty) {
-        return ex.skip(st, from, to);
-    }
-    let item = types.fnval_item(st, f.ty);
-    // The thread runs `f` on the payload, so `f` takes one thing and it is the payload's type (`docs/function-signatures.md` 4).
-    if ast.get(st, item, 8) != 1 {
-        ast.fail(st, rules.r_arity_mismatch(), ast.nstart(st, arg), ast.nend(st, arg));
-        return ex.nothing();
-    }
-    scope.expect(st, text, types.fnptr_param(st, types.fnval_signature(st, f.ty), 0), payload.ty, ast.nstart(st, ast.get(st, id, 6)), ast.nend(st, ast.get(st, id, 6)));
-    if ast.ok(st) && !types.where_holds(st, text, f.ty) {
-        ast.fail(st, rules.r_reference_escapes_region(), ast.nstart(st, arg), ast.nend(st, arg));
-    }
-    if !ast.ok(st) {
-        return ex.nothing();
-    }
-    // `body` only runs because this call caused it to: what its row says is performed here, less what the borrowed capabilities of
-    // the function being checked already authorise (the Rust checker's `spawn`, `docs/threads.md` 2).
-    effects.perform_call(st, text, item);
-    let result = scope.lower_type(st, text, ast.get(st, item, 10), ast.get(st, item, 6), 0 - 1);
-    let carried = types.is_erased(st, payload.ty) || types.is_ref(st, payload.ty) && !types.is_slice_ref(st, payload.ty) || payload.ty == 1 || payload.ty == 2 || payload.ty == 5 || types.is_handle(st, payload.ty);
-    let returned = types.is_erased(st, result) || types.is_ref(st, result) && !types.is_slice_ref(st, result) || result == 1 || result == 2 || result == 5;
-    if types.is_ref(st, payload.ty) && types.ref_unique(st, payload.ty) && ast.is_kind(st, ast.get(st, id, 6), kinds.NK::EName) && scope.find(st, text, ast.get(st, ast.get(st, id, 6), 4)) >= 0 {
-        // A `&!` given to a thread is lent to it until the handle is joined.
-        scope.lease_spawn(st, scope.find(st, text, ast.get(st, ast.get(st, id, 6), 4)), from, to);
-    }
-    if narrowing.cannot_cross(st, payload.ty) || narrowing.cannot_cross(st, result) || !types.crosses_to_a_thread(st, payload.ty) || !types.crosses_to_a_thread(st, result) {
-        // More than one leaf: not something to give a real thread, or to take back from one, yet.
-        ast.fail(st, rules.r_thread_payload_type(), from, to);
-        return ex.nothing();
-    }
-    if !carried || !returned {
-        return ex.skip(st, from, to);
-    }
-    return ex.in_reg(types.make_thread(st, payload.ty, result), threadcode.spawn_thread(st, payload.ty, payload.known, payload.value, payload.reg, f.reg));
-}
-
 pub fn call_expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex {
     let from = ast.nstart(st, id);
     let to = ast.nend(st, id);
@@ -1696,6 +1618,10 @@ pub fn call_expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex {
             bare.note(st, named, from, to);
         }
     }
+    // Edition 17 (docs/cores.md, corecode.cho): `share(m)`, the two holders of a mailbox two cores read, and `cpu_core_start`, which starts a core.
+    if emit.on(st) && qualifier < 0 && st[23] >= 17 && (pass1.is_word(st, text, callee, "share") || pass1.is_word(st, text, callee, "cpu_core_start")) {
+        return corecode.cores_call(st, text, id, nargs, pass1.is_word(st, text, callee, "share"));
+    }
     // `release(world)` ends a capability: no code, and `0` if the answer is wanted.
     if emit.on(st) && qualifier < 0 && pass1.is_word(st, text, callee, "release") {
         if nargs != 1 {
@@ -1736,10 +1662,10 @@ pub fn call_expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex {
     // Threads: only the code is written for them, in compile mode.
     if emit.on(st) && qualifier < 0 {
         if pass1.is_word(st, text, callee, "spawn") {
-            return thread_call(st, text, id, true);
+            return corecode.thread_call(st, text, id, true);
         }
         if pass1.is_word(st, text, callee, "join") {
-            return thread_call(st, text, id, false);
+            return corecode.thread_call(st, text, id, false);
         }
     }
     // The heap: only the code is written for it, in compile mode; a `box_slice` is judged without it (a `res` fill is refused).

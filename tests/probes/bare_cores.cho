@@ -1,0 +1,112 @@
+edition 17;
+
+// bare_cores.cho -- a kernel that starts three other cores (`docs/cores.md`). `main`, on core 0, cuts three words of memory and shares
+// each with one core (`share`), then gives each of cores 1 to 3 a function and its word (`cpu_core_start`). Each core reads which core it
+// is, works out a number by calls (each of which checks the core's own stack against the core's own end), and writes it in its word, behind
+// a barrier. Core 3 also goes on calling until its stack is spent: its own check stops it, at the end of its own 48 KB, and not core 0's
+// or core 2's stack. Core 0 waits for the three words and prints, for each core, what its word says, then `d`. Booted in QEMU as `virt`
+// with four processors behind tests/native/asm/virt_cores.S (`tests/commands/freestanding.sh`).
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+// 1 + 2 + ... + n, a call for each.
+fn sum(n: int) -> [] int {
+    if n == 0 {
+        return 0;
+    }
+    return n + sum(n - 1);
+}
+
+// Calls with no end: the check of the core's stack is what ends them.
+fn deeper(n: int) -> [] int {
+    return deeper(n + 1) + 1;
+}
+
+// What a core runs. It writes 1 (started), then its number times 1000 plus the sum to 10 times it (core 3 never gets there).
+fn work(cpu: Cpu, word: Mmio("0x47000000..0x47000100")) -> [cpu("mpidr_el1"), cpu("dmb_ish")] int {
+    borrow mut cpu as &!p in {
+        borrow mut word as &!w in {
+            let n = cpu_read(p, "mpidr_el1") & 3;
+            let at = 0x47000000 + n * 64;
+            mmio_write64(w, at + 8, 1);
+            let total = n * 1000 + sum(10 * n);
+            if n == 3 {
+                deeper(0);
+            }
+            cpu_do(p, "dmb_ish");
+            mmio_write64(w, at, total);
+        }
+    }
+    release(cpu);
+    release(word);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    let (con, words) = narrow(mmio, "0x9000000..0x9000048", "0x47000000..0x47000100");
+    let (mine, one) = share(words);
+    let (mine2, two) = share(mine);
+    let (seen, three) = share(mine2);
+    borrow mut cpu as &!p in {
+        cpu_core_start(p, "core", 1, work, one);
+        cpu_core_start(p, "core", 2, work, two);
+        cpu_core_start(p, "core", 3, work, three);
+    }
+    borrow mut con as &!c in {
+        borrow mut seen as &!s in {
+            borrow mut cpu as &!p in {
+                var n = 1;
+                while n <= 3 {
+                    let at = 0x47000000 + n * 64;
+                    var tries = 0;
+                    var got = 0;
+                    var started = 0;
+                    while got == 0 && tries < 20000000 {
+                        got = mmio_read64(s, at);
+                        started = mmio_read64(s, at + 8);
+                        tries = tries + 1;
+                    }
+                    cpu_do(p, "dmb_ish");
+                    number(c, n);
+                    put(c, ' ');
+                    number(c, started);
+                    put(c, ' ');
+                    number(c, got);
+                    put(c, 10);
+                    n = n + 1;
+                }
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(seen);
+    release(cpu);
+    return 0;
+}

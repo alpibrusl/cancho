@@ -145,6 +145,11 @@ fn init_calls[&s](st: &!s [int]) -> [] int {
 fn shim[&s](st: &!s [int], entry_item: int) -> [] int {
     emit.str(st, "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n");
     emit.str(st, "  %count = sext i32 %argc to i64\n  store i64 %count, ptr @cancho_argc\n  store ptr %argv, ptr @cancho_argv\n");
+    if st[61] == 3 && !syscode.is_program(st) {
+        // A kernel's `main` runs on core 0, whose state of the run is this module's: `tpidr_el1` 0 says so (docs/cores.md). What a processor holds
+        // there when it starts is not defined.
+        emit.str(st, "  call void asm sideeffect \"msr tpidr_el1, $0\\0Aisb\", \"r\"(i64 0)\n");
+    }
     if st[55] & 32 != 0 {
         // The key of the stack of chunks a thread keeps for its regions.
         emit.str(st, "  call void @cancho_region_init()\n");
@@ -521,13 +526,21 @@ fn build_module[&i, &s, &x](io: &!i Io, st: &!s [int], text: &x [byte], every: i
         // address it is called from names the function. In a module with a block that runs (written once its functions are, so that
         // it is known) it ends the program and not the kernel while one runs (`@cancho_sys_on` 1 and a hook: docs/bare-system.md,
         // 11e), and says where it was called from; in every other module it is the one instruction it was.
-        if syscode.runs_seen(st) {
+        // On a core but the first (docs/cores.md) the block that runs is core 0's, never this core's: the trap is the instruction.
+        if syscode.runs_seen(st) && !syscode.is_program(st) {
+            emit.str(st, "declare ptr @llvm.returnaddress(i32)\ndefine void @cancho_trap() noreturn noinline {\nentry:\n  %on = load i64, ptr @cancho_sys_on\n  %hook = load ptr, ptr @cancho_runs_hook\n  %running = icmp eq i64 %on, 1\n  %held = icmp ne ptr %hook, null\n  %t = call i64 asm sideeffect \"mrs $0, tpidr_el1\", \"=r\"()\n  %first = icmp eq i64 %t, 0\n  %both = and i1 %running, %held\n  %program = and i1 %both, %first\n  br i1 %program, label %alone, label %kernel\nalone:\n  %at = call ptr @llvm.returnaddress(i32 0)\n  call void %hook(ptr %at)\n  unreachable\nkernel:\n  call void asm sideeffect \"udf #0xc11f\", \"\"()\n  unreachable\n}\n");
+        } else if syscode.runs_seen(st) {
             emit.str(st, "declare ptr @llvm.returnaddress(i32)\ndefine void @cancho_trap() noreturn noinline {\nentry:\n  %on = load i64, ptr @cancho_sys_on\n  %hook = load ptr, ptr @cancho_runs_hook\n  %running = icmp eq i64 %on, 1\n  %held = icmp ne ptr %hook, null\n  %program = and i1 %running, %held\n  br i1 %program, label %alone, label %kernel\nalone:\n  %at = call ptr @llvm.returnaddress(i32 0)\n  call void %hook(ptr %at)\n  unreachable\nkernel:\n  call void asm sideeffect \"udf #0xc11f\", \"\"()\n  unreachable\n}\n");
         } else {
             emit.str(st, "define void @cancho_trap() noreturn noinline {\nentry:\n  call void asm sideeffect \"udf #0xc11f\", \"\"()\n  unreachable\n}\n");
         }
         // No system: the chunks of the regions and the fills and copies are the program's own (`runtime/bare.ll`).
         emit.str(st, runtime.bare_text());
+        // The run's state, one per core in a kernel (docs/cores.md); and, in a kernel that starts one, the way a core is started and entered.
+        syscode.core_runtime(st);
+        if syscode.core_seen(st) {
+            syscode.core_functions(st);
+        }
         if syscode.is_program(st) {
             // A program for a system that keeps it apart: its calls of the system, by `svc`, and its entry (`docs/program-target.md`).
             syscode.program_functions(st);

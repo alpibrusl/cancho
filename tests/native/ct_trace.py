@@ -209,6 +209,7 @@ class Machine:
         self.mem = mem
         self.X = [0] * 34
         self.X[32] = STACK_TOP
+        self.tpidr = 0
         self.F = [0, 0, 0, 0]
         self.V = [0] * 32
         self.entry = entry
@@ -483,8 +484,22 @@ class Machine:
                     return t
                 return blr
             return lambda pc: X[n]
+        if w & 0xFFFFF01F == 0xD503301F:  # the barriers (dsb, dmb, isb): one processor here, so nothing to order
+            return lambda pc: pc + 4
         if w == 0xD503201F or w & 0xFFFFF01F == 0xD503201F:  # NOP and hints
             return lambda pc: pc + 4
+        if w & 0xFFFFFFE0 in (0xD518D080, 0xD538D080):  # msr and mrs of tpidr_el1: a kernel's state of the run per core (docs/cores.md)
+            t = w & 31
+            if w & 0x200000:
+                def mrs(pc):
+                    if t != 31:
+                        X[t] = self.tpidr
+                    return pc + 4
+                return mrs
+            def msr(pc):
+                self.tpidr = X[t] if t != 31 else 0
+                return pc + 4
+            return msr
         return None
 
     def shifted(self, v, kind, amount, width):

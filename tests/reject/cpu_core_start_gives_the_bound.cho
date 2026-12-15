@@ -1,0 +1,21 @@
+//~ RULE type-mismatch
+// `docs/cores.md` 6.2: the core's function takes the `Mmio` it is given, of the same bound.
+edition 17;
+
+fn work(cpu: Cpu, word: Mmio("0x47000000..0x47000040")) -> [] int {
+    release(cpu);
+    release(word);
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker);
+    let words = narrow(mmio, "0x47000000..0x47000100");
+    borrow mut cpu as &!p in {
+        cpu_core_start(p, "core", 1, work, words);
+    }
+    release(cpu);
+    return 0;
+}

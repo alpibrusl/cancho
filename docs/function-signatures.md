@@ -166,7 +166,7 @@ would hold. Two functions of the repository outside `tests/reject` declare a `wh
 
 `spawn(payload, f)` runs `f` on the payload in a thread. The Rust front end held `f` to one parameter and the payload to its type
 (section 2.1). The port read the result of `f` from its declaration and compared nothing else: `spawn(5, takes_bool)` was accepted
-and ran. Now (`exprs.thread_call`): a function of any other number of parameters than one is `arity-mismatch`; the payload is held
+and ran. Now (`corecode.thread_call`): a function of any other number of parameters than one is `arity-mismatch`; the payload is held
 to the parameter by `expect_type`, so the coercions of a call apply, as they did in Rust; and the `where` clauses are held as in
 section 2.5.
 
@@ -236,7 +236,7 @@ compilers read the same sources, those of this change.
 | the row of a function type | `types.make_fnptr`, `types.fnptr_row`; written by `scope.fn_type` |
 | the comparison | `types.unify` (the arm of function types), `pass1.same_row` |
 | `where` clauses | `types.where_holds`; status 4 of `types.unify`, reported as `reference-escapes-region` |
-| `spawn` | `exprs.thread_call` |
+| `spawn` | `corecode.thread_call` |
 | tests | fourteen fixtures of `tests/reject`: `function_value_other_parameter`, `function_value_other_result`, `function_value_other_count`, `function_value_annotated`, `function_value_row_wider`, `function_value_row_narrower`, `function_value_other_label_argument`, `function_value_passed_on_other_row`, `function_value_wider_capability`, `function_value_shared_for_unique`, `function_value_two_regions`, `function_value_where_not_kept`, `spawn_payload_other_type`, `spawn_function_two_parameters`; `tests/accept/function_value_signature.cho` and `tests/accept/function_value.cho` for what is still accepted |
 
 Each of the fourteen is accepted by the compiler before this change (measured: all fourteen, `cancho check --output json` answers

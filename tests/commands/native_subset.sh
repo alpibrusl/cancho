@@ -26,7 +26,10 @@ if ! "$cancho" build tests/probes/bare_runs.cho tests/probes/bare_runs_sys.cho -
     fail "the probe of a block that runs said: $(head -c 300 "$work/runs.txt")"
 fi
 # shellcheck disable=SC2086
-"$work/census" "$work/compiler.ll" "$work/bare.ll" "$work/runs.ll" $apart --subset tests/native/subset.txt > "$work/outside.txt" 2>&1
+if ! "$cancho" build tests/probes/bare_cores.cho --target aarch64-none-elf --backend native --emit ll -o "$work/cores.ll" > "$work/cores.txt" 2>&1; then
+    fail "the probe of the other cores said: $(head -c 300 "$work/cores.txt")"
+fi
+"$work/census" "$work/compiler.ll" "$work/bare.ll" "$work/runs.ll" "$work/cores.ll" $apart --subset tests/native/subset.txt > "$work/outside.txt" 2>&1
 same "$?" 0 "the status of the census against the subset"
 same "$(head -3 "$work/outside.txt")" "" "the forms outside the subset"
 end
