@@ -1,0 +1,163 @@
+== F1 first fetch
+{
+  "action": "fetch",
+  "branches": [
+    {
+      "branch": "feature",
+      "changes": 1,
+      "from": null,
+      "state": "new",
+      "to": "<id>"
+    },
+    {
+      "branch": "main",
+      "changes": 1,
+      "from": null,
+      "state": "new",
+      "to": "<id>"
+    }
+  ],
+  "command": "remote",
+  "ok": true,
+  "remote": "origin"
+}
+exit 0
+== F2 the tracking ref is read like a branch
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "67f7b0873c1bc86d855c56cee322f308512e190fe7ac269b21f23d9486828e53",
+      "intent": {
+        "prompt": "three"
+      },
+      "parents": [
+        "fca928eb67150227f316fcb591dfa089a9343d1f3349c7a5a48a876ce5917d3f"
+      ],
+      "subject": "three",
+      "time": 300,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "fca928eb67150227f316fcb591dfa089a9343d1f3349c7a5a48a876ce5917d3f",
+      "intent": {
+        "prompt": "two"
+      },
+      "parents": [
+        "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+      ],
+      "subject": "two",
+      "time": 200,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "intent": {
+        "prompt": "base"
+      },
+      "parents": [],
+      "subject": "base",
+      "time": 100,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== F2 the local branch and the files are as they were
+one
+1
+1
+== F3 a second fetch copies nothing
+{
+  "action": "fetch",
+  "branches": [
+    {
+      "branch": "feature",
+      "changes": 0,
+      "from": "<id>",
+      "state": "same",
+      "to": "<id>"
+    },
+    {
+      "branch": "main",
+      "changes": 0,
+      "from": "<id>",
+      "state": "same",
+      "to": "<id>"
+    }
+  ],
+  "command": "remote",
+  "ok": true,
+  "remote": "origin"
+}
+exit 0
+== F4 the remote moved
+{
+  "action": "fetch",
+  "branches": [
+    {
+      "branch": "feature",
+      "changes": 0,
+      "from": "<id>",
+      "state": "same",
+      "to": "<id>"
+    },
+    {
+      "branch": "main",
+      "changes": 1,
+      "from": "<id>",
+      "state": "updated",
+      "to": "<id>"
+    }
+  ],
+  "command": "remote",
+  "ok": true,
+  "remote": "origin"
+}
+exit 0
+== F5 an unknown remote
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "no remote has that name",
+    "name": "nowhere",
+    "tag": "remote-not-found"
+  }
+}
+exit 1
+== F5 no name
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "`remote fetch` takes the name of a remote",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== F5 a remote that is not a repository
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "the path is not a cancho repository",
+    "path": "<path>",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== F5 a bad time
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "`--time` is a number of seconds, not negative",
+    "tag": "bad-argument"
+  }
+}
+exit 1

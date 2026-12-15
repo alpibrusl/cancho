@@ -7,6 +7,7 @@ module selfhost.vcsshareatt;
 //
 //   holds(heap, vcs, scratch, kind, id) -> whether the store has the object
 //   copy_object(heap, from, to, scratch, kind, id, now) -> (status, errno): the object copied
+//   copy_closure(heap, from, to, scratch, ids, now) -> (status, errno, changes, trees, blobs): the changes `ids` (64 bytes each) that `to` lacks, copied with their trees and blobs
 //   carry(heap, from, to, scratch, ids, branch, head, now) -> (status, errno, how many attestations were copied)
 
 import std.buffer;
@@ -15,6 +16,7 @@ import selfhost.jsonread;
 import selfhost.vcsattest;
 import selfhost.vcsgate;
 import selfhost.vcsobj;
+import selfhost.vcsrepo;
 import selfhost.vcsstore;
 
 // Whether the store `vcs` has the object `id` of kind `kind`.
@@ -46,6 +48,94 @@ pub fn copy_object[&h, &f, &t, &s, &k, &i](heap: &!h Heap, from: &f Dir, to: &t 
     }
     buffer.drop(heap, data);
     return (status, errno);
+}
+
+// The blobs of the tree `tree_id` that `to` lacks, copied: the status, the errno and how many were copied.
+pub fn copy_blobs[&h, &f, &t, &s, &i](heap: &!h Heap, from: &f Dir, to: &t Dir, scratch: &!s [int], tree_id: &i [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int, int) {
+    let text = vcsrepo.tree_text(heap, from, scratch, tree_id);
+    let (tb, ts, te) = vcsstore.parts(text);
+    if ts != 0 {
+        buffer.drop(heap, tb);
+        return (ts, te, 0);
+    }
+    var status = 0;
+    var errno = 0;
+    var blobs = 0;
+    borrow tb as &tt in {
+        let tree = buffer.bytes(tt);
+        var at = 0;
+        if len(tree) == 0 {
+            at = 0 - 1;
+        }
+        while at >= 0 && status == 0 {
+            let blob = vcsobj.entry_blob(tree, at);
+            if !holds(heap, to, scratch, "blob", blob) {
+                let (cs, ce) = copy_object(heap, from, to, scratch, "blob", blob, now);
+                if cs != 0 {
+                    status = cs;
+                    errno = ce;
+                } else {
+                    blobs = blobs + 1;
+                }
+            }
+            at = vcsobj.entry_next(tree, at);
+        }
+    }
+    buffer.drop(heap, tb);
+    return (status, errno, blobs);
+}
+
+// The changes `ids` (64 bytes each) that `to` lacks, copied with their trees and blobs: the status, the errno and how many changes, trees and blobs were copied. A
+// change goes last, after its blobs and its tree, so a change that `to` has has its closure.
+pub fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir, scratch: &!s [int], ids: &n [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int, int, int, int) {
+    var status = 0;
+    var errno = 0;
+    var changes = 0;
+    var trees = 0;
+    var blobs = 0;
+    var at = 0;
+    while at + 64 <= len(ids) && status == 0 {
+        let id = ids[at..at + 64];
+        at = at + 64;
+        if !holds(heap, to, scratch, "change", id) {
+            let found = vcsrepo.tree_id_of(heap, from, scratch, id);
+            let (tid, ts, te) = vcsstore.parts(found);
+            if ts != 0 {
+                status = ts;
+                errno = te;
+            } else {
+                borrow tid as &tb in {
+                    let (bs, be, nb) = copy_blobs(heap, from, to, scratch, buffer.bytes(tb), now);
+                    blobs = blobs + nb;
+                    if bs != 0 {
+                        status = bs;
+                        errno = be;
+                    } else {
+                        if !holds(heap, to, scratch, "tree", buffer.bytes(tb)) {
+                            let (xs, xe) = copy_object(heap, from, to, scratch, "tree", buffer.bytes(tb), now);
+                            if xs != 0 {
+                                status = xs;
+                                errno = xe;
+                            } else {
+                                trees = trees + 1;
+                            }
+                        }
+                        if status == 0 {
+                            let (cs, ce) = copy_object(heap, from, to, scratch, "change", id, now);
+                            if cs != 0 {
+                                status = cs;
+                                errno = ce;
+                            } else {
+                                changes = changes + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, tid);
+        }
+    }
+    return (status, errno, changes, trees, blobs);
 }
 
 // The chain of `change` copied from `from` into `to` when `to` has none: every attestation `to` lacks with its output blob, then the ref. The status, the errno and how many attestations were copied.

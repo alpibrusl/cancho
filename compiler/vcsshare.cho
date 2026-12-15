@@ -15,99 +15,12 @@ import std.bytes;
 import selfhost.clivcsopts as opts;
 import selfhost.clivcsout;
 import selfhost.jsonwrite;
+import selfhost.vcsfetch;
 import selfhost.vcsobj;
 import selfhost.vcsremote;
 import selfhost.vcsrepo;
 import selfhost.vcsshareatt as shareatt;
 import selfhost.vcsstore;
-
-// The blobs of the tree `tree_id` that `to` lacks, copied: the status, the errno and how many were copied.
-fn copy_blobs[&h, &f, &t, &s, &i](heap: &!h Heap, from: &f Dir, to: &t Dir, scratch: &!s [int], tree_id: &i [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int, int) {
-    let text = vcsrepo.tree_text(heap, from, scratch, tree_id);
-    let (tb, ts, te) = vcsstore.parts(text);
-    if ts != 0 {
-        buffer.drop(heap, tb);
-        return (ts, te, 0);
-    }
-    var status = 0;
-    var errno = 0;
-    var blobs = 0;
-    borrow tb as &tt in {
-        let tree = buffer.bytes(tt);
-        var at = 0;
-        if len(tree) == 0 {
-            at = 0 - 1;
-        }
-        while at >= 0 && status == 0 {
-            let blob = vcsobj.entry_blob(tree, at);
-            if !shareatt.holds(heap, to, scratch, "blob", blob) {
-                let (cs, ce) = shareatt.copy_object(heap, from, to, scratch, "blob", blob, now);
-                if cs != 0 {
-                    status = cs;
-                    errno = ce;
-                } else {
-                    blobs = blobs + 1;
-                }
-            }
-            at = vcsobj.entry_next(tree, at);
-        }
-    }
-    buffer.drop(heap, tb);
-    return (status, errno, blobs);
-}
-
-// The changes `ids` (64 bytes each) that `to` lacks, copied with their trees and blobs: the status, the errno and how many changes, trees and blobs were copied. A
-// change goes last, after its blobs and its tree, so a change that `to` has has its closure.
-fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir, scratch: &!s [int], ids: &n [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int, int, int, int) {
-    var status = 0;
-    var errno = 0;
-    var changes = 0;
-    var trees = 0;
-    var blobs = 0;
-    var at = 0;
-    while at + 64 <= len(ids) && status == 0 {
-        let id = ids[at..at + 64];
-        at = at + 64;
-        if !shareatt.holds(heap, to, scratch, "change", id) {
-            let found = vcsrepo.tree_id_of(heap, from, scratch, id);
-            let (tid, ts, te) = vcsstore.parts(found);
-            if ts != 0 {
-                status = ts;
-                errno = te;
-            } else {
-                borrow tid as &tb in {
-                    let (bs, be, nb) = copy_blobs(heap, from, to, scratch, buffer.bytes(tb), now);
-                    blobs = blobs + nb;
-                    if bs != 0 {
-                        status = bs;
-                        errno = be;
-                    } else {
-                        if !shareatt.holds(heap, to, scratch, "tree", buffer.bytes(tb)) {
-                            let (xs, xe) = shareatt.copy_object(heap, from, to, scratch, "tree", buffer.bytes(tb), now);
-                            if xs != 0 {
-                                status = xs;
-                                errno = xe;
-                            } else {
-                                trees = trees + 1;
-                            }
-                        }
-                        if status == 0 {
-                            let (cs, ce) = shareatt.copy_object(heap, from, to, scratch, "change", id, now);
-                            if cs != 0 {
-                                status = cs;
-                                errno = ce;
-                            } else {
-                                changes = changes + 1;
-                            }
-                        }
-                    }
-                }
-            }
-            buffer.drop(heap, tid);
-        }
-    }
-    return (status, errno, changes, trees, blobs);
-}
 
 // The document of a move: `{"branch", "command", "copied": {attestations, blobs, changes, trees}, "from", "ok", "remote", "to"}` and `"working_copy": "stale"` when the local branch is checked out.
 fn said[&h, &i, &c, &b, &p, &f, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, atts: int, stale: bool) -> [heap, io_write] int {
@@ -192,7 +105,7 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
                         } else if ds == 0 && !vcsrepo.contains(idst, didt) {
                             code = clivcsout.refused_with(heap, io, command, "the destination branch has changes the source lacks: a move is a fast-forward only", "remote-diverged", "current", didt);
                         } else {
-                            let (cs, ce, changes, trees, blobs) = copy_closure(heap, src, dst, s, idst, now);
+                            let (cs, ce, changes, trees, blobs) = shareatt.copy_closure(heap, src, dst, s, idst, now);
                             var atts = 0;
                             var ast = cs;
                             var ae = ce;
@@ -258,6 +171,9 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
 // `push PATH BRANCH [--expect ID|absent]` and `pull PATH BRANCH`, in the repository whose store is `vcs`.
 pub fn share_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write, clock] int {
     if bytes.equal(arg(args, 2), "remote") {
+        if bytes.equal(arg(args, options.rev_at), "fetch") {
+            return vcsfetch.fetch_in(heap, io, args, fs, vcs, cwd, options, clock);
+        }
         return vcsremote.remote_in(heap, io, args, vcs, cwd, options);
     }
     if options.positionals != 2 {
@@ -308,28 +224,12 @@ fn share_to[&h, &i, &a, &f, &d, &w, &k, &q](heap: &!h Heap, io: &!i Io, args: &a
         buffer.drop(heap, ref);
         return clivcsout.refused(heap, io, command, "`--expect` is the id the remote branch is at, or `absent`, and only `push` takes it", "bad-argument");
     }
-    var now = clock_unix_ms(clock) / 1000;
-    let (time_at, time_off) = opts.named(args, "--time");
-    if time_at >= 0 {
-        let text = opts.value_of(args, time_at, time_off);
-        var n = 0;
-        var good = len(text) > 0 && len(text) <= 12;
-        var k = 0;
-        while good && k < len(text) {
-            let c = int_of(text[k]);
-            if c < 48 || c > 57 {
-                good = false;
-            } else {
-                n = n * 10 + (c - 48);
-            }
-            k = k + 1;
-        }
-        if !good {
-            buffer.drop(heap, ref);
-            return clivcsout.refused(heap, io, command, "`--time` is a number of seconds, not negative", "bad-argument");
-        }
-        now = n;
+    let (timed, stamp) = vcsremote.time_of(args, clock_unix_ms(clock) / 1000);
+    if !timed {
+        buffer.drop(heap, ref);
+        return clivcsout.refused(heap, io, command, "`--time` is a number of seconds, not negative", "bad-argument");
     }
+    let now = stamp;
     var code = 0;
     let full = clivcsout.absolute(heap, cwd, path);
     borrow full as &fb in {
