@@ -1096,6 +1096,18 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
         out.emit(o, a64.hint(3));
         return 0;
     }
+    if is(text, from, to, "\"wfe\", \"\"") {
+        out.emit(o, a64.hint(2));
+        return 0;
+    }
+    if is(text, from, to, "\"sev\", \"\"") {
+        out.emit(o, a64.hint(4));
+        return 0;
+    }
+    if is(text, from, to, "\"dmb ish\", \"\"") {
+        out.emit(o, a64.barrier(5, 11));
+        return 0;
+    }
     if is(text, from, to, "\"isb\", \"\"") {
         out.emit(o, a64.barrier(6, 15));
         return 0;
@@ -1123,6 +1135,25 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
     }
     if is(text, from, to, el0_left_text()) {
         return el0_left_words(o);
+    }
+    // The other cores of a kernel (docs/cores.md): a line of the data cache cleaned to where a core whose caches are off reads it, the waits
+    // for it, and the way into a core's function.
+    if is(text, from, to, "\"dc cvac, $0\", \"r\"") {
+        fr.operand(m, o, opnd(m, rec, 1), 9, false);
+        out.emit(o, a64.sys(3, 7, 10, 1, 9));
+        return 0;
+    }
+    if is(text, from, to, "\"dsb sy\", \"\"") {
+        out.emit(o, a64.barrier(4, 15));
+        return 0;
+    }
+    if is(text, from, to, "\"dsb sy\\0Asev\", \"\"") {
+        out.emit(o, a64.barrier(4, 15));
+        out.emit(o, a64.hint(4));
+        return 0;
+    }
+    if is(text, from, to, core_enter_text()) {
+        return core_enter_words(o);
     }
     if to - from > 16 && lm.spells(text, from, from + 9, "\"mrs $0, ") && lm.spells(text, to - 7, to, "\", \"=r\"") {
         let register = a64sys.encoding(text[from + 9..to - 7]);
@@ -1275,6 +1306,23 @@ fn el0_down[&o](o: &!o [int], at: int, name: &static [byte]) -> [] int {
 fn el0_up[&o](o: &!o [int], at: int, name: &static [byte]) -> [] int {
     out.emit(o, a64.system_register(1, 2, a64sys.encoding(name)));
     out.emit(o, a64.load_store(3, 0, 0, 2, 1, at));
+    return 0;
+}
+
+// The text of `@cancho_core_enter` (`compiler/syscode.cho`, `core_enter_text`), quoted as the module has it.
+fn core_enter_text() -> [] &static [byte] {
+    return "\"ldr x1, [x0, #448]\\0Amov sp, x1\\0Amsr tpidr_el1, x0\\0Aldr x9, [x0, #440]\\0Ablr x9\\0A1:\\0Awfe\\0Ab 1b\", \"\"";
+}
+
+// Its seven instructions: the stack, the record, the call, and `wfe` for ever.
+fn core_enter_words[&o](o: &!o [int]) -> [] int {
+    out.emit(o, a64.load_store(3, 0, 1, 1, 0, 56));
+    out.emit(o, a64.addsub_imm(1, 0, 0, 31, 1, 0, 0));
+    out.emit(o, a64.system_register(0, 0, a64sys.encoding("tpidr_el1")));
+    out.emit(o, a64.load_store(3, 0, 1, 9, 0, 55));
+    out.emit(o, a64.branch_reg(1, 9));
+    out.emit(o, a64.hint(2));
+    out.emit(o, a64.branch(0, 0 - 1));
     return 0;
 }
 

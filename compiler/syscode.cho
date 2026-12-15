@@ -1059,3 +1059,70 @@ pub fn runs_site[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, ak:
     }
     return emit.str(st, "  call void @cancho_runs_enter(ptr %runs.b, i64 %runs.size)\n  br label %runs.past\nruns.past:\n");
 }
+
+// ---- the other cores of a kernel (docs/cores.md, edition 17) ----
+//
+// A kernel's state of the run is one per core. On core 0 `tpidr_el1` is 0 and it is the variables of this module, as it always was; on
+// cores 1 to 3 the register holds the address of the core's record, 64 words in `@cancho_core_records`: words 0 to 51 what the allocator keeps
+// (with no memory: 50 and 51 both 16, so that anything that would allocate there traps), 52 where its stack ends, 53 why its last trap was
+// taken, 54 whether it was started, 55 the function it runs, 56 where its stack begins. A program for a system that keeps it apart runs at EL0,
+// where `tpidr_el1` cannot be read, and keeps one of each (`is_program`).
+
+pub fn core_bit() -> [] int {
+    return 16777216;
+}
+
+pub fn core_seen[&s](st: &!s [int]) -> [] bool {
+    return st[55] & core_bit() != 0;
+}
+
+// The three functions the run's state is reached through: the check every function makes first, the allocator's record, and where why a
+// trap was taken is written.
+pub fn core_runtime[&s](st: &!s [int]) -> [] int {
+    if is_program(st) {
+        emit.str(st, "define internal ptr @cancho_why_at() {\nentry:\n  ret ptr @cancho_sys_why\n}\n");
+        emit.str(st, "define void @cancho_stack_check() noinline {\nentry:\n  %cell = alloca i64\n  %sp = ptrtoint ptr %cell to i64\n  %end = load i64, ptr @cancho_stack_end\n  %deep = icmp ult i64 %sp, %end\n  br i1 %deep, label %over, label %room\nover:\n  store i64 3, ptr @cancho_sys_why\n  call void @cancho_trap()\n  unreachable\nroom:\n  ret void\n}\n");
+        return emit.str(st, "define internal ptr @cancho_bare_state() {\nentry:\n  %a = load ptr, ptr @cancho_bare_arena\n  %own = icmp eq ptr %a, null\n  %s = select i1 %own, ptr @cancho_bare_own, ptr %a\n  ret ptr %s\n}\n");
+    }
+    emit.str(st, "@cancho_core_records = global [256 x i64] zeroinitializer\n");
+    emit.str(st, "define internal ptr @cancho_why_at() {\nentry:\n  %t = call i64 asm sideeffect \"mrs $0, tpidr_el1\", \"=r\"()\n  %own = icmp eq i64 %t, 0\n  %w = add i64 %t, 424\n  %wp = inttoptr i64 %w to ptr\n  %at = select i1 %own, ptr @cancho_sys_why, ptr %wp\n  ret ptr %at\n}\n");
+    emit.str(st, "define void @cancho_stack_check() noinline {\nentry:\n  %cell = alloca i64\n  %sp = ptrtoint ptr %cell to i64\n  %t = call i64 asm sideeffect \"mrs $0, tpidr_el1\", \"=r\"()\n  %own = icmp eq i64 %t, 0\n  %e = add i64 %t, 416\n  %ep = inttoptr i64 %e to ptr\n  %at = select i1 %own, ptr @cancho_stack_end, ptr %ep\n  %end = load i64, ptr %at\n  %deep = icmp ult i64 %sp, %end\n  br i1 %deep, label %over, label %room\nover:\n  %why = call ptr @cancho_why_at()\n  store i64 3, ptr %why\n  call void @cancho_trap()\n  unreachable\nroom:\n  ret void\n}\n");
+    return emit.str(st, "define internal ptr @cancho_bare_state() {\nentry:\n  %t = call i64 asm sideeffect \"mrs $0, tpidr_el1\", \"=r\"()\n  %a = load ptr, ptr @cancho_bare_arena\n  %none = icmp eq ptr %a, null\n  %s = select i1 %none, ptr @cancho_bare_own, ptr %a\n  %own = icmp eq i64 %t, 0\n  %rec = inttoptr i64 %t to ptr\n  %r = select i1 %own, ptr %s, ptr %rec\n  ret ptr %r\n}\n");
+}
+
+// The way into a core's function, given its record in x0: its stack, its record in `tpidr_el1`, the function, and when the function answers,
+// the core waits for nothing again.
+pub fn core_enter_text() -> [] &static [byte] {
+    return "ldr x1, [x0, #448]\\0Amov sp, x1\\0Amsr tpidr_el1, x0\\0Aldr x9, [x0, #440]\\0Ablr x9\\0A1:\\0Awfe\\0Ab 1b";
+}
+
+// Written once in a kernel that starts a core:
+// - `@cancho_core_go(n, f)` (`cpu_core_start`, on core 0): core `n`'s record, cleaned out of core 0's caches to where a core whose caches
+//   are off reads it; the word that says it was started written last, and cleaned; then `sev`. A core is started once: a second start traps,
+//   as a number that is not 1 to 3 does. Its stack is the `n`th 64 KB above `__cancho_core_stacks`, which the link provides, and the check
+//   every function makes keeps 16 KB of it in hand.
+// - `@cancho_core_wait(n)`, which the kernel's start branches to on core `n`, on a stack and with its caches off: `wfe` until the record says
+//   started, then into the function. Not `internal`: the kernel's assembly calls it.
+pub fn core_functions[&s](st: &!s [int]) -> [] int {
+    emit.str(st, "@__cancho_core_stacks = external global i8\n");
+    emit.str(st, "define internal ptr @cancho_core_record(i64 %n) {\nentry:\n  %low = icmp slt i64 %n, 1\n  %high = icmp sgt i64 %n, 3\n  %bad = or i1 %low, %high\n  br i1 %bad, label %fail, label %ok\nfail:\n  call void @cancho_trap()\n  unreachable\nok:\n  %i = mul i64 %n, 64\n  %rec = getelementptr i64, ptr @cancho_core_records, i64 %i\n  ret ptr %rec\n}\n");
+    emit.str(st, "define void @cancho_core_go(i64 %n, ptr %f) noinline {\nentry:\n  %rec = call ptr @cancho_core_record(i64 %n)\n  %gop = getelementptr i64, ptr %rec, i64 54\n  %was = load volatile i64, ptr %gop\n  %twice = icmp ne i64 %was, 0\n  br i1 %twice, label %fail, label %fresh\nfail:\n  call void @cancho_trap()\n  unreachable\nfresh:\n");
+    emit.str(st, "  %lo = getelementptr i64, ptr %rec, i64 50\n  store i64 16, ptr %lo\n  %hi = getelementptr i64, ptr %rec, i64 51\n  store i64 16, ptr %hi\n  %base = ptrtoint ptr @__cancho_core_stacks to i64\n  %off = mul i64 %n, 65536\n  %top = add i64 %base, %off\n  %end = sub i64 %top, 49152\n  %endp = getelementptr i64, ptr %rec, i64 52\n  store i64 %end, ptr %endp\n  %fp = getelementptr i64, ptr %rec, i64 55\n  store ptr %f, ptr %fp\n  %topp = getelementptr i64, ptr %rec, i64 56\n  store i64 %top, ptr %topp\n");
+    emit.str(st, "  %r = ptrtoint ptr %rec to i64\n  %l0 = and i64 %r, -64\n");
+    var k = 0;
+    while k < 9 {
+        emit.str(st, "  %c");
+        emit.nat(st, k);
+        emit.str(st, " = add i64 %l0, ");
+        emit.nat(st, k * 64);
+        emit.str(st, "\n  call void asm sideeffect \"dc cvac, $0\", \"r\"(i64 %c");
+        emit.nat(st, k);
+        emit.str(st, ")\n");
+        k = k + 1;
+    }
+    emit.str(st, "  call void asm sideeffect \"dsb sy\", \"\"()\n  store volatile i64 1, ptr %gop\n  %g = ptrtoint ptr %gop to i64\n  call void asm sideeffect \"dc cvac, $0\", \"r\"(i64 %g)\n  call void asm sideeffect \"dsb sy\\0Asev\", \"\"()\n  ret void\n}\n");
+    emit.str(st, "define void @cancho_core_wait(i64 %n) noreturn noinline {\nentry:\n  %rec = call ptr @cancho_core_record(i64 %n)\n  %gop = getelementptr i64, ptr %rec, i64 54\n  br label %look\nlook:\n  %g = load volatile i64, ptr %gop\n  %go = icmp ne i64 %g, 0\n  br i1 %go, label %enter, label %sleep\nsleep:\n  call void asm sideeffect \"wfe\", \"\"()\n  br label %look\nenter:\n  call void @cancho_core_enter(ptr %rec)\n  unreachable\n}\n");
+    emit.str(st, "define void @cancho_core_enter(ptr %rec) naked noinline {\nentry:\n  call void asm sideeffect \"");
+    emit.str(st, core_enter_text());
+    return emit.str(st, "\", \"\"()\n  unreachable\n}\n");
+}

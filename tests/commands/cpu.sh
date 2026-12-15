@@ -13,7 +13,9 @@ if "$cancho" build tests/probes/cpu.cho --target aarch64-none-elf --emit ll -o "
     same "$(grep -c 'call void asm sideeffect "msr cntv_tval_el0, $0\\0Aisb", "r"(i64 %t[0-9]*)$' "$work/cpu.ll")" 1 "a write, and the isb that makes it hold"
     same "$(grep -c 'call void asm sideeffect "wfi", ""()$' "$work/cpu.ll")" 1 "the wait"
     same "$(grep -c 'call void asm sideeffect "tlbi vmalle1\\0Adsb nsh\\0Aisb", ""()$' "$work/cpu.ll")" 1 "the flush"
-    same "$(grep -c 'asm sideeffect "m[rs][rs] ' "$work/cpu.ll")" 4 "and no other register"
+    same "$(grep 'asm sideeffect "m[rs][rs] ' "$work/cpu.ll" | grep -vc 'tpidr_el1')" 4 "and no other register"
+    # but the runtime's own: the state of the run is found through `tpidr_el1`, read by three functions and set by `main` (docs/cores.md)
+    same "$(grep -c 'asm sideeffect "m[rs][rs] .*tpidr_el1' "$work/cpu.ll")" 4 "the runtime's reads and write of tpidr_el1"
     # the way down to a program (docs/cpu.md section 7): one call, after the check that the registers are 102 words, and the two functions written once
     same "$(grep -c 'call i64 @cancho_el0_run(ptr %t[0-9]*)$' "$work/cpu.ll")" 1 "the way down is one call"
     same "$(grep -B8 'call i64 @cancho_el0_run(ptr %t' "$work/cpu.ll" | grep -c 'icmp ult i64 %t[0-9]*, 102$')" 1 "after the check of the registers' length"

@@ -49,6 +49,7 @@ that:
 | a literal that is not a bound, in a type or a `narrow` | checked where it is written | `capability-not-narrowable` |
 | `narrow(m, "...")` | every address of the target is one `m` holds, and it is not `m`'s own bound | `capability-not-narrowable` |
 | `narrow(m, "a", "b", ...)` (up to eight) | no two share an address: a register has one holder | `capability-not-narrowable` |
+| `share(m)` (edition 17) | the one exception: two holders of `m`'s bound, for what two cores both read and write ([`cores.md`](cores.md)); never the `Mmio` of `split` | `capability-misused` |
 | passing an `Mmio` where another is expected | the two bounds are the same text | `type-mismatch` |
 | `Mmio("")` written in a signature | not allowed: every address is what `split` gives `main`, which cuts it | `capability-not-narrowable` |
 

@@ -729,3 +729,60 @@ else
     echo "freestanding: no qemu-system-aarch64 or ld.lld here: the way down was built and not booted" >&2
 fi
 end
+
+# The other cores of a kernel (docs/cores.md, edition 17): `main` on core 0 gives cores 1 to 3 a function and a shared word each, and each core
+# writes in its word. A line for each core: its number, 1 if it started, and what it finished with (1000 times its number, and the sum to 10
+# times it, by calls; core 3 never finishes: it calls until its own stack is spent, and its own check stops it, not core 0's or core 2's). The
+# boot page, tests/native/asm/virt_cores.S, powers the three on with PSCI and sends them to `cancho_core_wait`.
+cores_line="1 1 1055 2 1 2210 3 1 0 d "
+# boot_cores ELF NAME: as boot_runs, with four processors
+boot_cores() {
+    rm -f "$work/$2.serial"
+    (qemu-system-aarch64 -M virt -cpu cortex-a72 -smp 4 -m 2G -display none -nic none -serial "file:$work/$2.serial" -kernel "$1" > /dev/null 2>&1 &
+     pid=$!; n=0; while [ $n -lt 300 ] && ! grep -q '^d' "$work/$2.serial" 2> /dev/null; do sleep 0.1; n=$((n + 1)); done; sleep 1; kill $pid 2> /dev/null; wait $pid 2> /dev/null)
+}
+begin three_other_cores_run_a_function_each_beside_core_0
+for b in llvm native; do
+    if "$cancho" build tests/probes/bare_cores.cho --target aarch64-none-elf --backend $b --emit ll -o "$work/cores-$b.ll" > "$work/cores-$b.txt" 2>&1; then
+        same "$(calls_undefined "$work/cores-$b.ll")" "" "what the module calls and does not define, --backend $b"
+        same "$(grep -c "^@__cancho_core_stacks = external global i8$" "$work/cores-$b.ll")" 1 "the stacks are the link's, --backend $b"
+        same "$(grep -c 'call void @cancho_core_go(i64 [123], ptr %t[0-9]*)$' "$work/cores-$b.ll")" 3 "each start is one call, --backend $b"
+        same "$(grep -c '^define void @cancho_core_wait(i64 %n) noreturn noinline {$' "$work/cores-$b.ll")" 1 "the wait, which is not internal, --backend $b"
+        same "$(grep -c '^define void @cancho_core_enter(ptr %rec) naked noinline {$' "$work/cores-$b.ll")" 1 "the way in, --backend $b"
+    else
+        fail "--backend $b --emit ll said: $(head -c 300 "$work/cores-$b.txt")"
+    fi
+    "$cancho" build tests/probes/bare_cores.cho --target aarch64-none-elf --backend $b --emit obj -o "$work/cores-$b.o" > "$work/cores-$b.txt" 2>&1 || fail "--backend $b --emit obj said: $(head -c 300 "$work/cores-$b.txt")"
+done
+# a kernel that starts no core has none of it, and its runtime's state is still reached through `tpidr_el1`, which `main` sets to 0
+same "$(grep -c 'cancho_core_go\|cancho_core_wait\|__cancho_core_stacks' "$work/el0-llvm.ll")" 0 "a module that starts no core has none of the three"
+same "$(grep -c 'msr tpidr_el1, $0' "$work/el0-llvm.ll")" 1 "main says it runs on core 0"
+if command -v llvm-objdump > /dev/null 2>&1 && [ -f "$work/cores-llvm.o" ] && [ -f "$work/cores-native.o" ]; then
+    for b in llvm native; do
+        llvm-objdump -d --no-show-raw-insn "$work/cores-$b.o" | sed -n "/<cancho_core_enter>:/,/^\$/p" | sed 1d | grep -v '^$' | sed 's/^ *[0-9a-f]*: *//; s/^[[:space:]]*//; s/ *\/\/.*//' | tr -s ' \t' ' ' | sed 's/0x[0-9a-f]* <[^>]*>/1b/' > "$work/cores-$b.code"
+    done
+    same "$(wc -l < "$work/cores-llvm.code" | tr -d ' ')" 7 "the instructions of the way in"
+    same "$(cmp "$work/cores-native.code" "$work/cores-llvm.code" 2>&1)" "" "the native backend's instructions against clang's"
+else
+    echo "freestanding: no llvm-objdump here: the way into a core was not disassembled" >&2
+fi
+if [ $booting = yes ] && [ -f "$work/cores-llvm.o" ] && [ -f "$work/cores-native.o" ]; then
+    clang --target=aarch64-none-elf -c tests/native/asm/virt_cores.S -o "$work/coresboot.o"
+    for b in llvm native; do
+        ld.lld -T tests/probes/bare_cores/virt.ld "$work/coresboot.o" "$work/cores-$b.o" -o "$work/cores-$b.elf"
+        boot_cores "$work/cores-$b.elf" "cores-$b"
+        same "$(tr '\n' ' ' < "$work/cores-$b.serial")" "$cores_line" "what the probe prints on the serial line, --backend $b"
+    done
+    # the test can fail: a core that is never started leaves its word 0, and core 0 says so
+    sed 's/cpu_core_start(p, "core", 2, work, two);/release(two);/' tests/probes/bare_cores.cho > "$work/coresbad.cho"
+    if "$cancho" build "$work/coresbad.cho" --target aarch64-none-elf --emit obj -o "$work/coresbad.o" > "$work/coresbad.txt" 2>&1; then
+        ld.lld -T tests/probes/bare_cores/virt.ld "$work/coresboot.o" "$work/coresbad.o" -o "$work/coresbad.elf"
+        boot_cores "$work/coresbad.elf" coresbad
+        same "$(tr '\n' ' ' < "$work/coresbad.serial")" "1 1 1055 2 0 0 3 1 0 d " "what a kernel that does not start core 2 prints"
+    else
+        fail "the changed probe said: $(head -c 300 "$work/coresbad.txt")"
+    fi
+else
+    echo "freestanding: no qemu-system-aarch64 or ld.lld here: the other cores were built and not booted" >&2
+fi
+end

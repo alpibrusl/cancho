@@ -197,3 +197,5 @@ cpu_write
 cpu_do
 cpu_run_el0
 random_bytes
+share
+cpu_core_start

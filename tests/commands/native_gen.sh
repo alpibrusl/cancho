@@ -226,6 +226,7 @@ for probe in freestanding cpu cpu_registers mmio bare_heap; do
         fail "$probe as a module said: $(head -c 200 "$work/$probe.build.txt")"
     fi
 done
-# every register `Cpu` accepts is read or written in one of them: 284 instructions that name one
-same "$(grep -c '^	\.inst 0xd5[13]' "$work/cpu_registers.s")" 284 "the reads and writes of a system register in cpu_registers"
+# every register `Cpu` accepts is read or written in one of them: 284 instructions that name one, and the runtime's four of `tpidr_el1`, which
+# reach the state of the run of the core the code runs on (docs/cores.md)
+same "$(grep -c '^	\.inst 0xd5[13]' "$work/cpu_registers.s")" 288 "the reads and writes of a system register in cpu_registers"
 end
