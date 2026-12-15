@@ -625,6 +625,30 @@ fn touches[&h, &d, &s, &j, &x, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [in
     return (differs, code);
 }
 
+// Whether the parsed change `src` passes the filters of `log` (see `log_one`), and a status.
+pub fn passes[&h, &d, &s, &j, &x, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], m: &!j [int], src: &x [byte], mask: int, intent: &n [byte], session: &a [byte], issue: &b [byte], author: &c [byte], path: &e [byte]) -> [heap, dir_read, dir_write, file_read] (bool, int) {
+    var ok = true;
+    var code = 0;
+    if ok && mask % 2 == 1 {
+        ok = vcschange.prompt_has(m, src, intent);
+    }
+    if ok && mask / 2 % 2 == 1 {
+        ok = vcschange.intent_is(m, src, "session", session);
+    }
+    if ok && mask / 4 % 2 == 1 {
+        ok = vcschange.intent_is(m, src, "issue", issue) || vcschange.intent_prefix(m, src, "issue", issue);
+    }
+    if ok && mask / 8 % 2 == 1 {
+        ok = vcschange.author_has(m, src, author);
+    }
+    if ok && mask / 16 % 2 == 1 {
+        let (hit, why) = touches(heap, vcs, scratch, m, src, path);
+        ok = hit;
+        code = why;
+    }
+    return (ok, code);
+}
+
 // The change `id` read and parsed, and the row for it added to `out` when it passes the filters of `log`: `mask` says which are given (1 `--intent`, 2 `--session`, 4 `--issue`, 8 `--author`, 16 `--path`, `path` relative to the
 // repository). Answers the rows so far, a status, and whether a row was added.
 fn log_one[&h, &d, &s, &i, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte], out: buffer.Buffer, first: bool, mask: int, intent: &n [byte], session: &a [byte], issue: &b [byte], author: &c [byte], path: &e [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, bool) {
@@ -642,24 +666,8 @@ fn log_one[&h, &d, &s, &i, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scra
                 if vcschange.read(m, src) != 0 {
                     code = 3;
                 } else {
-                    var ok = true;
-                    if ok && mask % 2 == 1 {
-                        ok = vcschange.prompt_has(m, src, intent);
-                    }
-                    if ok && mask / 2 % 2 == 1 {
-                        ok = vcschange.intent_is(m, src, "session", session);
-                    }
-                    if ok && mask / 4 % 2 == 1 {
-                        ok = vcschange.intent_is(m, src, "issue", issue) || vcschange.intent_prefix(m, src, "issue", issue);
-                    }
-                    if ok && mask / 8 % 2 == 1 {
-                        ok = vcschange.author_has(m, src, author);
-                    }
-                    if ok && mask / 16 % 2 == 1 {
-                        let (hit, why) = touches(heap, vcs, scratch, m, src, path);
-                        ok = hit;
-                        code = why;
-                    }
+                    let (ok, why) = passes(heap, vcs, scratch, m, src, mask, intent, session, issue, author, path);
+                    code = why;
                     if ok && code == 0 {
                         if !first {
                             b2 = buffer.push(heap, b2, byte_of(44));
@@ -1108,8 +1116,8 @@ pub fn refusal_document[&h, &c, &p, &k](heap: &!h Heap, command: &c [byte], stat
 
 // ---- the commands ------------------------------------------------------------------------------------------------------------
 
-// `log [REV] [--limit N]`: the document of the changes reachable from `spec`, or from HEAD when `have` is false (an empty list if HEAD has no change yet).
-pub fn log_command[&h, &d, &s, &p, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], spec: &p [byte], have: bool, limit: int, mask: int, intent: &n [byte], session: &a [byte], issue: &b [byte], author: &c [byte], path: &e [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+// The ids of the changes `log` reads (`log_command`): 64 digits each, in order, in the answer's `bytes` with status 0 (none when HEAD has no change yet); else the refusal status, 100 a limit that is not a count, 101 a path outside the repository.
+pub fn log_ids[&h, &d, &s, &p](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], spec: &p [byte], have: bool, limit: int, mask: int) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
     var start = buffer.empty(heap, 0);
     var code = 0;
     var empty = false;
@@ -1157,6 +1165,16 @@ pub fn log_command[&h, &d, &s, &p, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d D
     if code != 0 {
         // `ids` is the id of the change that is missing, when the walk found one at its start (`history`).
         return vcsstore.keep_id(heap, ids, code, 0);
+    }
+    return vcsstore.Object { bytes: ids, status: 0, errno: 0 };
+}
+
+// `log [REV] [--limit N]`: the document of the changes reachable from `spec`, or from HEAD when `have` is false (an empty list if HEAD has no change yet).
+pub fn log_command[&h, &d, &s, &p, &n, &a, &b, &c, &e](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], spec: &p [byte], have: bool, limit: int, mask: int, intent: &n [byte], session: &a [byte], issue: &b [byte], author: &c [byte], path: &e [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    let got = log_ids(heap, vcs, scratch, spec, have, limit, mask);
+    let (ids, code, errno) = vcsstore.parts(got);
+    if code != 0 {
+        return vcsstore.Object { bytes: ids, status: code, errno: errno };
     }
     var answer = failed(heap, 3);
     borrow ids as &ib in {

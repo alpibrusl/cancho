@@ -11,6 +11,7 @@ lex_buffer | 3 | --std tests/lex/buffer_test.cho
 lex_field25519_51 | 5 | --std tests/lex/field25519_51_test.cho
 lex_field25519 | 2 | --std tests/lex/field25519_test.cho
 lex_flate | 12 | --std tests/lex/flate_test.cho
+lex_zstd | 7 | --std tests/lex/zstd_test.cho
 lex_http | 16 | --std tests/lex/http_test.cho
 lex_json_parse | 20 | --std tests/lex/json_parse_test.cho
 lex_json_write | 16 | --std tests/lex/json_write_test.cho

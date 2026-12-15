@@ -5,6 +5,7 @@ buffer.cho
 option.cho
 crc.cho
 flate.cho
+zstd.cho
 linalg.cho
 result.cho
 list.cho

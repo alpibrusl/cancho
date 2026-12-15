@@ -210,7 +210,7 @@ fn plus[&h, &v](heap: &!h Heap, total: buffer.Buffer, value: &v [byte]) -> [heap
 }
 
 // The text of the number or string member `id` of the parsed change, `kind` its JSON kind; empty when it is of another kind.
-fn member_text[&j, &x](jm: &!j [int], src: &x [byte], id: int, number: bool) -> [] &x [byte] {
+pub fn member_text[&j, &x](jm: &!j [int], src: &x [byte], id: int, number: bool) -> [] &x [byte] {
     if id < 0 {
         return src[0..0];
     }
