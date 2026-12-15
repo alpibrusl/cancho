@@ -1300,7 +1300,8 @@ pub fn builtin_call[&s, &x](st: &!s [int], text: &x [byte], id: int, b: int) -> 
                 if written != 0 && written != 3 && written != 4 && (written < 18 || written >= 70) && written != 83 && written != 90 {
                     ex.push_value(st, a);
                 }
-                if k == 0 {
+                if k == 0 || written == 160 && k == 2 {
+                    // (for `cpu_run_el0_in`, the `Mmio` its bound comes from)
                     head = a.ty;
                 }
                 last = a;

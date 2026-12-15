@@ -1,0 +1,18 @@
+//~ RULE not-a-function
+// `docs/cores.md` 5: `cpu_run_el0_in` is absent before edition 17; an edition-16 file may declare the name for itself.
+edition 16;
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io); release(ffi); release(fs); release(heap); release(args); release(out); release(ports); release(clock);
+    release(signals); release(exec); release(tty); release(camera); release(mic); release(speaker);
+    var why = 0;
+    borrow mut mmio as &!m in {
+        borrow mut cpu as &!p in {
+            why = cpu_run_el0_in(p, "el0", m, 0x48000000);
+        }
+    }
+    release(mmio);
+    release(cpu);
+    return why;
+}

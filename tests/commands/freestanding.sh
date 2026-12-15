@@ -725,6 +725,26 @@ if [ $booting = yes ] && [ -f "$work/el0-llvm.o" ] && [ -f "$work/el0-native.o" 
     else
         fail "the changed probe said: $(head -c 300 "$work/el0bad.txt")"
     fi
+    # the same program with its registers in an `Mmio`'s memory (`cpu_run_el0_in`, docs/cores.md), by both backends: the same line
+    for b in llvm native; do
+        if "$cancho" build tests/probes/bare_el0_in.cho --target aarch64-none-elf --backend $b --emit obj -o "$work/el0in-$b.o" > "$work/el0in-$b.txt" 2>&1; then
+            ld.lld -T tests/probes/bare_runs/virt.ld "$work/el0boot.o" "$work/el0in-$b.o" -o "$work/el0in-$b.elf"
+            boot_runs "$work/el0in-$b.elf" "el0in-$b"
+            same "$(tr '\n' ' ' < "$work/el0in-$b.serial")" "$el0_line" "the registers in an Mmio's memory, --backend $b"
+        else
+            fail "--backend $b: the probe with its registers in an Mmio said: $(head -c 300 "$work/el0in-$b.txt")"
+        fi
+    done
+    # and the check can fail: the registers written at the very end of the bound, and the first run given them 8 bytes further on, past the
+    # bound, is a trap before the program runs: nothing is printed. (Given them where they are, the same probe prints the same line.)
+    sed 's/let at = 0x480f0000;/let at = 0x480ffcd0;/; s/let first = down(p, m, at);/let first = down(p, m, at + 8);/' tests/probes/bare_el0_in.cho > "$work/el0inbad.cho"
+    if "$cancho" build "$work/el0inbad.cho" --target aarch64-none-elf --emit obj -o "$work/el0inbad.o" > "$work/el0inbad.txt" 2>&1; then
+        ld.lld -T tests/probes/bare_runs/virt.ld "$work/el0boot.o" "$work/el0inbad.o" -o "$work/el0inbad.elf"
+        boot_runs "$work/el0inbad.elf" el0inbad
+        same "$(tr '\n' ' ' < "$work/el0inbad.serial")" "" "registers that do not fit in the bound are a trap"
+    else
+        fail "the changed probe said: $(head -c 300 "$work/el0inbad.txt")"
+    fi
 else
     echo "freestanding: no qemu-system-aarch64 or ld.lld here: the way down was built and not booted" >&2
 fi
@@ -749,6 +769,7 @@ for b in llvm native; do
         same "$(grep -c 'call void @cancho_core_go(i64 [123], ptr %t[0-9]*)$' "$work/cores-$b.ll")" 3 "each start is one call, --backend $b"
         same "$(grep -c '^define void @cancho_core_wait(i64 %n) noreturn noinline {$' "$work/cores-$b.ll")" 1 "the wait, which is not internal, --backend $b"
         same "$(grep -c '^define void @cancho_core_enter(ptr %rec) naked noinline {$' "$work/cores-$b.ll")" 1 "the way in, --backend $b"
+        same "$(grep -c 'call void asm sideeffect "dc cvau, $0", "r"(i64 1191182336)$' "$work/cores-$b.ll") $(grep -c 'call void asm sideeffect "dsb ish\\0Aic iallu\\0Adsb ish\\0Aisb", ""()$' "$work/cores-$b.ll")" "1 1" "a line cleaned, and a core's instructions dropped, --backend $b"
     else
         fail "--backend $b --emit ll said: $(head -c 300 "$work/cores-$b.txt")"
     fi
@@ -763,6 +784,12 @@ if command -v llvm-objdump > /dev/null 2>&1 && [ -f "$work/cores-llvm.o" ] && [ 
     done
     same "$(wc -l < "$work/cores-llvm.code" | tr -d ' ')" 7 "the instructions of the way in"
     same "$(cmp "$work/cores-native.code" "$work/cores-llvm.code" 2>&1)" "" "the native backend's instructions against clang's"
+    # `dc_cvau` and `ic_iallu` (with its barriers), as the native backend encodes them and as clang does
+    for b in llvm native; do
+        llvm-objdump -d --no-show-raw-insn "$work/cores-$b.o" | grep -E -o 'dc[[:space:]]+cvau, x[0-9]+|ic[[:space:]]+iallu|dsb[[:space:]]+ish' | tr -s ' \t' ' ' | sed 's/x[0-9]*$/x/' > "$work/cache-$b.code"
+    done
+    same "$(LC_ALL=C sort "$work/cache-llvm.code" | tr '\n' ';')" "dc cvau, x;dsb ish;dsb ish;ic iallu;" "the cache's instructions, clang"
+    same "$(cmp "$work/cache-native.code" "$work/cache-llvm.code" 2>&1)" "" "the native backend's cache instructions against clang's"
 else
     echo "freestanding: no llvm-objdump here: the way into a core was not disassembled" >&2
 fi

@@ -532,5 +532,9 @@ pub fn mmio_code[&x](text: &x [byte], from: int, to: int) -> [] int {
     if lc.spells(text, from, to, "cpu_run_el0") {
         return 159;
     }
+    // The same, with the program's registers in an `Mmio`'s memory (edition 17, `docs/cores.md`): a core but the first has no allocator.
+    if lc.spells(text, from, to, "cpu_run_el0_in") {
+        return 160;
+    }
     return 0;
 }

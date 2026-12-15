@@ -725,7 +725,7 @@ fn label_bits[&x](text: &x [byte], from: int, to: int) -> [] int {
     if lc.spells(text, from, to, "tty_open") {
         return 32;
     }
-    if lc.spells(text, from, to, "mmio_read8") || lc.spells(text, from, to, "mmio_read32") || lc.spells(text, from, to, "mmio_read64") || lc.spells(text, from, to, "mmio_write8") || lc.spells(text, from, to, "mmio_write32") || lc.spells(text, from, to, "mmio_write64") {
+    if lc.spells(text, from, to, "cpu_run_el0_in") || lc.spells(text, from, to, "mmio_read8") || lc.spells(text, from, to, "mmio_read32") || lc.spells(text, from, to, "mmio_read64") || lc.spells(text, from, to, "mmio_write8") || lc.spells(text, from, to, "mmio_write32") || lc.spells(text, from, to, "mmio_write64") {
         return 64;
     }
     return 0;

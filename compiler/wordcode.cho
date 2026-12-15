@@ -369,6 +369,42 @@ fn bits[&s](st: &!s [int], width: int) -> [] int {
     return emit.nat(st, 8 * width);
 }
 
+// Whether the `bytes` bytes at the address, operand `at` of the `n` pushed, are outside every range of the bound `text[from..to]`: the temporary of
+// that, or -1 for the empty bound, which is every address.
+fn outside[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, n: int, at: int, bytes: int) -> [] int {
+    let ranges = mmio.count(text, from, to);
+    if ranges == 0 {
+        return 0 - 1;
+    }
+    var held = line(st, "icmp ne i64 0, 0");
+    var k = 0;
+    while k < ranges {
+        let lo = mmio.low(text, from, to, k);
+        let room = mmio.high(text, from, to, k) - lo - bytes;
+        if room >= 0 {
+            let off = emit.start(st);
+            emit.str(st, "sub i64 ");
+            emit.last_operand(st, n, at);
+            emit.str(st, ", ");
+            emit.nat(st, lo);
+            emit.str(st, "\n");
+            let here = emit.start(st);
+            emit.str(st, "icmp ule i64 ");
+            emit.temp(st, off);
+            emit.str(st, ", ");
+            emit.nat(st, room);
+            emit.str(st, "\n");
+            held = either(st, held, here);
+        }
+        k = k + 1;
+    }
+    let out = emit.start(st);
+    emit.str(st, "xor i1 ");
+    emit.temp(st, held);
+    emit.str(st, ", true\n");
+    return out;
+}
+
 // `mmio_read8/32/64(m, address)` and `mmio_write8/32/64(m, address, value)` (`docs/mmio.md` 4): one volatile load or store of `width` bytes at the address, after the
 // checks. It traps unless the address is a multiple of the width, the `width` bytes at it are inside one range of the bound `text[from..to]` (the empty bound is every
 // address) and, for a write, the value is one the width holds. The capability is the first of the arguments and is nothing in the code. On a target with a system under
@@ -392,35 +428,9 @@ pub fn mmio[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, width: i
         emit.str(st, "icmp ne i64 ");
         emit.temp(st, low);
         emit.str(st, ", 0\n");
-        let ranges = mmio.count(text, from, to);
-        if ranges > 0 {
-            var held = line(st, "icmp ne i64 0, 0");
-            var k = 0;
-            while k < ranges {
-                let lo = mmio.low(text, from, to, k);
-                let room = mmio.high(text, from, to, k) - lo - width;
-                if room >= 0 {
-                    let off = emit.start(st);
-                    emit.str(st, "sub i64 ");
-                    emit.last_operand(st, n, 1);
-                    emit.str(st, ", ");
-                    emit.nat(st, lo);
-                    emit.str(st, "\n");
-                    let here = emit.start(st);
-                    emit.str(st, "icmp ule i64 ");
-                    emit.temp(st, off);
-                    emit.str(st, ", ");
-                    emit.nat(st, room);
-                    emit.str(st, "\n");
-                    held = either(st, held, here);
-                }
-                k = k + 1;
-            }
-            let outside = emit.start(st);
-            emit.str(st, "xor i1 ");
-            emit.temp(st, held);
-            emit.str(st, ", true\n");
-            bad = either(st, bad, outside);
+        let out = outside(st, text, from, to, n, 1, width);
+        if out >= 0 {
+            bad = either(st, bad, out);
         }
         if write && width < 8 {
             let wide = emit.start(st);
@@ -504,6 +514,11 @@ pub fn cpu[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, kind: int
         emit.str(st, "call i64 asm sideeffect \"mrs $0, ");
         emit.slice(st, text, from, to);
         emit.str(st, "\", \"=r\"()\n");
+    } else if kind == 1 && to - from == 7 && text[from] == byte_of('d') && text[from + 1] == byte_of('c') && text[from + 2] == byte_of('_') {
+        // `dc_cvau` (docs/cores.md): the line at the address cleaned out to where instructions are fetched, not a register's write
+        emit.str(st, "  call void asm sideeffect \"dc cvau, $0\", \"r\"(i64 ");
+        emit.last_operand(st, n, 3);
+        emit.str(st, ")\n");
     } else if kind == 1 {
         emit.str(st, "  call void asm sideeffect \"msr ");
         emit.slice(st, text, from, to);
@@ -513,6 +528,9 @@ pub fn cpu[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, kind: int
     } else if to - from == 7 {
         // `dmb_ish` (docs/cores.md): what one core wrote before it is seen by the others before what it writes after
         emit.str(st, "  call void asm sideeffect \"dmb ish\", \"\"()\n");
+    } else if to - from == 8 {
+        // `ic_iallu` (docs/cores.md): what was cleaned is complete, this core's instructions are dropped, and the next is fetched anew
+        emit.str(st, "  call void asm sideeffect \"dsb ish\\0Aic iallu\\0Adsb ish\\0Aisb\", \"\"()\n");
     } else if to - from == 3 {
         emit.str(st, "  call void asm sideeffect \"");
         emit.slice(st, text, from, to);
@@ -521,6 +539,42 @@ pub fn cpu[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, kind: int
         emit.str(st, "  call void asm sideeffect \"tlbi vmalle1\\0Adsb nsh\\0Aisb\", \"\"()\n");
     }
     done(st, n);
+    return result;
+}
+
+// `cpu_run_el0_in(cpu, "el0", m, at)` (docs/cores.md 6), the arguments pushed: the capability, the literal (two operands), the `Mmio` (nothing in the code) and the
+// address. The program's 102 words are at the address, in the memory of `m`: it traps unless the address is a multiple of 8 and the 816 bytes at it are inside one range
+// of the bound `text[from..to]`. Then the one call of `@cancho_el0_run`, as `cpu_run`. Where the machine is not a bare AArch64 it traps.
+pub fn cpu_run_in[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, bare: bool) -> [] int {
+    var result = 0 - 1;
+    if !bare {
+        stop(st);
+        result = line(st, "add i64 0, 0");
+    } else {
+        let low = emit.start(st);
+        emit.str(st, "and i64 ");
+        emit.last_operand(st, 5, 4);
+        emit.str(st, ", 7\n");
+        var bad = emit.start(st);
+        emit.str(st, "icmp ne i64 ");
+        emit.temp(st, low);
+        emit.str(st, ", 0\n");
+        let out = outside(st, text, from, to, 5, 4, 816);
+        if out >= 0 {
+            bad = either(st, bad, out);
+        }
+        emit.trap_if(st, bad);
+        let place = emit.start(st);
+        emit.str(st, "inttoptr i64 ");
+        emit.last_operand(st, 5, 4);
+        emit.str(st, " to ptr\n");
+        result = emit.start(st);
+        emit.str(st, "call i64 @cancho_el0_run(ptr ");
+        emit.temp(st, place);
+        emit.str(st, ")\n");
+        st[55] = st[55] | syscode.el0_bit();
+    }
+    done(st, 5);
     return result;
 }
 
