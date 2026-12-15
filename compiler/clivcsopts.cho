@@ -5,8 +5,9 @@ module selfhost.clivcsopts;
 
 import std.buffer;
 import std.bytes;
+import std.io as console;
 import selfhost.lexcore as lc;
-import selfhost.clibase;
+import selfhost.clivcshelp;
 
 // Where each option's value is: the index of its argument and the offset in it (0 when the value is the next argument, the place after `=` when it is inline), -1 when it was not given. `bad` is 0, or the status of
 // a usage error that has been said.
@@ -45,16 +46,16 @@ pub struct Options {
     decl_off: int,
 }
 
-// `before`, `what` and `after`, said as a usage error.
-pub fn usage[&h, &i, &w](heap: &!h Heap, io: &!i Io, before: &static [byte], what: &w [byte], after: &static [byte]) -> [heap, err_write] int {
+// `before`, `what` and `after`, said as a usage error, with the usage of the command `cancho vcs COMMAND` that it was.
+fn usage[&h, &i, &c, &w](heap: &!h Heap, io: &!i Io, command: &c [byte], before: &static [byte], what: &w [byte], after: &static [byte]) -> [heap, err_write] int {
     var message = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), before), what);
     message = buffer.append(heap, message, after);
-    var status = 0;
+    message = clivcshelp.usage_of(heap, buffer.append(heap, message, "\n\n"), command);
     borrow message as &mb in {
-        status = clibase.usage_error(heap, io, buffer.bytes(mb));
+        console.error_all(io, buffer.bytes(mb));
     }
     buffer.drop(heap, message);
-    return status;
+    return 2;
 }
 
 // The words after `cancho vcs COMMAND`: `command` is 0 for `init`, 1 for `log`, 2 for `show`, 3 for `branch`, 4 for `status`, 5 for `restore`, 6 for `switch`, 7 for `apply`, 8 for `unlock`, 9 for `record`, 10 for `revert`, 11 for `diff`, 12 for `blame`, 13 for `verify`, 14 for `import-git` and 15 for `export-git`, 16 for `attest`, 17 for `attestations`, 18 for `keys` and 19 for `replay`.
@@ -193,7 +194,7 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                 takes = 5;
             }
             if takes == 0 {
-                bad = usage(heap, io, "unknown option `", key, "`");
+                bad = usage(heap, io, arg(args, 2), "unknown option `", key, "`");
             } else if takes == 3 {
                 patch = true;
             } else if takes == 4 {
@@ -215,7 +216,7 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                 var off = inline;
                 if inline < 0 {
                     if n + 1 >= arg_count(args) {
-                        bad = usage(heap, io, "`", key, "` needs a value");
+                        bad = usage(heap, io, arg(args, 2), "`", key, "` needs a value");
                     } else {
                         n = n + 1;
                         at = n;
@@ -245,7 +246,7 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                     } else if bytes.equal(key, "--output") {
                         let given = arg(args, at);
                         if !bytes.equal(given[off..len(given)], "json") {
-                            bad = usage(heap, io, "`--output` is `json`, the only form", "", "");
+                            bad = usage(heap, io, arg(args, 2), "`--output` is `json`, the only form", "", "");
                         }
                     } else if bytes.equal(key, "--repo") {
                         repo_at = at;

@@ -319,7 +319,7 @@ exit 0
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "the head does not descend from the base it was opened on: a merge moves the target forward only",
+    "message": "the head does not descend from the base: a merge moves the target forward only",
     "base": "6dcd40e9ee0d6581404bc7a0f77692ca775161e3743caadf0721e0a00a7d5862",
     "tag": "proposal-not-fast-forward"
   }
@@ -342,7 +342,7 @@ exit 0
   "command": "proposal",
   "ok": false,
   "refused": {
-    "message": "the target has moved since the proposal was opened: replay the head onto it, update the proposal and decide again",
+    "message": "the target is not at the base that was decided on: if the head does not descend from it, replay the head onto it and update the proposal; then decide again",
     "current": "1242ef79fa217f1a9a1b73a4d1d0e3d61171f734e04fe001aaa55c3583ec4734",
     "tag": "proposal-base-moved"
   }

@@ -42,9 +42,12 @@ cancho skill [--output json] [<out-file>]  # markdown + YAML, agentskills.io
 ```
 
 Both are generated from one `Vec<CommandInfo>` in `src/acli.rs` — the
-same nine top-level commands `--help` lists (`vcs`'s five subcommands
-count as one entry, an enum-typed argument, matching how `lex-lang`
-registers `pkg`/`issue`). Nothing here is clap-derived: this binary's
+same top-level commands `--help` lists. `vcs` is one entry whose
+`subcommands` are the 65 command lines of `cancho vcs --help`, each with
+its arguments, its options and its `usage`: all of them, the help and the
+test of which words are commands come from one table
+(`compiler/clivcshelp.cho`, alpibrusl/cancho#1054), and
+`tests/commands/vcs_help.sh` holds the options to what the program takes. Nothing here is clap-derived: this binary's
 arg parsing is hand-rolled (`docs/many-files.md`-era, predating any
 SDK), so `CommandInfo` is built by hand rather than through the SDK's
 `acli_args!`/`register::<C>()` macro path, exactly as `lex-lang`'s own

@@ -1,0 +1,462 @@
+edition 12;
+module selfhost.clivcshelp;
+
+// clivcshelp.cho -- the commands of `cancho vcs` as one table, and what is made from it: the usage (`cancho vcs --help`, and what a wrong word answers), and the `vcs` part of `introspect` and `skill` (`commandtree.cho`).
+//
+// The table is also what `clivcsrepo.routes` reads, so a command of a repository that is not in it is not a command: the help and the program cannot say two things (alpibrusl/cancho#1054). `tests/commands/vcs_help.sh` holds the
+// options to what the program takes.
+
+import std.buffer;
+import std.bytes;
+import selfhost.jsonwrite;
+
+// ---- the table ---------------------------------------------------------------------------------------------------------------
+
+// The `n`th command (from 0), empty past the last: four fields with a tab between them. The first is `R` for a command of a repository or `P` for one of the package store, then `r` when it only reads or `w` when it writes; then
+// the words that name it, its arguments, and what it does.
+fn row(n: int) -> [] &static [byte] {
+    if n == 0 {
+        return "Rw\tinit\t[<dir>] [--branch <name>]\tmake a repository (.cancho/vcs)";
+    }
+    if n == 1 {
+        return "Rr\tstatus\t\tthe files that differ from the change HEAD is on";
+    }
+    if n == 2 {
+        return "Rw\trecord\t(<path>... | --all) [--intent-prompt <text>] [--intent-model <name>] [--intent-session <id>] [--intent-issue <id>] [--author <name>] [--time <seconds>] [--key <name>] [--expect <rev>] [--grant <pattern>]... [--grant-add <pattern>]... [--grant-delete <pattern>]... [--usage-input <n>] [--usage-output <n>] [--usage-calls <n>] [--usage-cost <amount>] [--usage-prices <name>] [--attempt <task>] [--no-gate] [--dry-run]\trecord a change with what asked for it; refused when the gate fails or a path is not granted";
+    }
+    if n == 3 {
+        return "Rr\tlog\t[<rev>] [--limit <n>] [--path <path>] [--intent <text>] [--session <id>] [--issue <id>] [--author <name>] [--attempts <task>] [--sum]\tthe changes, the last first (with `--store <dir>`, or outside a repository, what a package store has published)";
+    }
+    if n == 4 {
+        return "Rr\tshow\t[<rev>] [--patch]\tone change: its intent, author, parents and files";
+    }
+    if n == 5 {
+        return "Rr\tdiff\t[<rev> [<rev>]] [<path>...] [--context <n>]\twhat differs between two changes, or a change and the files";
+    }
+    if n == 6 {
+        return "Rr\tblame\t<path> [--rev <rev>] [--decl <name>]\twhich change wrote each line or declaration, with its intent";
+    }
+    if n == 7 {
+        return "Rr\tcat\t<rev> <path>\tthe bytes of a file at a change";
+    }
+    if n == 8 {
+        return "Rr\ttree\t<rev> [<prefix>]\tthe files of a change";
+    }
+    if n == 9 {
+        return "Rw\trestore\t<path>... [--from <rev>] [--dry-run]\tput files back as they are at a change";
+    }
+    if n == 10 {
+        return "Rw\trevert\t<change> [--intent-prompt <text>] [--intent-model <name>] [--intent-session <id>] [--intent-issue <id>] [--author <name>] [--time <seconds>] [--key <name>] [--expect <rev>] [--no-gate] [--dry-run]\trecord a change that undoes another";
+    }
+    if n == 11 {
+        return "Rw\treplay\t<change> --onto <branch> [--expect <rev>] [--author <name>] [--time <seconds>] [--key <name>] [--no-gate] [--dry-run]\tmake a change again on another branch";
+    }
+    if n == 12 {
+        return "Rw\tapply\t<edits.json> [--dry-run]\tmake a list of anchored edits to the files, all or none";
+    }
+    if n == 13 {
+        return "Rr\tbranch list\t\tthe branches, and the one HEAD is on";
+    }
+    if n == 14 {
+        return "Rw\tbranch create\t<name> [--from <rev>]\tmake a branch";
+    }
+    if n == 15 {
+        return "Rw\tbranch delete\t<name> --expect <rev>\tdelete a branch that is where you read it";
+    }
+    if n == 16 {
+        return "Rw\tswitch\t<branch> [--create] [--detach] [--keep] [--discard] [--dry-run]\tmove to a branch or a change";
+    }
+    if n == 17 {
+        return "Rw\tpush\t<path|remote> <branch> [--expect <id|absent>] [--time <seconds>]\tsend a branch to another repository on this machine, by path or by the name of a remote";
+    }
+    if n == 18 {
+        return "Rw\tpull\t<path|remote> <branch> [--time <seconds>]\ttake a branch from another repository on this machine, by path or by the name of a remote";
+    }
+    if n == 19 {
+        return "Rw\tgate set\t<branch> --exec <path> [--arg <text>]... [--env <name=value>]... [--timeout <seconds>] [--output-limit <bytes>] [--name <gate>] [--mode <record|merge>]\tthe program that must pass before the branch moves";
+    }
+    if n == 20 {
+        return "Rr\tgate show\t<branch>\tthe gate of a branch";
+    }
+    if n == 21 {
+        return "Rw\tgate run\t<branch> [--change <rev>] [--force] [--time <seconds>]\trun the gate on a change and store the result";
+    }
+    if n == 22 {
+        return "Rw\tgate clear\t<branch>\tremove the gate of a branch";
+    }
+    if n == 23 {
+        return "Rw\tproposal open\t--target <branch> --head <rev> [--request <text>] [--time <seconds>]\task for a change to land on a branch";
+    }
+    if n == 24 {
+        return "Rw\tproposal update\t<id> --head <rev> [--time <seconds>]\tgive a proposal a new head; the decisions before it stop counting";
+    }
+    if n == 25 {
+        return "Rw\tproposal review\t<id> --text <text> [--severity <blocking|note>] [--path <path>] [--decl <name>] [--key <name>] [--time <seconds>]\twrite a review item; a blocking one stops the merge until an approver decides again";
+    }
+    if n == 26 {
+        return "Rw\tproposal decide\t<id> --decision <accepted|refused|changes-requested> (--key <name> | --public <key> --signature <signature>) [--reason <text>] [--time <seconds>]\tsign a decision about the head";
+    }
+    if n == 27 {
+        return "Rr\tproposal body\t<id> --decision <decision> --public <key> [--reason <text>] [--time <seconds>]\tthe bytes a decision signs, for a key that is not here";
+    }
+    if n == 28 {
+        return "Rw\tproposal merge\t<id> [--expect <rev>]\tmove the branch to the head, when an approver accepted it";
+    }
+    if n == 29 {
+        return "Rr\tproposal show\t<id>\ta proposal, its decisions and reviews, and what to do next";
+    }
+    if n == 30 {
+        return "Rr\tproposal list\t[--target <branch>] [--open]\tthe proposals";
+    }
+    if n == 31 {
+        return "Rw\tproposal require\t<branch> [--approver <key>] [--reviewer <key>] [--distinct] [--clear]\twho must accept before the branch moves; with approvers it moves only through `proposal merge`";
+    }
+    if n == 32 {
+        return "Rw\tissue open\t--title <text> [--body <text>] [--proof <predicate>]... [--source <text>] [--key <name>] [--time <seconds>]\twrite down work, and the proof that says it is done";
+    }
+    if n == 33 {
+        return "Rw\tissue amend\t<id> [--proof <predicate>]... [--key <name>] [--time <seconds>]\treplace the proof of an issue";
+    }
+    if n == 34 {
+        return "Rw\tissue withdraw\t<id> --reason <text> [--key <name>] [--time <seconds>]\tsay an issue will not be done";
+    }
+    if n == 35 {
+        return "Rr\tissue show\t<id>\tthe records of an issue";
+    }
+    if n == 36 {
+        return "Rr\tissue status\t<id> [--branch <name> | --change <rev>] [--depth <n>]\twhether the proof of an issue holds";
+    }
+    if n == 37 {
+        return "Rr\tissue list\t[--open | --done] [--branch <name>] [--depth <n>]\tthe issues, each with its state";
+    }
+    if n == 38 {
+        return "Rw\tclaim take\t<name> --holder <id> --ttl <seconds> [--note <text>] [--force] [--time <seconds>]\ttake a piece of work for a time, so that two agents do not do it";
+    }
+    if n == 39 {
+        return "Rw\tclaim renew\t<name> --holder <id> --ttl <seconds> [--time <seconds>]\tkeep a claim for longer";
+    }
+    if n == 40 {
+        return "Rw\tclaim release\t<name> --holder <id> [--force]\tgive a claim back";
+    }
+    if n == 41 {
+        return "Rr\tclaim show\t<name>\twho holds a claim, and until when";
+    }
+    if n == 42 {
+        return "Rr\tclaim list\t\tthe claims";
+    }
+    if n == 43 {
+        return "Rw\tbudget allow\t(<key> | --list)\twho may sign budgets";
+    }
+    if n == 44 {
+        return "Rw\tbudget set\t(issue <id> | branch <name>) --unit <tokens|calls|cost:prices> --limit <n> --key <name> [--time <seconds>]\ta signed limit on what an issue or a branch may spend";
+    }
+    if n == 45 {
+        return "Rr\tbudget show\t(issue <id> | branch <name>)\ta budget, what was spent and what is left";
+    }
+    if n == 46 {
+        return "Rr\tbudget list\t\tthe budgets";
+    }
+    if n == 47 {
+        return "Rw\tbudget clear\t(issue <id> | branch <name>) --key <name>\tremove a budget";
+    }
+    if n == 48 {
+        return "Rw\tkeys new\t<name> [--seed-file <file>]\tmake a signing key";
+    }
+    if n == 49 {
+        return "Rr\tkeys list\t\tthe keys, and which are trusted";
+    }
+    if n == 50 {
+        return "Rw\tkeys trust\t<key>\tbelieve what a key signs";
+    }
+    if n == 51 {
+        return "Rw\tkeys require\t<branch>\task for a signature on every change of a branch";
+    }
+    if n == 52 {
+        return "Rw\tkeys sign\t[<rev>] --key <name> [--time <seconds>]\tsign a change";
+    }
+    if n == 53 {
+        return "Rw\tattest\t[<rev>] [--key <name>] [--time <seconds>] [--gate <name> --status <n> [--command <text>] [--output-file <file>]]\trun the check again on a change and store the result, or store what another gate said";
+    }
+    if n == 54 {
+        return "Rr\tattestations\t[<rev>]\twhat was attested about a change, the last first";
+    }
+    if n == 55 {
+        return "Rw\timport-git\t<dir> [--no-checkout] [--dry-run]\tbring in the history of a git repository";
+    }
+    if n == 56 {
+        return "Rw\texport-git\t<dir> [--dry-run]\twrite the history as a git repository";
+    }
+    if n == 57 {
+        return "Rr\tverify\t\tread every object again and check it";
+    }
+    if n == 58 {
+        return "Rw\tunlock\t[--dry-run]\tremove the locks a stopped command left";
+    }
+    if n == 59 {
+        return "Pw\tmerge\t--base <dir> <variant-dir>... -o <dir>\tmerge programs by declaration, and check the result";
+    }
+    if n == 60 {
+        return "Pw\tpublish\t[--store <dir>] [--std] [--requires <lock>[:<dep-store>]]... (<file.cho> | --dir <dir>)\tput the declarations of a file or a package in a package store";
+    }
+    if n == 61 {
+        return "Pw\tsync\t[--dir <dir>] [--std] [--check]\twrite the identity of every declaration of a source tree to .cancho/ids.txt, and say what changed";
+    }
+    if n == 62 {
+        return "Pr\tresolve\t[--lock <file>] [<store-dir>]\tverify every pin of a package store";
+    }
+    if n == 63 {
+        return "Pw\tlock\t(--store <dir> | --git <url> (--rev <hash> | --ref <name>) [--path <dir>]) -o <file> (--all | <name>...)\tpin declarations by hash in a lock file";
+    }
+    if n == 64 {
+        return "Pw\tfetch\t--lock <file> [--store <dir>] -o <dir>\twrite the verified sources of a lock";
+    }
+    if n == 65 {
+        return "Rw\tremote add\t<name> --path <path>\tname another repository on this machine, so that push and pull can say its name";
+    }
+    if n == 66 {
+        return "Rr\tremote list\t\tthe named remotes";
+    }
+    if n == 67 {
+        return "Rw\tremote remove\t<name>\tforget a named remote";
+    }
+    return "";
+}
+
+// The `k`th field (from 0) of a row.
+fn part[&r](text: &r [byte], k: int) -> [] &r [byte] {
+    var at = 0;
+    var seen = 0;
+    while seen < k {
+        at = at + bytes.find(text[at..len(text)], "\t") + 1;
+        seen = seen + 1;
+    }
+    let end = bytes.find(text[at..len(text)], "\t");
+    if end < 0 {
+        return text[at..len(text)];
+    }
+    return text[at..at + end];
+}
+
+// Whether the row is of the command `word`, whose name is the first word of the row's.
+fn is_of[&r, &w](text: &r [byte], word: &w [byte]) -> [] bool {
+    let name = part(text, 1);
+    return bytes.starts_with(name, word) && (len(name) == len(word) || name[len(word)] == byte_of(32));
+}
+
+// Whether `cancho vcs WORD` is a command, of a repository (`repository`) or of either kind.
+pub fn known[&w](word: &w [byte], repository: bool) -> [] bool {
+    var n = 0;
+    while len(word) > 0 && len(row(n)) > 0 {
+        if is_of(row(n), word) && (!repository || row(n)[0] == byte_of('R')) {
+            return true;
+        }
+        n = n + 1;
+    }
+    return false;
+}
+
+// ---- the usage ---------------------------------------------------------------------------------------------------------------
+
+// `cancho vcs NAME ARGUMENTS` of a row.
+fn invocation[&h, &r](heap: &!h Heap, out: buffer.Buffer, text: &r [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, buffer.append(heap, out, "cancho vcs "), part(text, 1));
+    if len(part(text, 2)) > 0 {
+        b = buffer.append(heap, buffer.append(heap, b, " "), part(text, 2));
+    }
+    return b;
+}
+
+// The commands of one kind, each with what it does on the line after it.
+fn listed[&h](heap: &!h Heap, out: buffer.Buffer, kind: byte) -> [heap] buffer.Buffer {
+    var b = out;
+    var n = 0;
+    while len(row(n)) > 0 {
+        if row(n)[0] == kind {
+            b = invocation(heap, buffer.append(heap, b, "    "), row(n));
+            b = buffer.append(heap, b, "\n        ");
+            b = buffer.append(heap, b, part(row(n), 3));
+            b = buffer.append(heap, b, "\n");
+        }
+        n = n + 1;
+    }
+    return b;
+}
+
+// What `cancho vcs --help` prints.
+pub fn usage[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, out, "cancho vcs — version control where a change keeps what asked for it (docs/vcs-cli.md), and the store of packages\n\n");
+    b = buffer.append(heap, b, "a repository: every command answers one JSON document, refusals too (`cat` prints the file), and takes `--repo <path>`\n");
+    b = listed(heap, b, byte_of('R'));
+    b = buffer.append(heap, b, "\npackages and programs (docs/package-system.md, docs/vcs-merge.md):\n");
+    return listed(heap, b, byte_of('P'));
+}
+
+// The usage of the command `word`, every row of it, as `cancho vcs WORD --help` prints it.
+pub fn usage_of[&h, &w](heap: &!h Heap, out: buffer.Buffer, word: &w [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, out, "usage:\n");
+    var n = 0;
+    while len(row(n)) > 0 {
+        if is_of(row(n), word) {
+            b = invocation(heap, buffer.append(heap, b, "    "), row(n));
+            b = buffer.append(heap, b, "\n        ");
+            b = buffer.append(heap, b, part(row(n), 3));
+            b = buffer.append(heap, b, "\n");
+        }
+        n = n + 1;
+    }
+    return b;
+}
+
+// ---- introspect and skill ----------------------------------------------------------------------------------------------------
+
+// What `vcs` is, in one line.
+pub fn summary() -> [] &static [byte] {
+    return "version control where a change keeps what asked for it, with branches, gates and signed proposals (docs/vcs-cli.md), and the content-addressed package store (docs/package-system.md)";
+}
+
+// The commands as lines of a Markdown list, for `skill`.
+pub fn markdown[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer {
+    var b = out;
+    var n = 0;
+    while len(row(n)) > 0 {
+        b = invocation(heap, buffer.append(heap, b, "- `"), row(n));
+        b = buffer.append(heap, b, "` — ");
+        b = buffer.append(heap, b, part(row(n), 3));
+        b = buffer.append(heap, b, "\n");
+        n = n + 1;
+    }
+    return b;
+}
+
+// A line break and `levels` of indentation when the JSON is `pretty`, nothing when it is one line.
+fn broken[&h](heap: &!h Heap, out: buffer.Buffer, pretty: bool, levels: int) -> [heap] buffer.Buffer {
+    if pretty {
+        return jsonwrite.newline(heap, out, levels);
+    }
+    return out;
+}
+
+// `"NAME":`, with a space after it when the JSON is `pretty`, on a line of its own.
+fn member[&h, &n](heap: &!h Heap, out: buffer.Buffer, pretty: bool, levels: int, first: bool, name: &n [byte]) -> [heap] buffer.Buffer {
+    var b = out;
+    if !first {
+        b = buffer.append(heap, b, ",");
+    }
+    b = jsonwrite.string(heap, broken(heap, b, pretty, levels), name);
+    if pretty {
+        return buffer.append(heap, b, ": ");
+    }
+    return buffer.append(heap, b, ":");
+}
+
+// Where the word that starts at `at` in the arguments `text` ends: at the space, bracket or bar after it, or past the closing `>` of a `<name>`.
+fn word_end[&t](text: &t [byte], at: int) -> [] int {
+    var end = at;
+    if text[at] == byte_of('<') {
+        return at + bytes.find(text[at..len(text)], ">") + 1;
+    }
+    while end < len(text) && text[end] != byte_of(' ') && text[end] != byte_of(']') && text[end] != byte_of(')') {
+        end = end + 1;
+    }
+    return end;
+}
+
+// The arguments (`options` false) or the options of the arguments `text`, as an array. A `<name>` is an argument, one that must be given when it is in no bracket; a `--name` is an option, and the `<value>` after it is its value; a `-o <value>` is
+// an argument by that name, as in the rest of the tree (docs/agent-cli.md section 2).
+// The description is the place of it in the usage.
+fn params[&h, &t](heap: &!h Heap, out: buffer.Buffer, pretty: bool, text: &t [byte], options: bool) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, out, "[");
+    var any = false;
+    var depth = 0;
+    var at = 0;
+    while at < len(text) {
+        let c = text[at];
+        if c == byte_of('[') || c == byte_of('(') {
+            depth = depth + 1;
+            at = at + 1;
+        } else if c == byte_of(']') || c == byte_of(')') {
+            depth = depth - 1;
+            at = at + 1;
+        } else if c == byte_of('<') || c == byte_of('-') {
+            let dashed = c == byte_of('-');
+            let is_option = bytes.starts_with(text[at..len(text)], "--");
+            let named = word_end(text, at);
+            var end = named;
+            if dashed && named + 1 < len(text) && text[named] == byte_of(' ') && text[named + 1] == byte_of('<') {
+                end = word_end(text, named + 1);
+            }
+            if is_option == options {
+                var name = text[at + 1..named - 1];
+                var kind = "string";
+                if dashed {
+                    name = text[at..end];
+                }
+                if is_option {
+                    name = text[at + 2..named];
+                    if end == named {
+                        kind = "bool";
+                    }
+                }
+                if bytes.starts_with(text[end..len(text)], "...") || bytes.starts_with(text[end..len(text)], "]...") {
+                    kind = "string[]";
+                }
+                if any {
+                    b = buffer.append(heap, b, ",");
+                }
+                any = true;
+                b = buffer.append(heap, broken(heap, b, pretty, 7), "{");
+                b = jsonwrite.string(heap, member(heap, b, pretty, 8, true, "description"), text[at..end]);
+                b = jsonwrite.string(heap, member(heap, b, pretty, 8, false, "name"), name);
+                b = member(heap, b, pretty, 8, false, "required");
+                if depth == 0 {
+                    b = buffer.append(heap, b, "true");
+                } else {
+                    b = buffer.append(heap, b, "false");
+                }
+                b = jsonwrite.string(heap, member(heap, b, pretty, 8, false, "type"), kind);
+                b = buffer.append(heap, broken(heap, b, pretty, 7), "}");
+            }
+            at = end;
+        } else {
+            at = at + 1;
+        }
+    }
+    if any {
+        b = broken(heap, b, pretty, 6);
+    }
+    return buffer.append(heap, b, "]");
+}
+
+// The commands as the array `subcommands` of the command `vcs`, each a command of the tree with its `usage` beside: one line, or indented as `introspect --output json` is.
+pub fn subcommands[&h](heap: &!h Heap, out: buffer.Buffer, pretty: bool) -> [heap] buffer.Buffer {
+    var b = buffer.append(heap, out, "[");
+    var n = 0;
+    while len(row(n)) > 0 {
+        let text = row(n);
+        if n > 0 {
+            b = buffer.append(heap, b, ",");
+        }
+        b = buffer.append(heap, broken(heap, b, pretty, 5), "{");
+        b = params(heap, member(heap, b, pretty, 6, true, "arguments"), pretty, part(text, 2), false);
+        b = jsonwrite.string(heap, member(heap, b, pretty, 6, false, "description"), part(text, 3));
+        b = buffer.append(heap, member(heap, b, pretty, 6, false, "examples"), "[]");
+        b = member(heap, b, pretty, 6, false, "idempotent");
+        if text[1] == byte_of('r') {
+            b = buffer.append(heap, b, "true");
+        } else {
+            b = buffer.append(heap, b, "false");
+        }
+        b = jsonwrite.string(heap, member(heap, b, pretty, 6, false, "name"), part(text, 1));
+        b = params(heap, member(heap, b, pretty, 6, false, "options"), pretty, part(text, 2), true);
+        b = buffer.append(heap, member(heap, b, pretty, 6, false, "see_also"), "[]");
+        b = buffer.append(heap, member(heap, b, pretty, 6, false, "subcommands"), "[]");
+        let usage_line = invocation(heap, buffer.empty(heap, 512), text);
+        borrow usage_line as &ub in {
+            b = jsonwrite.string(heap, member(heap, b, pretty, 6, false, "usage"), buffer.bytes(ub));
+        }
+        buffer.drop(heap, usage_line);
+        b = buffer.append(heap, broken(heap, b, pretty, 5), "}");
+        n = n + 1;
+    }
+    return buffer.append(heap, broken(heap, b, pretty, 4), "]");
+}
