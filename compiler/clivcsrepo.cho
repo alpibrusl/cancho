@@ -1862,7 +1862,7 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
     } else if bytes.equal(verb, "budget") {
         which = 27;
         name = "budget";
-    } else if bytes.equal(verb, "push") || bytes.equal(verb, "pull") {
+    } else if bytes.equal(verb, "push") || bytes.equal(verb, "pull") || bytes.equal(verb, "remote") {
         which = 23;
         name = "pull";
         if bytes.equal(verb, "push") {

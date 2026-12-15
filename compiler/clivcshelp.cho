@@ -67,10 +67,10 @@ fn row(n: int) -> [] &static [byte] {
         return "Rw\tswitch\t<branch> [--create] [--detach] [--keep] [--discard] [--dry-run]\tmove to a branch or a change";
     }
     if n == 17 {
-        return "Rw\tpush\t<path> <branch> [--expect <id|absent>] [--time <seconds>]\tsend a branch to another repository on this machine";
+        return "Rw\tpush\t<path|remote> <branch> [--expect <id|absent>] [--time <seconds>]\tsend a branch to another repository on this machine, by path or by the name of a remote";
     }
     if n == 18 {
-        return "Rw\tpull\t<path> <branch> [--time <seconds>]\ttake a branch from another repository on this machine";
+        return "Rw\tpull\t<path|remote> <branch> [--time <seconds>]\ttake a branch from another repository on this machine, by path or by the name of a remote";
     }
     if n == 19 {
         return "Rw\tgate set\t<branch> --exec <path> [--arg <text>]... [--env <name=value>]... [--timeout <seconds>] [--output-limit <bytes>] [--name <gate>] [--mode <record|merge>]\tthe program that must pass before the branch moves";
@@ -209,6 +209,15 @@ fn row(n: int) -> [] &static [byte] {
     }
     if n == 64 {
         return "Pw\tfetch\t--lock <file> [--store <dir>] -o <dir>\twrite the verified sources of a lock";
+    }
+    if n == 65 {
+        return "Rw\tremote add\t<name> --path <path>\tname another repository on this machine, so that push and pull can say its name";
+    }
+    if n == 66 {
+        return "Rr\tremote list\t\tthe named remotes";
+    }
+    if n == 67 {
+        return "Rw\tremote remove\t<name>\tforget a named remote";
     }
     return "";
 }
