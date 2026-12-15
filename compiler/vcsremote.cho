@@ -1,0 +1,238 @@
+edition 12;
+module selfhost.vcsremote;
+
+// vcsremote.cho -- named remotes (#1013, `docs/vcs-cli.md` section 23): `remote add NAME --path PATH`, `remote list`, `remote remove NAME`. A remote is a file `.cancho/vcs/remotes/NAME` holding the absolute
+// path of another repository's root and a newline; `push` and `pull` take a NAME in the place of a PATH (`vcsshare.cho`). A name is plain (`vcsgate.plain_name`: 1 to 64 letters, digits, `_`, `-`, `.`, not
+// starting with `.`), so it has no `/`: a word that names a remote is that remote, and `./NAME` is the directory of that name.
+//
+//   named(heap, vcs, word) -> the path the remote `word` holds, empty when `word` names none
+//   remote_in(heap, io, args, vcs, cwd, options) -> the exit status of `remote ...`
+
+import std.buffer;
+import std.bytes;
+import std.dirs;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonwrite;
+import selfhost.vcsapply;
+import selfhost.vcsgate;
+import selfhost.vcsrepo;
+import selfhost.vcsstore;
+
+// The path remote `word` holds (without its newline), empty when `word` is not a name or names none.
+pub fn named[&h, &d, &w](heap: &!h Heap, vcs: &d Dir, word: &w [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 0);
+    if !vcsgate.plain_name(word) {
+        return out;
+    }
+    match vcsstore.walk(vcs, "remotes", false) {
+        DirOpened::Ok(r0) => {
+            var rd = r0;
+            borrow rd as &rr in {
+                let read = vcsstore.read_text(heap, rr, word);
+                let (text, status, errno) = vcsstore.parts(read);
+                borrow text as &tb in {
+                    buffer.drop(heap, out);
+                    out = buffer.append(heap, buffer.empty(heap, 64), vcsstore.trimmed(buffer.bytes(tb)));
+                }
+                buffer.drop(heap, text);
+            }
+            dir_close(rd);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return out;
+}
+
+// The document of `action`: `{"action": A, "command": "remote", "ok": true` and what `more` adds, closed.
+fn said[&h, &i, &a, &m](heap: &!h Heap, io: &!i Io, action: &a [byte], more: &m [byte]) -> [heap, io_write] int {
+    var o = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, true, "action"), action);
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "command"), "\"remote\"");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "ok"), "true");
+    o = buffer.append(heap, o, more);
+    o = buffer.append(heap, jsonwrite.newline(heap, o, 0), "}\n");
+    borrow o as &ob in {
+        buffer.write(io, ob);
+    }
+    buffer.drop(heap, o);
+    return 0;
+}
+
+// `remote add NAME --path PATH`: the file written, refused when the name is taken.
+fn add_in[&h, &i, &a, &d, &c, &n](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, cwd: &c [byte], name: &n [byte]) -> [heap, io_write, args, dir_read, dir_write, file_write, file_read] int {
+    if !vcsgate.plain_name(name) {
+        return clivcsout.refused_with(heap, io, "remote", "a remote's name is 1 to 64 letters, digits, `_`, `-` or `.`, not starting with `.`", "bad-ref-name", "name", name);
+    }
+    let (path_at, path_off) = opts.named(args, "--path");
+    if path_at < 0 {
+        return clivcsout.refused(heap, io, "remote", "`remote add` needs `--path`, the directory of the other repository", "bad-argument");
+    }
+    let given = opts.value_of(args, path_at, path_off);
+    if len(given) == 0 || len(given) > 4096 || bytes.find(given, "\n") >= 0 {
+        return clivcsout.refused(heap, io, "remote", "`--path` is a directory: one line of at most 4096 bytes", "bad-argument");
+    }
+    let held = named(heap, vcs, name);
+    var taken = false;
+    borrow held as &hb in {
+        taken = len(buffer.bytes(hb)) > 0;
+    }
+    buffer.drop(heap, held);
+    if taken {
+        return clivcsout.refused_with(heap, io, "remote", "that name is a remote already: `remote remove` it first", "remote-exists", "name", name);
+    }
+    let full = clivcsout.absolute(heap, cwd, given);
+    var errno = 0;
+    match vcsstore.walk(vcs, "remotes", true) {
+        DirOpened::Ok(r0) => {
+            var rd = r0;
+            borrow rd as &rr in {
+                borrow full as &fb in {
+                    let line = buffer.push(heap, buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(fb)), byte_of(10));
+                    borrow line as &lb in {
+                        errno = vcsstore.put_whole(heap, rr, name, buffer.bytes(lb));
+                    }
+                    buffer.drop(heap, line);
+                }
+            }
+            dir_close(rd);
+        }
+        DirOpened::Failed(e) => {
+            errno = e;
+            if errno == 0 {
+                errno = 1;
+            }
+        }
+    }
+    var code = 0;
+    if errno != 0 {
+        code = clivcsout.io_refused(heap, io, "remote", "the remote could not be written", "", errno);
+    } else {
+        var more = buffer.append(heap, buffer.empty(heap, 96), "");
+        more = jsonwrite.string(heap, vcsrepo.member(heap, more, 1, false, "name"), name);
+        borrow full as &fb2 in {
+            more = jsonwrite.string(heap, vcsrepo.member(heap, more, 1, false, "path"), buffer.bytes(fb2));
+        }
+        borrow more as &mb in {
+            code = said(heap, io, "add", buffer.bytes(mb));
+        }
+        buffer.drop(heap, more);
+    }
+    buffer.drop(heap, full);
+    return code;
+}
+
+// `remote list`: every remote, by name.
+fn list_in[&h, &i, &d](heap: &!h Heap, io: &!i Io, vcs: &d Dir) -> [heap, io_write, dir_read, dir_write, file_read] int {
+    var rows = buffer.empty(heap, 64);
+    var count = 0;
+    match vcsstore.walk(vcs, "remotes", false) {
+        DirOpened::Ok(r0) => {
+            var rd = r0;
+            borrow rd as &rr in {
+                let names = dirs.list(heap, rr, 100000);
+                var all = buffer.empty(heap, 64);
+                borrow names as &nr in {
+                    if dirs.failed(nr) == 0 {
+                        var i = 0;
+                        while i < dirs.count(nr) {
+                            all = buffer.push(heap, buffer.append(heap, all, dirs.name(nr, i)), byte_of(10));
+                            i = i + 1;
+                        }
+                    }
+                }
+                dirs.drop(heap, names);
+                borrow all as &ab in {
+                    let sorted = vcsapply.unique(heap, buffer.bytes(ab));
+                    borrow sorted as &sb in {
+                        let text = buffer.bytes(sb);
+                        var at = 0;
+                        while at < len(text) {
+                            let end = at + bytes.find(text[at..len(text)], "\n");
+                            let path = named(heap, vcs, text[at..end]);
+                            borrow path as &pb in {
+                                if len(buffer.bytes(pb)) > 0 {
+                                    if count > 0 {
+                                        rows = buffer.push(heap, rows, byte_of(44));
+                                    }
+                                    rows = jsonwrite.string(heap, buffer.append(heap, rows, "{\"name\":"), text[at..end]);
+                                    rows = jsonwrite.string(heap, buffer.append(heap, rows, ",\"path\":"), buffer.bytes(pb));
+                                    rows = buffer.push(heap, rows, byte_of(125));
+                                    count = count + 1;
+                                }
+                            }
+                            buffer.drop(heap, path);
+                            at = end + 1;
+                        }
+                    }
+                    buffer.drop(heap, sorted);
+                }
+                buffer.drop(heap, all);
+            }
+            dir_close(rd);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    var more = buffer.append(heap, buffer.empty(heap, 64), "");
+    more = vcsrepo.member(heap, more, 1, false, "remotes");
+    more = buffer.push(heap, more, byte_of(91));
+    borrow rows as &rb in {
+        more = buffer.append(heap, more, buffer.bytes(rb));
+    }
+    more = buffer.push(heap, more, byte_of(93));
+    var code = 0;
+    borrow more as &mb in {
+        code = said(heap, io, "list", buffer.bytes(mb));
+    }
+    buffer.drop(heap, more);
+    buffer.drop(heap, rows);
+    return code;
+}
+
+// `remote remove NAME`.
+fn remove_in[&h, &i, &d, &n](heap: &!h Heap, io: &!i Io, vcs: &d Dir, name: &n [byte]) -> [heap, io_write, dir_read, dir_write, file_read] int {
+    let held = named(heap, vcs, name);
+    var found = false;
+    borrow held as &hb in {
+        found = len(buffer.bytes(hb)) > 0;
+    }
+    buffer.drop(heap, held);
+    if !found {
+        return clivcsout.refused_with(heap, io, "remote", "there is no remote of that name", "remote-not-found", "name", name);
+    }
+    match vcsstore.walk(vcs, "remotes", false) {
+        DirOpened::Ok(r0) => {
+            var rd = r0;
+            borrow rd as &rr in {
+                dir_remove(rr, name);
+            }
+            dir_close(rd);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    var more = jsonwrite.string(heap, vcsrepo.member(heap, buffer.empty(heap, 64), 1, false, "name"), name);
+    var code = 0;
+    borrow more as &mb in {
+        code = said(heap, io, "remove", buffer.bytes(mb));
+    }
+    buffer.drop(heap, more);
+    return code;
+}
+
+// `remote add|list|remove ...`: see the header.
+pub fn remote_in[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, cwd: &c [byte], options: opts.Options) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    let verb = arg(args, options.rev_at);
+    if bytes.equal(verb, "list") && options.positionals == 1 {
+        return list_in(heap, io, vcs);
+    }
+    if options.positionals == 2 && bytes.equal(verb, "add") {
+        return add_in(heap, io, args, vcs, cwd, arg(args, options.name_at));
+    }
+    if options.positionals == 2 && bytes.equal(verb, "remove") {
+        return remove_in(heap, io, vcs, arg(args, options.name_at));
+    }
+    return clivcsout.refused(heap, io, "remote", "`remote` takes `add NAME --path PATH`, `list` or `remove NAME`", "bad-argument");
+}

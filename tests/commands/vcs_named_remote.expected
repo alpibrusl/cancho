@@ -1,0 +1,151 @@
+== N1 list with none
+{
+  "action": "list",
+  "command": "remote",
+  "ok": true,
+  "remotes": []
+}
+exit 0
+== N1 add
+{
+  "action": "add",
+  "command": "remote",
+  "ok": true,
+  "name": "origin",
+  "path": "<root>/b"
+}
+exit 0
+== N1 add another
+{
+  "action": "add",
+  "command": "remote",
+  "ok": true,
+  "name": "backup",
+  "path": "<root>/b"
+}
+exit 0
+== N1 list
+{
+  "action": "list",
+  "command": "remote",
+  "ok": true,
+  "remotes": [{"name":"backup","path": "<root>/b"},{"name":"origin","path": "<root>/b"}]
+}
+exit 0
+== N2 push by name
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "<root>/b",
+  "to": "<id>"
+}
+exit 0
+== N2 pull by name
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "<root>/b",
+  "to": "<id>",
+  "working_copy": "stale"
+}
+exit 0
+== N3 a name that is taken
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "that name is a remote already: `remote remove` it first",
+    "name": "origin",
+    "tag": "remote-exists"
+  }
+}
+exit 1
+== N3 a bad name
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "a remote's name is 1 to 64 letters, digits, `_`, `-` or `.`, not starting with `.`",
+    "name": ".hidden",
+    "tag": "bad-ref-name"
+  }
+}
+exit 1
+== N3 no --path
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "`remote add` needs `--path`, the directory of the other repository",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== N3 remove a remote that is not there
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "there is no remote of that name",
+    "name": "nothing",
+    "tag": "remote-not-found"
+  }
+}
+exit 1
+== N4 a path with a slash is a path
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": "<id>",
+  "ok": true,
+  "remote": "../b",
+  "to": "<id>"
+}
+exit 0
+== N4 a word that names no remote is a path
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the path is not a directory that can be read",
+    "path": "b",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== N6 the stored path is absolute: another working directory finds the remote
+1
+== N5 remove
+{
+  "action": "remove",
+  "command": "remote",
+  "ok": true,
+  "name": "backup"
+}
+exit 0
+== N5 list after
+{
+  "action": "list",
+  "command": "remote",
+  "ok": true,
+  "remotes": [{"name":"origin","path": "<root>/b"}]
+}
+exit 0
+== N5 the name is a path again
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the path is not a directory that can be read",
+    "path": "backup",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
