@@ -10,7 +10,7 @@ commands: 65
 words: 35
 ok the action of a command answers --help
 == H3 the options
-options listed: 86
+options listed: 87
 not listed: --output
 not listed: --repo
 == H4 introspect and skill
