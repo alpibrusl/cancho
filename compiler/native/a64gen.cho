@@ -1112,6 +1112,20 @@ fn assembly[&t, &m, &o](text: &t [byte], m: &m [int], o: &!o [int], rec: int, fr
         out.emit(o, a64.barrier(6, 15));
         return 0;
     }
+    if is(text, from, to, "\"dsb ish\\0Aic iallu\\0Adsb ish\\0Aisb\", \"\"") {
+        // `ic_iallu` (docs/cores.md)
+        out.emit(o, a64.barrier(4, 11));
+        out.emit(o, a64.sys(0, 7, 5, 0, 31));
+        out.emit(o, a64.barrier(4, 11));
+        out.emit(o, a64.barrier(6, 15));
+        return 0;
+    }
+    if is(text, from, to, "\"dc cvau, $0\", \"r\"") {
+        // `dc_cvau` (docs/cores.md): the address in x9, as an `msr` has its value
+        fr.operand(m, o, opnd(m, rec, 1), 9, false);
+        out.emit(o, a64.sys(3, 7, 11, 1, 9));
+        return 0;
+    }
     if is(text, from, to, "\"tlbi vmalle1\\0Adsb nsh\\0Aisb\", \"\"") {
         out.emit(o, a64.sys(0, 8, 7, 0, 31));
         out.emit(o, a64.barrier(4, 7));

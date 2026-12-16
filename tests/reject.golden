@@ -77,6 +77,7 @@ cpu_name_is_a_literal.cho	capability-misused	7:26	the register of `cpu_read` is 
 cpu_name_is_one_word.cho	capability-misused	7:26	`midr_el1; wfi` is not the name of a register: a letter, then letters, digits and `_`
 cpu_register_read_only.cho	capability-misused	7:27	`midr_el1` is read only
 cpu_register_unknown.cho	capability-misused	7:26	`midr_el9` is not a system register this compiler knows
+cpu_run_el0_in_is_edition_seventeen.cho	not-a-function	12:19	`cpu_run_el0_in` is not a function in this program
 cpu_register_write_only.cho	capability-misused	7:26	`icc_eoir1_el1` is write only
 cpu_row_names_another_register.cho	effect-not-declared	6:1	`id` performs `cpu("midr_el1")`, which its row does not declare
 cpu_row_through_a_call.cho	effect-not-declared	10:1	`outer` performs `cpu("midr_el1")`, which its row does not declare

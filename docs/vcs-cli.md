@@ -837,7 +837,7 @@ race between two pushers safe: **exactly one wins, the other gets `ref-moved`, a
 **Built and measured (`vcs_share`):** the race (two pushers to one ref at the same time, five rounds: exactly one wins each time, the other is refused with `ref-moved`, and the remote's branch is the winner's change), an interrupted push (a locked ref: the objects are copied, the ref does not move, `verify` is ok with the lock reported, and the next push copies nothing and moves the ref), and the cost of a push as the history grows (objects read on the receiving side to find what it lacks; there is no
 cheap "has this object" in the store, so a push reads and rehashes each object it finds there, which is linear in the history and is the first thing V4's
 "here are the objects you lack" removes). **Left, as issues:** attestation objects (a change's own gate string travels in the change; the signed
-chain beside it does not), `clone` and the HTTP remote.
+chain beside it does not), `clone` and the HTTP remote (`pull` now materialises the files, #1015).
 
 **Named remotes (#1013, built, `vcs_named_remote`).** `remote add NAME --path PATH`, `remote list` and `remote remove NAME` keep a name for a path in `.cancho/vcs/remotes/NAME` (the path is stored absolute, resolved against the working directory when added). `push NAME` and `pull NAME` use it. The rule for a word: **a word that names a remote is that remote; `./NAME` is the directory of that name**; a word that names no remote is a path, as before, so nothing that worked changes. Refusals: `remote-exists` (add over a name), `remote-not-found` (remove of an unknown name), `bad-ref-name` (a name that is not a plain word), `bad-argument` (no `--path`). `list` is sorted: `{"remotes":[{"name","path"}]}`.
 

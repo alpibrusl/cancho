@@ -33,8 +33,10 @@ fn deeper(n: int) -> [] int {
 }
 
 // What a core runs. It writes 1 (started), then its number times 1000 plus the sum to 10 times it (core 3 never gets there).
-fn work(cpu: Cpu, word: Mmio("0x47000000..0x47000100")) -> [cpu("mpidr_el1"), cpu("dmb_ish")] int {
+fn work(cpu: Cpu, word: Mmio("0x47000000..0x47000100")) -> [cpu("mpidr_el1"), cpu("dmb_ish"), cpu("ic_iallu")] int {
     borrow mut cpu as &!p in {
+        // instructions another core may have written are fetched anew (here, after core 0 cleaned a line: `main`)
+        cpu_do(p, "ic_iallu");
         borrow mut word as &!w in {
             let n = cpu_read(p, "mpidr_el1") & 3;
             let at = 0x47000000 + n * 64;
@@ -73,6 +75,8 @@ fn main(world: World) -> [] int {
     let (mine2, two) = share(mine);
     let (seen, three) = share(mine2);
     borrow mut cpu as &!p in {
+        // a line of what core 0 wrote, cleaned out to where instructions are fetched: as a kernel does with a program's code
+        cpu_write(p, "dc_cvau", 0x47000000);
         cpu_core_start(p, "core", 1, work, one);
         cpu_core_start(p, "core", 2, work, two);
         cpu_core_start(p, "core", 3, work, three);

@@ -1,0 +1,100 @@
+edition 17;
+
+// bare_el0_in.cho -- bare_el0.cho with the program's registers in memory an `Mmio` holds, at 0x480f0000, rather than in a slice
+// (`cpu_run_el0_in`, `docs/cores.md`): a core but the first has no allocator, and its mailbox is where a program's registers are.
+// The same seven instructions, run twice, and the same line printed after each; tests/commands/freestanding.sh boots it as it boots
+// bare_el0.cho and expects the same.
+
+fn put[&m](con: &!m Mmio("0x9000000..0x9000048"), c: int) -> [mmio("0x9000000..0x9000048")] int {
+    mmio_write8(con, 0x9000000, c);
+    return 0;
+}
+
+fn number[&m](con: &!m Mmio("0x9000000..0x9000048"), v: int) -> [mmio("0x9000000..0x9000048")] int {
+    if v >= 10 {
+        number(con, v / 10);
+    }
+    return put(con, '0' + v % 10);
+}
+
+// What the kernel sees of the program once it has left.
+// register `i` of the program whose registers are at `at`
+fn reg[&r](mem: &r Mmio("0x48000000..0x48100000"), at: int, i: int) -> [mmio("0x48000000..0x48100000")] int {
+    return mmio_read64(mem, at + i * 8);
+}
+
+fn report[&m, &r](con: &!m Mmio("0x9000000..0x9000048"), why: int, mem: &r Mmio("0x48000000..0x48100000"), at: int, start: int) -> [mmio("0x9000000..0x9000048"), mmio("0x48000000..0x48100000")] int {
+    number(con, why);
+    put(con, ' ');
+    number(con, reg(mem, at, 0));
+    put(con, ' ');
+    number(con, reg(mem, at, 8));
+    put(con, ' ');
+    number(con, reg(mem, at, 34) >> 26);
+    put(con, ' ');
+    number(con, reg(mem, at, 32) - start);
+    put(con, ' ');
+    number(con, reg(mem, at, 40));
+    put(con, ' ');
+    number(con, reg(mem, at, 38));
+    put(con, ' ');
+    number(con, reg(mem, at, 101));
+    return put(con, 10);
+}
+
+fn down[&c, &r](cpu: &!c Cpu, mem: &!r Mmio("0x48000000..0x48100000"), at: int) -> [cpu("el0"), mmio("0x48000000..0x48100000")] int {
+    return cpu_run_el0_in(cpu, "el0", mem, at);
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, out, ports, clock, signals, exec, tty, camera, mic, speaker, mmio, cpu } = split(world);
+    release(io);
+    release(ffi);
+    release(fs);
+    release(heap);
+    release(args);
+    release(out);
+    release(ports);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
+    release(camera);
+    release(mic);
+    release(speaker);
+    let (con, mem) = narrow(mmio, "0x9000000..0x9000048", "0x48000000..0x48100000");
+    borrow mut con as &!c in {
+        borrow mut mem as &!m in {
+            borrow mut cpu as &!p in {
+                let start = 0x48000000;
+                mmio_write32(m, start, 0xd2800540);
+                mmio_write32(m, start + 4, 0xd28000e8);
+                mmio_write32(m, start + 8, 0x9e670001);
+                mmio_write32(m, start + 12, 0xd4000001);
+                mmio_write32(m, start + 16, 0x91000400);
+                mmio_write32(m, start + 20, 0xd4000001);
+                mmio_write32(m, start + 24, 0x14000000);
+                let at = 0x480f0000;
+                var i = 0;
+                while i < 102 {
+                    mmio_write64(m, at + i * 8, 0);
+                    i = i + 1;
+                }
+                mmio_write64(m, at + 32 * 8, start);
+                mmio_write64(m, at + 31 * 8, start + 0x80000);
+                mmio_write64(m, at + 38 * 8, 7);
+                mmio_write64(m, at + 101 * 8, 9);
+                let first = down(p, m, at);
+                report(c, first, m, at, start);
+                let second = down(p, m, at);
+                report(c, second, m, at, start);
+                put(c, 'd');
+                put(c, 10);
+            }
+        }
+    }
+    release(con);
+    release(mem);
+    release(cpu);
+    return 0;
+}
