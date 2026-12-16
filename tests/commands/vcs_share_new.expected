@@ -1,0 +1,64 @@
+== N1 the first push copies the thirty changes
+  "branch": "main",
+  "copied": {"attestations":0,"blobs":30,"changes":30,"trees":30},
+  "from": null,
+  "ok": true,
+  "to": "<id>"
+exit 0
+== N2 two more changes: two are copied
+  "branch": "main",
+  "copied": {"attestations":0,"blobs":2,"changes":2,"trees":2},
+  "from": "<id>",
+  "ok": true,
+  "to": "<id>"
+exit 0
+== N2 nothing more: nothing is copied
+  "branch": "main",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": "<id>",
+  "ok": true,
+  "to": "<id>"
+exit 0
+== N3 a new branch: only its own change
+  "branch": "dev",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": null,
+  "ok": true,
+  "to": "<id>"
+exit 0
+== N4 b has a change a lacks: refused, nothing moved
+  "ok": false,
+    "tag": "remote-diverged"
+exit 1
+== N5 pull of the first thirty-three changes
+  "branch": "main",
+  "copied": {"attestations":0,"blobs":33,"changes":33,"trees":33},
+  "from": null,
+  "ok": true,
+  "to": "<id>",
+exit 0
+== N5 pull of one more
+  "branch": "main",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "to": "<id>",
+exit 0
+== N5 remote fetch of one more
+      "branch": "dev",
+      "changes": 1,
+      "from": null,
+      "state": "new",
+      "to": "<id>"
+      "branch": "main",
+      "changes": 1,
+      "from": null,
+      "state": "new",
+      "to": "<id>"
+  "ok": true,
+exit 0
+== N6 the stores
+  "ok": true,
+  "ok": true,
+a: 35 changes
+c: 34 changes

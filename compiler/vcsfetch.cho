@@ -48,7 +48,7 @@ fn one[&h, &f, &t, &s, &n, &b, &i](heap: &!h Heap, src: &f Dir, dst: &t Dir, scr
                 } else if cs == 0 && bytes.equal(current, id) {
                     state = "same";
                 } else {
-                    let walked = vcsrepo.history(heap, src, scratch, id);
+                    let walked = vcsrepo.history_new(heap, src, scratch, id, dst);
                     let (ids, hs, he) = vcsstore.parts(walked);
                     borrow ids as &ib in {
                         if hs != 0 {

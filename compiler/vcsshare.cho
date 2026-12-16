@@ -171,13 +171,29 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w, &z](heap: &!h Heap, io: &!i Io, 
                     if blocked {
                         code = bcode;
                     } else {
-                        let walked = vcsrepo.history(heap, src, s, sidt);
+                        // The changes the destination lacks (the walk stops at one it has), and, for a branch that is there, whether its tip is behind the source's: a walk that stops at that tip.
+                        let walked = vcsrepo.history_new(heap, src, s, sidt, dst);
                         let (ids, hs, he) = vcsstore.parts(walked);
+                        var behind = true;
+                        var bs = 0;
+                        var be = 0;
+                        if hs == 0 && ds == 0 {
+                            let reach = vcsrepo.history_until(heap, src, s, sidt, didt);
+                            let (rids, rs, re) = vcsstore.parts(reach);
+                            borrow rids as &rb in {
+                                behind = vcsrepo.contains(buffer.bytes(rb), didt);
+                            }
+                            buffer.drop(heap, rids);
+                            bs = rs;
+                            be = re;
+                        }
                         borrow ids as &ib in {
                             let idst = buffer.bytes(ib);
                             if hs != 0 {
                                 code = failed(heap, io, command, hs, he);
-                            } else if ds == 0 && !vcsrepo.contains(idst, didt) {
+                            } else if bs != 0 {
+                                code = failed(heap, io, command, bs, be);
+                            } else if ds == 0 && !behind {
                                 code = clivcsout.refused_with(heap, io, command, "the destination branch has changes the source lacks: a move is a fast-forward only", "remote-diverged", "current", didt);
                             } else {
                                 let (cs, ce, changes, trees, blobs) = shareatt.copy_closure(heap, src, dst, s, idst, now);
