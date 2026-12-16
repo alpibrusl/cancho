@@ -174,6 +174,13 @@ The executable grew 6 percent (1,913,400 to 2,029,544 bytes), and building
 it took 12 seconds against 9 (one build each). The compiler built with
 itself reproduces itself (stage 2 equals stage 3).
 
+The TLS primitives' instruction counts (`tls-perf`, under valgrind on
+linux-x86_64) fell too, the loops over a block's words being of this
+shape: SHA-384 by 15 to 25 percent, SHA-256, HMAC and HKDF by 4 to 20,
+ChaCha20-Poly1305 by 3, and nothing else moved by more than 3 percent.
+Those 20 rows of `benches/tls_baseline.json` are re-recorded with this
+change, as docs/tls-performance.md section 1.3 asks.
+
 ---
 
 ## 5. How it is held
