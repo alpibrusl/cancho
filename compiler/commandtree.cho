@@ -215,7 +215,7 @@ fn introspect_text_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Bu
     b = clivcshelp.subcommands(heap, b, false);
     b = buffer.append(heap, b, "},{\"arguments\":[],\"description\":\"fetch and check the dependencies named in cancho.toml into build/deps, after checking the compiler is the one the project was written for (docs/package-system.md section 8)\",\"examples\":[{\"description\":\"Fetch the project's dependencies\",\"invocation\":\"cancho install\"}],\"idempotent\":true,\"name\":\"install\",\"options\":[{\"description\":\"go on although this compiler is not the commit the project names\",\"name\":\"ignore-compiler-rev\",\"type\":\"bool\"}],\"see_also\":[\"add\",\"build\"],\"subcommands\":[]},{\"arguments\":[{\"description\":\"what the dependency is called in the project\",\"name\":\"name\",\"required\":true,\"type\":\"string\"},{\"description\":\"the repository\",\"name\":\"git-url\",\"required\":true,\"type\":\"string\"}],\"description\":\"add a dependency to cancho.toml, pinned to a full commit hash (a --ref is resolved once and the hash written), then install it; the file is put back if the install fails\",\"examples\":[{\"description\":\"Depend on a library at its current head\",\"invocation\":\"cancho add log https://github.com/alpibrusl/cancho-log --path .cancho-vcs/log\"}],\"idempotent\":false,\"name\":\"add\",\"options\":[{\"description\":\"a full commit hash\",\"name\":\"rev\",\"type\":\"string\"},{\"description\":\"a branch or tag, resolved once (default: the repository's head)\",\"name\":\"ref\",\"type\":\"string\"},{\"description\":\"the store inside the repository (default .cancho-vcs)\",\"name\":\"path\",\"type\":\"string\"}],\"see_also\":[\"install\",\"vcs\"],\"subcommands\":[]}]\n");
     b = buffer.append(heap, b, "name: \"cancho\"\n");
-    b = buffer.append(heap, b, "version: \"0.1.4-dev\"\n");
+    b = buffer.append(heap, b, "version: \"0.1.4\"\n");
     return b;
 }
 
@@ -926,11 +926,11 @@ fn introspect_json_15[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.B
     b = buffer.append(heap, b, "      }\n");
     b = buffer.append(heap, b, "    ],\n");
     b = buffer.append(heap, b, "    \"name\": \"cancho\",\n");
-    b = buffer.append(heap, b, "    \"version\": \"0.1.4-dev\"\n");
+    b = buffer.append(heap, b, "    \"version\": \"0.1.4\"\n");
     b = buffer.append(heap, b, "  },\n");
     b = buffer.append(heap, b, "  \"meta\": {\n");
     b = buffer.append(heap, b, "    \"duration_ms\": 0,\n");
-    b = buffer.append(heap, b, "    \"version\": \"0.1.4-dev\"\n");
+    b = buffer.append(heap, b, "    \"version\": \"0.1.4\"\n");
     b = buffer.append(heap, b, "  }\n");
     b = buffer.append(heap, b, "}\n");
     return b;
@@ -966,7 +966,7 @@ fn introspect_table_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.B
     b = clivcshelp.subcommands(heap, b, false);
     b = buffer.append(heap, b, "},{\"arguments\":[],\"description\":\"fetch and check the dependencies named in cancho.toml into build/deps, after checking the compiler is the one the project was written for (docs/package-system.md section 8)\",\"examples\":[{\"description\":\"Fetch the project's dependencies\",\"invocation\":\"cancho install\"}],\"idempotent\":true,\"name\":\"install\",\"options\":[{\"description\":\"go on although this compiler is not the commit the project names\",\"name\":\"ignore-compiler-rev\",\"type\":\"bool\"}],\"see_also\":[\"add\",\"build\"],\"subcommands\":[]},{\"arguments\":[{\"description\":\"what the dependency is called in the project\",\"name\":\"name\",\"required\":true,\"type\":\"string\"},{\"description\":\"the repository\",\"name\":\"git-url\",\"required\":true,\"type\":\"string\"}],\"description\":\"add a dependency to cancho.toml, pinned to a full commit hash (a --ref is resolved once and the hash written), then install it; the file is put back if the install fails\",\"examples\":[{\"description\":\"Depend on a library at its current head\",\"invocation\":\"cancho add log https://github.com/alpibrusl/cancho-log --path .cancho-vcs/log\"}],\"idempotent\":false,\"name\":\"add\",\"options\":[{\"description\":\"a full commit hash\",\"name\":\"rev\",\"type\":\"string\"},{\"description\":\"a branch or tag, resolved once (default: the repository's head)\",\"name\":\"ref\",\"type\":\"string\"},{\"description\":\"the store inside the repository (default .cancho-vcs)\",\"name\":\"path\",\"type\":\"string\"}],\"see_also\":[\"install\",\"vcs\"],\"subcommands\":[]}]\n");
     b = buffer.append(heap, b, "name          \"cancho\"\n");
-    b = buffer.append(heap, b, "version       \"0.1.4-dev\"\n");
+    b = buffer.append(heap, b, "version       \"0.1.4\"\n");
     return b;
 }
 
@@ -985,7 +985,7 @@ fn skill_text_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Buffer 
     b = buffer.append(heap, b, "\n");
     b = buffer.append(heap, b, "# cancho\n");
     b = buffer.append(heap, b, "\n");
-    b = buffer.append(heap, b, "> Auto-generated skill file for `cancho` v0.1.4-dev\n");
+    b = buffer.append(heap, b, "> Auto-generated skill file for `cancho` v0.1.4\n");
     b = buffer.append(heap, b, "> Re-generate with: `cancho skill` or `acli skill --bin cancho`\n");
     b = buffer.append(heap, b, "\n");
     b = buffer.append(heap, b, "## Available commands\n");
@@ -1512,7 +1512,7 @@ fn skill_json_tail_0[&h](heap: &!h Heap, out: buffer.Buffer) -> [heap] buffer.Bu
     b = buffer.append(heap, b, "  },\n");
     b = buffer.append(heap, b, "  \"meta\": {\n");
     b = buffer.append(heap, b, "    \"duration_ms\": 0,\n");
-    b = buffer.append(heap, b, "    \"version\": \"0.1.4-dev\"\n");
+    b = buffer.append(heap, b, "    \"version\": \"0.1.4\"\n");
     b = buffer.append(heap, b, "  }\n");
     b = buffer.append(heap, b, "}\n");
     return b;

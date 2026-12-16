@@ -42,7 +42,7 @@ never touches
 
 `split(world)` is the only place a program gets authority, and it gets all of it, once. `greet` says `[io_write]` because it was handed a borrowed `&!i Io`; a function nothing was given cannot print. More in [`examples/tour.cho`](examples/tour.cho), and `cancho agent-guidelines` prints [`AGENTS.md`](AGENTS.md), the one page for writing cancho.
 
-**Status: 0.1.3, pre-1.0.** Built from a committed seed with `clang` alone, and it reproduces itself byte for byte. Linux (x86-64, aarch64) and macOS (Apple silicon), with two backends: its own (`--backend native`), which on Linux needs no clang, no LLVM and no linker, and LLVM, the default, which makes the faster programs today. Making the native ones faster is work in progress ([`docs/native-gap.md`](docs/native-gap.md) has the measurements). It is still growing, and a dependency is a hash. What exists and how each part is checked is in [`docs/status.md`](docs/status.md); the roadmap says what is next.
+**Status: 0.1.4, pre-1.0.** Built from a committed seed with `clang` alone, and it reproduces itself byte for byte. Linux (x86-64, aarch64) and macOS (Apple silicon), with two backends: its own (`--backend native`), which on Linux needs no clang, no LLVM and no linker, and LLVM, the default, which makes the faster programs today. Making the native ones faster is work in progress ([`docs/native-gap.md`](docs/native-gap.md) has the measurements). It is still growing, and a dependency is a hash. What exists and how each part is checked is in [`docs/status.md`](docs/status.md); the roadmap says what is next.
 
 ## Install
 
