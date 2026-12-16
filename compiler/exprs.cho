@@ -1148,7 +1148,16 @@ pub fn binary_expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex 
     if short >= 0 {
         short_reg = emit.short_end(st, short, r.known, r.value, r.reg);
     }
-    return binops.finish_binary(st, text, op, l, r, short_reg, lhs_id, rhs_id, from, to);
+    // in a loop's copy (`versions.cho`), an operation it covers is written without its overflow check: `emit.checked` takes the bit
+    let fast = emit.on(st) && op >= 13 && op <= 15 && emit.is_fast(st, id);
+    if fast {
+        st[135] = st[135] + emit.fast_bit();
+    }
+    let done = binops.finish_binary(st, text, op, l, r, short_reg, lhs_id, rhs_id, from, to);
+    if fast && st[135] >= emit.fast_bit() {
+        st[135] = st[135] - emit.fast_bit();
+    }
+    return done;
 }
 
 // `s[i]`: one element of a slice. The base is checked first, then the index.
@@ -1171,7 +1180,12 @@ pub fn index_expr[&s, &x](st: &!s [int], text: &x [byte], id: int) -> [] ex.Ex {
         if !scope.element_ok(st, e) {
             return ex.skip(st, ast.nstart(st, id), ast.nend(st, id));
         }
-        let address = emit.element_address(st, e, b.reg, b.reg2 < 0, b.value, b.reg2, i.known, i.value, i.reg);
+        var address = 0;
+        if emit.is_fast(st, id) {
+            address = emit.element_unchecked(st, e, b.reg, i.known, i.value, i.reg);
+        } else {
+            address = emit.element_address(st, e, b.reg, b.reg2 < 0, b.value, b.reg2, i.known, i.value, i.reg);
+        }
         return ex.take_through(st, e, address);
     }
     return ex.plain(e);

@@ -598,6 +598,23 @@ pub fn trap_if[&s](st: &!s [int], flag: int) -> [] int {
 // `+` (0), `-` (1) or `*` (2) on `int`, trapping on overflow: the intrinsic's pair, its value,
 // its flag.
 pub fn checked[&s](st: &!s [int], kind: int, ak: bool, av: int, ar: int, bk: bool, bv: int, br: int) -> [] int {
+    if st[135] >= fast_bit() {
+        // covered by a loop's test at its entry (`versions.cho`): it cannot overflow
+        st[135] = st[135] - fast_bit();
+        let n = start(st);
+        if kind == 0 {
+            str(st, "add nsw i64 ");
+        } else if kind == 1 {
+            str(st, "sub nsw i64 ");
+        } else {
+            str(st, "mul nsw i64 ");
+        }
+        operand(st, 1, ak, av, ar);
+        str(st, ", ");
+        operand(st, 1, bk, bv, br);
+        str(st, "\n");
+        return n;
+    }
     let pair = start(st);
     str(st, "call {i64, i1} @llvm.");
     if kind == 0 {
@@ -1626,6 +1643,45 @@ pub fn element_address[&s](st: &!s [int], element: int, base_reg: int, len_known
     temp(st, at);
     str(st, "\n");
     return p;
+}
+
+// The address of element `index` with no bounds check: an index a loop's test at its entry has found in the slice (`versions.cho`).
+pub fn element_unchecked[&s](st: &!s [int], element: int, base_reg: int, ik: bool, iv: int, ir: int) -> [] int {
+    let at = start(st);
+    str(st, "mul nsw i64 ");
+    operand(st, 1, ik, iv, ir);
+    str(st, ", ");
+    stride_text(st, element);
+    str(st, "\n");
+    let p = start(st);
+    str(st, "getelementptr inbounds i8, ptr ");
+    operand(st, 7, false, 0, base_reg);
+    str(st, ", i64 ");
+    temp(st, at);
+    str(st, "\n");
+    return p;
+}
+
+// `st[135]`: below this, the copy of a loop being written (a `while` node and one, 0 for none, `versions.cho`); this bit, that the next
+// `checked` is one such a copy covers.
+pub fn fast_bit() -> [] int {
+    return 1099511627776;
+}
+
+// Is node `id` covered by a loop whose copy is being written: is its owner (slot 15) on the stack `st[135]` keeps?
+pub fn is_fast[&s](st: &!s [int], id: int) -> [] bool {
+    let owner = ast.get(st, id, 15);
+    if owner < 0 {
+        return false;
+    }
+    var top = st[135] % fast_bit();
+    while top > 0 {
+        if top - 1 == owner {
+            return true;
+        }
+        top = ast.get(st, top - 1, 15);
+    }
+    return false;
 }
 
 // A load from an address: of a byte, a whole number or a boolean.

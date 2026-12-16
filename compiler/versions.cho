@@ -1,0 +1,723 @@
+edition 10;
+module selfhost.versions;
+
+// versions.cho -- a `while` written twice: as it is, and once more with the checks of the indexes it steps through left out, behind
+// one test at its entry that every one of those indexes is in its slice on every turn (`docs/loop-versions.md`).
+//
+// A loop is written twice when its condition is `I < E` (alone, or one side of `&&`), with `I` a local stepped by a statement
+// `I = I + 1` of the body's own (not in a branch), and `E` made of names the body never assigns. Other locals may be stepped the same way,
+// `C = C + K`, by one statement of the body's own each, with `K` a literal or such a name. An index `s[x]` is *covered* when `s` is such a
+// name and `x` is made of literals, such names, stepped locals, `len` of such a name, `+`, `-`, `*` with one side constant over the loop,
+// and `/` by a positive literal: then `x` is monotone in the turn, as is every sum and product inside it, so what it is on the first turn
+// and on the last says what it is on every turn between. The test at the entry works out both, with the overflow of each operation
+// noticed rather than trapped, and the copy runs only if none overflowed and both ends are in the slice; otherwise the loop as it is runs.
+//
+// A covered index's node, and each `+`, `-` and `*` inside it or stepping a local, keeps in slot 15 the loop that covered it (its owner);
+// a `while` node keeps in slot 15 the copy it was entered from, so that `st[135]` (low bits: a `while` node and one, 0 for none) is the
+// stack of the copies being written. `emit.is_fast` answers whether a node's owner is on that stack.
+
+import selfhost.ast;
+import selfhost.kinds;
+import selfhost.emit;
+import selfhost.exprs;
+import selfhost.ex;
+
+// ------------------------------------------------------------------ names ---
+
+fn same_span[&x](text: &x [byte], a: int, b: int, c: int, d: int) -> [] bool {
+    if b - a != d - c {
+        return false;
+    }
+    var i = 0;
+    while i < b - a {
+        if text[a + i] != text[c + i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same_token[&s, &x](st: &!s [int], text: &x [byte], t: int, u: int) -> [] bool {
+    return t >= 0 && u >= 0 && same_span(text, ast.tstart(st, t), ast.tend(st, t), ast.tstart(st, u), ast.tend(st, u));
+}
+
+fn name_of[&s](st: &!s [int], e: int) -> [] int {
+    if ast.is_kind(st, e, kinds.NK::EName) {
+        return ast.get(st, e, 4);
+    }
+    return 0 - 1;
+}
+
+// Is a token from `t` on, before text offset `stop`, the name `name`?
+fn named_in[&s, &x](st: &!s [int], text: &x [byte], t: int, stop: int, name: int) -> [] bool {
+    var u = t;
+    while u >= 0 && u < st[8] && ast.tstart(st, u) < stop {
+        if same_token(st, text, u, name) {
+            return true;
+        }
+        u = u + 1;
+    }
+    return false;
+}
+
+// Is `name` bound, assigned or lent `&!` by a statement of the list (`first`, `count` of them) or one inside it, the statement `skip`
+// aside? A `system` block, whose rules this does not follow, says yes.
+fn touched[&s, &x](st: &!s [int], text: &x [byte], first: int, count: int, name: int, skip: int) -> [] bool {
+    var s = first;
+    var k = 0;
+    while k < count && s >= 0 {
+        if s == skip {
+        } else if ast.is_kind(st, s, kinds.NK::SLet) {
+            if same_token(st, text, ast.get(st, s, 5), name) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SAssign) {
+            if same_token(st, text, name_of(st, ast.get(st, s, 4)), name) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SBorrow) {
+            if same_token(st, text, ast.get(st, s, 4), name) || same_token(st, text, ast.get(st, s, 6), name) {
+                return true;
+            }
+            if touched(st, text, ast.get(st, s, 7), ast.get(st, s, 8), name, skip) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SDestructure) {
+            if named_in(st, text, ast.get(st, s, 6), ast.nstart(st, ast.get(st, s, 7)), name) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SDestructureTuple) {
+            if named_in(st, text, ast.get(st, s, 4), ast.nstart(st, ast.get(st, s, 5)), name) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SIf) {
+            if touched(st, text, ast.get(st, s, 5), ast.get(st, s, 6), name, skip) {
+                return true;
+            }
+            if ast.get(st, s, 8) > 0 && touched(st, text, ast.get(st, s, 7), ast.get(st, s, 8), name, skip) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SWhile) || ast.is_kind(st, s, kinds.NK::SRegion) {
+            if touched(st, text, ast.get(st, s, 5), ast.get(st, s, 6), name, skip) {
+                return true;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SMatch) {
+            // an arm's pattern binds names: every token of the arm is taken for one
+            var arm = ast.get(st, s, 5);
+            var a = 0;
+            while a < ast.get(st, s, 6) && arm >= 0 {
+                if named_in(st, text, ast.get(st, arm, 4), ast.nend(st, arm), name) {
+                    return true;
+                }
+                arm = ast.next(st, arm);
+                a = a + 1;
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SSystem) {
+            return true;
+        }
+        s = ast.next(st, s);
+        k = k + 1;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------ the loop ---
+
+// The `I < E` of a condition: the `<` node, or -1.
+fn bound_of[&s](st: &!s [int], c: int) -> [] int {
+    if !ast.is_kind(st, c, kinds.NK::EBinary) {
+        return 0 - 1;
+    }
+    let op = ast.get(st, c, 4);
+    if op == 4 && ast.is_kind(st, ast.get(st, c, 5), kinds.NK::EName) {
+        return c;
+    }
+    if op == 1 {
+        let l = bound_of(st, ast.get(st, c, 5));
+        if l >= 0 {
+            return l;
+        }
+        return bound_of(st, ast.get(st, c, 6));
+    }
+    return 0 - 1;
+}
+
+// Is statement `s` a step, `C = C + K` with `K` a literal or a name?
+fn is_step[&s, &x](st: &!s [int], text: &x [byte], s: int) -> [] bool {
+    if !ast.is_kind(st, s, kinds.NK::SAssign) {
+        return false;
+    }
+    let v = ast.get(st, s, 5);
+    if !ast.is_kind(st, v, kinds.NK::EBinary) || ast.get(st, v, 4) != 13 {
+        return false;
+    }
+    let k = ast.get(st, v, 6);
+    return name_of(st, ast.get(st, s, 4)) >= 0 && same_token(st, text, name_of(st, ast.get(st, s, 4)), name_of(st, ast.get(st, v, 5))) && (ast.is_kind(st, k, kinds.NK::EInt) || ast.is_kind(st, k, kinds.NK::EName));
+}
+
+// The statement of loop `w`'s body that steps `name` (a statement of the body's own), or -1; and -1 too when it is assigned anywhere else
+// or stepped twice.
+fn step_for[&s, &x](st: &!s [int], text: &x [byte], w: int, name: int) -> [] int {
+    var found = 0 - 1;
+    var s = ast.get(st, w, 5);
+    var k = 0;
+    while k < ast.get(st, w, 6) && s >= 0 {
+        if is_step(st, text, s) && same_token(st, text, name_of(st, ast.get(st, s, 4)), name) {
+            if found >= 0 {
+                return 0 - 1;
+            }
+            found = s;
+        }
+        s = ast.next(st, s);
+        k = k + 1;
+    }
+    if found < 0 || touched(st, text, ast.get(st, w, 5), ast.get(st, w, 6), name, found) {
+        return 0 - 1;
+    }
+    // the step `K` is a literal, or a name the body leaves alone
+    let k2 = ast.get(st, ast.get(st, found, 5), 6);
+    if ast.is_kind(st, k2, kinds.NK::EName) && touched(st, text, ast.get(st, w, 5), ast.get(st, w, 6), ast.get(st, k2, 4), 0 - 1) {
+        return 0 - 1;
+    }
+    return found;
+}
+
+// The place of statement `s` in loop `w`'s body (0 the first).
+fn place_of[&s](st: &!s [int], w: int, s: int) -> [] int {
+    var t = ast.get(st, w, 5);
+    var k = 0;
+    while k < ast.get(st, w, 6) && t >= 0 {
+        if t == s {
+            return k;
+        }
+        t = ast.next(st, t);
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+fn is_len[&s, &x](st: &!s [int], text: &x [byte], e: int) -> [] bool {
+    if !ast.is_kind(st, e, kinds.NK::ECall) || ast.get(st, e, 4) >= 0 || ast.get(st, e, 7) != 1 {
+        return false;
+    }
+    let callee = ast.get(st, e, 5);
+    return callee >= 0 && ast.tend(st, callee) - ast.tstart(st, callee) == 3 && int_of(text[ast.tstart(st, callee)]) == 'l' && int_of(text[ast.tstart(st, callee) + 1]) == 'e' && int_of(text[ast.tstart(st, callee) + 2]) == 'n' && ast.is_kind(st, ast.get(st, e, 6), kinds.NK::EName);
+}
+
+// What `e` is over loop `w`'s turns: 0 not one this knows, 1 the same on every turn, 2 a line in the turn, 3 monotone in it.
+fn shape[&s, &x](st: &!s [int], text: &x [byte], w: int, e: int) -> [] int {
+    let first = ast.get(st, w, 5);
+    let count = ast.get(st, w, 6);
+    if ast.is_kind(st, e, kinds.NK::EInt) {
+        return 1;
+    }
+    if ast.is_kind(st, e, kinds.NK::EName) {
+        if step_for(st, text, w, ast.get(st, e, 4)) >= 0 {
+            return 2;
+        }
+        if touched(st, text, first, count, ast.get(st, e, 4), 0 - 1) {
+            return 0;
+        }
+        return 1;
+    }
+    if is_len(st, text, e) {
+        if touched(st, text, first, count, ast.get(st, ast.get(st, e, 6), 4), 0 - 1) {
+            return 0;
+        }
+        return 1;
+    }
+    if !ast.is_kind(st, e, kinds.NK::EBinary) {
+        return 0;
+    }
+    let op = ast.get(st, e, 4);
+    let a = shape(st, text, w, ast.get(st, e, 5));
+    if a == 0 {
+        return 0;
+    }
+    if op == 16 {
+        let r = ast.get(st, e, 6);
+        if !ast.is_kind(st, r, kinds.NK::EInt) || ast.get(st, r, 4) <= 0 {
+            return 0;
+        }
+        if a == 1 {
+            return 1;
+        }
+        return 3;
+    }
+    let b = shape(st, text, w, ast.get(st, e, 6));
+    if b == 0 {
+        return 0;
+    }
+    if op == 13 || op == 14 {
+        if a == 1 {
+            return b;
+        }
+        if b == 1 {
+            return a;
+        }
+        if a == 2 && b == 2 {
+            return 2;
+        }
+        return 0;
+    }
+    if op == 15 {
+        if a == 1 {
+            return b;
+        }
+        if b == 1 {
+            return a;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+// Owner `w` on every `+`, `-` and `*` of `e` that has none.
+fn own_ops[&s](st: &!s [int], w: int, e: int) -> [] int {
+    if ast.is_kind(st, e, kinds.NK::EBinary) {
+        let op = ast.get(st, e, 4);
+        if op >= 13 && op <= 15 && ast.get(st, e, 15) < 0 {
+            ast.put(st, e, 15, w);
+        }
+        own_ops(st, w, ast.get(st, e, 5));
+        own_ops(st, w, ast.get(st, e, 6));
+    }
+    return 0;
+}
+
+fn mine[&s](st: &!s [int], e: int, w: int) -> [] bool {
+    return ast.get(st, e, 15) == w;
+}
+
+// The indexes in expression `e` that loop `w` covers, owned by it if `mark`, else counted only if owned by it: how many.
+fn sites_in[&s, &x](st: &!s [int], text: &x [byte], w: int, e: int, mark: bool) -> [] int {
+    if e < 0 {
+        return 0;
+    }
+    var n = 0;
+    if ast.is_kind(st, e, kinds.NK::EIndex) {
+        let base = ast.get(st, e, 4);
+        let index = ast.get(st, e, 5);
+        if mark && (ast.get(st, e, 15) < 0 || mine(st, e, w)) && ast.is_kind(st, base, kinds.NK::EName) && !touched(st, text, ast.get(st, w, 5), ast.get(st, w, 6), ast.get(st, base, 4), 0 - 1) {
+            let sh = shape(st, text, w, index);
+            if sh == 2 || sh == 3 {
+                ast.put(st, e, 15, w);
+                own_ops(st, w, index);
+            }
+        }
+        if mine(st, e, w) {
+            n = n + 1;
+        }
+        return n + sites_in(st, text, w, base, mark) + sites_in(st, text, w, index, mark);
+    }
+    if ast.is_kind(st, e, kinds.NK::EBinary) {
+        return sites_in(st, text, w, ast.get(st, e, 5), mark) + sites_in(st, text, w, ast.get(st, e, 6), mark);
+    }
+    if ast.is_kind(st, e, kinds.NK::EUnary) || ast.is_kind(st, e, kinds.NK::EAlloc) {
+        return sites_in(st, text, w, ast.get(st, e, 5), mark);
+    }
+    if ast.is_kind(st, e, kinds.NK::EField) || ast.is_kind(st, e, kinds.NK::ETupleField) {
+        return sites_in(st, text, w, ast.get(st, e, 4), mark);
+    }
+    if ast.is_kind(st, e, kinds.NK::ESlice) {
+        return sites_in(st, text, w, ast.get(st, e, 4), mark) + sites_in(st, text, w, ast.get(st, e, 5), mark) + sites_in(st, text, w, ast.get(st, e, 6), mark);
+    }
+    if ast.is_kind(st, e, kinds.NK::EAllocSlice) {
+        return sites_in(st, text, w, ast.get(st, e, 5), mark) + sites_in(st, text, w, ast.get(st, e, 6), mark);
+    }
+    var first = 0 - 1;
+    var count = 0;
+    if ast.is_kind(st, e, kinds.NK::ECall) {
+        first = ast.get(st, e, 6);
+        count = ast.get(st, e, 7);
+    } else if ast.is_kind(st, e, kinds.NK::ETuple) {
+        first = ast.get(st, e, 4);
+        count = ast.get(st, e, 5);
+    } else if ast.is_kind(st, e, kinds.NK::EVariant) {
+        first = ast.get(st, e, 7);
+        count = ast.get(st, e, 8);
+    } else if ast.is_kind(st, e, kinds.NK::EStructLit) {
+        var f = ast.get(st, e, 6);
+        var k = 0;
+        while k < ast.get(st, e, 7) && f >= 0 {
+            n = n + sites_in(st, text, w, ast.get(st, f, 5), mark);
+            f = ast.next(st, f);
+            k = k + 1;
+        }
+        return n;
+    }
+    var a = first;
+    var k = 0;
+    while k < count && a >= 0 {
+        n = n + sites_in(st, text, w, a, mark);
+        a = ast.next(st, a);
+        k = k + 1;
+    }
+    return n;
+}
+
+// The same over a list of statements, a `defer`'s left out (it runs at another time than its place says).
+fn sites_of[&s, &x](st: &!s [int], text: &x [byte], w: int, first: int, count: int, mark: bool) -> [] int {
+    var n = 0;
+    var s = first;
+    var k = 0;
+    while k < count && s >= 0 {
+        if ast.is_kind(st, s, kinds.NK::SLet) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 7), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SAssign) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 4), mark) + sites_in(st, text, w, ast.get(st, s, 5), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SExpr) || ast.is_kind(st, s, kinds.NK::SReturn) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 4), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SDestructure) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 7), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SDestructureTuple) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 5), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SIf) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 4), mark) + sites_of(st, text, w, ast.get(st, s, 5), ast.get(st, s, 6), mark);
+            if ast.get(st, s, 8) > 0 {
+                n = n + sites_of(st, text, w, ast.get(st, s, 7), ast.get(st, s, 8), mark);
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SWhile) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 4), mark) + sites_of(st, text, w, ast.get(st, s, 5), ast.get(st, s, 6), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SRegion) {
+            n = n + sites_of(st, text, w, ast.get(st, s, 5), ast.get(st, s, 6), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SBorrow) {
+            n = n + sites_of(st, text, w, ast.get(st, s, 7), ast.get(st, s, 8), mark);
+        } else if ast.is_kind(st, s, kinds.NK::SMatch) {
+            n = n + sites_in(st, text, w, ast.get(st, s, 4), mark);
+            var arm = ast.get(st, s, 5);
+            var a = 0;
+            while a < ast.get(st, s, 6) && arm >= 0 {
+                n = n + sites_of(st, text, w, ast.get(st, arm, 5), ast.get(st, arm, 6), mark);
+                arm = ast.next(st, arm);
+                a = a + 1;
+            }
+        }
+        s = ast.next(st, s);
+        k = k + 1;
+    }
+    return n;
+}
+
+// Is loop `w` one to write twice? Its covered indexes are marked as they are found; it is written twice only if it has one.
+pub fn plan[&s, &x](st: &!s [int], text: &x [byte], w: int) -> [] bool {
+    let lt = bound_of(st, ast.get(st, w, 4));
+    if lt < 0 {
+        return false;
+    }
+    let i = name_of(st, ast.get(st, lt, 5));
+    let step = step_for(st, text, w, i);
+    if step < 0 {
+        return false;
+    }
+    let one = ast.get(st, ast.get(st, step, 5), 6);
+    if !ast.is_kind(st, one, kinds.NK::EInt) || ast.get(st, one, 4) != 1 || shape(st, text, w, ast.get(st, lt, 6)) != 1 {
+        return false;
+    }
+    let n = sites_of(st, text, w, ast.get(st, w, 5), ast.get(st, w, 6), true);
+    if n == 0 {
+        return false;
+    }
+    // each step's `+` is owned too: the test at the entry says where the last turn leaves it
+    var s = ast.get(st, w, 5);
+    var k = 0;
+    while k < ast.get(st, w, 6) && s >= 0 {
+        if is_step(st, text, s) && step_for(st, text, w, name_of(st, ast.get(st, s, 4))) == s && ast.get(st, ast.get(st, s, 5), 15) < 0 {
+            ast.put(st, ast.get(st, s, 5), 15, w);
+        }
+        s = ast.next(st, s);
+        k = k + 1;
+    }
+    return true;
+}
+
+// ------------------------------------------------------- the test at the entry ---
+
+// What the test has found so far: `bad`, an `i1` that is set once an operation overflowed or an index is outside its slice (-1 while
+// nothing has been tested), the number of turns `turns` and the last turn `last` (temporaries).
+pub struct Test {
+    bad: int,
+    turns: int,
+    last: int,
+}
+
+fn either[&s](st: &!s [int], bad: int, flag: int) -> [] int {
+    if bad < 0 {
+        return flag;
+    }
+    let n = emit.start(st);
+    emit.str(st, "or i1 ");
+    emit.temp(st, bad);
+    emit.str(st, ", ");
+    emit.temp(st, flag);
+    emit.str(st, "\n");
+    return n;
+}
+
+// `a op b` (0 `+`, 1 `-`, 2 `*`) with its overflow noticed in `bad`: the value, and `bad`.
+fn noticed[&s](st: &!s [int], bad: int, kind: int, a: ex.Ex, b: ex.Ex) -> [] (ex.Ex, int) {
+    let pair = emit.start(st);
+    emit.str(st, "call {i64, i1} @llvm.");
+    if kind == 0 {
+        emit.str(st, "sadd");
+    } else if kind == 1 {
+        emit.str(st, "ssub");
+    } else {
+        emit.str(st, "smul");
+    }
+    emit.str(st, ".with.overflow.i64(i64 ");
+    emit.operand(st, 1, a.known, a.value, a.reg);
+    emit.str(st, ", i64 ");
+    emit.operand(st, 1, b.known, b.value, b.reg);
+    emit.str(st, ")\n");
+    let value = emit.start(st);
+    emit.str(st, "extractvalue {i64, i1} ");
+    emit.temp(st, pair);
+    emit.str(st, ", 0\n");
+    let flag = emit.start(st);
+    emit.str(st, "extractvalue {i64, i1} ");
+    emit.temp(st, pair);
+    emit.str(st, ", 1\n");
+    return (ex.in_reg(1, value), either(st, bad, flag));
+}
+
+// The value of `e` on turn `turn` of loop `w`, at statement `at` of its body (`turn` is 0 or the last), every overflow in `bad`.
+fn value_at[&s, &x](st: &!s [int], text: &x [byte], w: int, e: int, at: int, turn: ex.Ex, bad: int) -> [] (ex.Ex, int) {
+    if ast.is_kind(st, e, kinds.NK::EName) {
+        let step = step_for(st, text, w, ast.get(st, e, 4));
+        if step >= 0 {
+            // `C` there is its value at the entry and `K` times the turns its step has run
+            let start = exprs.expr(st, text, e);
+            let k = exprs.expr(st, text, ast.get(st, ast.get(st, step, 5), 6));
+            var times = turn;
+            var b = bad;
+            if place_of(st, w, step) < at {
+                let (t2, b2) = noticed(st, b, 0, turn, ex.constant(1));
+                times = t2;
+                b = b2;
+            }
+            let (moved, b3) = noticed(st, b, 2, times, k);
+            return noticed(st, b3, 0, start, moved);
+        }
+    }
+    if ast.is_kind(st, e, kinds.NK::EBinary) {
+        let op = ast.get(st, e, 4);
+        let (a, b1) = value_at(st, text, w, ast.get(st, e, 5), at, turn, bad);
+        if op == 16 {
+            let d = emit.start(st);
+            emit.str(st, "sdiv i64 ");
+            emit.operand(st, 1, a.known, a.value, a.reg);
+            emit.str(st, ", ");
+            emit.int(st, ast.get(st, ast.get(st, e, 6), 4));
+            emit.str(st, "\n");
+            return (ex.in_reg(1, d), b1);
+        }
+        let (c, b2) = value_at(st, text, w, ast.get(st, e, 6), at, turn, b1);
+        return noticed(st, b2, op - 13, a, c);
+    }
+    return (exprs.expr(st, text, e), bad);
+}
+
+// `bad` set as well if `x` is not an index of the slice `s` (unsigned, so a negative one is a large one).
+fn outside[&s](st: &!s [int], bad: int, x: ex.Ex, s: ex.Ex) -> [] int {
+    let f = emit.start(st);
+    emit.str(st, "icmp uge i64 ");
+    emit.operand(st, 1, x.known, x.value, x.reg);
+    emit.str(st, ", ");
+    emit.operand(st, 1, s.reg2 < 0, s.value, s.reg2);
+    emit.str(st, "\n");
+    return either(st, bad, f);
+}
+
+// Every covered index of `e`, at statement `at`, tested on the first and the last turn.
+fn test_in[&s, &x](st: &!s [int], text: &x [byte], w: int, e: int, at: int, t: Test) -> [] Test {
+    if e < 0 || !ast.ok(st) {
+        return t;
+    }
+    var now = t;
+    if ast.is_kind(st, e, kinds.NK::EIndex) {
+        now = test_in(st, text, w, ast.get(st, e, 4), at, now);
+        now = test_in(st, text, w, ast.get(st, e, 5), at, now);
+        if mine(st, e, w) {
+            let s = exprs.expr(st, text, ast.get(st, e, 4));
+            let (x0, b0) = value_at(st, text, w, ast.get(st, e, 5), at, ex.constant(0), now.bad);
+            let (x1, b1) = value_at(st, text, w, ast.get(st, e, 5), at, ex.in_reg(1, now.last), outside(st, b0, x0, s));
+            now = Test { bad: outside(st, b1, x1, s), turns: now.turns, last: now.last };
+        }
+        return now;
+    }
+    if ast.is_kind(st, e, kinds.NK::EBinary) {
+        now = test_in(st, text, w, ast.get(st, e, 5), at, now);
+        return test_in(st, text, w, ast.get(st, e, 6), at, now);
+    }
+    if ast.is_kind(st, e, kinds.NK::EUnary) || ast.is_kind(st, e, kinds.NK::EAlloc) {
+        return test_in(st, text, w, ast.get(st, e, 5), at, now);
+    }
+    if ast.is_kind(st, e, kinds.NK::EField) || ast.is_kind(st, e, kinds.NK::ETupleField) {
+        return test_in(st, text, w, ast.get(st, e, 4), at, now);
+    }
+    if ast.is_kind(st, e, kinds.NK::ESlice) {
+        now = test_in(st, text, w, ast.get(st, e, 4), at, now);
+        now = test_in(st, text, w, ast.get(st, e, 5), at, now);
+        return test_in(st, text, w, ast.get(st, e, 6), at, now);
+    }
+    if ast.is_kind(st, e, kinds.NK::EAllocSlice) {
+        now = test_in(st, text, w, ast.get(st, e, 5), at, now);
+        return test_in(st, text, w, ast.get(st, e, 6), at, now);
+    }
+    var first = 0 - 1;
+    var count = 0;
+    if ast.is_kind(st, e, kinds.NK::ECall) {
+        first = ast.get(st, e, 6);
+        count = ast.get(st, e, 7);
+    } else if ast.is_kind(st, e, kinds.NK::ETuple) {
+        first = ast.get(st, e, 4);
+        count = ast.get(st, e, 5);
+    } else if ast.is_kind(st, e, kinds.NK::EVariant) {
+        first = ast.get(st, e, 7);
+        count = ast.get(st, e, 8);
+    } else if ast.is_kind(st, e, kinds.NK::EStructLit) {
+        var f = ast.get(st, e, 6);
+        var k = 0;
+        while k < ast.get(st, e, 7) && f >= 0 {
+            now = test_in(st, text, w, ast.get(st, f, 5), at, now);
+            f = ast.next(st, f);
+            k = k + 1;
+        }
+        return now;
+    }
+    var a = first;
+    var k = 0;
+    while k < count && a >= 0 {
+        now = test_in(st, text, w, a, at, now);
+        a = ast.next(st, a);
+        k = k + 1;
+    }
+    return now;
+}
+
+// The same over statements; `at` is the place in loop `w`'s body of the statement they are in (-1: they are that body's own).
+fn test_of[&s, &x](st: &!s [int], text: &x [byte], w: int, first: int, count: int, at: int, t: Test) -> [] Test {
+    var now = t;
+    var s = first;
+    var k = 0;
+    while k < count && s >= 0 {
+        var here = at;
+        if here < 0 {
+            here = k;
+        }
+        if ast.is_kind(st, s, kinds.NK::SLet) {
+            now = test_in(st, text, w, ast.get(st, s, 7), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SAssign) {
+            now = test_in(st, text, w, ast.get(st, s, 4), here, now);
+            now = test_in(st, text, w, ast.get(st, s, 5), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SExpr) || ast.is_kind(st, s, kinds.NK::SReturn) {
+            now = test_in(st, text, w, ast.get(st, s, 4), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SDestructure) {
+            now = test_in(st, text, w, ast.get(st, s, 7), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SDestructureTuple) {
+            now = test_in(st, text, w, ast.get(st, s, 5), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SIf) {
+            now = test_in(st, text, w, ast.get(st, s, 4), here, now);
+            now = test_of(st, text, w, ast.get(st, s, 5), ast.get(st, s, 6), here, now);
+            if ast.get(st, s, 8) > 0 {
+                now = test_of(st, text, w, ast.get(st, s, 7), ast.get(st, s, 8), here, now);
+            }
+        } else if ast.is_kind(st, s, kinds.NK::SWhile) {
+            now = test_in(st, text, w, ast.get(st, s, 4), here, now);
+            now = test_of(st, text, w, ast.get(st, s, 5), ast.get(st, s, 6), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SRegion) {
+            now = test_of(st, text, w, ast.get(st, s, 5), ast.get(st, s, 6), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SBorrow) {
+            now = test_of(st, text, w, ast.get(st, s, 7), ast.get(st, s, 8), here, now);
+        } else if ast.is_kind(st, s, kinds.NK::SMatch) {
+            now = test_in(st, text, w, ast.get(st, s, 4), here, now);
+            var arm = ast.get(st, s, 5);
+            var a = 0;
+            while a < ast.get(st, s, 6) && arm >= 0 {
+                now = test_of(st, text, w, ast.get(st, arm, 5), ast.get(st, arm, 6), here, now);
+                arm = ast.next(st, arm);
+                a = a + 1;
+            }
+        }
+        s = ast.next(st, s);
+        k = k + 1;
+    }
+    return now;
+}
+
+// The test at the entry of loop `w`, written where the code is: an `i1` temporary, set when the copy may run.
+pub fn test[&s, &x](st: &!s [int], text: &x [byte], w: int) -> [] int {
+    let lt = bound_of(st, ast.get(st, w, 4));
+    let i0 = exprs.expr(st, text, ast.get(st, lt, 5));
+    let (e, b0) = value_at(st, text, w, ast.get(st, lt, 6), 0 - 1, ex.constant(0), 0 - 1);
+    let (turns, b1) = noticed(st, b0, 1, e, i0);
+    // no turn at all: the loop as it is (which does nothing) runs
+    let none = emit.start(st);
+    emit.str(st, "icmp slt i64 ");
+    emit.operand(st, 1, turns.known, turns.value, turns.reg);
+    emit.str(st, ", 1\n");
+    let last = emit.start(st);
+    emit.str(st, "sub i64 ");
+    emit.operand(st, 1, turns.known, turns.value, turns.reg);
+    emit.str(st, ", 1\n");
+    var t = Test { bad: either(st, b1, none), turns: turns.reg, last: last };
+    // every step's last value
+    var s = ast.get(st, w, 5);
+    var k = 0;
+    while k < ast.get(st, w, 6) && s >= 0 {
+        if mine(st, ast.get(st, s, 5), w) && is_step(st, text, s) {
+            let (v, b) = value_at(st, text, w, ast.get(st, s, 4), ast.get(st, w, 6), ex.in_reg(1, last), t.bad);
+            t = Test { bad: b, turns: t.turns, last: t.last };
+        }
+        s = ast.next(st, s);
+        k = k + 1;
+    }
+    t = test_of(st, text, w, ast.get(st, w, 5), ast.get(st, w, 6), 0 - 1, t);
+    let go = emit.start(st);
+    emit.str(st, "xor i1 ");
+    emit.temp(st, t.bad);
+    emit.str(st, ", true\n");
+    return go;
+}
+
+// ------------------------------------------------------------- the copies being written ---
+
+// The test's branch: to the copy if it may run, else to the loop as it is, which is written next. The label number, for `enter` and `leave`.
+pub fn fork[&s](st: &!s [int], go: int) -> [] int {
+    let v = emit.label(st);
+    emit.str(st, "  br i1 ");
+    emit.temp(st, go);
+    emit.str(st, ", label %vfast");
+    emit.nat(st, v);
+    emit.str(st, ", label %vslow");
+    emit.nat(st, v);
+    emit.str(st, "\nvslow");
+    emit.nat(st, v);
+    emit.str(st, ":\n");
+    return v;
+}
+
+// From the end of the loop as it is to after the copy, and the copy begun.
+pub fn enter[&s](st: &!s [int], w: int, v: int) -> [] int {
+    emit.str(st, "  br label %vjoin");
+    emit.nat(st, v);
+    emit.str(st, "\nvfast");
+    emit.nat(st, v);
+    emit.str(st, ":\n");
+    ast.put(st, w, 15, st[135] % emit.fast_bit());
+    st[135] = st[135] - st[135] % emit.fast_bit() + w + 1;
+    return 0;
+}
+
+pub fn leave[&s](st: &!s [int], w: int, v: int) -> [] int {
+    st[135] = st[135] - st[135] % emit.fast_bit() + ast.get(st, w, 15);
+    ast.put(st, w, 15, 0 - 1);
+    emit.str(st, "  br label %vjoin");
+    emit.nat(st, v);
+    emit.str(st, "\nvjoin");
+    emit.nat(st, v);
+    emit.str(st, ":\n");
+    return 0;
+}
