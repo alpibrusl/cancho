@@ -38,8 +38,8 @@ fn uptime[&c](cpu: &c Cpu) -> [cpu("cntfrq_el0"), cpu("cntvct_el0")] int {
 | | signature | the code |
 |---|---|---|
 | `cpu_read(cpu, "reg")` | `(&Cpu, literal) -> int` | `mrs x, reg` |
-| `cpu_write(cpu, "reg", v)` | `(&!Cpu, literal, int) -> int` (0) | `msr reg, x` and `isb` |
-| `cpu_do(cpu, "what")` | `(&!Cpu, literal) -> int` (0) | `wfi`; `isb`; or, for `tlbi_vmalle1`, `tlbi vmalle1`, `dsb nsh`, `isb`; since edition 17 also `wfe`, `sev` and `dmb ish` ([`cores.md`](cores.md)) |
+| `cpu_write(cpu, "reg", v)` | `(&!Cpu, literal, int) -> int` (0) | `msr reg, x` and `isb`; since edition 17, for `dc_cvau`, `dc cvau, x`: the line at address `v` cleaned ([`cores.md`](cores.md)) |
+| `cpu_do(cpu, "what")` | `(&!Cpu, literal) -> int` (0) | `wfi`; `isb`; or, for `tlbi_vmalle1`, `tlbi vmalle1`, `dsb nsh`, `isb`; since edition 17 also `wfe`, `sev`, `dmb ish`, and for `ic_iallu` `dsb ish`, `ic iallu`, `dsb ish`, `isb` ([`cores.md`](cores.md)) |
 
 - **The name is one of a table.** It is written into the assembly of the instruction, so it must be a register: one of the 171
   `compiler/bare.cho` lists, in three lists, read and written (113), read only (50) and written only (8). Anything but a string

@@ -316,6 +316,19 @@ pub fn plain_function[&s, &x](st: &!s [int], text: &x [byte], fn_item: int) -> [
 // A read or a write through an `Mmio` (`docs/mmio.md`; the numbers are `codes.mmio_code`'s), its arguments pushed: the capability, which is nothing in the code,
 // the address and, for a write, the value. It performs `mmio` with the bound the capability of type `cap` was narrowed to, and that bound is what the code checks.
 pub fn mmio_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int, cap: int) -> [] ex.Ex {
+    if written == 160 {
+        // `cpu_run_el0_in`: `mmio` with the bound of its `Mmio`, then `cpu("el0")`
+        effects.mark_arg(st);
+        effects.followed(st, effects.note_call(st, text, id, cap));
+        let lit = types.prelude_lit_tok(st, types.ref_inner(st, cap));
+        var from = 0;
+        var to = 0;
+        if lit >= 0 {
+            from = ast.tstart(st, lit) + 1;
+            to = ast.tend(st, lit) - 1;
+        }
+        return cpu_builtin_in(st, text, id, from, to);
+    }
     if written >= 156 {
         return cpu_builtin(st, text, id, written);
     }
@@ -341,10 +354,25 @@ pub fn mmio_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: in
     return ex.in_reg(1, r);
 }
 
+// `cpu_run_el0_in(cpu, "el0", m, at)` (160), whose `Mmio` was narrowed to `text[mfrom..mto]`: its literal is the word `el0`, as `cpu_run_el0`'s.
+fn cpu_builtin_in[&s, &x](st: &!s [int], text: &x [byte], id: int, mfrom: int, mto: int) -> [] ex.Ex {
+    let name = ast.next(st, ast.get(st, id, 6));
+    var good = ast.is_kind(st, name, kinds.NK::EStr);
+    if good {
+        good = lc.spells(text, ast.tstart(st, ast.get(st, name, 4)) + 1, ast.tend(st, ast.get(st, name, 4)) - 1, "el0");
+    }
+    if !good {
+        ast.fail(st, rules.r_capability_misused(), ast.nstart(st, name), ast.nend(st, name));
+        return ex.nothing();
+    }
+    effects.note_cpu(st, ast.get(st, name, 4));
+    return ex.in_reg(1, wordcode.cpu_run_in(st, text, mfrom, mto, st[61] == 3));
+}
+
 // `cpu_read(cpu, "reg")` (156), `cpu_write(cpu, "reg", v)` (157) and `cpu_do(cpu, "what")` (158) (`docs/cpu.md`), the arguments pushed: the capability, the name (a
 // pointer and a length the code does not use) and, for a write, the value. The name is a string literal, since it is part of the instruction: a register is one
-// `bare.register` lists, for reading or for writing; an instruction is one of `wfi`, `isb`, `tlbi_vmalle1` and, since edition 17, `wfe`, `sev` and `dmb_ish`
-// (docs/cores.md). It performs `cpu` with that name.
+// `bare.register` lists, for reading or for writing, and since edition 17 `dc_cvau` for writing an address; an instruction is one of `wfi`, `isb`,
+// `tlbi_vmalle1` and, since edition 17, `wfe`, `sev`, `dmb_ish` and `ic_iallu` (docs/cores.md). It performs `cpu` with that name.
 // `cpu_run_el0(cpu, "el0", regs)` (159, `docs/cpu.md` 7) comes here too: its literal is the one word `el0`, and after it the slice of the registers is pushed.
 pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int) -> [] ex.Ex {
     let name = ast.next(st, ast.get(st, id, 6));
@@ -359,10 +387,14 @@ pub fn cpu_builtin[&s, &x](st: &!s [int], text: &x [byte], id: int, written: int
         } else if written == 158 {
             good = lc.spells(text, from, to, "wfi") || lc.spells(text, from, to, "isb") || lc.spells(text, from, to, "tlbi_vmalle1");
             if !good && st[23] >= 17 {
-                good = lc.spells(text, from, to, "wfe") || lc.spells(text, from, to, "sev") || lc.spells(text, from, to, "dmb_ish");
+                good = lc.spells(text, from, to, "wfe") || lc.spells(text, from, to, "sev") || lc.spells(text, from, to, "dmb_ish") || lc.spells(text, from, to, "ic_iallu");
             }
         } else {
             good = bare.register(text, from, to, written == 157);
+            // `dc_cvau` (edition 17, docs/cores.md): written an address, it cleans that line of data out to where instructions are fetched
+            if !good && written == 157 && st[23] >= 17 {
+                good = lc.spells(text, from, to, "dc_cvau");
+            }
         }
     }
     if !good {

@@ -199,3 +199,4 @@ cpu_run_el0
 random_bytes
 share
 cpu_core_start
+cpu_run_el0_in

@@ -88,12 +88,26 @@ capabilities hold an address" (docs/mmio.md 3), for what two cores both read and
 `cpu_do` performs three more: `wfe`, `sev` and `dmb_ish`, the barrier after which what a core wrote is seen by the others before what it writes
 next. A mailbox is written behind one: the data, `dmb_ish`, then the word that says it is there. It is read the other way.
 
+Two more are for instructions one core writes and another runs, such as a program's code that core 0 reads from a card and core 1 runs. On
+these processors fetching instructions does not see the data caches, so the writer cleans each line it wrote, `cpu_write(cpu, "dc_cvau",
+address)` (`dc cvau`, a 64-byte line out to the point where instructions are fetched), and the core that runs them drops its own instruction
+cache first, `cpu_do(cpu, "ic_iallu")` (`dsb ish`, so the cleaning is complete; `ic iallu`; `dsb ish`; `isb`, so the next instruction is
+fetched anew). `tests/probes/bare_cores.cho` does both.
+
+And one for running a program on such a core. `cpu_run_el0(cpu, "el0", regs)` takes the program's 102 words in a slice, and a core but the
+first has no allocator to make one (section 6). `cpu_run_el0_in(cpu, "el0", m, at)` takes them in the memory of an `Mmio` instead, at the
+address `at`: it traps unless `at` is a multiple of 8 and the 816 bytes at it are inside the bound of `m`, then goes down as `cpu_run_el0`
+does (`docs/cpu.md` 7) and stores the registers back there. It performs `cpu("el0")` and `mmio` with `m`'s bound. A core's mailbox is where
+its program's registers are, so core 0 reads and writes the same words. `tests/probes/bare_el0_in.cho` is `bare_el0.cho` with its registers
+so, booted with the same result; given an address 8 bytes too far, it traps before the program runs.
+
 ## 6. What this does not do
 
 - No lock. Nothing in a kernel built this way is written by two cores at once unless it shares a piece, and over a shared piece the barriers
   order the hand-over; deciding who writes which word is the kernel's.
 - Cores are started once and do not come back. A function that returns leaves its core waiting for ever.
-- A core allocates nothing. Its function gets no `Heap`, and the record gives the allocator no memory.
+- A core allocates nothing. Its function gets no `Heap`, and the record gives the allocator no memory: what it keeps is in the memory of
+  the piece it was given (a program's registers too, `cpu_run_el0_in`).
 
 ## 7. Where it is
 
@@ -102,4 +116,5 @@ next. A mailbox is written behind one: the data, `dmb_ish`, then the word that s
 | the record and the three functions | `syscode.core_runtime`, `core_functions`, `core_enter_text`; `driver.cho` (the trap, `main`'s `tpidr_el1`) |
 | the two builtins | `corecode.share_call`, `corecode.core_call` (called by `exprs.call_expr`); `wordcode.core_go` |
 | the instructions | `atoms.cpu_builtin`, `wordcode.cpu`; `native/a64gen.cho` (`assembly`, `core_enter_words`) |
-| tests | `tests/probes/bare_cores.cho`, booted on four processors with `tests/native/asm/virt_cores.S` (`tests/commands/freestanding.sh`); six `tests/reject/cpu_core_start_*.cho` and `share_*.cho` |
+| `cpu_run_el0_in` | `atoms.cpu_builtin_in`, `wordcode.cpu_run_in` (its bound checked as `mmio`'s, `wordcode.outside`) |
+| tests | `tests/probes/bare_el0_in.cho`, booted as `bare_el0.cho`; `tests/probes/bare_cores.cho`, booted on four processors with `tests/native/asm/virt_cores.S` (`tests/commands/freestanding.sh`); six `tests/reject/cpu_core_start_*.cho` and `share_*.cho` |
