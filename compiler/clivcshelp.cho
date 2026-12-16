@@ -222,6 +222,9 @@ fn row(n: int) -> [] &static [byte] {
     if n == 68 {
         return "Rw\tremote fetch\t<name> [--time <seconds>]\trecord the branches of a named remote as remotes/NAME/BRANCH, copying what is missing, and move nothing else";
     }
+    if n == 69 {
+        return "Rw\tclone\t<path> <dir> [--branch <name>] [--time <seconds>]\tmake a repository from another on this machine: its branches as remotes/origin/BRANCH, one local branch, its files written";
+    }
     return "";
 }
 

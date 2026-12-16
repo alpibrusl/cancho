@@ -16,6 +16,8 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/jsonwrite.cho \
   compiler/vcsdiff.cho \
   compiler/vcsfetch.cho \
+  compiler/vcsclone.cho \
+  compiler/vcsinit.cho \
   compiler/vcsrevert.cho \
   compiler/vcsrecord.cho \
   compiler/vcsreplay.cho \

@@ -5,9 +5,9 @@ exit 2
 exit 0
 ok no command says the help
 1
-commands: 69
+commands: 70
 == H2 every command is taken, and answers --help
-words: 36
+words: 37
 ok the action of a command answers --help
 == H3 the options
 options listed: 87

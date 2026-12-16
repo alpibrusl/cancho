@@ -82,6 +82,31 @@ fn said[&h, &i, &a, &m](heap: &!h Heap, io: &!i Io, action: &a [byte], more: &m 
     return 0;
 }
 
+// The remote `name` made to hold `full` (an absolute path): `.cancho/vcs/remotes/NAME`, the path and a newline. Errno 0 when written.
+pub fn write_named[&h, &d, &n, &p](heap: &!h Heap, vcs: &d Dir, name: &n [byte], full: &p [byte]) -> [heap, dir_read, dir_write, file_write] int {
+    var errno = 0;
+    match vcsstore.walk(vcs, "remotes", true) {
+        DirOpened::Ok(r0) => {
+            var rd = r0;
+            borrow rd as &rr in {
+                let line = buffer.push(heap, buffer.append(heap, buffer.empty(heap, 64), full), byte_of(10));
+                borrow line as &lb in {
+                    errno = vcsstore.put_whole(heap, rr, name, buffer.bytes(lb));
+                }
+                buffer.drop(heap, line);
+            }
+            dir_close(rd);
+        }
+        DirOpened::Failed(e) => {
+            errno = e;
+            if errno == 0 {
+                errno = 1;
+            }
+        }
+    }
+    return errno;
+}
+
 // `remote add NAME --path PATH`: the file written, refused when the name is taken.
 fn add_in[&h, &i, &a, &d, &c, &n](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, cwd: &c [byte], name: &n [byte]) -> [heap, io_write, args, dir_read, dir_write, file_write, file_read] int {
     if !vcsgate.plain_name(name) {
@@ -106,26 +131,8 @@ fn add_in[&h, &i, &a, &d, &c, &n](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
     }
     let full = clivcsout.absolute(heap, cwd, given);
     var errno = 0;
-    match vcsstore.walk(vcs, "remotes", true) {
-        DirOpened::Ok(r0) => {
-            var rd = r0;
-            borrow rd as &rr in {
-                borrow full as &fb in {
-                    let line = buffer.push(heap, buffer.append(heap, buffer.empty(heap, 64), buffer.bytes(fb)), byte_of(10));
-                    borrow line as &lb in {
-                        errno = vcsstore.put_whole(heap, rr, name, buffer.bytes(lb));
-                    }
-                    buffer.drop(heap, line);
-                }
-            }
-            dir_close(rd);
-        }
-        DirOpened::Failed(e) => {
-            errno = e;
-            if errno == 0 {
-                errno = 1;
-            }
-        }
+    borrow full as &fb0 in {
+        errno = write_named(heap, vcs, name, buffer.bytes(fb0));
     }
     var code = 0;
     if errno != 0 {
