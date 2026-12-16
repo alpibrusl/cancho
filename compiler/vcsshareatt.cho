@@ -93,10 +93,11 @@ pub fn copy_closure[&h, &f, &t, &s, &n](heap: &!h Heap, from: &f Dir, to: &t Dir
     var changes = 0;
     var trees = 0;
     var blobs = 0;
-    var at = 0;
-    while at + 64 <= len(ids) && status == 0 {
+    // The oldest first: a change is put after its parents, so a store that has a change has its history, even when a copy was cut short (`vcsrepo.history_new` relies on it).
+    var at = len(ids) / 64 * 64;
+    while at >= 64 && status == 0 {
+        at = at - 64;
         let id = ids[at..at + 64];
-        at = at + 64;
         if !holds(heap, to, scratch, "change", id) {
             let found = vcsrepo.tree_id_of(heap, from, scratch, id);
             let (tid, ts, te) = vcsstore.parts(found);

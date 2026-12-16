@@ -365,7 +365,7 @@ fn remove_record(frontier: buffer.Buffer, at: int) -> [] buffer.Buffer {
 }
 
 // The parents of the change `id` that were not reached yet are added to `seen` and to the frontier; 0, or the status of a change that could not be read.
-fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte], seen: buffer.Buffer, frontier: buffer.Buffer) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer, int, buffer.Buffer) {
+fn expand[&h, &d, &s, &i, &o](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &i [byte], seen: buffer.Buffer, frontier: buffer.Buffer, held: &o Dir, skip: bool) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, buffer.Buffer, int, buffer.Buffer) {
     var reached = seen;
     var edge = frontier;
     var code = 0;
@@ -388,6 +388,11 @@ fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &
                 var new = false;
                 borrow reached as &rb in {
                     new = !contains(buffer.bytes(rb), p);
+                }
+                if new && skip && has_change(heap, held, scratch, p) {
+                    // The other store has it, and so its history: not walked (`history_new`).
+                    reached = buffer.append(heap, reached, p);
+                    new = false;
                 }
                 if new {
                     let pm = change_meta(heap, vcs, scratch, p);
@@ -415,11 +420,29 @@ fn expand[&h, &d, &s, &i](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], id: &
 // The changes reachable from `from`, in `bytes` as ids one after the other, the greatest (time, id) first, as `repo.rs`'s `history` makes them: a parent is
 // reached only once the change before it was taken. 11 `object-missing` if a change is not in the store.
 pub fn history[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], from: &f [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    return walk_history(heap, vcs, scratch, from, vcs, false, "");
+}
+
+// The changes of `history(from)` that the store `held` lacks, in the same order: the walk does not go on from a change `held` has, because a change is put after its parents (`push`
+// and `pull` copy the oldest first), so a store that has a change has its history. The cost is the changes that are new, not the history. The ids may be none.
+pub fn history_new[&h, &d, &s, &f, &o](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], from: &f [byte], held: &o Dir) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    return walk_history(heap, vcs, scratch, from, held, true, "");
+}
+
+// The changes `history(from)` takes before `until` and `until` itself, when it is reached (and all of the history when it is not): `until` is in the answer when it is an ancestor of `from`.
+pub fn history_until[&h, &d, &s, &f, &u](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], from: &f [byte], until: &u [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    return walk_history(heap, vcs, scratch, from, vcs, false, until);
+}
+
+fn walk_history[&h, &d, &s, &f, &o, &u](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], from: &f [byte], held: &o Dir, skip: bool, until: &u [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
     let first = change_meta(heap, vcs, scratch, from);
     let (parents, time, status) = meta_parts(first);
     buffer.drop(heap, parents);
     if status != 0 {
         return vcsstore.keep_id(heap, buffer.append(heap, buffer.empty(heap, 66), from), status, 0);
+    }
+    if skip && has_change(heap, held, scratch, from) {
+        return vcsstore.Object { bytes: buffer.empty(heap, 0), status: 0, errno: 0 };
     }
     var seen = buffer.append(heap, buffer.empty(heap, 64), from);
     var frontier = push_record(heap, buffer.empty(heap, 72), time, from);
@@ -444,7 +467,10 @@ pub fn history[&h, &d, &s, &f](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], 
             frontier = remove_record(frontier, at);
             borrow current as &cb in {
                 out = buffer.append(heap, out, buffer.bytes(cb));
-                let (more_seen, more_edge, why, gone) = expand(heap, vcs, scratch, buffer.bytes(cb), seen, frontier);
+                if len(until) > 0 && bytes.equal(buffer.bytes(cb), until) {
+                    going = false;
+                }
+                let (more_seen, more_edge, why, gone) = expand(heap, vcs, scratch, buffer.bytes(cb), seen, frontier, held, skip);
                 seen = more_seen;
                 frontier = more_edge;
                 code = why;
