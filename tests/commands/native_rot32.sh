@@ -2,8 +2,8 @@
 # section 34). `std.chacha20.rotl32`, `std.crypto.rotr32`, `std.aes.rotr8` and `rotr16`, and the compiler's `blake3.rotr` and `sha1.rotl` cut their word to
 # 32 bits before they rotate it, which proves the rotation to `rotate.cho`; tests/programs/rotations32.cho reaches each once. Built natively, its code has
 # 39 rotations of a 32-bit register on each machine (ChaCha20's `quarter` 4, SHA-256's `compress` 10, AES's `mix_columns` 16 and `rotr8` and `rotr16`
-# themselves 1 each, BLAKE3's `g` 4, SHA-1's 3), and none with `--without rotate`: a helper that no longer cuts its word, or a proof that no longer sees the
-# cut, takes some of them away. Where the machine is Linux on x86-64 it is run too, and answers each primitive's published vector.
+# themselves 1 each, BLAKE3's `g` 4, SHA-1's 3), 12 of them in loops the compiler writes twice (docs/loop-versions.md), so 51 in the code, and none with
+# `--without rotate`: a helper that no longer cuts its word, or a proof that no longer sees the cut, takes some of them away. Where the machine is Linux on x86-64 it is run too, and answers each primitive's published vector.
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository.
 cancho=$1
 work=$2
@@ -19,7 +19,7 @@ x64_rors() { hex "$1" | tr '\n' ' ' | grep -oE '[0-9a-f]{2} c1 c[89a-f] [0-9a-f]
 begin the_rotations_of_32_bits_are_one_ror_each_on_aarch64
 # shellcheck disable=SC2086
 if "$cancho" build --std $files --backend native --host linux-aarch64 --emit obj -o "$work/a64.o" > "$work/a64.txt" 2>&1; then
-    same "$(a64_rors "$work/a64.o")" 39 "the rotations"
+    same "$(a64_rors "$work/a64.o")" 51 "the rotations"
     # shellcheck disable=SC2086
     "$cancho" build --std $files --backend native --host linux-aarch64 --emit obj --without rotate -o "$work/a64-kept.o" > /dev/null 2>&1
     same "$(a64_rors "$work/a64-kept.o")" 0 "the rotations without the pass"
@@ -31,7 +31,7 @@ end
 begin the_rotations_of_32_bits_are_one_ror_each_on_x86_64
 # shellcheck disable=SC2086
 if "$cancho" build --std $files --backend native --host linux --emit obj -o "$work/x64.o" > "$work/x64.txt" 2>&1; then
-    same "$(x64_rors "$work/x64.o")" 39 "the rotations"
+    same "$(x64_rors "$work/x64.o")" 51 "the rotations"
     # shellcheck disable=SC2086
     "$cancho" build --std $files --backend native --host linux --emit obj --without rotate -o "$work/x64-kept.o" > /dev/null 2>&1
     same "$(x64_rors "$work/x64-kept.o")" 0 "the rotations without the pass"
