@@ -155,6 +155,7 @@ vcsbudgetsum.cho
 vcschain.cho
 vcschange.cho
 vcsclaim.cho
+vcsclone.cho
 vcsdecl.cho
 vcsdiff.cho
 vcsdiffdoc.cho
@@ -166,6 +167,7 @@ vcsgitout.cho
 vcsgitput.cho
 vcsgitw.cho
 vcsgrant.cho
+vcsinit.cho
 vcsissue.cho
 vcslogsum.cho
 vcsmerge.cho

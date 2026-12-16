@@ -105,7 +105,7 @@ fn one[&h, &f, &t, &s, &n, &b, &i](heap: &!h Heap, src: &f Dir, dst: &t Dir, scr
 }
 
 // Every branch of the remote store `src` recorded in `dst` under `remote`: the entries of the answer, the status and the errno.
-fn all[&h, &f, &t, &n](heap: &!h Heap, src: &f Dir, dst: &t Dir, remote: &n [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int, int) {
+pub fn all[&h, &f, &t, &n](heap: &!h Heap, src: &f Dir, dst: &t Dir, remote: &n [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int, int) {
     var out = buffer.empty(heap, 256);
     var status = 0;
     var errno = 0;

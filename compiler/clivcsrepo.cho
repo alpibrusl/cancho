@@ -46,6 +46,8 @@ import selfhost.vcsrecord;
 import selfhost.vcsrestore;
 import selfhost.vcsrevert;
 import selfhost.vcsstatus;
+import selfhost.vcsclone;
+import selfhost.vcsinit;
 import selfhost.vcsstore;
 import selfhost.vcsusage;
 import selfhost.vcsswitch;
@@ -1215,62 +1217,6 @@ fn revert_in[&h, &i, &a, &r, &d, &p, &k, &xe](heap: &!h Heap, io: &!i Io, args: 
     return code;
 }
 
-// The child directory `name` of `dir`, made (mode 0755) if it is not there.
-fn make_below[&d, &n](dir: &d Dir, name: &n [byte]) -> [dir_read, dir_write] DirOpened {
-    match dir_enter(dir, name) {
-        DirOpened::Ok(child) => {
-            return DirOpened::Ok(child);
-        }
-        DirOpened::Failed(e) => {
-            match dir_mkdir(dir, name, 493) {
-                Done::Ok(n) => {
-                    return dir_enter(dir, name);
-                }
-                Done::Failed(e2) => {
-                    return DirOpened::Failed(e2);
-                }
-            }
-        }
-    }
-}
-
-// The directories of `path` from `at` (an absolute path, `.` components skipped, each made if it is not there), then the repository made in the last: `vcsstore.init`'s answer (errno 1 when it made one).
-fn init_below[&h, &d, &p, &b](heap: &!h Heap, dir: &d Dir, path: &p [byte], at: int, branch: &b [byte]) -> [heap, dir_read, dir_write, file_read, file_write] vcsstore.Object {
-    var from = at;
-    while from < len(path) && lc.at(path, from) == '/' {
-        from = from + 1;
-    }
-    if from >= len(path) {
-        return vcsstore.init(heap, dir, branch);
-    }
-    var to = from;
-    while to < len(path) && lc.at(path, to) != '/' {
-        to = to + 1;
-    }
-    let name = path[from..to];
-    if bytes.equal(name, ".") {
-        return init_below(heap, dir, path, to, branch);
-    }
-    var answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: 0 };
-    match make_below(dir, name) {
-        DirOpened::Ok(c0) => {
-            var child = c0;
-            borrow child as &cd in {
-                let (old, os, oe) = vcsstore.parts(answer);
-                buffer.drop(heap, old);
-                answer = init_below(heap, cd, path, to, branch);
-            }
-            dir_close(child);
-        }
-        DirOpened::Failed(e) => {
-            let (old, os, oe) = vcsstore.parts(answer);
-            buffer.drop(heap, old);
-            answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e };
-        }
-    }
-    return answer;
-}
-
 // The `init` document: `{"branch", "command", "created", "ok", "root"}`, or with `--dry-run` `{"branch", "command", "created": false, "ok", "would_create"}`.
 fn init_document[&h, &b, &r](heap: &!h Heap, branch: &b [byte], created: bool, root: &r [byte], dry: bool, would: bool) -> [heap] buffer.Buffer {
     var d = buffer.push(heap, buffer.empty(heap, 192), byte_of(123));
@@ -1325,7 +1271,7 @@ fn init_command[&h, &i, &a, &f, &c](heap: &!h Heap, io: &!i Io, args: &a Args, f
                     borrow top as &td in {
                         let (old, os, oe) = vcsstore.parts(made);
                         buffer.drop(heap, old);
-                        made = init_below(heap, td, buffer.bytes(tb), 0, branch);
+                        made = vcsinit.init_below(heap, td, buffer.bytes(tb), 0, branch);
                     }
                     dir_close(top);
                     let (text, status, errno) = vcsstore.parts(made);
@@ -1729,7 +1675,7 @@ fn import_prepare[&h, &i, &a, &f, &c](heap: &!h Heap, io: &!i Io, args: &a Args,
                 DirOpened::Ok(t0) => {
                     var top = t0;
                     borrow top as &td in {
-                        let made = init_below(heap, td, buffer.bytes(sb), 0, "main");
+                        let made = vcsinit.init_below(heap, td, buffer.bytes(sb), 0, "main");
                         let (mt, ms, me) = vcsstore.parts(made);
                         buffer.drop(heap, mt);
                         if ms != 0 {
@@ -1862,6 +1808,9 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
     } else if bytes.equal(verb, "budget") {
         which = 27;
         name = "budget";
+    } else if bytes.equal(verb, "clone") {
+        which = 28;
+        name = "clone";
     } else if bytes.equal(verb, "push") || bytes.equal(verb, "pull") || bytes.equal(verb, "remote") {
         which = 23;
         name = "pull";
@@ -1897,6 +1846,8 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
     borrow cwd as &cb in {
         if which == 0 {
             code = init_command(heap, io, args, fs, buffer.bytes(cb), options);
+        } else if which == 28 {
+            code = vcsclone.clone_in(heap, io, args, fs, buffer.bytes(cb), options, clock);
         } else {
             let located = locate(heap, io, args, fs, buffer.bytes(cb), options, name);
             let (path, status, errno) = vcsstore.parts(located);

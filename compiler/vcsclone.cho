@@ -1,0 +1,276 @@
+edition 12;
+module selfhost.vcsclone;
+
+// vcsclone.cho -- `clone SOURCE DEST [--branch NAME]` (#1011, `docs/vcs-cli.md` section 23): a new repository at DEST from the one at SOURCE (a path), made of what exists already.
+// The store is made in DEST (`init`), the source is kept there as the remote `origin` (`remote add`), every branch of the source is recorded as `remotes/origin/BRANCH` with the objects it
+// needs copied (`remote fetch`), the branch that was asked for (the source's HEAD, unless `--branch`) is made local at the change its tracking ref names, and the working files of that
+// change are written (`restore`). Nothing is linked: the objects are copied (section 23 says why, and what linking them would need).
+//
+//   clone_in(heap, io, args, fs, cwd, options, clock) -> the exit status of `clone`
+//
+// The answer is `{"branch", "command": "clone", "from", "head", "ok": true, "remote": "origin", "to", "working_copy"}`, `head` being the change id (null for a source with no change) and
+// `working_copy` `written` or `none`. Refusals: `remote-unreachable` (the source is not a repository), `destination-exists` (DEST holds a repository already: nothing is written),
+// `unknown-branch` (`--branch` names none), `bad-ref-name` and `bad-argument`.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonwrite;
+import selfhost.vcsfetch;
+import selfhost.vcsinit;
+import selfhost.vcsobj;
+import selfhost.vcsremote;
+import selfhost.vcsrepo;
+import selfhost.vcsrestore;
+import selfhost.vcsstore;
+
+// The answer, as the document above.
+fn said[&h, &i, &b, &f, &d, &t, &w](heap: &!h Heap, io: &!i Io, branch: &b [byte], from: &f [byte], head: &d [byte], to: &t [byte], working: &w [byte]) -> [heap, io_write] int {
+    var o = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, true, "branch"), branch);
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "command"), "\"clone\"");
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "from"), from);
+    o = vcsrepo.member(heap, o, 1, false, "head");
+    if len(head) > 0 {
+        o = jsonwrite.string(heap, o, head);
+    } else {
+        o = buffer.append(heap, o, "null");
+    }
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "ok"), "true");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "remote"), "\"origin\"");
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "to"), to);
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "working_copy"), working);
+    o = buffer.append(heap, jsonwrite.newline(heap, o, 0), "}\n");
+    borrow o as &ob in {
+        buffer.write(io, ob);
+    }
+    buffer.drop(heap, o);
+    return 0;
+}
+
+// The branch to take from `src`: `--branch`, or what its HEAD names (`main` when it names none). The branch, and whether it was asked for.
+fn branch_of[&h, &a, &d](heap: &!h Heap, args: &a Args, src: &d Dir, options: opts.Options) -> [heap, args, dir_read, file_read] (buffer.Buffer, bool) {
+    if options.branch_at >= 0 {
+        let text = arg(args, options.branch_at);
+        return (buffer.append(heap, buffer.empty(heap, 16), text[options.branch_off..len(text)]), true);
+    }
+    var out = buffer.append(heap, buffer.empty(heap, 16), "main");
+    let head = vcsrepo.head_ref(heap, src);
+    let (name, hs, he) = vcsstore.parts(head);
+    borrow name as &nb in {
+        let text = buffer.bytes(nb);
+        if hs == 0 && bytes.starts_with(text, "heads/") && len(text) > 6 {
+            buffer.drop(heap, out);
+            out = buffer.append(heap, buffer.empty(heap, 16), text[6..len(text)]);
+        }
+    }
+    buffer.drop(heap, name);
+    return (out, false);
+}
+
+// The new repository made below `dest` (nothing of it is there yet), with the source `from` as `origin`, every branch fetched, `branch` made local at `id` and its files written. `id` is empty
+// for a source with no such branch. The exit status.
+fn make[&h, &i, &f, &s, &b, &q, &p, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), src: &s Dir, branch: &b [byte], id: &q [byte], from: &p [byte], dest: &w [byte], now: int) -> [heap, io_write, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    var code = 0;
+    match open_dir(fs, "/") {
+        DirOpened::Ok(top0) => {
+            var top = top0;
+            var made = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: 0 };
+            borrow top as &td in {
+                let (old, os, oe) = vcsstore.parts(made);
+                buffer.drop(heap, old);
+                made = vcsinit.init_below(heap, td, dest, 0, branch);
+            }
+            dir_close(top);
+            let (text, status, errno) = vcsstore.parts(made);
+            buffer.drop(heap, text);
+            if status == 16 {
+                code = clivcsout.refused_with(heap, io, "clone", "that is not a branch name", "bad-ref-name", "name", branch);
+            } else if status != 0 {
+                code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
+            } else {
+                code = fill(heap, io, fs, src, branch, id, from, dest, now);
+            }
+        }
+        DirOpened::Failed(e) => {
+            code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e }, "");
+        }
+    }
+    return code;
+}
+
+// The store of `dest` made: fill it.
+fn fill[&h, &i, &f, &s, &b, &q, &p, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), src: &s Dir, branch: &b [byte], id: &q [byte], from: &p [byte], dest: &w [byte], now: int) -> [heap, io_write, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    var code = 0;
+    match open_dir(fs, dest) {
+        DirOpened::Ok(r0) => {
+            var root = r0;
+            borrow root as &rd in {
+                match vcsstore.enter_vcs(rd) {
+                    DirOpened::Ok(v0) => {
+                        var vcs = v0;
+                        borrow vcs as &vd in {
+                            var status = 0;
+                            var errno = vcsremote.write_named(heap, vd, "origin", from);
+                            if errno != 0 {
+                                status = 10;
+                            }
+                            if status == 0 {
+                                let (entries, es, ee) = vcsfetch.all(heap, src, vd, "origin", now);
+                                buffer.drop(heap, entries);
+                                status = es;
+                                errno = ee;
+                            }
+                            var working = "none";
+                            if status == 0 && len(id) > 0 {
+                                var ref = buffer.append(heap, buffer.empty(heap, 32), "heads/");
+                                ref = buffer.append(heap, ref, branch);
+                                borrow ref as &rb in {
+                                    let moved = vcsstore.update_ref(heap, vd, buffer.bytes(rb), vcsstore.expect_absent(), "", id, "clone", now);
+                                    let (none, us, ue) = vcsstore.parts(moved);
+                                    buffer.drop(heap, none);
+                                    status = us;
+                                    errno = ue;
+                                }
+                                buffer.drop(heap, ref);
+                                if status == 0 {
+                                    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+                                    borrow mut scratch as &!sw in {
+                                        let s = contents(sw);
+                                        let done = vcsrestore.restore_command(heap, rd, vd, s, id, "\n", false, now);
+                                        let (doc, rs, re) = vcsstore.parts(done);
+                                        buffer.drop(heap, doc);
+                                        status = rs;
+                                        errno = re;
+                                    }
+                                    unbox_slice(heap, scratch);
+                                    working = "written";
+                                }
+                            }
+                            if status != 0 {
+                                code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
+                            } else {
+                                code = said(heap, io, branch, from, id, dest, working);
+                            }
+                        }
+                        dir_close(vcs);
+                    }
+                    DirOpened::Failed(e) => {
+                        code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e }, "");
+                    }
+                }
+            }
+            dir_close(root);
+        }
+        DirOpened::Failed(e) => {
+            code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e }, "");
+        }
+    }
+    return code;
+}
+
+// Whether `dest` already holds a repository.
+fn holds[&f, &w](fs: &f Fs(""), dest: &w [byte]) -> [fs_read(""), dir_read, dir_write] bool {
+    var found = false;
+    match open_dir(fs, dest) {
+        DirOpened::Ok(r0) => {
+            var root = r0;
+            borrow root as &rd in {
+                match vcsstore.enter_vcs(rd) {
+                    DirOpened::Ok(v0) => {
+                        found = true;
+                        dir_close(v0);
+                    }
+                    DirOpened::Failed(e) => {
+                        found = false;
+                    }
+                }
+            }
+            dir_close(root);
+        }
+        DirOpened::Failed(e) => {
+            found = false;
+        }
+    }
+    return found;
+}
+
+// `clone SOURCE DEST`.
+pub fn clone_in[&h, &i, &a, &f, &c, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), cwd: &c [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write, clock] int {
+    if options.positionals != 2 {
+        return clivcsout.refused(heap, io, "clone", "`clone` takes the path of a repository and the directory to make", "bad-argument");
+    }
+    let (timed, now) = vcsremote.time_of(args, clock_unix_ms(clock) / 1000);
+    if !timed {
+        return clivcsout.refused(heap, io, "clone", "`--time` is a number of seconds, not negative", "bad-argument");
+    }
+    var code = 0;
+    let from = clivcsout.absolute(heap, cwd, arg(args, options.rev_at));
+    let dest = clivcsout.absolute(heap, cwd, arg(args, options.name_at));
+    borrow from as &fb in {
+        borrow dest as &db in {
+            match open_dir(fs, buffer.bytes(fb)) {
+                DirOpened::Ok(r0) => {
+                    var root = r0;
+                    borrow root as &rd in {
+                        match vcsstore.enter_vcs(rd) {
+                            DirOpened::Ok(v0) => {
+                                var other = v0;
+                                borrow other as &od in {
+                                    code = from_store(heap, io, args, fs, od, buffer.bytes(fb), buffer.bytes(db), options, now);
+                                }
+                                dir_close(other);
+                            }
+                            DirOpened::Failed(e) => {
+                                code = clivcsout.refused_with(heap, io, "clone", "the path is not a cancho repository", "remote-unreachable", "path", arg(args, options.rev_at));
+                            }
+                        }
+                    }
+                    dir_close(root);
+                }
+                DirOpened::Failed(e) => {
+                    code = clivcsout.refused_with(heap, io, "clone", "the path is not a directory that can be read", "remote-unreachable", "path", arg(args, options.rev_at));
+                }
+            }
+        }
+    }
+    buffer.drop(heap, from);
+    buffer.drop(heap, dest);
+    return code;
+}
+
+// The source's store `src` is open: choose the branch, refuse a destination that is a repository, make it.
+fn from_store[&h, &i, &a, &f, &s, &p, &w](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), src: &s Dir, from: &p [byte], dest: &w [byte], options: opts.Options, now: int) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    var code = 0;
+    let (branch, asked) = branch_of(heap, args, src, options);
+    borrow branch as &bb in {
+        var ref = buffer.append(heap, buffer.empty(heap, 32), "heads/");
+        ref = buffer.append(heap, ref, buffer.bytes(bb));
+        borrow ref as &rb in {
+            let top = vcsstore.read_ref(heap, src, buffer.bytes(rb));
+            let (id, ts, te) = vcsstore.parts(top);
+            borrow id as &ib in {
+                if !vcsstore.check_ref_name(buffer.bytes(rb)) {
+                    code = clivcsout.refused_with(heap, io, "clone", "that is not a branch name", "bad-ref-name", "name", buffer.bytes(bb));
+                } else if ts == 2 && asked {
+                    code = clivcsout.refused_with(heap, io, "clone", "the source has no such branch", "unknown-branch", "branch", buffer.bytes(bb));
+                } else if ts != 0 && ts != 2 {
+                    code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: ts, errno: te }, "");
+                } else if holds(fs, dest) {
+                    code = clivcsout.refused_with(heap, io, "clone", "the destination is a repository already: nothing was written", "destination-exists", "path", dest);
+                } else {
+                    var want = buffer.bytes(ib);
+                    if ts == 2 {
+                        want = want[0..0];
+                    }
+                    code = make(heap, io, fs, src, buffer.bytes(bb), want, from, dest, now);
+                }
+            }
+            buffer.drop(heap, id);
+        }
+        buffer.drop(heap, ref);
+    }
+    buffer.drop(heap, branch);
+    return code;
+}

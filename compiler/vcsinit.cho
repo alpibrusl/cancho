@@ -1,0 +1,65 @@
+edition 12;
+module selfhost.vcsinit;
+
+// vcsinit.cho -- the directories and the repository of `cancho vcs init` and `clone` (`docs/vcs-cli.md` sections 21 and 23): a path made below a directory, then the store made in the last of it.
+
+import std.buffer;
+import std.bytes;
+import selfhost.lexcore as lc;
+import selfhost.vcsstore;
+
+// The child directory `name` of `dir`, made (mode 0755) if it is not there.
+pub fn make_below[&d, &n](dir: &d Dir, name: &n [byte]) -> [dir_read, dir_write] DirOpened {
+    match dir_enter(dir, name) {
+        DirOpened::Ok(child) => {
+            return DirOpened::Ok(child);
+        }
+        DirOpened::Failed(e) => {
+            match dir_mkdir(dir, name, 493) {
+                Done::Ok(n) => {
+                    return dir_enter(dir, name);
+                }
+                Done::Failed(e2) => {
+                    return DirOpened::Failed(e2);
+                }
+            }
+        }
+    }
+}
+
+// The directories of `path` from `at` (an absolute path, `.` components skipped, each made if it is not there), then the repository made in the last: `vcsstore.init`'s answer (errno 1 when it made one).
+pub fn init_below[&h, &d, &p, &b](heap: &!h Heap, dir: &d Dir, path: &p [byte], at: int, branch: &b [byte]) -> [heap, dir_read, dir_write, file_read, file_write] vcsstore.Object {
+    var from = at;
+    while from < len(path) && lc.at(path, from) == '/' {
+        from = from + 1;
+    }
+    if from >= len(path) {
+        return vcsstore.init(heap, dir, branch);
+    }
+    var to = from;
+    while to < len(path) && lc.at(path, to) != '/' {
+        to = to + 1;
+    }
+    let name = path[from..to];
+    if bytes.equal(name, ".") {
+        return init_below(heap, dir, path, to, branch);
+    }
+    var answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: 0 };
+    match make_below(dir, name) {
+        DirOpened::Ok(c0) => {
+            var child = c0;
+            borrow child as &cd in {
+                let (old, os, oe) = vcsstore.parts(answer);
+                buffer.drop(heap, old);
+                answer = init_below(heap, cd, path, to, branch);
+            }
+            dir_close(child);
+        }
+        DirOpened::Failed(e) => {
+            let (old, os, oe) = vcsstore.parts(answer);
+            buffer.drop(heap, old);
+            answer = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e };
+        }
+    }
+    return answer;
+}

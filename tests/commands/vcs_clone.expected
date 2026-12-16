@@ -1,0 +1,242 @@
+== C1 clone
+{
+  "branch": "main",
+  "command": "clone",
+  "from": "<path>",
+  "head": "<id>",
+  "ok": true,
+  "remote": "origin",
+  "to": "<path>",
+  "working_copy": "written"
+}
+exit 0
+== C1 the files are main's
+added.txt: new
+f.txt: two
+== C1 status
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "<id>",
+  "ok": true
+}
+exit 0
+== C1 branches
+{
+  "branches": [
+    {
+      "change": "a7ec1ac68b3715e4f83dea87be908eae7d291d9a25381422dad8cb0a791f5ed8",
+      "name": "main"
+    }
+  ],
+  "command": "branch",
+  "current": "main",
+  "ok": true
+}
+exit 0
+== C1 remotes
+{
+  "action": "list",
+  "command": "remote",
+  "ok": true,
+  "remotes": [{"name":"origin","path": "<path>"}]
+}
+exit 0
+== C1 the other branch is a tracking ref
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "381ed4461983261ad74db7c8ade7e0a518e27066b3ce40aeaaa7cdc2c5e222a2",
+      "intent": {
+        "prompt": "dev"
+      },
+      "parents": [
+        "a7ec1ac68b3715e4f83dea87be908eae7d291d9a25381422dad8cb0a791f5ed8"
+      ],
+      "subject": "dev",
+      "time": 300,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== C1 log
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "a7ec1ac68b3715e4f83dea87be908eae7d291d9a25381422dad8cb0a791f5ed8",
+      "intent": {
+        "prompt": "two"
+      },
+      "parents": [
+        "fc2f113bdd7b40620c352700e5f3c81d136d21fe6210f1d3c8f4e45121f595b1"
+      ],
+      "subject": "two",
+      "time": 200,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "fc2f113bdd7b40620c352700e5f3c81d136d21fe6210f1d3c8f4e45121f595b1",
+      "intent": {
+        "prompt": "base"
+      },
+      "parents": [],
+      "subject": "base",
+      "time": 100,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== C2 clone --branch dev
+{
+  "branch": "dev",
+  "command": "clone",
+  "from": "<path>",
+  "head": "<id>",
+  "ok": true,
+  "remote": "origin",
+  "to": "<path>",
+  "working_copy": "written"
+}
+exit 0
+== C2 the files are dev's
+added.txt: new
+f.txt: dev
+== C2 branches
+{
+  "branches": [
+    {
+      "change": "381ed4461983261ad74db7c8ade7e0a518e27066b3ce40aeaaa7cdc2c5e222a2",
+      "name": "dev"
+    }
+  ],
+  "command": "branch",
+  "current": "dev",
+  "ok": true
+}
+exit 0
+== C3 a repository is there
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "the destination is a repository already: nothing was written",
+    "path": "<path>",
+    "tag": "destination-exists"
+  }
+}
+exit 1
+== C3 untouched
+added.txt: new
+f.txt: two
+== C3 not a repository
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "the path is not a directory that can be read",
+    "path": "nothing",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== C3 no such branch
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "the source has no such branch",
+    "branch": "nope",
+    "tag": "unknown-branch"
+  }
+}
+exit 1
+== C3 nothing was made
+e does not exist
+== C3 one word
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "`clone` takes the path of a repository and the directory to make",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C3 bad time
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "`--time` is a number of seconds, not negative",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== C4 the source's file is as it was
+added.txt: new
+f.txt: two
+== C4 push to origin
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "<path>",
+  "to": "<id>"
+}
+exit 0
+== C4 the source's log
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "99cf1640ccd6ac8584227148db6de6c5e9d34dd1b45494363a8b17e411545f7a",
+      "intent": {
+        "prompt": "three"
+      },
+      "parents": [
+        "a7ec1ac68b3715e4f83dea87be908eae7d291d9a25381422dad8cb0a791f5ed8"
+      ],
+      "subject": "three",
+      "time": 700,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== C5 clone of an empty repository
+{
+  "branch": "main",
+  "command": "clone",
+  "from": "<path>",
+  "head": null,
+  "ok": true,
+  "remote": "origin",
+  "to": "<path>",
+  "working_copy": "none"
+}
+exit 0
+== C5 status
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": null,
+  "ok": true
+}
+exit 0
