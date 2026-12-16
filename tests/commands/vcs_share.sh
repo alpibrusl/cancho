@@ -1,6 +1,6 @@
 # vcs_share.sh -- the path remote of `cancho vcs` (#893, docs/vcs-cli.md section 23): `push PATH BRANCH [--expect ID]` and `pull PATH BRANCH` between two stores.
 # S1 push to an empty repository (copies, then `verify` on both ends); S2 push again (nothing to copy); S3 a second change, pushed with the right `--expect` and with a wrong one
-# (ref-moved); S4 a remote that has its own change (remote-diverged); S5 pull into a new repository (the branch is stale until `restore .`); S6 the refusals; S7 an interrupted
+# (ref-moved); S4 a remote that has its own change (remote-diverged); S5 pull into a new repository (the files follow the branch, #1015); S6 the refusals; S7 an interrupted
 # push (the ref's lock held: ref-moved, the objects already there, `verify` ok, then the push goes through); S8 the race: two pushers to one ref at the same time, five rounds,
 # exactly one wins each time and the other is refused with ref-moved.
 # $1 is the compiler, $2 a scratch directory; run from the root of the repository. The transcript is what the commands print.

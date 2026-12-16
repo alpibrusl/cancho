@@ -126,19 +126,14 @@ exit 1
   "ok": true,
   "remote": "../a",
   "to": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
-  "working_copy": "stale"
+  "working_copy": "updated"
 }
 exit 0
 == S5 status before restore
 {
   "branch": "main",
-  "changes": [
-    {
-      "path": "f.txt",
-      "state": "deleted"
-    }
-  ],
-  "clean": false,
+  "changes": [],
+  "clean": true,
   "command": "status",
   "head": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
   "ok": true

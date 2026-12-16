@@ -52,7 +52,7 @@ exit 1
   "ok": true,
   "remote": "<path>",
   "to": "<id>",
-  "working_copy": "stale"
+  "working_copy": "updated"
 }
 exit 0
 == A5 the pass is noted in the puller

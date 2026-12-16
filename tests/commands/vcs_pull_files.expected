@@ -1,0 +1,103 @@
+== P1 pull into a clean checked-out branch
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":2,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "../a",
+  "to": "<id>",
+  "working_copy": "updated"
+}
+exit 0
+== P1 the files are the new change's
+added.txt: new
+f.txt: two
+== P1 status
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "a7ec1ac68b3715e4f83dea87be908eae7d291d9a25381422dad8cb0a791f5ed8",
+  "ok": true
+}
+exit 0
+== P2 a pull over edits
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "the branch pulled is the one checked out and its files have edits: record or restore them first",
+    "paths": [
+      "f.txt",
+      "loose.txt"
+    ],
+    "tag": "dirty-working-copy"
+  }
+}
+exit 1
+== P2 nothing moved, the edits are there
+added.txt: new
+f.txt: mine
+loose.txt: loose
+== P2 log shows the branch where it was
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "a7ec1ac68b3715e4f83dea87be908eae7d291d9a25381422dad8cb0a791f5ed8",
+      "intent": {
+        "prompt": "two"
+      },
+      "parents": [
+        "fc2f113bdd7b40620c352700e5f3c81d136d21fe6210f1d3c8f4e45121f595b1"
+      ],
+      "subject": "two",
+      "time": 200,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== P2 the pull goes through once the edits are gone
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "../a",
+  "to": "<id>",
+  "working_copy": "updated"
+}
+exit 0
+added.txt: new
+f.txt: three
+== P3 pull of a branch that is not checked out
+{
+  "branch": "other",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": null,
+  "ok": true,
+  "remote": "../a",
+  "to": "<id>"
+}
+exit 0
+== P3 the edited file is untouched
+added.txt: new
+f.txt: edit
+== P4 pull of the branch where it already is
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": "<id>",
+  "ok": true,
+  "remote": "../a",
+  "to": "<id>"
+}
+exit 0

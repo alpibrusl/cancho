@@ -1965,7 +1965,7 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                             } else if which == 27 {
                                                 code = vcsbudget.budget_in(heap, io, args, vd, options, clock);
                                             } else if which == 23 {
-                                                code = vcsshare.share_in(heap, io, args, fs, vd, buffer.bytes(cb), options, clock);
+                                                code = vcsshare.share_in(heap, io, args, fs, rd, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 11 {
                                                 code = diff_in(heap, io, args, fs, rd, vd, buffer.bytes(pb), buffer.bytes(cb), options);
                                             } else {

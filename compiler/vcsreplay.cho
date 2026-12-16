@@ -588,7 +588,7 @@ fn document[&h, &c, &r, &o, &t](heap: &!h Heap, change: &c [byte], replayed: &r 
 }
 
 // The paths of the working copy that differ from HEAD's tree `head_tree`, one to a line (nothing when it is clean), or the scan's status.
-fn dirty_paths[&h, &r, &s, &t](heap: &!h Heap, root: &r Dir, scratch: &!s [int], head_tree: &t [byte]) -> [heap, dir_read, file_read] vcsstore.Object {
+pub fn dirty_paths[&h, &r, &s, &t](heap: &!h Heap, root: &r Dir, scratch: &!s [int], head_tree: &t [byte]) -> [heap, dir_read, file_read] vcsstore.Object {
     let scanned = vcsscan.scan(heap, root, scratch);
     let (work, ws, we) = vcsstore.parts(scanned);
     if ws != 0 {
