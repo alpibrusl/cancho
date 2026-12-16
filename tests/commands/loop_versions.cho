@@ -1,0 +1,168 @@
+edition 7;
+module loop_versions_test;
+
+// loop_versions.cho -- the loops the compiler writes twice (`docs/loop-versions.md`), held to what the program does. Each case is a program built
+// and run, as in `checks_needed.cho`. One whose test at the entry passes must exit 0 with its values, the copy having run. One whose index is
+// out of its slice on some turn must still be killed by a signal, after what it wrote before (the loop as it is ran), and so must one whose
+// loop the compiler must not copy at all: a bound the body assigns, a name a `let` binds again, a step in a branch, a cell stepped twice. Two
+// are traps the copy would miss and the test at the entry must notice: a step that overflows, and an index whose product overflows and
+// would wrap back into the slice.
+//
+//     cancho build tests/commands/loop_versions.cho tests/support/harness.cho --std -o EXE && EXE CANCHO [--compiler NAME] [--cache DIR]
+//
+// Run from the root of the repository. Prints `ok: loop_versions` or what is wrong, and exits 0 or 1.
+
+import std.buffer;
+import std.bytes;
+import std.io as console;
+import harness;
+
+// `text` built and run: killed by a signal when `trap`, otherwise exit 0.
+fn one[&h, &x, &c, &f, &b, &e, &d, &n, &t](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, fs: &f Fs(""), bin: &b [byte], env: &e [byte], dir: &d [byte], name: &n [byte], text: &t [byte], trap: bool, report: buffer.Buffer) -> [heap, exec(""), clock, poll, fs_write("")] buffer.Buffer {
+    var rep = report;
+    let ended = harness.rt_build_run(heap, exec, clock, fs, bin, env, dir, name, text, "");
+    let harness.Ended { out, err, kind, code } = ended;
+    borrow err as &eb in {
+        if kind == 6 || kind == 5 {
+            rep = harness.failure(heap, rep, "loop_versions", name, "should compile (the value is a runtime one), but the compiler said", buffer.bytes(eb));
+        } else if trap && kind != 1 {
+            rep = harness.failure(heap, rep, "loop_versions", name, "should be killed by a signal, not exit", buffer.bytes(eb));
+        } else if !trap && (kind != 0 || code != 0) {
+            rep = harness.failure(heap, rep, "loop_versions", name, "should exit 0", buffer.bytes(eb));
+        }
+    }
+    buffer.drop(heap, out);
+    buffer.drop(heap, err);
+    return rep;
+}
+
+// `text` built and run as `one` says, and what it wrote to its standard error (not buffered, so a trap loses none of it) must be `printed`.
+fn printing[&h, &x, &c, &f, &b, &e, &d, &n, &t, &p](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, fs: &f Fs(""), bin: &b [byte], env: &e [byte], dir: &d [byte], name: &n [byte], text: &t [byte], trap: bool, printed: &p [byte], report: buffer.Buffer) -> [heap, exec(""), clock, poll, fs_write("")] buffer.Buffer {
+    var rep = report;
+    let ended = harness.rt_build_run(heap, exec, clock, fs, bin, env, dir, name, text, "");
+    let harness.Ended { out, err, kind, code } = ended;
+    borrow err as &eb in {
+        borrow out as &ob in {
+            if kind == 6 || kind == 5 {
+                rep = harness.failure(heap, rep, "loop_versions", name, "should compile (the value is a runtime one), but the compiler said", buffer.bytes(eb));
+            } else if trap && kind != 1 {
+                rep = harness.failure(heap, rep, "loop_versions", name, "should be killed by a signal, not exit", buffer.bytes(eb));
+            } else if !trap && (kind != 0 || code != 0) {
+                rep = harness.failure(heap, rep, "loop_versions", name, "should exit 0", buffer.bytes(eb));
+            } else if !bytes.equal(buffer.bytes(eb), printed) {
+                rep = harness.failure(heap, rep, "loop_versions", name, "should have written what it wrote before the check that fails, and wrote", buffer.bytes(eb));
+            }
+        }
+    }
+    buffer.drop(heap, out);
+    buffer.drop(heap, err);
+    return rep;
+}
+
+fn check[&h, &x, &c, &f, &b, &m, &k](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, fs: &f Fs(""), bin: &b [byte], compiler: &m [byte], cache: &k [byte]) -> [heap, exec(""), clock, poll, fs_write("")] buffer.Buffer {
+    let env = harness.base_env(heap, compiler, cache);
+    let dir = harness.scratch_dir(heap, exec, clock, "cancho-loop-versions");
+    var report = buffer.empty(heap, 64);
+    borrow dir as &db in {
+        borrow env as &eb in {
+            if len(buffer.bytes(db)) == 0 {
+                report = harness.failure(heap, report, "loop_versions", "scratch", "mktemp -d made no directory", "");
+            } else {
+                let d = buffer.bytes(db);
+                let e = buffer.bytes(eb);
+                // a column of rows, `row * n + place`, and three times it over three: every index in the slice, the copy runs
+                report = one(heap, exec, clock, fs, bin, e, d, "strided_rows_in_the_slice", "fn col[&r](xs: &r [int], count: int, n: int, place: int) -> [] int {\n    var t = 0;\n    var row = 0;\n    while row < count {\n        t = t + xs[row * n + place] + xs[3 * (row * n + place) / 3];\n        row = row + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](12, 2); n = col(xs, 4, 3, 2); }\n    if n != 16 { return 1; }\n    return 0;\n}\n", false, report);
+                // the same with one row more than the slice has: the loop as it is runs, and traps on the last row after writing four times
+                report = printing(heap, exec, clock, fs, bin, e, d, "strided_rows_one_row_too_many", "fn col[&i, &r](io: &!i Io, xs: &r [int], count: int, n: int, place: int) -> [err_write] int {\n    var t = 0;\n    var row = 0;\n    while row < count {\n        write_err(io, \"row\\n\");\n        t = t + xs[row * n + place];\n        row = row + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi);\n    var n = 0;\n    var out = io;\n    borrow mut out as &!o in {\n        region a { let xs = alloc_slice[a](12, 2); n = col(o, xs, 5, 3, 2); }\n    }\n    release(out);\n    return n;\n}\n", true, "row\nrow\nrow\nrow\nrow\n", report);
+                // a cell stepped by `n`, read in one slice and written in another, and `/ 3` of a cell stepped by three
+                report = one(heap, exec, clock, fs, bin, e, d, "a_stepped_cell_read_and_written_in_the_slice", "fn copy[&r, &w](xs: &r [int], ys: &!w [int], count: int, n: int) -> [] int {\n    var cell = 0;\n    var third = 0;\n    var i = 0;\n    while i < count {\n        ys[cell] = xs[cell] * 2;\n        ys[cell + 1] = xs[third / 3];\n        cell = cell + n;\n        third = third + 3;\n        i = i + 1;\n    }\n    return 0;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let xs = alloc_slice[a](8, 5);\n        let ys = alloc_slice[a](8, 0);\n        copy(xs, ys, 4, 2);\n        var i = 0;\n        while i < 8 {\n            n = n + ys[i];\n            i = i + 1;\n        }\n    }\n    if n != 60 { return 1; }\n    return 0;\n}\n", false, report);
+                // a cell stepped by three into twelve, five times: the fifth is past the end, and traps after its line
+                report = printing(heap, exec, clock, fs, bin, e, d, "a_stepped_cell_past_the_end", "fn walk[&i, &r](io: &!i Io, xs: &r [int], count: int, n: int) -> [err_write] int {\n    var t = 0;\n    var cell = 0;\n    var i = 0;\n    while i < count {\n        write_err(io, \"cell\\n\");\n        t = t + xs[cell];\n        cell = cell + n;\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi);\n    var n = 0;\n    var out = io;\n    borrow mut out as &!o in {\n        region a { let xs = alloc_slice[a](12, 1); n = walk(o, xs, 5, 3); }\n    }\n    release(out);\n    return n;\n}\n", true, "cell\ncell\ncell\ncell\ncell\n", report);
+                // the counter stepped first and the index read after the step, `i - 1`: the turn's index is one more than at the entry
+                report = one(heap, exec, clock, fs, bin, e, d, "the_step_before_the_use", "fn sum[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < len(xs) {\n        i = i + 1;\n        t = t + xs[i - 1];\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 3); n = sum(xs); }\n    if n != 15 { return 1; }\n    return 0;\n}\n", false, report);
+                // the same read at `i`: past the end on the last turn
+                report = printing(heap, exec, clock, fs, bin, e, d, "the_step_before_the_use_one_past", "fn sum[&i, &r](io: &!i Io, xs: &r [int]) -> [err_write] int {\n    var t = 0;\n    var i = 0;\n    while i < len(xs) {\n        i = i + 1;\n        write_err(io, \"turn\\n\");\n        t = t + xs[i];\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi);\n    var n = 0;\n    var out = io;\n    borrow mut out as &!o in {\n        region a { let xs = alloc_slice[a](3, 3); n = sum(o, xs); }\n    }\n    release(out);\n    return n;\n}\n", true, "turn\nturn\nturn\n", report);
+                // a second local stepped by 2^62 from 2^62: its first step overflows, which the copy would not notice
+                report = one(heap, exec, clock, fs, bin, e, d, "a_step_that_overflows", "fn f[&r](xs: &r [int], k: int) -> [] int {\n    var t = 0;\n    var c = 4611686018427387904;\n    var i = 0;\n    while i < len(xs) {\n        t = t + xs[i];\n        c = c + k;\n        i = i + 1;\n    }\n    return t + (c & 1);\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](3, 1); n = f(xs, 4611686018427387904); }\n    return n;\n}\n", true, report);
+                // `i * m / 2^62` with m 2^62: on the third turn the product overflows; wrapped, it would be an index of -2
+                report = one(heap, exec, clock, fs, bin, e, d, "an_index_product_that_overflows_into_the_slice", "fn f[&r](xs: &r [int], m: int) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < 3 {\n        t = t + xs[i * m / 4611686018427387904];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](4, 1); n = f(xs, 4611686018427387904); }\n    return n;\n}\n", true, report);
+                // `n` doubled by the body: not the same on every turn, so `i * n` is not covered, and the third index is past the end
+                report = one(heap, exec, clock, fs, bin, e, d, "a_bound_reassigned_in_the_body", "fn f[&r](xs: &r [int], n0: int) -> [] int {\n    var t = 0;\n    var n = n0;\n    var i = 0;\n    while i < 3 {\n        t = t + xs[i * n];\n        n = n * 2;\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 1); n = f(xs, 1); }\n    return n;\n}\n", true, report);
+                // `n` bound again by a `let` in a branch: the index is not covered, and the shadow's is past the end
+                report = one(heap, exec, clock, fs, bin, e, d, "a_name_shadowed_in_the_body", "fn f[&r](xs: &r [int], n: int) -> [] int {\n    var t = 0;\n    var i = 0;\n    while i < 3 {\n        if i == 2 {\n            let n = 9;\n            t = t + xs[n * i];\n        } else {\n            t = t + xs[n * i];\n        }\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 1); n = f(xs, 1); }\n    return n;\n}\n", true, report);
+                // a cell stepped by one and moved by ten in a branch: not a step, and its fourth index is past the end
+                report = one(heap, exec, clock, fs, bin, e, d, "a_step_and_a_jump_in_a_branch", "fn f[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var c = 0;\n    var i = 0;\n    while i < 4 {\n        t = t + xs[c];\n        if i == 1 {\n            c = c + 10;\n        }\n        c = c + 1;\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 1); n = f(xs); }\n    return n;\n}\n", true, report);
+                // two steps of the same cell in a turn: not a step, and the fourth index is past the end
+                report = one(heap, exec, clock, fs, bin, e, d, "a_cell_stepped_twice", "fn f[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var c = 0;\n    var i = 0;\n    while i < 4 {\n        t = t + xs[c];\n        c = c + 1;\n        c = c + 1;\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 1); n = f(xs); }\n    return n;\n}\n", true, report);
+                // `i * c`, `i` up from 0 and `c` down from 4: 0, 3, 4, 3, 0, both ends in a slice of four and the middle past it; not a line, so not covered
+                report = one(heap, exec, clock, fs, bin, e, d, "a_product_of_two_steps", "fn f[&r](xs: &r [int], down: int) -> [] int {\n    var t = 0;\n    var c = 4;\n    var i = 0;\n    while i < 5 {\n        t = t + xs[i * c];\n        c = c + down;\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](4, 1); n = f(xs, 0 - 1); }\n    return n;\n}\n", true, report);
+                // a bound of a hundred over five elements, the loop ended by the other side of `&&` at four: the test fails, and the loop as it is runs
+                report = one(heap, exec, clock, fs, bin, e, d, "an_early_end_before_the_bound", "fn f[&r](xs: &r [int], n: int) -> [] int {\n    var t = 0;\n    var going = true;\n    var i = 0;\n    while going && i < n {\n        t = t + xs[i];\n        if i == 3 {\n            going = false;\n        }\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 2); n = f(xs, 100); }\n    if n != 8 { return 1; }\n    return 0;\n}\n", false, report);
+                // a bound below the start: no turn, and the test answers the loop as it is, which does nothing
+                report = one(heap, exec, clock, fs, bin, e, d, "no_turn_at_all", "fn f[&r](xs: &r [int], from: int, n: int) -> [] int {\n    var t = 0;\n    var i = from;\n    while i < n {\n        t = t + xs[i * 1000];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 2); n = f(xs, 7, 3); }\n    if n != 0 { return 1; }\n    return 0;\n}\n", false, report);
+                // a counter from -2, the index `i + 2`: every index in the slice
+                report = one(heap, exec, clock, fs, bin, e, d, "a_counter_from_below_zero", "fn f[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0 - 2;\n    while i < 3 {\n        t = t + xs[i + 2];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 2); n = f(xs); }\n    if n != 10 { return 1; }\n    return 0;\n}\n", false, report);
+                // a counter from -2 read as it is: the first index is below zero
+                report = one(heap, exec, clock, fs, bin, e, d, "an_index_below_zero_on_the_first_turn", "fn f[&r](xs: &r [int]) -> [] int {\n    var t = 0;\n    var i = 0 - 2;\n    while i < 3 {\n        t = t + xs[i];\n        i = i + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](5, 2); n = f(xs); }\n    return n;\n}\n", true, report);
+                // rows and columns: the row's index in the inner loop is the outer loop's, `row * 2 + g` the inner one's
+                report = one(heap, exec, clock, fs, bin, e, d, "nested_loops_each_covering_its_own", "fn f[&r, &q](xs: &r [int], ys: &q [int], rows: int) -> [] int {\n    var t = 0;\n    var row = 0;\n    while row < rows {\n        var g = 0;\n        while g < 2 {\n            t = t + xs[row * 2 + g] + ys[row];\n            g = g + 1;\n        }\n        row = row + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](8, 1); let ys = alloc_slice[a](4, 10); n = f(xs, ys, 4); }\n    if n != 88 { return 1; }\n    return 0;\n}\n", false, report);
+                // the same with a fifth row: the inner loop's index is past the end
+                report = one(heap, exec, clock, fs, bin, e, d, "nested_loops_one_row_too_many", "fn f[&r, &q](xs: &r [int], ys: &q [int], rows: int) -> [] int {\n    var t = 0;\n    var row = 0;\n    while row < rows {\n        var g = 0;\n        while g < 2 {\n            t = t + xs[row * 2 + g] + ys[row];\n            g = g + 1;\n        }\n        row = row + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](8, 1); let ys = alloc_slice[a](5, 10); n = f(xs, ys, 5); }\n    return n;\n}\n", true, report);
+                // the row's own index in the inner loop past its slice on the last row
+                report = one(heap, exec, clock, fs, bin, e, d, "nested_loops_the_outer_index_past_the_end", "fn f[&r, &q](xs: &r [int], ys: &q [int], rows: int) -> [] int {\n    var t = 0;\n    var row = 0;\n    while row < rows {\n        var g = 0;\n        while g < 2 {\n            t = t + xs[row * 2 + g] + ys[row];\n            g = g + 1;\n        }\n        row = row + 1;\n    }\n    return t;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a { let xs = alloc_slice[a](8, 1); let ys = alloc_slice[a](3, 10); n = f(xs, ys, 4); }\n    return n;\n}\n", true, report);
+                // `i < n && going`, and a sum written through stepped cells
+                report = one(heap, exec, clock, fs, bin, e, d, "a_bound_on_the_right_of_and", "fn f[&w](ys: &!w [int], n: int) -> [] int {\n    var going = true;\n    var cell = 1;\n    var i = 0;\n    while i < n && going {\n        ys[cell - 1] = i;\n        cell = cell + 1;\n        i = i + 1;\n    }\n    return 0;\n}\nfn main(world: World) -> [] int {\n    let Split { io, ffi, fs, heap, args } = split(world); release(args); release(heap); release(fs); release(ffi); release(io);\n    var n = 0;\n    region a {\n        let ys = alloc_slice[a](4, 0);\n        f(ys, 4);\n        n = ys[0] + ys[1] + ys[2] + ys[3];\n    }\n    if n != 6 { return 1; }\n    return 0;\n}\n", false, report);
+            }
+        }
+    }
+    buffer.drop(heap, dir);
+    buffer.drop(heap, env);
+    return report;
+}
+
+fn run[&h, &i, &a, &x, &c, &f](heap: &!h Heap, io: &!i Io, args: &a Args, exec: &x Exec(""), clock: &c Clock, fs: &f Fs("")) -> [heap, io_write, err_write, args, exec(""), clock, poll, fs_write("")] int {
+    if arg_count(args) < 2 {
+        console.error_all(io, "usage: loop_versions CANCHO [--compiler NAME] [--cache DIR]\n");
+        return 2;
+    }
+    let report = check(heap, exec, clock, fs, arg(args, 1), harness.option(args, "--compiler"), harness.option(args, "--cache"));
+    var status = 0;
+    borrow report as &rb in {
+        if len(buffer.bytes(rb)) > 0 {
+            console.error_all(io, buffer.bytes(rb));
+            status = 1;
+        } else {
+            console.write_all(io, "ok: loop_versions\n");
+        }
+    }
+    buffer.drop(heap, report);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec } = split(world);
+    release(ffi);
+    release(net);
+    release(signals);
+    var status = 0;
+    borrow mut heap as &!h in {
+        borrow mut io as &!i in {
+            borrow args as &a in {
+                borrow exec as &x in {
+                    borrow clock as &c in {
+                        borrow fs as &f in {
+                            status = run(h, i, a, x, c, f);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(exec);
+    release(clock);
+    release(args);
+    release(heap);
+    release(io);
+    release(fs);
+    return status;
+}

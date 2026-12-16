@@ -90,6 +90,7 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/foreign.cho \
   compiler/types.cho \
   compiler/exprs.cho \
+  compiler/versions.cho \
   compiler/corecode.cho \
   compiler/atoms.cho \
   compiler/ex.cho \

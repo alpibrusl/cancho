@@ -48,6 +48,7 @@ import selfhost.narrowing;
 import selfhost.builtins;
 import selfhost.prims;
 import selfhost.consteval;
+import selfhost.versions;
 import selfhost.netcode;
 
 // What an expression came to: its type, and whether it is a known integer (a literal, or a
@@ -1470,7 +1471,12 @@ fn stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] int {
                 if !scope.element_ok(st, e) {
                     ex.skip(st, from, to);
                 } else {
-                    let address = emit.element_address(st, e, b.reg, b.reg2 < 0, b.value, b.reg2, i.known, i.value, i.reg);
+                    var address = 0;
+                    if emit.is_fast(st, place) {
+                        address = emit.element_unchecked(st, e, b.reg, i.known, i.value, i.reg);
+                    } else {
+                        address = emit.element_address(st, e, b.reg, b.reg2 < 0, b.value, b.reg2, i.known, i.value, i.reg);
+                    }
                     let w = ex.stored(st, found);
                     emit.store_through(st, e, w.known, w.value, w.reg, address);
                 }
@@ -1613,24 +1619,16 @@ fn stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] int {
         return 0;
     }
     if ast.is_kind(st, id, kinds.NK::SWhile) {
-        var n = 0 - 1;
-        if emit.on(st) {
-            n = emit.label(st);
-            emit.while_head(st, n);
+        // written twice when `versions` can test its indexes at the entry: as it is, and with their checks left out
+        if emit.on(st) && ast.ok(st) && versions.plan(st, text, id) {
+            let v = versions.fork(st, versions.test(st, text, id));
+            while_once(st, text, id, ret);
+            versions.enter(st, id, v);
+            while_once(st, text, id, ret);
+            versions.leave(st, id, v);
+            return 0;
         }
-        scope.lin_open(st, from, to);
-        let c = condition(st, text, ast.get(st, id, 4));
-        if n >= 0 && ast.ok(st) {
-            emit.while_cond(st, n, c.known, c.value, c.reg);
-        }
-        if ast.ok(st) {
-            block(st, text, ast.get(st, id, 5), ast.get(st, id, 6), ret);
-        }
-        scope.lin_loop_end(st, terminates(st, ast.get(st, id, 5), ast.get(st, id, 6)), from, to);
-        if n >= 0 {
-            emit.while_end(st, n);
-        }
-        return 0;
+        return while_once(st, text, id, ret);
     }
     if ast.is_kind(st, id, kinds.NK::SReturn) {
         let value = ast.get(st, id, 4);
@@ -1678,6 +1676,29 @@ fn stmt[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] int {
         return 0;
     }
     ex.skip(st, from, to);
+    return 0;
+}
+
+fn while_once[&s, &x](st: &!s [int], text: &x [byte], id: int, ret: int) -> [] int {
+    let from = ast.nstart(st, id);
+    let to = ast.nend(st, id);
+    var n = 0 - 1;
+    if emit.on(st) {
+        n = emit.label(st);
+        emit.while_head(st, n);
+    }
+    scope.lin_open(st, from, to);
+    let c = condition(st, text, ast.get(st, id, 4));
+    if n >= 0 && ast.ok(st) {
+        emit.while_cond(st, n, c.known, c.value, c.reg);
+    }
+    if ast.ok(st) {
+        block(st, text, ast.get(st, id, 5), ast.get(st, id, 6), ret);
+    }
+    scope.lin_loop_end(st, terminates(st, ast.get(st, id, 5), ast.get(st, id, 6)), from, to);
+    if n >= 0 {
+        emit.while_end(st, n);
+    }
     return 0;
 }
 
