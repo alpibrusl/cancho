@@ -52,7 +52,7 @@ exit 0
   "ok": true,
   "remote": "<root>/b",
   "to": "<id>",
-  "working_copy": "stale"
+  "working_copy": "updated"
 }
 exit 0
 == N3 a name that is taken

@@ -19,11 +19,13 @@ import selfhost.vcsfetch;
 import selfhost.vcsobj;
 import selfhost.vcsremote;
 import selfhost.vcsrepo;
+import selfhost.vcsreplay;
+import selfhost.vcsrestore;
 import selfhost.vcsshareatt as shareatt;
 import selfhost.vcsstore;
 
-// The document of a move: `{"branch", "command", "copied": {attestations, blobs, changes, trees}, "from", "ok", "remote", "to"}` and `"working_copy": "stale"` when the local branch is checked out.
-fn said[&h, &i, &c, &b, &p, &f, &t](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, atts: int, stale: bool) -> [heap, io_write] int {
+// The document of a move: `{"branch", "command", "copied": {attestations, blobs, changes, trees}, "from", "ok", "remote", "to"}` and `"working_copy": "updated"` when the pulled branch is the one checked out (its files were brought to the new change).
+fn said[&h, &i, &c, &b, &p, &f, &t, &w](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, atts: int, working: &w [byte]) -> [heap, io_write] int {
     var o = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, true, "branch"), branch);
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "command"), command);
@@ -45,8 +47,8 @@ fn said[&h, &i, &c, &b, &p, &f, &t](heap: &!h Heap, io: &!i Io, command: &c [byt
     o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "ok"), "true");
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "remote"), path);
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "to"), to);
-    if stale {
-        o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "working_copy"), "stale");
+    if len(working) > 0 {
+        o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "working_copy"), working);
     }
     let doc = buffer.append(heap, jsonwrite.newline(heap, o, 0), "}\n");
     borrow doc as &db in {
@@ -70,9 +72,66 @@ fn failed[&h, &i, &c](heap: &!h Heap, io: &!i Io, command: &c [byte], status: in
     return clivcsout.answered(heap, io, command, vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
 }
 
+// Whether a pull of `ref` must wait for the working copy: whether HEAD is on `ref` (the pulled branch is the one checked out, so its files follow it), and if it is, whether the files differ
+// from `ref`'s tip `old_tip` (empty when the branch is not there yet). A working copy with edits refuses the pull, naming the paths, before anything is copied or moved. The answer is
+// (checked out, refused, the exit status when refused).
+fn working_copy_blocks[&h, &i, &c, &r, &d, &s, &n, &o](heap: &!h Heap, io: &!i Io, command: &c [byte], root: &r Dir, dst: &d Dir, scratch: &!s [int], ref: &n [byte], old_tip: &o [byte]) -> [heap, io_write, dir_read, dir_write, file_read] (bool, bool, int) {
+    var checked = false;
+    let head = vcsrepo.head_ref(heap, dst);
+    let (hr, hs, he) = vcsstore.parts(head);
+    borrow hr as &hb in {
+        checked = hs == 0 && bytes.equal(buffer.bytes(hb), ref);
+    }
+    buffer.drop(heap, hr);
+    if !checked {
+        return (false, false, 0);
+    }
+    var old_tree = buffer.empty(heap, 0);
+    var status = 0;
+    var errno = 0;
+    if len(old_tip) > 0 {
+        let found = vcsrestore.tree_of(heap, dst, scratch, old_tip);
+        let (text, ts, te) = vcsstore.parts(found);
+        buffer.drop(heap, old_tree);
+        old_tree = text;
+        status = ts;
+        errno = te;
+    }
+    var code = 0;
+    var refused = false;
+    if status != 0 {
+        code = failed(heap, io, command, status, errno);
+        refused = true;
+    } else {
+        borrow old_tree as &ot in {
+            let edited = vcsreplay.dirty_paths(heap, root, scratch, buffer.bytes(ot));
+            let (paths, ds, de) = vcsstore.parts(edited);
+            if ds != 0 {
+                code = failed(heap, io, command, ds, de);
+                refused = true;
+            } else {
+                borrow paths as &pb in {
+                    if len(buffer.bytes(pb)) > 0 {
+                        let doc = clivcsout.paths_refusal(heap, command, "the branch pulled is the one checked out and its files have edits: record or restore them first", buffer.bytes(pb), "dirty-working-copy");
+                        borrow doc as &db in {
+                            buffer.write(io, db);
+                        }
+                        buffer.drop(heap, doc);
+                        code = 1;
+                        refused = true;
+                    }
+                }
+            }
+            buffer.drop(heap, paths);
+        }
+    }
+    buffer.drop(heap, old_tree);
+    return (true, refused, code);
+}
+
 // The branch `ref` moved from `src` to `dst`: the objects `dst` lacks are copied, then `dst`'s ref moves to `src`'s change by compare-and-swap, fast-forward only. `want` is what
 // the caller expects `dst`'s ref to be when `given` (an id or `absent`); `local_is_dst` is a pull, whose answer says whether the checked-out branch went stale.
-fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, command: &c [byte], src: &f Dir, dst: &t Dir, ref: &r [byte], branch: &b [byte], path: &p [byte], given: bool, want: &w [byte], local_is_dst: bool, now: int) -> [heap, io_write, dir_read, dir_write, file_read, file_write] int {
+fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w, &z](heap: &!h Heap, io: &!i Io, command: &c [byte], src: &f Dir, dst: &t Dir, ref: &r [byte], branch: &b [byte], path: &p [byte], given: bool, want: &w [byte], local_is_dst: bool, now: int, root: &z Dir) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write] int {
     var code = 0;
     let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
     borrow mut scratch as &!sw in {
@@ -94,70 +153,95 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
                 } else if given && !(bytes.equal(want, "absent") && ds == 2 || ds == 0 && bytes.equal(didt, want)) {
                     code = moved(heap, io, command, ref, didt, want);
                 } else if ds == 0 && bytes.equal(didt, sidt) {
-                    code = said(heap, io, command, branch, path, didt, sidt, 0, 0, 0, 0, false);
+                    code = said(heap, io, command, branch, path, didt, sidt, 0, 0, 0, 0, "");
                 } else {
-                    let walked = vcsrepo.history(heap, src, s, sidt);
-                    let (ids, hs, he) = vcsstore.parts(walked);
-                    borrow ids as &ib in {
-                        let idst = buffer.bytes(ib);
-                        if hs != 0 {
-                            code = failed(heap, io, command, hs, he);
-                        } else if ds == 0 && !vcsrepo.contains(idst, didt) {
-                            code = clivcsout.refused_with(heap, io, command, "the destination branch has changes the source lacks: a move is a fast-forward only", "remote-diverged", "current", didt);
-                        } else {
-                            let (cs, ce, changes, trees, blobs) = shareatt.copy_closure(heap, src, dst, s, idst, now);
-                            var atts = 0;
-                            var ast = cs;
-                            var ae = ce;
-                            if cs == 0 {
-                                let (xs, xe, xn) = shareatt.carry(heap, src, dst, s, idst, branch, sidt, now);
-                                ast = xs;
-                                ae = xe;
-                                atts = xn;
-                            }
-                            if ast != 0 {
-                                code = failed(heap, io, command, ast, ae);
+                    var checked = false;
+                    var blocked = false;
+                    var bcode = 0;
+                    if local_is_dst {
+                        var tip = didt;
+                        if ds != 0 {
+                            tip = didt[0..0];
+                        }
+                        let (c0, b0, x0) = working_copy_blocks(heap, io, command, root, dst, s, ref, tip);
+                        checked = c0;
+                        blocked = b0;
+                        bcode = x0;
+                    }
+                    if blocked {
+                        code = bcode;
+                    } else {
+                        let walked = vcsrepo.history(heap, src, s, sidt);
+                        let (ids, hs, he) = vcsstore.parts(walked);
+                        borrow ids as &ib in {
+                            let idst = buffer.bytes(ib);
+                            if hs != 0 {
+                                code = failed(heap, io, command, hs, he);
+                            } else if ds == 0 && !vcsrepo.contains(idst, didt) {
+                                code = clivcsout.refused_with(heap, io, command, "the destination branch has changes the source lacks: a move is a fast-forward only", "remote-diverged", "current", didt);
                             } else {
-                                var expect = vcsstore.expect_id();
-                                if ds == 2 {
-                                    expect = vcsstore.expect_absent();
+                                let (cs, ce, changes, trees, blobs) = shareatt.copy_closure(heap, src, dst, s, idst, now);
+                                var atts = 0;
+                                var ast = cs;
+                                var ae = ce;
+                                if cs == 0 {
+                                    let (xs, xe, xn) = shareatt.carry(heap, src, dst, s, idst, branch, sidt, now);
+                                    ast = xs;
+                                    ae = xe;
+                                    atts = xn;
                                 }
-                                let moved_to = vcsstore.update_ref(heap, dst, ref, expect, didt, sidt, command, now);
-                                let (none, us, ue) = vcsstore.parts(moved_to);
-                                buffer.drop(heap, none);
-                                if us == 14 || us == 15 {
-                                    let now_at = vcsstore.read_ref(heap, dst, ref);
-                                    let (cur, cs2, ce2) = vcsstore.parts(now_at);
-                                    borrow cur as &cb in {
-                                        var looked = didt;
-                                        if ds == 2 {
-                                            looked = "absent";
-                                        }
-                                        if cs2 == 0 {
-                                            code = moved(heap, io, command, ref, buffer.bytes(cb), looked);
-                                        } else {
-                                            code = moved(heap, io, command, ref, "", looked);
-                                        }
-                                    }
-                                    buffer.drop(heap, cur);
-                                } else if us != 0 {
-                                    code = failed(heap, io, command, us, ue);
+                                if ast != 0 {
+                                    code = failed(heap, io, command, ast, ae);
                                 } else {
-                                    var stale = false;
-                                    if local_is_dst {
-                                        let head = vcsrepo.head_ref(heap, dst);
-                                        let (hr, hs2, he2) = vcsstore.parts(head);
-                                        borrow hr as &hb in {
-                                            stale = hs2 == 0 && bytes.equal(buffer.bytes(hb), ref);
-                                        }
-                                        buffer.drop(heap, hr);
+                                    var expect = vcsstore.expect_id();
+                                    if ds == 2 {
+                                        expect = vcsstore.expect_absent();
                                     }
-                                    code = said(heap, io, command, branch, path, didt, sidt, changes, trees, blobs, atts, stale);
+                                    let moved_to = vcsstore.update_ref(heap, dst, ref, expect, didt, sidt, command, now);
+                                    let (none, us, ue) = vcsstore.parts(moved_to);
+                                    buffer.drop(heap, none);
+                                    if us == 14 || us == 15 {
+                                        let now_at = vcsstore.read_ref(heap, dst, ref);
+                                        let (cur, cs2, ce2) = vcsstore.parts(now_at);
+                                        borrow cur as &cb in {
+                                            var looked = didt;
+                                            if ds == 2 {
+                                                looked = "absent";
+                                            }
+                                            if cs2 == 0 {
+                                                code = moved(heap, io, command, ref, buffer.bytes(cb), looked);
+                                            } else {
+                                                code = moved(heap, io, command, ref, "", looked);
+                                            }
+                                        }
+                                        buffer.drop(heap, cur);
+                                    } else if us != 0 {
+                                        code = failed(heap, io, command, us, ue);
+                                    } else {
+                                        var working = "";
+                                        var rstatus = 0;
+                                        var rerrno = 0;
+                                        if checked {
+                                            let done = vcsrestore.restore_command(heap, root, dst, s, sidt, "\n", false, now);
+                                            let (rdoc, rs, re) = vcsstore.parts(done);
+                                            buffer.drop(heap, rdoc);
+                                            rstatus = rs;
+                                            rerrno = re;
+                                            if rs == 0 {
+                                                working = "updated";
+                                            }
+                                        }
+                                        if rstatus != 0 {
+                                            code = failed(heap, io, command, rstatus, rerrno);
+                                        } else {
+                                            code = said(heap, io, command, branch, path, didt, sidt, changes, trees, blobs, atts, working);
+                                        }
+                                    }
                                 }
                             }
                         }
+                        buffer.drop(heap, ids);
                     }
-                    buffer.drop(heap, ids);
                 }
             }
         }
@@ -169,7 +253,7 @@ fn transfer[&h, &i, &c, &f, &t, &r, &b, &p, &w](heap: &!h Heap, io: &!i Io, comm
 }
 
 // `push PATH BRANCH [--expect ID|absent]` and `pull PATH BRANCH`, in the repository whose store is `vcs`.
-pub fn share_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write, clock] int {
+pub fn share_in[&h, &i, &a, &f, &r, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), workdir: &r Dir, vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write, clock] int {
     if bytes.equal(arg(args, 2), "remote") {
         if bytes.equal(arg(args, options.rev_at), "fetch") {
             return vcsfetch.fetch_in(heap, io, args, fs, vcs, cwd, options, clock);
@@ -177,15 +261,15 @@ pub fn share_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a
         return vcsremote.remote_in(heap, io, args, vcs, cwd, options);
     }
     if options.positionals != 2 {
-        return share_to(heap, io, args, fs, vcs, cwd, options, clock, "");
+        return share_to(heap, io, args, fs, workdir, vcs, cwd, options, clock, "");
     }
     let resolved = vcsremote.named(heap, vcs, arg(args, options.rev_at));
     var code = 0;
     borrow resolved as &rb in {
         if len(buffer.bytes(rb)) > 0 {
-            code = share_to(heap, io, args, fs, vcs, cwd, options, clock, buffer.bytes(rb));
+            code = share_to(heap, io, args, fs, workdir, vcs, cwd, options, clock, buffer.bytes(rb));
         } else {
-            code = share_to(heap, io, args, fs, vcs, cwd, options, clock, arg(args, options.rev_at));
+            code = share_to(heap, io, args, fs, workdir, vcs, cwd, options, clock, arg(args, options.rev_at));
         }
     }
     buffer.drop(heap, resolved);
@@ -193,7 +277,7 @@ pub fn share_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a
 }
 
 // `push` and `pull` of the remote at `path` (a path, or what a name of `remote add` holds).
-fn share_to[&h, &i, &a, &f, &d, &w, &k, &q](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock, path: &q [byte]) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write, clock] int {
+fn share_to[&h, &i, &a, &f, &r, &d, &w, &k, &q](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), workdir: &r Dir, vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock, path: &q [byte]) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write, clock] int {
     let push = bytes.equal(arg(args, 2), "push");
     var command = "pull";
     if push {
@@ -243,9 +327,9 @@ fn share_to[&h, &i, &a, &f, &d, &w, &k, &q](heap: &!h Heap, io: &!i Io, args: &a
                             borrow other as &od in {
                                 borrow ref as &rb2 in {
                                     if push {
-                                        code = transfer(heap, io, command, vcs, od, buffer.bytes(rb2), branch, path, given, want, false, now);
+                                        code = transfer(heap, io, command, vcs, od, buffer.bytes(rb2), branch, path, given, want, false, now, workdir);
                                     } else {
-                                        code = transfer(heap, io, command, od, vcs, buffer.bytes(rb2), branch, path, false, want, true, now);
+                                        code = transfer(heap, io, command, od, vcs, buffer.bytes(rb2), branch, path, false, want, true, now, workdir);
                                     }
                                 }
                             }
