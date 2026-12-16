@@ -1,0 +1,227 @@
+edition 12;
+module selfhost.vcsfetch;
+
+// vcsfetch.cho -- `remote fetch NAME` (#1012, `docs/vcs-cli.md` section 23): the branches of a named remote recorded here as remote-tracking refs `remotes/NAME/BRANCH`, so that the
+// remote's work can be read (`log remotes/NAME/main`, `diff`, `merge`) before anything of the local branches moves. The objects this store lacks are copied (a change's blobs, its
+// tree, then the change, as `push` and `pull` do); `heads/*` and the working files are not touched. A tracking ref mirrors the remote: it moves to wherever the remote's branch is, forward,
+// back or elsewhere, because it is a record of what the remote said, not a branch to work on. A branch the remote no longer has is left (there is no prune).
+//
+//   fetch_in(heap, io, args, fs, vcs, cwd, options, clock) -> the exit status of `remote fetch NAME`
+//
+// The answer is `{"action": "fetch", "branches": [{"branch", "changes", "from", "state", "to"}], "command": "remote", "ok": true, "remote": NAME}`, `state` being `new`, `updated` or `same` and
+// `changes` the changes copied for that branch. Refusals: `remote-not-found` (the name is none), `remote-unreachable` (the path is not a repository), `bad-argument`.
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonwrite;
+import selfhost.vcsobj;
+import selfhost.vcsremote;
+import selfhost.vcsrepo;
+import selfhost.vcsshareatt as shareatt;
+import selfhost.vcsstore;
+
+// The remote branch `branch`, which is at `id` in `src`, recorded as `remotes/NAME/BRANCH` in `dst`, with what it needs copied; its entry is appended to `entries` (after a comma unless `first`).
+// The new `out`, the status and the errno.
+fn one[&h, &f, &t, &s, &n, &b, &i](heap: &!h Heap, src: &f Dir, dst: &t Dir, scratch: &!s [int], remote: &n [byte], branch: &b [byte], id: &i [byte], now: int, entries: buffer.Buffer, first: bool) -> [heap, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int, int) {
+    var out = entries;
+    var tracking = buffer.append(heap, buffer.empty(heap, 64), "remotes/");
+    tracking = buffer.append(heap, tracking, remote);
+    tracking = buffer.append(heap, buffer.push(heap, tracking, byte_of(47)), branch);
+    var status = 0;
+    var errno = 0;
+    var changes = 0;
+    var state = "same";
+    borrow tracking as &tb in {
+        let tname = buffer.bytes(tb);
+        if !vcsstore.check_ref_name(tname) {
+            status = 4;
+        } else {
+            let there = vcsstore.read_ref(heap, dst, tname);
+            let (cid, cs, ce) = vcsstore.parts(there);
+            borrow cid as &cb in {
+                let current = buffer.bytes(cb);
+                if cs != 0 && cs != 2 {
+                    status = cs;
+                    errno = ce;
+                } else if cs == 0 && bytes.equal(current, id) {
+                    state = "same";
+                } else {
+                    let walked = vcsrepo.history(heap, src, scratch, id);
+                    let (ids, hs, he) = vcsstore.parts(walked);
+                    borrow ids as &ib in {
+                        if hs != 0 {
+                            status = hs;
+                            errno = he;
+                        } else {
+                            let (xs, xe, nc, nt, nb) = shareatt.copy_closure(heap, src, dst, scratch, buffer.bytes(ib), now);
+                            changes = nc;
+                            if xs != 0 {
+                                status = xs;
+                                errno = xe;
+                            } else {
+                                var expect = vcsstore.expect_id();
+                                state = "updated";
+                                if cs == 2 {
+                                    expect = vcsstore.expect_absent();
+                                    state = "new";
+                                }
+                                let moved = vcsstore.update_ref(heap, dst, tname, expect, current, id, "remote fetch", now);
+                                let (none, us, ue) = vcsstore.parts(moved);
+                                buffer.drop(heap, none);
+                                status = us;
+                                errno = ue;
+                            }
+                        }
+                    }
+                    buffer.drop(heap, ids);
+                }
+                if status == 0 {
+                    var o = out;
+                    if !first {
+                        o = jsonwrite.newline(heap, buffer.push(heap, o, byte_of(44)), 2);
+                    }
+                    o = buffer.push(heap, o, byte_of(123));
+                    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, true, "branch"), branch);
+                    o = buffer.push_nat(heap, vcsrepo.member(heap, o, 3, false, "changes"), changes);
+                    o = vcsrepo.member(heap, o, 3, false, "from");
+                    if cs == 0 {
+                        o = jsonwrite.string(heap, o, current);
+                    } else {
+                        o = buffer.append(heap, o, "null");
+                    }
+                    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, false, "state"), state);
+                    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, false, "to"), id);
+                    o = buffer.push(heap, jsonwrite.newline(heap, o, 2), byte_of(125));
+                    out = o;
+                }
+            }
+            buffer.drop(heap, cid);
+        }
+    }
+    buffer.drop(heap, tracking);
+    return (out, status, errno);
+}
+
+// Every branch of the remote store `src` recorded in `dst` under `remote`: the entries of the answer, the status and the errno.
+fn all[&h, &f, &t, &n](heap: &!h Heap, src: &f Dir, dst: &t Dir, remote: &n [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int, int) {
+    var out = buffer.empty(heap, 256);
+    var status = 0;
+    var errno = 0;
+    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+    borrow mut scratch as &!sw in {
+        let s = contents(sw);
+        let listed = vcsstore.list_refs(heap, src, "heads");
+        let (lines, ls, le) = vcsstore.parts(listed);
+        if ls != 0 {
+            status = ls;
+            errno = le;
+        }
+        borrow lines as &lb in {
+            let text = buffer.bytes(lb);
+            var at = 0;
+            var first = true;
+            while status == 0 && at < len(text) {
+                var end = at;
+                while end < len(text) && text[end] != byte_of(10) {
+                    end = end + 1;
+                }
+                var space = at;
+                while space < end && text[space] != byte_of(32) {
+                    space = space + 1;
+                }
+                if space < end && space - at > 6 {
+                    let (grown, os, oe) = one(heap, src, dst, s, remote, text[at + 6..space], text[space + 1..end], now, out, first);
+                    out = grown;
+                    status = os;
+                    errno = oe;
+                    first = false;
+                }
+                at = end + 1;
+            }
+        }
+        buffer.drop(heap, lines);
+    }
+    unbox_slice(heap, scratch);
+    return (out, status, errno);
+}
+
+// The answer: the entries `branches` of the fetch of `remote`.
+fn said[&h, &i, &n, &b](heap: &!h Heap, io: &!i Io, remote: &n [byte], branches: &b [byte]) -> [heap, io_write] int {
+    var o = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, true, "action"), "\"fetch\"");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "branches"), "[");
+    if len(branches) > 0 {
+        o = buffer.append(heap, jsonwrite.newline(heap, o, 2), branches);
+        o = jsonwrite.newline(heap, o, 1);
+    }
+    o = buffer.push(heap, o, byte_of(93));
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "command"), "\"remote\"");
+    o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "ok"), "true");
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "remote"), remote);
+    o = buffer.append(heap, jsonwrite.newline(heap, o, 0), "}\n");
+    borrow o as &ob in {
+        buffer.write(io, ob);
+    }
+    buffer.drop(heap, o);
+    return 0;
+}
+
+// `remote fetch NAME`, in the repository whose store is `vcs`.
+pub fn fetch_in[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write, clock] int {
+    if options.positionals != 2 {
+        return clivcsout.refused(heap, io, "remote", "`remote fetch` takes the name of a remote", "bad-argument");
+    }
+    let name = arg(args, options.name_at);
+    let (timed, now) = vcsremote.time_of(args, clock_unix_ms(clock) / 1000);
+    if !timed {
+        return clivcsout.refused(heap, io, "remote", "`--time` is a number of seconds, not negative", "bad-argument");
+    }
+    let path = vcsremote.named(heap, vcs, name);
+    var code = 0;
+    borrow path as &pb in {
+        let target = buffer.bytes(pb);
+        if len(target) == 0 {
+            code = clivcsout.refused_with(heap, io, "remote", "no remote has that name", "remote-not-found", "name", name);
+        } else {
+            let full = clivcsout.absolute(heap, cwd, target);
+            borrow full as &fb in {
+                match open_dir(fs, buffer.bytes(fb)) {
+                    DirOpened::Ok(r0) => {
+                        var root = r0;
+                        borrow root as &rd in {
+                            match vcsstore.enter_vcs(rd) {
+                                DirOpened::Ok(v0) => {
+                                    var other = v0;
+                                    borrow other as &od in {
+                                        let (entries, es, ee) = all(heap, od, vcs, name, now);
+                                        if es != 0 {
+                                            code = clivcsout.answered(heap, io, "remote", vcsstore.Object { bytes: buffer.empty(heap, 0), status: es, errno: ee }, "");
+                                        } else {
+                                            borrow entries as &eb in {
+                                                code = said(heap, io, name, buffer.bytes(eb));
+                                            }
+                                        }
+                                        buffer.drop(heap, entries);
+                                    }
+                                    dir_close(other);
+                                }
+                                DirOpened::Failed(e) => {
+                                    code = clivcsout.refused_with(heap, io, "remote", "the path is not a cancho repository", "remote-unreachable", "path", target);
+                                }
+                            }
+                        }
+                        dir_close(root);
+                    }
+                    DirOpened::Failed(e) => {
+                        code = clivcsout.refused_with(heap, io, "remote", "the path is not a directory that can be read", "remote-unreachable", "path", target);
+                    }
+                }
+            }
+            buffer.drop(heap, full);
+        }
+    }
+    buffer.drop(heap, path);
+    return code;
+}

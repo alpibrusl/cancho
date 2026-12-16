@@ -45,6 +45,28 @@ pub fn named[&h, &d, &w](heap: &!h Heap, vcs: &d Dir, word: &w [byte]) -> [heap,
     return out;
 }
 
+// The time of a command: `--time SECONDS` when it is given (false when that is not a number of up to 12 digits), else `now`.
+pub fn time_of[&a](args: &a Args, now: int) -> [args] (bool, int) {
+    let (time_at, time_off) = opts.named(args, "--time");
+    if time_at < 0 {
+        return (true, now);
+    }
+    let text = opts.value_of(args, time_at, time_off);
+    var n = 0;
+    var good = len(text) > 0 && len(text) <= 12;
+    var k = 0;
+    while good && k < len(text) {
+        let c = int_of(text[k]);
+        if c < 48 || c > 57 {
+            good = false;
+        } else {
+            n = n * 10 + (c - 48);
+        }
+        k = k + 1;
+    }
+    return (good, n);
+}
+
 // The document of `action`: `{"action": A, "command": "remote", "ok": true` and what `more` adds, closed.
 fn said[&h, &i, &a, &m](heap: &!h Heap, io: &!i Io, action: &a [byte], more: &m [byte]) -> [heap, io_write] int {
     var o = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));

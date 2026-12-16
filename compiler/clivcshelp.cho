@@ -219,6 +219,9 @@ fn row(n: int) -> [] &static [byte] {
     if n == 67 {
         return "Rw\tremote remove\t<name>\tforget a named remote";
     }
+    if n == 68 {
+        return "Rw\tremote fetch\t<name> [--time <seconds>]\trecord the branches of a named remote as remotes/NAME/BRANCH, copying what is missing, and move nothing else";
+    }
     return "";
 }
 
