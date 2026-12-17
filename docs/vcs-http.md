@@ -1,0 +1,165 @@
+# `cancho vcs` over HTTP: the remote for writers on other machines (#893, V4)
+
+> **Status: design, nothing built.** Written before the code, as `CONTRIBUTING.md` asks. Every claim is marked **[measured]** (run for this
+> document, on this checkout, Linux x86-64), **[read]** (taken from the named file or document, not run), **[computed]** (arithmetic or a
+> model from numbers above it, stated with its assumption) or **[decision]** (a choice, with the alternatives). Three decisions need a person
+> (section 9); the rest follow from what was measured.
+
+`docs/vcs-cli.md` section 23 built the **path remote**: `push`, `pull`, `remote add|fetch`, `clone` between two stores on one machine. A company of
+agents is on several machines, so this is the second slice of #893: the same moves between stores that cannot read each other's directories.
+
+## 1. What is asked, and what exists
+
+| piece | what it gives | what it does not | |
+|---|---|---|---|
+| the path remote (`vcsshare`, `vcsfetch`, `vcsclone`) | the moves of section 23: objects copied oldest first, the branch moved last by compare-and-swap, `ref-moved` for the loser of a race, `remote-diverged` for a branch that is not behind | it reads the other store's directory | **[read]** |
+| `vcsrepo.history_new(src, from, dst)` | the changes the receiver lacks, found by a walk that stops at a change it has (#1016) | it asks `dst` directly: one object read per step. Over HTTP each question is a round trip, which is why section 4 has a `have` exchange | **[read]** |
+| the store's own rules | a branch in `gate mode merge` moves only on a pass (`gate-not-attested`), a protected branch only on a signed decision, `record` obeys a grant (#894, #895, #899) | they are enforced by `update_ref` and the commands, so a server that moves a ref through the same functions has them | **[read]** |
+| `http.server`, `tls` (server and client), `http.client` | a server loop with streamed request bodies (up to 1 GiB measured), HTTPS, a non-blocking client | they are **packages**: 1,998 lines (`http-server`), 11,488 in 13 files (`tls`), 3,101 in 3 files (`http-client`), and the compiler's closure is 199 files and 120,359 lines that import none of them | **[measured]** (`wc -l packages/*/*.cho`, and the files of `compiler/cancho.files`) |
+| the CLI's authority | `cli.run` takes `Io`, `Args`, `Fs`, `Exec` and `Clock`; it has **no `Net`** | a network call from the CLI needs `net_out` in the CLI's authority, which every program that links it then reports | **[read]** (`compiler/cli.cho:81`) |
+| precedent for the network through another program | `lock --git URL` runs `git` through `Exec("")` (`cliorigin.cho`); the CLI reaches a repository on the network without having a socket | the other program is outside the CLI's authority report and is not hermetic | **[read]** |
+| what a server costs | 5.6 microseconds of CPU a request plain and 23.4 over TLS 1.3 (`examples/api`, `https_hello`, one core, CI's x86-64); uploads streamed at 142 MiB/s with SHA-256 at both ends, 83 MB/s over TLS | | **[read]** (`docs/http-server.md` 11.7, 11.8, 12) |
+
+So the transport is cheap and exists as packages; **what does not exist is the protocol, and a place for the network code in the CLI**. The first is
+this document's work. The second is a decision (section 6).
+
+## 2. The claim that sets the shape: one request a move, not one an object
+
+A change is three objects (a blob a file, a tree, the change). **[measured]** In a repository of 1,000 one-file changes the objects are 1,000 blobs of
+about 4 bytes (3,890 in all), 1,000 trees of 78 bytes and 1,000 changes of 334 bytes on average (416,541 bytes). A first push of 4,004 changes into an empty store through the path
+remote takes 4.8 s, 1.2 ms a change, which is the copying and hashing and not the transport.
+
+**[computed]** With a round trip of r (an **assumption**, not measured here: 1 ms on a LAN, 20 ms across a region), asking for objects one at a time costs
+3 r for each change, 1,000 changes 3,000 r: 3 s at 1 ms and **60 s at 20 ms**, before the 1.2 s of copying. One pack in one request costs r plus the
+copying (the body at 83 MB/s over TLS is 5 ms for 416 KB): about 1.2 s at either. A pipelined client closes part of that gap and not the rest, and it needs
+the client's own flow control. **[decision]** The unit of a move is a **pack** (many objects in one body), never an object a request.
+
+## 3. The shape of the protocol (version 1)
+
+A resource tree under `/vcs/v1/`, HTTP/1.1, bodies binary. The server is a thin gateway on the store: each verb calls what the path remote calls
+(`vcsstore.put`, `vcsstore.update_ref`, `vcsrepo.history_new`), so every rule of section 23 and every gate holds with no second copy of it.
+
+| verb | request | answer |
+|---|---|---|
+| `GET /vcs/v1/refs` | | one line a ref, `heads/main ID`, `tags/v1 ID`, sorted; header `Cancho-Vcs: 1` and the limits (`Cancho-Max-Pack`) |
+| `POST /vcs/v1/have` | the ids the client offers, one a line (section 4) | the ids among them the server holds, one a line, in the order asked |
+| `POST /vcs/v1/objects` | a **pack** | `{"ok":true,"stored":{"blobs","trees","changes"}}`; repeatable and resumable: it moves no ref |
+| `POST /vcs/v1/ref?branch=B&expect=ID\|absent&to=ID` | empty | the ref moved by compare-and-swap, after the server has checked that `to` has its whole history; `ref-moved`, `remote-diverged`, `unknown-object` and the store's own refusals as in section 23 |
+| `POST /vcs/v1/fetch?branch=B` | the ids the client has (the `have` offers that were held) | a **pack** of what the client lacks, oldest first, chunked, header `Cancho-Head: ID` |
+
+`push` is `refs`, `have`, `objects` (one or several), then `ref`: **objects first, the ref last**, which is the crash safety of section 23 as a protocol, so an
+interrupted push leaves objects and no ref, `verify` ok, and the next push sends what is still missing. `pull` is `refs`, `fetch`, and the client moves its own ref
+as the path remote's `pull` does (the working files too, #1015). `remote fetch` is `refs` and `fetch` for every branch.
+
+**A pack** is `CVP1`, then records `kind (1 byte) length (4 bytes, big-endian) bytes`, and a record of kind 0 and length 0 at the end. Kinds: 1 blob, 2 tree,
+3 change, 4 attestation (section 8). **No id is on the wire:** the receiver puts each object and gets its id from the store's own hash, so a pack cannot say
+that bytes are an object they are not. **[computed]** from the sizes above, the framing is 5 bytes an object: 15,000 bytes on 416,541 (3.6%); with the 64-hex id
+of the path remote's files it would be 207,000 (50%) and the receiver would still have to hash to check.
+
+**What the receiver enforces itself, because `history_new` relies on it** (#1016: a store that has a change has its history): before it puts a change it checks that
+the change's parents and tree are held, and before it puts a tree that its blobs are. A pack that breaks the order is refused `unknown-object` with the id,
+whole objects already put stay (they are sound), and the ref does not move. The sender's word is never what keeps the store closed.
+
+**Refusals** carry the tag and the fields of `docs/vcs-cli.md` section 17 in a JSON body, and the status says the class: 401 and 403 (section 5), 404
+`unknown-branch`, 409 `ref-moved` and `remote-diverged`, 413 `pack-too-large` (the limit in the body), 422 `bad-pack` (not `CVP1`, a record that is cut short, a length over
+the limit, an unknown kind) and `unknown-object`, 503 when the store is locked. **No input reaches a panic:** the decoder is bounded by the limit before it allocates.
+
+## 4. Finding what the receiver lacks in one round trip
+
+The path remote asks the receiver about each step of the walk. A round trip a step is the per-object cost of section 2 again. **[decision]** The sender
+**offers** ids of its own history, newest first, at offsets 0, 1, 2, 4, 8, ... back from the tip and the root, in one `have`; the receiver says which it holds;
+the sender walks its history (it has all of it) stopping at the first offered id that was held and sends everything before it. An offered id that was **not**
+sampled may be held too, so the sender may send objects the receiver has: that is harmless (`put` leaves a name that is there alone) and bounded.
+
+**[computed]** Model: a linear history, the receiver holds all but the newest k changes, the offers as above. The sender sends the changes down to the first held
+offer. For histories of 1,000, 4,000 and 100,000 changes, k from 1 to 200 and then up to 50,000: **12, 14 and 19 ids offered (768 to 1,216 bytes), and the sender
+sends at most 1.98 times the k that are new** (worst at k = 129), never more than twice. A history with merges is **not modelled**; it can only offer more ids on each
+side of the join, and the bound for it is a thing to measure in the first slice (section 7, S1), not to claim here.
+
+For `fetch` the same offers come from the client's own history and the server does the walk.
+
+## 5. Who may do what
+
+**[read]** `docs/vcs-agent-first.md` P6: the store never asks an agent for a secret; a key is named by path. So a request is **signed, not bearer-tokened**: the agent's
+Ed25519 key (the `keys` of section 11, the one that signs attestations) signs
+
+    METHOD \n path-and-query \n date \n SHA-256 of the body
+
+in headers `Cancho-Key` (the public key), `Cancho-Date` (seconds since the epoch) and `Cancho-Signature`. The server refuses a date more than 60 seconds from its
+clock (`stale-request`, 401), a key it does not know (`unknown-key`, 401), and a key whose rights do not cover the branch (`not-granted`, 403). The body hash binds the
+pack, the path binds the branch and the `expect`, so a captured request cannot be replayed on another ref, and the same request inside its minute moves a ref
+only to the value it already has (a `ref` request with an `expect` is a compare-and-swap, so a replay after it lost its race is `ref-moved`).
+
+**[decision]** What a key may do is a **capability token** of `cancho-token` (`alpibrusl/cancho-token`, `docs/spec.md`), not a rights file. The token is a chain of Ed25519 blocks;
+whoever holds the last block's key can append a narrower block offline, and something is allowed only if every block allows it. It travels in a header `Cancho-Token`
+beside the three above. The signature proves the caller holds the token's last key; the token says what that key may do. So an agent can hand a sub-agent "write
+`agent-7/*`, for an hour" without the server's owner editing anything.
+
+* **Principal** is the agent's public key (or all zeros: any). **Scope** is a pattern matched against the branch. **Expiry** is the token's.
+* **Kinds.** The vcs asks cancho-token for a range of its own, **64 to 79** (`spec.md` section 5 gives 0-15 to cancho-db, 16-63 to cancho-os, and 64-255 "not given
+  out"), so a database's or a board's token is malformed to the vcs and the reverse. Effects: 64 `read`, 65 `write` (target: a path pattern, the grant of section 18, `*` for any),
+  66 `delete` (a path pattern), 67 `move-branch`. `refs`, `have` and `fetch` need `read`; `objects` needs a `write`; `ref` needs `move-branch` and a scope
+  matching the branch. The kinds are fixed here before S4 is built, and added to cancho-token's `docs/spec.md` section 5 in the same change.
+* **Patterns are cancho-token's:** a trailing `*` only. The `--grant` rule of section 18 allows one `*` anywhere; a token is stricter, so a grant that needs a middle `*` cannot be
+  delegated by token. To be measured before S4 is called done: every pattern in `tests/commands/vcs_*` that a token has to express.
+* **The root** is a key in `.cancho/vcs/serve/root` (a public key only: the store holds no secret, P6). **Revocation** is a file `.cancho/vcs/serve/revoked` of token ids (prefix ids, so
+  revoking a token revokes what was attenuated from it). Refusals: `token-revoked` (403), `token-expired` (401), `chain-invalid` (401), `not-granted` (403).
+* **TLS is required** for any address but loopback: the signature authenticates the request, TLS keeps the pack private. Everything else is the store's: a branch in `gate mode merge`,
+  a protected branch, a budget, are refused by `update_ref` the same way for a pusher over HTTP as for a person at the machine. A token narrows a caller and never widens the repository's rules.
+
+**Is Ed25519 safe against a quantum computer?** No: Shor's algorithm breaks it, and SHA-256 is only halved (Grover), which is enough. What is exposed is **forgery at attack time**, not "harvest now,
+decrypt later" (that is the confidentiality of the TLS key exchange, and `packages/tls` already offers the X25519MLKEM768 hybrid, with `std/mlkem.cho`). A signed request is good for 60 seconds, so a later
+break forges nothing in it. The long-lived exposures are the **root key**, a token with a far expiry, and the **attestations' signatures kept in history**. `std` has no ML-DSA or SLH-DSA, and the token format is
+shared with cancho-db and cancho-os with Ed25519's bytes fixed, so S4 keeps Ed25519 and does three things: tokens carry a short expiry by default; the domain string's `v1` is the place for a `v2` block
+(ML-DSA, or Ed25519 and ML-DSA both) without changing the protocol here; and the choice is revisited when `std` has ML-DSA. A change to a longer-lived scheme is cancho-token's decision, not this document's.
+
+**Does cancho-token make a cycle?** Not in the build, and this is how it stays so. `src/token.cho` is one file that imports only `std.bytes`, `std.crypto` and
+`std.ed25519`, all of which the compiler already has. cancho-token's own build needs a compiler and names one by revision (`cancho.toml`: `cancho = "431f762..."`). The vcs would take
+`token.cho` **as a copy at a named revision**, never from the network at build time: so the compiler at revision R contains token revision T, and token's
+tests run against compiler revision C, older than R. Nothing refers to a later revision of either. The gate checks that the copy equals revision T (a recorded SHA-256), as it checks the seed. What
+would make a cycle is a token that pins "the latest compiler", or a compiler that fetches "the latest token"; neither is done. The cost is real and separate: 491 lines more in a closure
+of 199 files, and a change to the token format is two pull requests (token, then the copy). Until S4 the compiler imports nothing from it.
+
+## 6. Where the network code lives (decision 1)
+
+The packages are not in the compiler's closure and the CLI has no `Net` (section 1). Three ways, with what each costs:
+
+| | **A. in the CLI** | **B. the protocol over stdin and stdout, a transport outside** | **C. `curl` through `Exec`** |
+|---|---|---|---|
+| what is written | `tls`, `http-client` and `http-server` brought into `compiler/` (about 16,600 lines, at least nine files under the 2,000-line budget) and `Net` added to `cli.run` | `vcsproto` (section 3 as a function from request bytes to response bytes) and `vcs serve --stdio`; the transports are separate | `vcsproto` and a client that runs `curl` |
+| authority of `cancho` | the CLI's authority report gains `net_out` and `net_in` | none added | `Exec("")`, as `lock --git` has today |
+| reaches a remote how | built in | `ssh host cancho vcs serve --stdio`, a container exec, `socat`, or the HTTP server of S2 in front | `curl` must be installed and trusted |
+| hermetic, testable with no network | the loopback tests need a port | **yes: a pipe** | no |
+| bootstrap and release cost | stage 2 and 3 grow with 16,600 lines of crypto | none | none |
+
+**Recommendation: B first.** The protocol is the same bytes whatever carries them, so it is built and tested once with no socket (a test is a shell pipe, as `vcs_share`
+is two directories); an HTTP server (S2) is a program that feeds a request to `vcsproto` and writes its answer, which is the shape `http.server`'s byte-fed mode was made
+for; the CLI gets a client in S3 **only if** the person picks A, and C is what can be had the same day at the price of a program the CLI does not control. A is the product
+the issue pictures; B is how to get there without putting 16,600 lines of TLS into the compiler's bootstrap before the protocol is known to be right.
+
+## 7. Slices, and what each passes
+
+The gates are fixed here, before any number exists.
+
+| slice | built | passes when |
+|---|---|---|
+| **S1** `vcsproto` and `vcs serve --stdio` | the pack encoder and decoder, `refs`, `have`, `objects`, `ref`, `fetch` as functions over the store; one request on stdin, one response on stdout | (1) a push of one change to a store of 4,000 is three requests and sends at most twice the new changes plus 5 bytes an object; (2) a first push of 1,000 changes through it is at most twice the path remote's time; (3) a pack cut at every byte offset of a real one is refused `bad-pack` with the store unchanged and `verify` ok; (4) a pack whose change names a missing tree or parent is refused `unknown-object`, and a change whose tree is not the tree in the pack is refused; (5) two pushers to one ref: exactly one wins; (6) a history with merges: the offered ids and the sent changes measured, and the claim of section 4 corrected here if it is false |
+| **S2** an HTTP server | `http.server` (plain, then TLS through its byte-fed mode) feeding `vcsproto` | the same transcripts through a socket; 1,000 concurrent idle connections cost a slot each; a body over the limit is 413 before it is read |
+| **S3** a client | `push URL`, `pull URL`, `remote add --url`, `clone URL`, which in B is `--via COMMAND` | the transcripts of `vcs_share`, `vcs_fetch` and `vcs_clone` pass with a URL where a path is |
+| **S4** the signature | section 5 | a request unsigned, stale, signed by another key, on a branch the key cannot write, or with its body changed after signing is refused and writes nothing |
+| **S5** attestations | kind 4 records and the chain refs, as `carry` does | `vcs_share_attest` passes with a URL |
+
+## 8. What is not here
+
+* **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.
+* **The GitHub bridge** (`mirror`, `pull --from-git`) is the other half of V4 and is not this: `export-git` stays the one-way mirror.
+* **Shallow clones, partial packs by path, resumption of a download.** A pack is whole; an upload is resumable because `objects` moves no ref.
+* **A hosting product** (users, a web page, a pull request form). The proposals of section 25 are in the store and travel as refs once there is a verb for them.
+
+## 9. Decisions (taken)
+
+1. **Where the network code lives** (section 6): **B** (the protocol over stdin and stdout first; the HTTP server and the client after), or **A** (in the CLI, with `Net` in its authority), or **C** (`curl`). Recommended: **B**, then A if the CLI is to speak HTTP by itself.
+2. **Signed requests with the agent's own key** (section 5), against a bearer token in an environment variable. Recommended: signed, because a token is a secret the store would be asked to hold, and P6 says it never does.
+3. **The unit is a pack, with no ids on the wire** (sections 2 and 3). Recommended; the alternative (a request for each object) is measured to cost 60 s a thousand changes at a 20 ms round trip, an assumption.
+
+**Taken, in this order:** 1. **B**. 2. **Signed requests**, no bearer secret. 3. **A pack with no ids on the wire**. 4. **Rights are cancho-token capability tokens** (section 5), vcs kinds 64-79, a copy of `token.cho` at a named revision.
