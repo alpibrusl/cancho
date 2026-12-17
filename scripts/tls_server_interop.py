@@ -138,6 +138,14 @@ class Server:
                     return None
                 self.cond.wait(left)
 
+    def conns_after(self, since, settle=1.0):
+        """Every `conn` line after line `since`: the first waited for, then `settle` seconds for the ones that follow."""
+        if self.next_conn(since) is None:
+            return []
+        time.sleep(settle)
+        with self.cond:
+            return [l for l in self.lines[since:] if l.startswith("conn ")]
+
     def mark(self):
         with self.cond:
             return len(self.lines)
@@ -171,9 +179,10 @@ def groups_for(group, retry):
     return f"P-521:{group}" if retry else group
 
 
-def check(server, since, want_suite, want_group, retry, sni, alpn, tag="ok"):
-    """None when the server's line for the connection says what the row asked for, else what it says."""
-    line = server.next_conn(since)
+def check(server, since, want_suite, want_group, retry, sni, alpn, tag="ok", line=None):
+    """None when the server's line for the connection says what the row asked for, else what it says. `line` is the
+    line to judge when the caller chose it (a browser opens connections it never uses, `tls_browser_interop.py`)."""
+    line = line or server.next_conn(since)
     if line is None:
         return "no line from the server"
     f = line.split()
