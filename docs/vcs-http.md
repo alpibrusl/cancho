@@ -168,7 +168,7 @@ Three things the measuring corrected, in the places they were wrong:
 
 * **The order of a pack.** `vcsrepo.history` takes the greatest (time, id) first, and a pack (or a copy) that is that order reversed is **not** parents before children when a merge's parents have equal or crossed times:
   the first pack of the 241-change history was refused `unknown-object` by its own receiver. A pack now orders the changes itself (`vcspack.oldest_first`: a change after those of its parents that are in the set). The path
-  remote's `copy_closure` takes the same order and has the same weakness (the invariant "a store that has a change has its history" can fail if a copy is cut short in a history with merges): filed as its own issue, not
+  remote's `copy_closure` takes the same order and has the same weakness (the invariant "a store that has a change has its history" can fail if a copy is cut short in a history with merges): filed as #1075, not
   fixed in this change.
 * **`fetch` found what is new by walking the whole history twice**: 264 ms at 4,000 changes, growing with the history. It now stops at the ids the client says it holds (`vcsrepo.history_stop`): 19 ms at 4,000, which is
   the process's start. The cost is the changes that are new.
