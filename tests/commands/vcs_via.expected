@@ -1,0 +1,387 @@
+== V1 push to an empty repository
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": null,
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_b.sh",
+  "to": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+}
+exit 0
+requests: 4
+== V1 verify the remote
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 1,
+    "change": 1,
+    "tree": 1
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== V2 push again
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_b.sh",
+  "to": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+}
+exit 0
+requests: 1
+== V3 push with a wrong --expect
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "current": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+    "expected": "0000000000000000000000000000000000000000000000000000000000000000",
+    "message": "`heads/main` is at d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f, not where it was expected",
+    "ref": "heads/main",
+    "tag": "ref-moved"
+  }
+}
+exit 1
+== V3 push with the right --expect
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_b.sh",
+  "to": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70"
+}
+exit 0
+requests: 4
+== V3 log of the remote
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+      "intent": {
+        "prompt": "second"
+      },
+      "parents": [
+        "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+      ],
+      "subject": "second",
+      "time": 200,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f",
+      "intent": {
+        "prompt": "base"
+      },
+      "parents": [],
+      "subject": "base",
+      "time": 100,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== V3 verify the remote
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 2,
+    "change": 2,
+    "tree": 2
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== V4 push to a remote that has diverged
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the remote branch has changes the local branch lacks: a move is a fast-forward only",
+    "current": "9d83a792aa06b80f9780e2ba6affe3f2aa2b706e3b6916d8dae841648755b68d",
+    "tag": "remote-diverged"
+  }
+}
+exit 1
+== V5 pull into a new repository
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":2,"changes":2,"trees":2},
+  "from": null,
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_b.sh",
+  "to": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "working_copy": "updated"
+}
+exit 0
+requests: 2
+== V5 status before restore
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "ok": true
+}
+exit 0
+== V5 status after restore
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "ok": true
+}
+exit 0
+== V5 pull again
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_b.sh",
+  "to": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70"
+}
+exit 0
+== V5 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 2,
+    "change": 2,
+    "tree": 2
+  },
+  "ok": true,
+  "refs": 1,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== V6 a command that is not there
+cannot start the program
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "the command did not answer",
+    "via": "/nonexistent/serve",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== V6 no such local branch
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "there is no such branch to take the change from",
+    "branch": "feature",
+    "tag": "unknown-branch"
+  }
+}
+exit 1
+== V6 no such remote branch
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "there is no such branch to take the change from",
+    "branch": "feature",
+    "tag": "unknown-branch"
+  }
+}
+exit 1
+== V6 bad branch name
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "that is not a branch name",
+    "name": "bad name",
+    "tag": "bad-ref-name"
+  }
+}
+exit 1
+== V6 missing branch
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "`--via COMMAND` takes the branch and no path",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== V6 pull takes no --expect
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "`--expect` is the id the remote branch is at, or `absent`, and only `push` takes it",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== V6 bad --expect
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "`--expect` is the id the remote branch is at, or `absent`, and only `push` takes it",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== V6 a path and a via
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "message": "`--via COMMAND` takes the branch and no path",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== V7 pull with edits in the working copy
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "the branch pulled is the one checked out and its files have edits: record or restore them first",
+    "paths": [
+      "f.txt"
+    ],
+    "tag": "dirty-working-copy"
+  }
+}
+exit 1
+== V7 pull with a clean working copy
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":2,"changes":2,"trees":2},
+  "from": "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70",
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_b.sh",
+  "to": "caee084a17c254f5d513621f6a0a5c4dcd663dbb01bc9a345027659c9ccba41c",
+  "working_copy": "updated"
+}
+exit 0
+== V7 the file followed the branch
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "caee084a17c254f5d513621f6a0a5c4dcd663dbb01bc9a345027659c9ccba41c",
+  "ok": true
+}
+exit 0
+== V8 pull into a branch that has a change of its own
+{
+  "command": "pull",
+  "ok": false,
+  "refused": {
+    "message": "the local branch has changes the remote lacks: a move is a fast-forward only",
+    "current": "b7607ee621effe0a34f2a39bcdef3af12fe562de5da01498298063fbf024280e",
+    "tag": "remote-diverged"
+  }
+}
+exit 1
+setup requests: 4
+== V9 push a new branch
+{
+  "branch": "next",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": null,
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_e.sh",
+  "to": "3a5fac6922c5b0b6554f29cd8bef9b2765ed967067e924180b327d21e9226657"
+}
+exit 0
+requests: 4
+== V9 log of the remote branch
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "3a5fac6922c5b0b6554f29cd8bef9b2765ed967067e924180b327d21e9226657",
+      "intent": {
+        "prompt": "fifth"
+      },
+      "parents": [
+        "caee084a17c254f5d513621f6a0a5c4dcd663dbb01bc9a345027659c9ccba41c"
+      ],
+      "subject": "fifth",
+      "time": 610,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "caee084a17c254f5d513621f6a0a5c4dcd663dbb01bc9a345027659c9ccba41c",
+      "intent": {
+        "prompt": "fourth"
+      },
+      "parents": [
+        "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42"
+      ],
+      "subject": "fourth",
+      "time": 340,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "4e9e8dd0656830835935b398c767a15905a7d1b5bbf59eea2c36caedb8561d42",
+      "intent": {
+        "prompt": "third"
+      },
+      "parents": [
+        "af8668ac22e2ada2ef431769ba349f60d19e7758e1316a8e01a1a03b99860f70"
+      ],
+      "subject": "third",
+      "time": 310,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== V9 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 5,
+    "change": 5,
+    "tree": 5
+  },
+  "ok": true,
+  "refs": 2,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0

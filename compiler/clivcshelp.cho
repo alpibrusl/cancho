@@ -67,10 +67,10 @@ fn row(n: int) -> [] &static [byte] {
         return "Rw\tswitch\t<branch> [--create] [--detach] [--keep] [--discard] [--dry-run]\tmove to a branch or a change";
     }
     if n == 17 {
-        return "Rw\tpush\t<path|remote> <branch> [--expect <id|absent>] [--time <seconds>]\tsend a branch to another repository on this machine, by path or by the name of a remote";
+        return "Rw\tpush\t<path|remote> <branch> [--expect <id|absent>] [--time <seconds>] | --via <command> <branch> [--expect <id|absent>] [--time <seconds>]\tsend a branch to another repository: on this machine, by path or by the name of a remote, or behind a command that runs `serve --stdio`";
     }
     if n == 18 {
-        return "Rw\tpull\t<path|remote> <branch> [--time <seconds>]\ttake a branch from another repository on this machine, by path or by the name of a remote";
+        return "Rw\tpull\t<path|remote> <branch> [--time <seconds>] | --via <command> <branch> [--time <seconds>]\ttake a branch from another repository: on this machine, by path or by the name of a remote, or behind a command that runs `serve --stdio`";
     }
     if n == 19 {
         return "Rw\tgate set\t<branch> --exec <path> [--arg <text>]... [--env <name=value>]... [--timeout <seconds>] [--output-limit <bytes>] [--name <gate>] [--mode <record|merge>]\tthe program that must pass before the branch moves";
