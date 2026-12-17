@@ -225,6 +225,9 @@ fn row(n: int) -> [] &static [byte] {
     if n == 69 {
         return "Rw\tclone\t<path> <dir> [--branch <name>] [--time <seconds>]\tmake a repository from another on this machine: its branches as remotes/origin/BRANCH, one local branch, its files written";
     }
+    if n == 70 {
+        return "Rw\tserve\t--stdio [--time <seconds>]\tanswer one request of the remote protocol (docs/vcs-http.md) read from standard input, the response on standard output; the transport carries the bytes";
+    }
     return "";
 }
 

@@ -149,6 +149,34 @@ The gates are fixed here, before any number exists.
 | **S4** the signature | section 5 | a request unsigned, stale, signed by another key, on a branch the key cannot write, or with its body changed after signing is refused and writes nothing |
 | **S5** attestations | kind 4 records and the chain refs, as `carry` does | `vcs_share_attest` passes with a URL |
 
+### 7.1 S1, built (`vcspack.cho`, `vcsproto.cho`, `vcs serve --stdio`)
+
+`vcs serve --stdio [--time SECONDS]` reads one request from standard input and writes one response (`vcsproto.handle` is a function from request bytes to response bytes, so the HTTP server of S2 calls it
+unchanged). The transcript test is `tests/commands/vcs_proto.sh`: its client is shell, which asks `fetch` of one store, posts the pack to `objects` of another and moves the ref with `ref`. What was
+measured against the pass rules of the table above (x86-64 container, one run each, so the times have the noise of a shared machine):
+
+| rule | result |
+|---|---|
+| (1) a push of one change to a store of 4,000 | **three requests** (`fetch` 19 ms, `objects` 21 ms, `ref` 21 ms); a pack of 3 objects and 1,951 bytes, of which 15 are framing (0.8%): one change, its tree and the one blob that changed. The path remote's `push` of the same change is 25 ms |
+| (2) the first push of 1,000 and of 4,000 changes | 1.9 s and 8.8 s through the protocol, 1.5 s and 9.6 s by the path remote: **0.9 to 1.4 times** (the pack is 1.93 MB and 7.80 MB: a tree of 20 files is 1.5 KB a change). `objects` is the cost: it hashes and writes every object, as the path remote's copy does |
+| (3) a pack cut at every byte offset | all 523 lengths of a real pack refused `bad-pack`, **0 objects added** (the framing is checked before anything is put), `verify` ok |
+| (4) a missing parent or tree | a change whose parent is not held: `unknown-object`; a change whose tree is not held: `unknown-object`, 0 objects in the store. Objects that come before the change in the pack stay (sound, no ref names them) |
+| (5) two pushers at once | two `ref` requests from the same `expect` to two different held changes: **one won, one `ref-moved`** |
+| (6) a history with merges | 60 merge rounds (241 changes, imported from git): after the receiver held 20, 60, 123, 200 and 234 of them the server sent **exactly the new 20, 60, 123, 200 and 234** (the receiver's tip was among the 6 to 11 ids offered). The claim of section 4 (at most 1.98 times the new) is about a receiver whose tip the sender does not hold, which needs a client: it is measured in S3, not claimed here |
+
+Three things the measuring corrected, in the places they were wrong:
+
+* **The order of a pack.** `vcsrepo.history` takes the greatest (time, id) first, and a pack (or a copy) that is that order reversed is **not** parents before children when a merge's parents have equal or crossed times:
+  the first pack of the 241-change history was refused `unknown-object` by its own receiver. A pack now orders the changes itself (`vcspack.oldest_first`: a change after those of its parents that are in the set). The path
+  remote's `copy_closure` takes the same order and has the same weakness (the invariant "a store that has a change has its history" can fail if a copy is cut short in a history with merges): filed as #1075, not
+  fixed in this change.
+* **`fetch` found what is new by walking the whole history twice**: 264 ms at 4,000 changes, growing with the history. It now stops at the ids the client says it holds (`vcsrepo.history_stop`): 19 ms at 4,000, which is
+  the process's start. The cost is the changes that are new.
+* **A pack sent every blob of every tree**: 20 blobs for a one-line change. It sends the blobs a parent's tree does not have (the receiver holds the parent, in the pack or in its own history).
+
+Where this differs from section 3 as written: the response of `fetch` has a `Content-Length`, not chunked encoding (there is no connection to stream on over stdio; S2 chunks it); and `ref` moves a branch only, `heads/B`
+(tags are listed by `refs` and are not moved yet).
+
 ## 8. What is not here
 
 * **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.

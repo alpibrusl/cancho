@@ -1,0 +1,439 @@
+edition 12;
+module selfhost.vcsproto;
+
+// vcsproto.cho -- the protocol of the HTTP remote, version 1 (#893, `docs/vcs-http.md` sections 3 and 4): one request in, one response out, over the store, with no network in it. A transport (`vcs serve
+// --stdio` here, an HTTP server and ssh later) only carries the bytes; every rule is the store's.
+//
+//   handle(heap, vcs, scratch, request, now) -> the response, as the bytes of an HTTP/1.1 response
+//
+//     GET  /vcs/v1/refs                       `heads/NAME ID` and `tags/NAME ID`, one a line
+//     POST /vcs/v1/have                       ids one a line -> the ids the store holds as changes, in the order asked
+//     POST /vcs/v1/objects                    a pack (`vcspack.cho`) -> {"ok":true,"stored":{"blobs","changes","trees"}}; no ref moves
+//     POST /vcs/v1/ref?branch=B&expect=ID|absent&to=ID   the branch moved by compare-and-swap to a change the store holds with its history, a fast-forward
+//     POST /vcs/v1/fetch?branch=B             the ids the client has, one a line -> a pack of the changes of B the client lacks, header `Cancho-Head: ID`
+//
+// Refusals are JSON `{"ok":false,"refused":{"message","tag"}}` with a status of the class (section 3): 400 `bad-request`, `bad-ref-name`; 404 `not-found`, `unknown-branch`; 405 `bad-method`; 409
+// `ref-moved`, `remote-diverged`; 413 `pack-too-large`; 422 `bad-pack`, `unknown-object`; 403 and 500 for the store's own tags.
+
+import std.buffer;
+import std.bytes;
+import std.http;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.jsonwrite;
+import selfhost.projfile;
+import selfhost.vcsclaim;
+import selfhost.lexcore as lc;
+import selfhost.vcsobj;
+import selfhost.vcspack;
+import selfhost.vcsrepo;
+import selfhost.vcsshareatt;
+import selfhost.vcsstore;
+
+// The largest pack an `objects` request may carry (section 3).
+pub fn max_pack() -> [] int {
+    return 67108864;
+}
+
+// A response: the head, then the body.
+fn reply[&h, &c, &b, &e](heap: &!h Heap, status: int, content_type: &c [byte], body: &b [byte], extra: &e [byte]) -> [heap] buffer.Buffer {
+    let head = http.respond_head_with(heap, buffer.empty(heap, 256 + len(body)), status, content_type, len(body), false, extra);
+    return buffer.append(heap, head, body);
+}
+
+// A refusal: its status, its tag and its message.
+fn refuse[&h, &t, &m](heap: &!h Heap, status: int, tag: &t [byte], message: &m [byte]) -> [heap] buffer.Buffer {
+    var b = buffer.push(heap, buffer.empty(heap, 192), byte_of(123));
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, true, "ok"), "false");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "refused"), byte_of(123));
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, true, "message"), message);
+    b = jsonwrite.string(heap, vcsrepo.member(heap, b, 2, false, "tag"), tag);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    b = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    var out = buffer.empty(heap, 0);
+    borrow b as &bb in {
+        out = projfile.replaced(heap, out, reply(heap, status, "application/json", buffer.bytes(bb), ""));
+    }
+    buffer.drop(heap, b);
+    return out;
+}
+
+// A refusal that names an id.
+fn refuse_id[&h, &t, &m, &i](heap: &!h Heap, status: int, tag: &t [byte], message: &m [byte], id: &i [byte]) -> [heap] buffer.Buffer {
+    var text = buffer.append(heap, buffer.empty(heap, 96), message);
+    text = buffer.append(heap, buffer.append(heap, text, ": "), id);
+    var out = buffer.empty(heap, 0);
+    borrow text as &tb in {
+        out = projfile.replaced(heap, out, refuse(heap, status, tag, buffer.bytes(tb)));
+    }
+    buffer.drop(heap, text);
+    return out;
+}
+
+// A store's own refusal, from its status.
+fn failed[&h](heap: &!h Heap, status: int) -> [heap] buffer.Buffer {
+    var code = 403;
+    if status == 3 || status == 10 || status == 11 {
+        code = 500;
+    }
+    if status == 14 || status == 15 {
+        code = 409;
+    }
+    return refuse(heap, code, vcsstore.tag(status), "the store refused the request");
+}
+
+fn json_reply[&h, &b](heap: &!h Heap, body: &b [byte]) -> [heap] buffer.Buffer {
+    return reply(heap, 200, "application/json", body, "");
+}
+
+// The raw text of the query parameter `key` of `query` (an empty text when it is not there).
+fn param[&q, &k](query: &q [byte], key: &k [byte]) -> [] &q [byte] {
+    let (from, to) = http.query_value(query, key);
+    if from < 0 {
+        return query[0..0];
+    }
+    return query[from..to];
+}
+
+// Whether `body` is ids, one to a line (each ended by a line feed), and how many.
+fn id_lines[&b](body: &b [byte]) -> [] int {
+    var at = 0;
+    var n = 0;
+    while at < len(body) {
+        if at + 65 > len(body) || !vcsobj.is_id(body[at..at + 64]) || body[at + 64] != byte_of(10) {
+            return 0 - 1;
+        }
+        n = n + 1;
+        at = at + 65;
+    }
+    return n;
+}
+
+fn refs_reply[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 256);
+    var bad = 0;
+    let heads = vcsstore.list_refs(heap, vcs, "heads");
+    let (hb, hs, he) = vcsstore.parts(heads);
+    let tags = vcsstore.list_refs(heap, vcs, "tags");
+    let (tb, ts, te) = vcsstore.parts(tags);
+    if hs != 0 {
+        bad = hs;
+    } else if ts != 0 {
+        bad = ts;
+    } else {
+        borrow hb as &h1 in {
+            out = buffer.append(heap, out, buffer.bytes(h1));
+        }
+        borrow tb as &t1 in {
+            out = buffer.append(heap, out, buffer.bytes(t1));
+        }
+    }
+    buffer.drop(heap, hb);
+    buffer.drop(heap, tb);
+    if bad != 0 {
+        buffer.drop(heap, out);
+        return failed(heap, bad);
+    }
+    var answer = buffer.empty(heap, 0);
+    borrow out as &ob in {
+        answer = projfile.replaced(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), "Cancho-Vcs: 1\r\nCancho-Max-Pack: 67108864"));
+    }
+    buffer.drop(heap, out);
+    return answer;
+}
+
+fn have_reply[&h, &d, &s, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], body: &b [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    if id_lines(body) < 0 {
+        return refuse(heap, 400, "bad-request", "the body is ids, one to a line");
+    }
+    var out = buffer.empty(heap, 128);
+    var at = 0;
+    while at < len(body) {
+        let id = body[at..at + 64];
+        if vcsshareatt.holds(heap, vcs, scratch, "change", id) {
+            out = buffer.push(heap, buffer.append(heap, out, id), byte_of(10));
+        }
+        at = at + 65;
+    }
+    var answer = buffer.empty(heap, 0);
+    borrow out as &ob in {
+        answer = projfile.replaced(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), ""));
+    }
+    buffer.drop(heap, out);
+    return answer;
+}
+
+fn objects_reply[&h, &d, &s, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], body: &b [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] buffer.Buffer {
+    if len(body) > max_pack() {
+        return refuse(heap, 413, "pack-too-large", "the pack is larger than Cancho-Max-Pack");
+    }
+    let (code, status, errno, changes, trees, blobs) = vcspack.decode(heap, vcs, scratch, body, now);
+    if code == 1 {
+        return refuse(heap, 422, "bad-pack", "the pack is not CVP1 records ending in an end record");
+    }
+    if code == 2 {
+        return refuse(heap, 422, "unknown-object", "a record needs an object the store does not hold, or is not an object");
+    }
+    if code == 3 {
+        return failed(heap, status);
+    }
+    var b = buffer.push(heap, buffer.empty(heap, 128), byte_of(123));
+    b = buffer.append(heap, vcsrepo.member(heap, b, 1, true, "ok"), "true");
+    b = buffer.push(heap, vcsrepo.member(heap, b, 1, false, "stored"), byte_of(123));
+    b = buffer.push_nat(heap, vcsrepo.member(heap, b, 2, true, "blobs"), blobs);
+    b = buffer.push_nat(heap, vcsrepo.member(heap, b, 2, false, "changes"), changes);
+    b = buffer.push_nat(heap, vcsrepo.member(heap, b, 2, false, "trees"), trees);
+    b = buffer.push(heap, jsonwrite.newline(heap, b, 1), byte_of(125));
+    b = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
+    var out = buffer.empty(heap, 0);
+    borrow b as &bb in {
+        out = projfile.replaced(heap, out, json_reply(heap, buffer.bytes(bb)));
+    }
+    buffer.drop(heap, b);
+    return out;
+}
+
+// `heads/BRANCH` as a ref name.
+fn head_name[&h, &b](heap: &!h Heap, branch: &b [byte]) -> [heap] buffer.Buffer {
+    return buffer.append(heap, buffer.append(heap, buffer.empty(heap, 16 + len(branch)), "heads/"), branch);
+}
+
+fn ref_reply[&h, &d, &s, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], query: &q [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] buffer.Buffer {
+    let branch = param(query, "branch");
+    let expect = param(query, "expect");
+    let to = param(query, "to");
+    let name = head_name(heap, branch);
+    var answer = buffer.empty(heap, 0);
+    borrow name as &nb in {
+        if !vcsstore.check_ref_name(buffer.bytes(nb)) || len(branch) == 0 {
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-ref-name", "branch is not a ref name"));
+        } else if !vcsobj.is_id(to) || !(bytes.equal(expect, "absent") || vcsobj.is_id(expect)) {
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "to is an id, and expect an id or absent"));
+        } else if !vcsshareatt.holds(heap, vcs, scratch, "change", to) {
+            answer = projfile.replaced(heap, answer, refuse_id(heap, 422, "unknown-object", "the store does not hold the change", to));
+        } else {
+            let top = vcsstore.read_ref(heap, vcs, buffer.bytes(nb));
+            let (cid, cs, ce) = vcsstore.parts(top);
+            borrow cid as &cb in {
+                let current = buffer.bytes(cb);
+                if cs != 0 && cs != 2 {
+                    answer = projfile.replaced(heap, answer, failed(heap, cs));
+                } else if bytes.equal(expect, "absent") && cs != 2 || !bytes.equal(expect, "absent") && !(cs == 0 && bytes.equal(current, expect)) {
+                    answer = projfile.replaced(heap, answer, refuse_id(heap, 409, "ref-moved", "the branch is not where expect says", current));
+                } else if cs == 0 && bytes.equal(current, to) {
+                    answer = projfile.replaced(heap, answer, json_reply(heap, "{\"ok\":true,\"moved\":false}\n"));
+                } else {
+                    var behind = true;
+                    var hs = 0;
+                    if cs == 0 {
+                        let reach = vcsrepo.history_until(heap, vcs, scratch, to, current);
+                        let (rids, rs, re) = vcsstore.parts(reach);
+                        borrow rids as &rb in {
+                            behind = vcsrepo.contains(buffer.bytes(rb), current);
+                        }
+                        buffer.drop(heap, rids);
+                        hs = rs;
+                    }
+                    if hs != 0 {
+                        answer = projfile.replaced(heap, answer, refuse(heap, 422, "unknown-object", "the history of the change is not all in the store"));
+                    } else if !behind {
+                        answer = projfile.replaced(heap, answer, refuse_id(heap, 409, "remote-diverged", "the branch has changes the pushed one lacks", current));
+                    } else {
+                        var kind = vcsstore.expect_id();
+                        if cs == 2 {
+                            kind = vcsstore.expect_absent();
+                        }
+                        let moved = vcsstore.update_ref(heap, vcs, buffer.bytes(nb), kind, current, to, "http", now);
+                        let (mid, ms, me) = vcsstore.parts(moved);
+                        buffer.drop(heap, mid);
+                        if ms != 0 {
+                            answer = projfile.replaced(heap, answer, failed(heap, ms));
+                        } else {
+                            answer = projfile.replaced(heap, answer, json_reply(heap, "{\"ok\":true,\"moved\":true}\n"));
+                        }
+                    }
+                }
+            }
+            buffer.drop(heap, cid);
+        }
+    }
+    buffer.drop(heap, name);
+    return answer;
+}
+
+// The changes of `tip`'s history, newest first, that the walk reaches without passing one of the ids `haves` the store holds: the cost is the changes that are new (`vcsrepo.history_stop`), and the
+// ids that are not held are not asked about by anything but this check.
+fn lacking[&h, &d, &s, &t, &v](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], tip: &t [byte], haves: &v [byte]) -> [heap, dir_read, dir_write, file_read] vcsstore.Object {
+    var held = buffer.empty(heap, 64);
+    var at = 0;
+    while at < len(haves) {
+        if vcsshareatt.holds(heap, vcs, scratch, "change", haves[at..at + 64]) {
+            held = buffer.append(heap, held, haves[at..at + 64]);
+        }
+        at = at + 65;
+    }
+    var ids = buffer.empty(heap, 0);
+    var status = 0;
+    var errno = 0;
+    borrow held as &hb in {
+        let walked = vcsrepo.history_stop(heap, vcs, scratch, tip, buffer.bytes(hb));
+        let (wb, ws, we) = vcsstore.parts(walked);
+        buffer.drop(heap, ids);
+        ids = wb;
+        status = ws;
+        errno = we;
+    }
+    buffer.drop(heap, held);
+    return vcsstore.Object { bytes: ids, status: status, errno: errno };
+}
+
+fn fetch_reply[&h, &d, &s, &q, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], query: &q [byte], body: &b [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    let branch = param(query, "branch");
+    let name = head_name(heap, branch);
+    var answer = buffer.empty(heap, 0);
+    borrow name as &nb in {
+        if !vcsstore.check_ref_name(buffer.bytes(nb)) || len(branch) == 0 {
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-ref-name", "branch is not a ref name"));
+        } else if id_lines(body) < 0 {
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "the body is ids, one to a line"));
+        } else {
+            let top = vcsstore.read_ref(heap, vcs, buffer.bytes(nb));
+            let (tid, ts, te) = vcsstore.parts(top);
+            if ts == 2 {
+                answer = projfile.replaced(heap, answer, refuse(heap, 404, "unknown-branch", "there is no such branch"));
+            } else if ts != 0 {
+                answer = projfile.replaced(heap, answer, failed(heap, ts));
+            } else {
+                borrow tid as &tb in {
+                    let need = lacking(heap, vcs, scratch, buffer.bytes(tb), body);
+                    let (ids, ns, ne) = vcsstore.parts(need);
+                    if ns != 0 {
+                        answer = projfile.replaced(heap, answer, failed(heap, ns));
+                    } else {
+                        borrow ids as &ib in {
+                            let (pack, ps, pe) = vcspack.encode(heap, vcs, scratch, buffer.bytes(ib));
+                            if ps != 0 {
+                                answer = projfile.replaced(heap, answer, failed(heap, ps));
+                            } else {
+                                var extra = buffer.append(heap, buffer.empty(heap, 96), "Cancho-Head: ");
+                                extra = buffer.append(heap, extra, buffer.bytes(tb));
+                                borrow pack as &pb in {
+                                    borrow extra as &eb in {
+                                        answer = projfile.replaced(heap, answer, reply(heap, 200, "application/octet-stream", buffer.bytes(pb), buffer.bytes(eb)));
+                                    }
+                                }
+                                buffer.drop(heap, extra);
+                            }
+                            buffer.drop(heap, pack);
+                        }
+                    }
+                    buffer.drop(heap, ids);
+                }
+            }
+            buffer.drop(heap, tid);
+        }
+    }
+    buffer.drop(heap, name);
+    return answer;
+}
+
+// The response to the request `request` (the bytes read from the transport, head and body).
+pub fn handle[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], request: &r [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] buffer.Buffer {
+    let table = box_slice(heap, http.slots(32), 0);
+    var answer = buffer.empty(heap, 0);
+    borrow mut table as &!tw in {
+        let t = contents(tw);
+        let parsed = http.parse(request, t);
+        if parsed < 0 {
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", http.error_message(http.error_code(parsed))));
+        } else if http.is_chunked(t) {
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "a request body is not chunked in version 1"));
+        } else {
+            let start = http.body_start(t);
+            let want = http.content_length(t);
+            var n = len(request) - start;
+            if want >= 0 {
+                n = want;
+            }
+            if start + n > len(request) || n < 0 {
+                answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "the body is shorter than Content-Length"));
+            } else {
+                let body = request[start..start + n];
+                let method = http.method(request, t);
+                let path = http.path(request, t);
+                let query = http.query(request, t);
+                var post = false;
+                if bytes.equal(method, "POST") {
+                    post = true;
+                }
+                if bytes.equal(path, "/vcs/v1/refs") {
+                    if bytes.equal(method, "GET") {
+                        answer = projfile.replaced(heap, answer, refs_reply(heap, vcs));
+                    } else {
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "refs is a GET"));
+                    }
+                } else if bytes.equal(path, "/vcs/v1/have") {
+                    if post {
+                        answer = projfile.replaced(heap, answer, have_reply(heap, vcs, scratch, body));
+                    } else {
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "have is a POST"));
+                    }
+                } else if bytes.equal(path, "/vcs/v1/objects") {
+                    if post {
+                        answer = projfile.replaced(heap, answer, objects_reply(heap, vcs, scratch, body, now));
+                    } else {
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "objects is a POST"));
+                    }
+                } else if bytes.equal(path, "/vcs/v1/ref") {
+                    if post {
+                        answer = projfile.replaced(heap, answer, ref_reply(heap, vcs, scratch, query, now));
+                    } else {
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "ref is a POST"));
+                    }
+                } else if bytes.equal(path, "/vcs/v1/fetch") {
+                    if post {
+                        answer = projfile.replaced(heap, answer, fetch_reply(heap, vcs, scratch, query, body));
+                    } else {
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "fetch is a POST"));
+                    }
+                } else {
+                    answer = projfile.replaced(heap, answer, refuse(heap, 404, "not-found", "no such resource under /vcs/v1/"));
+                }
+            }
+        }
+    }
+    unbox_slice(heap, table);
+    return answer;
+}
+
+// `serve --stdio [--time SECONDS]`: one request read from standard input, its response written to standard output. The exit status is 0 for an answer of any status (the status is in the response), 1 for a
+// command that was not given `--stdio`.
+pub fn serve_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options, clock: &k Clock) -> [heap, io_read, io_write, args, dir_read, dir_write, file_read, file_write, clock] int {
+    if !clivcsout.flagged(args, "--stdio") {
+        return clivcsout.refused(heap, io, "serve", "`serve` takes `--stdio` in this version: the transport is the caller's", "bad-argument");
+    }
+    var now = clock_unix_ms(clock) / 1000;
+    let (time_at, time_off) = opts.named(args, "--time");
+    if time_at >= 0 {
+        let t = vcsclaim.nat_of(opts.value_of(args, time_at, time_off));
+        if t < 0 {
+            return clivcsout.refused(heap, io, "serve", "`--time` is a number of seconds, not negative", "bad-argument");
+        }
+        now = t;
+    }
+    let request = lc.slurp(heap, io);
+    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+    var answer = buffer.empty(heap, 0);
+    borrow mut scratch as &!sw in {
+        borrow request as &rb in {
+            answer = projfile.replaced(heap, answer, handle(heap, vcs, contents(sw), buffer.bytes(rb), now));
+        }
+    }
+    unbox_slice(heap, scratch);
+    buffer.drop(heap, request);
+    borrow answer as &ab in {
+        buffer.write(io, ab);
+    }
+    buffer.drop(heap, answer);
+    return 0;
+}
