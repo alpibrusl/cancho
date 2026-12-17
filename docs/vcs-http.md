@@ -120,6 +120,35 @@ tests run against compiler revision C, older than R. Nothing refers to a later r
 would make a cycle is a token that pins "the latest compiler", or a compiler that fetches "the latest token"; neither is done. The cost is real and separate: 491 lines more in a closure
 of 199 files, and a change to the token format is two pull requests (token, then the copy). Until S4 the compiler imports nothing from it.
 
+## 6. Where the network code lives (decision 1)
+
+The packages are not in the compiler's closure and the CLI has no `Net` (section 1). Three ways, with what each costs:
+
+| | **A. in the CLI** | **B. the protocol over stdin and stdout, a transport outside** | **C. `curl` through `Exec`** |
+|---|---|---|---|
+| what is written | `tls`, `http-client` and `http-server` brought into `compiler/` (about 16,600 lines, at least nine files under the 2,000-line budget) and `Net` added to `cli.run` | `vcsproto` (section 3 as a function from request bytes to response bytes) and `vcs serve --stdio`; the transports are separate | `vcsproto` and a client that runs `curl` |
+| authority of `cancho` | the CLI's authority report gains `net_out` and `net_in` | none added | `Exec("")`, as `lock --git` has today |
+| reaches a remote how | built in | `ssh host cancho vcs serve --stdio`, a container exec, `socat`, or the HTTP server of S2 in front | `curl` must be installed and trusted |
+| hermetic, testable with no network | the loopback tests need a port | **yes: a pipe** | no |
+| bootstrap and release cost | stage 2 and 3 grow with 16,600 lines of crypto | none | none |
+
+**Recommendation: B first.** The protocol is the same bytes whatever carries them, so it is built and tested once with no socket (a test is a shell pipe, as `vcs_share`
+is two directories); an HTTP server (S2) is a program that feeds a request to `vcsproto` and writes its answer, which is the shape `http.server`'s byte-fed mode was made
+for; the CLI gets a client in S3 **only if** the person picks A, and C is what can be had the same day at the price of a program the CLI does not control. A is the product
+the issue pictures; B is how to get there without putting 16,600 lines of TLS into the compiler's bootstrap before the protocol is known to be right.
+
+## 7. Slices, and what each passes
+
+The gates are fixed here, before any number exists.
+
+| slice | built | passes when |
+|---|---|---|
+| **S1** `vcsproto` and `vcs serve --stdio` | the pack encoder and decoder, `refs`, `have`, `objects`, `ref`, `fetch` as functions over the store; one request on stdin, one response on stdout | (1) a push of one change to a store of 4,000 is three requests and sends at most twice the new changes plus 5 bytes an object; (2) a first push of 1,000 changes through it is at most twice the path remote's time; (3) a pack cut at every byte offset of a real one is refused `bad-pack` with the store unchanged and `verify` ok; (4) a pack whose change names a missing tree or parent is refused `unknown-object`, and a change whose tree is not the tree in the pack is refused; (5) two pushers to one ref: exactly one wins; (6) a history with merges: the offered ids and the sent changes measured, and the claim of section 4 corrected here if it is false |
+| **S2** an HTTP server | `http.server` (plain, then TLS through its byte-fed mode) feeding `vcsproto` | the same transcripts through a socket; 1,000 concurrent idle connections cost a slot each; a body over the limit is 413 before it is read |
+| **S3** a client | `push URL`, `pull URL`, `remote add --url`, `clone URL`, which in B is `--via COMMAND` | the transcripts of `vcs_share`, `vcs_fetch` and `vcs_clone` pass with a URL where a path is |
+| **S4** the signature | section 5 | a request unsigned, stale, signed by another key, on a branch the key cannot write, or with its body changed after signing is refused and writes nothing |
+| **S5** attestations | kind 4 records and the chain refs, as `carry` does | `vcs_share_attest` passes with a URL |
+
 ## 8. What is not here
 
 * **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.
