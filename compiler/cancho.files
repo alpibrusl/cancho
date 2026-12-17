@@ -174,7 +174,9 @@ vcsmerge.cho
 vcsmergegate.cho
 vcsmultimerge.cho
 vcsobj.cho
+vcspack.cho
 vcsproposal.cho
+vcsproto.cho
 vcsread.cho
 vcsrecord.cho
 vcsremote.cho

@@ -1,0 +1,465 @@
+edition 12;
+module selfhost.vcspack;
+
+// vcspack.cho -- the pack of the HTTP remote (#893, `docs/vcs-http.md` section 3): the objects a receiver lacks, as bytes, with no ids (the receiver hashes what it is given).
+//
+//     "CVP1", then records `kind (1 byte) length (4 bytes, big-endian) bytes`, then the end record (kind 0, length 0), then nothing.
+//     kinds: 1 blob, 2 tree, 3 change (4, an attestation, is S5 and is refused until then).
+//
+//   encode(heap, src, scratch, ids) -> (pack, status, errno): the changes `ids` (64 bytes each, the newest first, as `vcsrepo.history_new` makes them), oldest first, each as the blobs of its
+//       tree that the pack does not hold yet, then its tree (if not yet), then the change: so a receiver that reads in order always holds what a record needs.
+//   decode(heap, dst, scratch, pack, now) -> (code, status, errno, changes, trees, blobs): the pack put into the store `dst`. The framing is checked before anything is written, so a pack that is
+//       cut, has a kind or a length that does not fit, or has bytes after its end record is refused (code 1, `bad-pack`) with the store as it was. Then each record is checked against what the store
+//       holds: a tree names blobs it holds, a change names a tree and parents it holds, a change must read as a change (code 2, `unknown-object`: the objects a record needs are not there; the
+//       store has what came before it, which is no change to any ref). A store error is code 3 with its status and errno.
+
+import std.buffer;
+import std.bytes;
+import selfhost.jsonread;
+import selfhost.vcschange;
+import selfhost.vcsobj;
+import selfhost.vcsrepo;
+import selfhost.vcsshareatt;
+import selfhost.vcsstore;
+
+// The four bytes a pack starts with.
+pub fn magic() -> [] &static [byte] {
+    return "CVP1";
+}
+
+// The number of bytes of the head of a pack and of its end record.
+pub fn min_size() -> [] int {
+    return 9;
+}
+
+// A record: the kind, the length in four bytes, the bytes.
+fn record[&h, &d](heap: &!h Heap, out: buffer.Buffer, kind: int, data: &d [byte]) -> [heap] buffer.Buffer {
+    let n = len(data);
+    var o = buffer.push(heap, out, byte_of(kind));
+    o = buffer.push(heap, o, byte_of(n / 16777216 % 256));
+    o = buffer.push(heap, o, byte_of(n / 65536 % 256));
+    o = buffer.push(heap, o, byte_of(n / 256 % 256));
+    o = buffer.push(heap, o, byte_of(n % 256));
+    return buffer.append(heap, o, data);
+}
+
+// The big-endian four bytes at `at`.
+fn be32[&p](data: &p [byte], at: int) -> [] int {
+    return int_of(data[at]) * 16777216 + int_of(data[at + 1]) * 65536 + int_of(data[at + 2]) * 256 + int_of(data[at + 3]);
+}
+
+// The tree and the parents (ids, 64 bytes each) of the change `data`, and whether it reads as a change.
+fn parse_change[&h, &c](heap: &!h Heap, data: &c [byte]) -> [heap] (buffer.Buffer, buffer.Buffer, bool) {
+    var tree = buffer.empty(heap, 64);
+    var parents = buffer.empty(heap, 64);
+    var ok = true;
+    let jm = box_slice(heap, jsonread.size_for(data), 0);
+    borrow mut jm as &!w in {
+        let m = contents(w);
+        if vcschange.read(m, data) != 0 {
+            ok = false;
+        } else {
+            tree = buffer.append(heap, tree, vcschange.tree(m, data));
+            var k = 0;
+            let count = vcschange.parent_count(m, data);
+            while k < count {
+                parents = buffer.append(heap, parents, vcschange.parent(m, data, k));
+                k = k + 1;
+            }
+        }
+    }
+    unbox_slice(heap, jm);
+    return (tree, parents, ok);
+}
+
+// The ids of the blobs of the tree text `tree`, one after the other.
+fn tree_blobs[&h, &t](heap: &!h Heap, tree: &t [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    var e = 0;
+    if len(tree) == 0 {
+        e = 0 - 1;
+    }
+    while e >= 0 {
+        out = buffer.append(heap, out, vcsobj.entry_blob(tree, e));
+        e = vcsobj.entry_next(tree, e);
+    }
+    return out;
+}
+
+// The ids of the blobs of the tree of the change `id`, or the status and errno of what could not be read.
+fn change_blobs[&h, &d, &s, &i](heap: &!h Heap, src: &d Dir, scratch: &!s [int], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, int) {
+    let found = vcsrepo.tree_id_of(heap, src, scratch, id);
+    let (tid, ts, te) = vcsstore.parts(found);
+    if ts != 0 {
+        buffer.drop(heap, tid);
+        return (buffer.empty(heap, 0), ts, te);
+    }
+    var out = buffer.empty(heap, 0);
+    var status = 0;
+    var errno = 0;
+    borrow tid as &tb in {
+        let text = vcsrepo.tree_text(heap, src, scratch, buffer.bytes(tb));
+        let (xb, xs, xe) = vcsstore.parts(text);
+        if xs != 0 {
+            status = xs;
+            errno = xe;
+        } else {
+            borrow xb as &xt in {
+                buffer.drop(heap, out);
+                out = tree_blobs(heap, buffer.bytes(xt));
+            }
+        }
+        buffer.drop(heap, xb);
+    }
+    buffer.drop(heap, tid);
+    return (out, status, errno);
+}
+
+// The changes `ids` (64 bytes each, in any order) with every change after the parents of its that are among them, otherwise the oldest first: a change is taken when each of its parents
+// is taken or is not among the ids. `vcsrepo.history`'s order (the greatest time and id first) is not that for a history with merges when times tie or run backwards, and a receiver that
+// puts in order needs it. The status and errno of what could not be read; 3 for a set that has a change whose parents never come (a cycle cannot be made, a store that was edited by hand can).
+fn oldest_first[&h, &d, &s, &n](heap: &!h Heap, src: &d Dir, scratch: &!s [int], ids: &n [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, int) {
+    var out = buffer.empty(heap, 64);
+    var todo = buffer.empty(heap, 64);
+    var at = len(ids) / 64 * 64;
+    while at >= 64 {
+        at = at - 64;
+        todo = buffer.append(heap, todo, ids[at..at + 64]);
+    }
+    var status = 0;
+    var errno = 0;
+    var last = buffer.empty(heap, 64);
+    var going = true;
+    while going && status == 0 {
+        var next = buffer.empty(heap, 64);
+        var took = 0;
+        borrow todo as &tb in {
+            let all = buffer.bytes(tb);
+            var k = 0;
+            while k + 64 <= len(all) && status == 0 {
+                let id = all[k..k + 64];
+                let got = vcsstore.get(heap, src, scratch, "change", id);
+                let (cd, cs, ce) = vcsstore.parts(got);
+                if cs != 0 {
+                    status = cs;
+                    errno = ce;
+                } else {
+                    borrow cd as &cb in {
+                        let (tree, parents, ok) = parse_change(heap, buffer.bytes(cb));
+                        if !ok {
+                            status = 3;
+                        } else {
+                            var ready = true;
+                            borrow parents as &pb in {
+                                let ps = buffer.bytes(pb);
+                                var j = 0;
+                                while j + 64 <= len(ps) && ready {
+                                    let p = ps[j..j + 64];
+                                    var isit = false;
+                                    borrow last as &lb in {
+                                        isit = bytes.equal(buffer.bytes(lb), p);
+                                    }
+                                    if !isit && vcsrepo.contains(ids, p) {
+                                        borrow out as &ob in {
+                                            ready = vcsrepo.contains(buffer.bytes(ob), p);
+                                        }
+                                    }
+                                    j = j + 64;
+                                }
+                            }
+                            if ready {
+                                out = buffer.append(heap, out, id);
+                                buffer.drop(heap, last);
+                                last = buffer.append(heap, buffer.empty(heap, 64), id);
+                                took = took + 1;
+                            } else {
+                                next = buffer.append(heap, next, id);
+                            }
+                        }
+                        buffer.drop(heap, parents);
+                        buffer.drop(heap, tree);
+                    }
+                }
+                buffer.drop(heap, cd);
+                k = k + 64;
+            }
+        }
+        buffer.drop(heap, todo);
+        todo = next;
+        borrow todo as &nb in {
+            if len(buffer.bytes(nb)) == 0 {
+                going = false;
+            } else if took == 0 {
+                status = 3;
+            }
+        }
+    }
+    buffer.drop(heap, todo);
+    buffer.drop(heap, last);
+    return (out, status, errno);
+}
+
+// The pack of the changes `order` (oldest first, every parent before its child). A blob that a parent's tree has is not sent: the receiver holds the parent (it is in the pack before the change, or in the receiver's history), and so its blobs.
+fn encode_ordered[&h, &d, &s, &n](heap: &!h Heap, src: &d Dir, scratch: &!s [int], order: &n [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, int) {
+    var out = buffer.append(heap, buffer.empty(heap, 4096), magic());
+    // The ids of the blobs and trees already in the pack.
+    var sent = buffer.empty(heap, 64);
+    // The change before this one in the pack and its blobs: its child needs no walk to find them.
+    var prev = buffer.empty(heap, 64);
+    var prev_blobs = buffer.empty(heap, 64);
+    var status = 0;
+    var errno = 0;
+    var at = 0;
+    while at + 64 <= len(order) && status == 0 {
+        let id = order[at..at + 64];
+        at = at + 64;
+        let got = vcsstore.get(heap, src, scratch, "change", id);
+        let (cd, cs, ce) = vcsstore.parts(got);
+        if cs != 0 {
+            status = cs;
+            errno = ce;
+        } else {
+            borrow cd as &cb in {
+                let (tree_id, parents, ok) = parse_change(heap, buffer.bytes(cb));
+                if !ok {
+                    status = 3;
+                } else {
+                    var skip = buffer.empty(heap, 64);
+                    borrow parents as &pb in {
+                        let all = buffer.bytes(pb);
+                        var k = 0;
+                        while k + 64 <= len(all) {
+                            var again = false;
+                            borrow prev as &vb in {
+                                again = bytes.equal(buffer.bytes(vb), all[k..k + 64]);
+                            }
+                            if again {
+                                borrow prev_blobs as &ob in {
+                                    skip = buffer.append(heap, skip, buffer.bytes(ob));
+                                }
+                            } else {
+                                let (pbl, ps, pe) = change_blobs(heap, src, scratch, all[k..k + 64]);
+                                if ps == 0 {
+                                    borrow pbl as &qb in {
+                                        skip = buffer.append(heap, skip, buffer.bytes(qb));
+                                    }
+                                }
+                                buffer.drop(heap, pbl);
+                            }
+                            k = k + 64;
+                        }
+                    }
+                    borrow tree_id as &tb in {
+                        let text = vcsrepo.tree_text(heap, src, scratch, buffer.bytes(tb));
+                        let (xb, xs, xe) = vcsstore.parts(text);
+                        if xs != 0 {
+                            status = xs;
+                            errno = xe;
+                        } else {
+                            borrow xb as &xt in {
+                                let tree = buffer.bytes(xt);
+                                let mine = tree_blobs(heap, tree);
+                                borrow mine as &mb in {
+                                    let all = buffer.bytes(mb);
+                                    var k = 0;
+                                    while k + 64 <= len(all) && status == 0 {
+                                        let blob = all[k..k + 64];
+                                        var seen = false;
+                                        borrow sent as &sb in {
+                                            seen = vcsrepo.contains(buffer.bytes(sb), blob);
+                                        }
+                                        borrow skip as &kb in {
+                                            seen = seen || vcsrepo.contains(buffer.bytes(kb), blob);
+                                        }
+                                        if !seen {
+                                            let blobbed = vcsstore.get(heap, src, scratch, "blob", blob);
+                                            let (bd, bs, be) = vcsstore.parts(blobbed);
+                                            if bs != 0 {
+                                                status = bs;
+                                                errno = be;
+                                            } else {
+                                                borrow bd as &bb in {
+                                                    out = record(heap, out, 1, buffer.bytes(bb));
+                                                }
+                                                sent = buffer.append(heap, sent, blob);
+                                            }
+                                            buffer.drop(heap, bd);
+                                        }
+                                        k = k + 64;
+                                    }
+                                }
+                                var tseen = false;
+                                borrow sent as &sb2 in {
+                                    tseen = vcsrepo.contains(buffer.bytes(sb2), buffer.bytes(tb));
+                                }
+                                if status == 0 && !tseen {
+                                    out = record(heap, out, 2, tree);
+                                    sent = buffer.append(heap, sent, buffer.bytes(tb));
+                                }
+                                buffer.drop(heap, prev_blobs);
+                                prev_blobs = mine;
+                            }
+                        }
+                        buffer.drop(heap, xb);
+                    }
+                    if status == 0 {
+                        out = record(heap, out, 3, buffer.bytes(cb));
+                        buffer.drop(heap, prev);
+                        prev = buffer.append(heap, buffer.empty(heap, 64), id);
+                    }
+                    buffer.drop(heap, skip);
+                }
+                buffer.drop(heap, tree_id);
+                buffer.drop(heap, parents);
+            }
+        }
+        buffer.drop(heap, cd);
+    }
+    buffer.drop(heap, sent);
+    buffer.drop(heap, prev);
+    buffer.drop(heap, prev_blobs);
+    out = record(heap, out, 0, "");
+    return (out, status, errno);
+}
+
+// The pack of the changes `ids` of `src` (in any order: the pack has them with each change after its parents).
+pub fn encode[&h, &d, &s, &n](heap: &!h Heap, src: &d Dir, scratch: &!s [int], ids: &n [byte]) -> [heap, dir_read, dir_write, file_read] (buffer.Buffer, int, int) {
+    let (order, os, oe) = oldest_first(heap, src, scratch, ids);
+    if os != 0 {
+        buffer.drop(heap, order);
+        return (buffer.empty(heap, 0), os, oe);
+    }
+    var pack = buffer.empty(heap, 0);
+    var status = 0;
+    var errno = 0;
+    borrow order as &ob in {
+        let (pb, ps, pe) = encode_ordered(heap, src, scratch, buffer.bytes(ob));
+        buffer.drop(heap, pack);
+        pack = pb;
+        status = ps;
+        errno = pe;
+    }
+    buffer.drop(heap, order);
+    return (pack, status, errno);
+}
+
+// Whether the framing of `pack` holds: the magic, records whose kinds are 1 to 3 and whose lengths fit, the end record, and nothing after it.
+pub fn framed[&p](pack: &p [byte]) -> [] bool {
+    if len(pack) < min_size() || !bytes.equal(pack[0..4], magic()) {
+        return false;
+    }
+    var at = 4;
+    while at + 5 <= len(pack) {
+        let kind = int_of(pack[at]);
+        let n = be32(pack, at + 1);
+        if kind == 0 {
+            return n == 0 && at + 5 == len(pack);
+        }
+        if kind > 3 || n > len(pack) - at - 5 {
+            return false;
+        }
+        at = at + 5 + n;
+    }
+    return false;
+}
+
+// Whether the store `dst` holds the blob `id`.
+fn holds_blob[&h, &d, &s, &i](heap: &!h Heap, dst: &d Dir, scratch: &!s [int], id: &i [byte]) -> [heap, dir_read, dir_write, file_read] bool {
+    return vcsshareatt.holds(heap, dst, scratch, "blob", id);
+}
+
+// A change that reads as one, whose tree and parents the store holds: 0, 1 (it does not read) or 2 (something it names is not there).
+fn check_change[&h, &d, &s, &c](heap: &!h Heap, dst: &d Dir, scratch: &!s [int], data: &c [byte]) -> [heap, dir_read, dir_write, file_read] int {
+    var code = 0;
+    let jm = box_slice(heap, jsonread.size_for(data), 0);
+    borrow mut jm as &!w in {
+        let m = contents(w);
+        if vcschange.read(m, data) != 0 || !vcschange.well_typed(m, data) {
+            code = 1;
+        } else {
+            let tree = vcschange.tree(m, data);
+            if !vcsobj.is_id(tree) || !vcsshareatt.holds(heap, dst, scratch, "tree", tree) {
+                code = 2;
+            }
+            var k = 0;
+            let count = vcschange.parent_count(m, data);
+            while k < count && code == 0 {
+                let p = vcschange.parent(m, data, k);
+                if !vcsobj.is_id(p) || !vcsshareatt.holds(heap, dst, scratch, "change", p) {
+                    code = 2;
+                }
+                k = k + 1;
+            }
+        }
+    }
+    unbox_slice(heap, jm);
+    return code;
+}
+
+// A tree that is one and whose blobs the store holds: 0, 1 or 2.
+fn check_tree[&h, &d, &s, &t](heap: &!h Heap, dst: &d Dir, scratch: &!s [int], tree: &t [byte]) -> [heap, dir_read, dir_write, file_read] int {
+    if vcsobj.tree_status(tree) != 0 {
+        return 1;
+    }
+    var e = 0;
+    if len(tree) == 0 {
+        e = 0 - 1;
+    }
+    while e >= 0 {
+        if !holds_blob(heap, dst, scratch, vcsobj.entry_blob(tree, e)) {
+            return 2;
+        }
+        e = vcsobj.entry_next(tree, e);
+    }
+    return 0;
+}
+
+// The pack put into `dst`, as the head of the file says.
+pub fn decode[&h, &d, &s, &p](heap: &!h Heap, dst: &d Dir, scratch: &!s [int], pack: &p [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] (int, int, int, int, int, int) {
+    if !framed(pack) {
+        return (1, 0, 0, 0, 0, 0);
+    }
+    var code = 0;
+    var status = 0;
+    var errno = 0;
+    var changes = 0;
+    var trees = 0;
+    var blobs = 0;
+    var at = 4;
+    var going = true;
+    while going && code == 0 {
+        let kind = int_of(pack[at]);
+        let n = be32(pack, at + 1);
+        if kind == 0 {
+            going = false;
+        } else {
+            let data = pack[at + 5..at + 5 + n];
+            var name = "blob";
+            if kind == 2 {
+                name = "tree";
+                code = check_tree(heap, dst, scratch, data);
+            } else if kind == 3 {
+                name = "change";
+                code = check_change(heap, dst, scratch, data);
+            }
+            if code == 0 {
+                let put = vcsstore.put(heap, dst, scratch, name, data, now);
+                let (pid, ps, pe) = vcsstore.parts(put);
+                buffer.drop(heap, pid);
+                if ps != 0 {
+                    code = 3;
+                    status = ps;
+                    errno = pe;
+                } else if kind == 1 {
+                    blobs = blobs + 1;
+                } else if kind == 2 {
+                    trees = trees + 1;
+                } else {
+                    changes = changes + 1;
+                }
+            }
+            at = at + 5 + n;
+        }
+    }
+    return (code, status, errno, changes, trees, blobs);
+}

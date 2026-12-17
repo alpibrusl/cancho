@@ -47,6 +47,7 @@ import selfhost.vcsrestore;
 import selfhost.vcsrevert;
 import selfhost.vcsstatus;
 import selfhost.vcsclone;
+import selfhost.vcsproto;
 import selfhost.vcsinit;
 import selfhost.vcsstore;
 import selfhost.vcsusage;
@@ -1726,7 +1727,7 @@ pub fn routes[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args,
 }
 
 // `cancho vcs init|log|show|branch|status|restore ...`.
-pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock) -> [heap, io_write, err_write, args, fs_read(""), exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_read, file_write] int {
+pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock) -> [heap, io_read, io_write, err_write, args, fs_read(""), exec(""), clock, poll, dir_read, dir_write, dir_symlink, file_read, file_write] int {
     let verb = arg(args, 2);
     var which = 2;
     var name = "show";
@@ -1811,6 +1812,9 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
     } else if bytes.equal(verb, "clone") {
         which = 28;
         name = "clone";
+    } else if bytes.equal(verb, "serve") {
+        which = 29;
+        name = "serve";
     } else if bytes.equal(verb, "push") || bytes.equal(verb, "pull") || bytes.equal(verb, "remote") {
         which = 23;
         name = "pull";
@@ -1915,6 +1919,8 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                                 code = vcsissue.issue_in(heap, io, args, vd, options, clock);
                                             } else if which == 27 {
                                                 code = vcsbudget.budget_in(heap, io, args, vd, options, clock);
+                                            } else if which == 29 {
+                                                code = vcsproto.serve_in(heap, io, args, vd, options, clock);
                                             } else if which == 23 {
                                                 code = vcsshare.share_in(heap, io, args, fs, rd, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 11 {

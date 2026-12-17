@@ -5,12 +5,12 @@ exit 2
 exit 0
 ok no command says the help
 1
-commands: 70
+commands: 71
 == H2 every command is taken, and answers --help
-words: 37
+words: 38
 ok the action of a command answers --help
 == H3 the options
-options listed: 87
+options listed: 88
 not listed: --output
 not listed: --repo
 == H4 introspect and skill

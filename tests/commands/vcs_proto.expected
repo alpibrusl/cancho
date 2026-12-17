@@ -1,0 +1,115 @@
+== P1 refs
+HTTP/1.1 200 OK
+heads/main <id>
+Cancho-Vcs: 1
+Cancho-Max-Pack: 67108864
+== P1 have: two held, one not
+HTTP/1.1 200 OK
+<id>
+<id>
+held lines: 2
+== P2 fetch with no haves
+HTTP/1.1 200 OK
+pack: 1355 bytes
+Cancho-Head: <id>
+== P2 objects
+HTTP/1.1 200 OK
+{"ok":true,"stored":{"blobs":4,"changes":3,"trees":3}}
+objects now in b: 10
+== P2 refs of b (no ref moved yet)
+HTTP/1.1 200 OK
+== P2 ref
+HTTP/1.1 200 OK
+{"ok":true,"moved":true}
+== P2 the same request again
+HTTP/1.1 409 Unknown
+{"ok":false,"refused":{"message":"thebranchisnotwhereexpectsays:<id>","tag":"ref-moved"}}
+  "ok": true,
+log of b equals log of a
+objects in a: 10, in b: 10
+== P3 fetch with the head b has
+HTTP/1.1 200 OK
+pack: 523 bytes
+== P3 objects
+HTTP/1.1 200 OK
+{"ok":true,"stored":{"blobs":1,"changes":1,"trees":1}}
+== P3 ref
+HTTP/1.1 200 OK
+{"ok":true,"moved":true}
+log of b equals log of a
+== P3 fetch with only the first change held
+HTTP/1.1 200 OK
+pack: 1558 bytes
+== P4 a pack cut at each of its 523 lengths
+refused as bad-pack: 523 of 523; objects in c: 0 -> 0
+== P4 bytes after the end record
+HTTP/1.1 422 Unprocessable Content
+{"ok":false,"refused":{"message":"thepackisnotCVP1recordsendinginanendrecord","tag":"bad-pack"}}
+== P4 not a pack
+HTTP/1.1 422 Unprocessable Content
+{"ok":false,"refused":{"message":"thepackisnotCVP1recordsendinginanendrecord","tag":"bad-pack"}}
+== P4 a change whose parent c lacks
+HTTP/1.1 422 Unprocessable Content
+{"ok":false,"refused":{"message":"arecordneedsanobjectthestoredoesnothold,orisnotanobject","tag":"unknown-object"}}
+== P4 a change whose tree d lacks
+HTTP/1.1 422 Unprocessable Content
+{"ok":false,"refused":{"message":"arecordneedsanobjectthestoredoesnothold,orisnotanobject","tag":"unknown-object"}}
+objects in d: 0
+== P4 a ref to a change c does not hold
+HTTP/1.1 422 Unprocessable Content
+{"ok":false,"refused":{"message":"thestoredoesnotholdthechange:<id>","tag":"unknown-object"}}
+== P4 c has no refs
+HTTP/1.1 200 OK
+== P4 a stale expect
+HTTP/1.1 409 Unknown
+{"ok":false,"refused":{"message":"thebranchisnotwhereexpectsays:<id>","tag":"ref-moved"}}
+== P4 a move that is not a fast-forward
+HTTP/1.1 409 Unknown
+{"ok":false,"refused":{"message":"thebranchhaschangesthepushedonelacks:<id>","tag":"remote-diverged"}}
+== P4 a new branch at an older change
+HTTP/1.1 200 OK
+{"ok":true,"moved":true}
+== P4 a bad branch name
+HTTP/1.1 400 Bad Request
+{"ok":false,"refused":{"message":"branchisnotarefname","tag":"bad-ref-name"}}
+== P4 a bad expect
+HTTP/1.1 400 Bad Request
+{"ok":false,"refused":{"message":"toisanid,andexpectanidorabsent","tag":"bad-request"}}
+== P4 fetch of a branch that is not there
+HTTP/1.1 404 Not Found
+{"ok":false,"refused":{"message":"thereisnosuchbranch","tag":"unknown-branch"}}
+== P4 have with junk
+HTTP/1.1 400 Bad Request
+{"ok":false,"refused":{"message":"thebodyisids,onetoaline","tag":"bad-request"}}
+== P4 not found
+HTTP/1.1 404 Not Found
+{"ok":false,"refused":{"message":"nosuchresourceunder/vcs/v1/","tag":"not-found"}}
+== P4 wrong method
+HTTP/1.1 405 Method Not Allowed
+{"ok":false,"refused":{"message":"objectsisaPOST","tag":"bad-method"}}
+HTTP/1.1 400 Bad Request
+{
+  "command": "serve",
+  "ok": false,
+  "ok": true,
+== P5 the ref where it is
+HTTP/1.1 200 OK
+{"ok":true,"moved":false}
+== P5 c takes the first pack
+HTTP/1.1 200 OK
+{"ok":true,"stored":{"blobs":4,"changes":3,"trees":3}}
+== P5 c main at the first change
+HTTP/1.1 200 OK
+{"ok":true,"moved":true}
+== P5 c takes the second pack
+HTTP/1.1 200 OK
+{"ok":true,"stored":{"blobs":1,"changes":1,"trees":1}}
+== P5 two pushers at once
+won: 1, ref-moved: 1
+  "ok": true,
+== P6 fetch of a history with 30 merges
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+HTTP/1.1 200 OK
+  "ok": true,
+log of n equals log of m: 91 changes
