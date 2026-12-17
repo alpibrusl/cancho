@@ -579,8 +579,13 @@ pub fn cpu_run_in[&s, &x](st: &!s [int], text: &x [byte], from: int, to: int, ba
 }
 
 // `cpu_core_start(cpu, "core", n, f, m)` (docs/cores.md 6.2): the one call of `@cancho_core_go` with the core's number and the function, whose
-// other arguments are nothing in the code. Answers the temporary of 0.
-pub fn core_go[&s](st: &!s [int], known: bool, value: int, reg: int, f: int) -> [] int {
+// other arguments are nothing in the code. Where the machine is not a bare AArch64 there is no core to start (the call's function is written only in a kernel), and it traps, as `cpu_run` does.
+// Answers the temporary of 0.
+pub fn core_go[&s](st: &!s [int], bare: bool, known: bool, value: int, reg: int, f: int) -> [] int {
+    if !bare {
+        stop(st);
+        return line(st, "add i64 0, 0");
+    }
     emit.str(st, "  call void @cancho_core_go(i64 ");
     emit.operand(st, 1, known, value, reg);
     emit.str(st, ", ptr ");
