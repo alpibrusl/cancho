@@ -1,0 +1,444 @@
+== R1 add
+{
+  "action": "add",
+  "command": "remote",
+  "ok": true,
+  "name": "up",
+  "via": "/bin/sh <scratch>/via_a.sh"
+}
+exit 0
+== R1 add again
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "that name is a remote already: `remote remove` it first",
+    "name": "up",
+    "tag": "remote-exists"
+  }
+}
+exit 1
+== R1 both a path and a via
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "`remote add` needs `--path`, the directory of the other repository, or `--via`, a command that runs `serve --stdio`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R1 neither
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "`remote add` needs `--path`, the directory of the other repository, or `--via`, a command that runs `serve --stdio`",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R1 list
+{
+  "action": "list",
+  "command": "remote",
+  "ok": true,
+  "remotes": [{"name":"up","via":"/bin/sh <scratch>/via_a.sh"}]
+}
+exit 0
+== R1 the file is a line
+via /bin/sh <scratch>/via_a.sh
+== R2 fetch
+{
+  "action": "fetch",
+  "branches": [
+    {
+      "branch": "dev",
+      "changes": 3,
+      "from": null,
+      "state": "new",
+      "to": "<id>"
+    },
+    {
+      "branch": "main",
+      "changes": 2,
+      "from": null,
+      "state": "new",
+      "to": "<id>"
+    }
+  ],
+  "command": "remote",
+  "ok": true,
+  "remote": "up"
+}
+exit 0
+== R2 fetch again
+{
+  "action": "fetch",
+  "branches": [
+    {
+      "branch": "dev",
+      "changes": 0,
+      "from": "<id>",
+      "state": "same",
+      "to": "<id>"
+    },
+    {
+      "branch": "main",
+      "changes": 0,
+      "from": "<id>",
+      "state": "same",
+      "to": "<id>"
+    }
+  ],
+  "command": "remote",
+  "ok": true,
+  "remote": "up"
+}
+exit 0
+== R2 fetch after the remote moved
+{
+  "action": "fetch",
+  "branches": [
+    {
+      "branch": "dev",
+      "changes": 0,
+      "from": "<id>",
+      "state": "same",
+      "to": "<id>"
+    },
+    {
+      "branch": "main",
+      "changes": 1,
+      "from": "<id>",
+      "state": "updated",
+      "to": "<id>"
+    }
+  ],
+  "command": "remote",
+  "ok": true,
+  "remote": "up"
+}
+exit 0
+== R2 the tracking ref is readable
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "cbfb5538d75dd02d87f2bde438a600e065374a52fcd7762954471d2ce774920c",
+      "intent": {
+        "prompt": "three"
+      },
+      "parents": [
+        "fca928eb67150227f316fcb591dfa089a9343d1f3349c7a5a48a876ce5917d3f"
+      ],
+      "subject": "three",
+      "time": 500,
+      "tz": "+0000"
+    },
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "fca928eb67150227f316fcb591dfa089a9343d1f3349c7a5a48a876ce5917d3f",
+      "intent": {
+        "prompt": "two"
+      },
+      "parents": [
+        "d6cccdee8fb8ce4137c683ccfe95f7c409816b311c941d0e05d07ad9028b9f3f"
+      ],
+      "subject": "two",
+      "time": 200,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== R2 verify
+{
+  "command": "verify",
+  "locks": [],
+  "objects": {
+    "blob": 4,
+    "change": 4,
+    "tree": 4
+  },
+  "ok": true,
+  "refs": 2,
+  "sound": true,
+  "tmp_garbage": 0
+}
+exit 0
+== R2 no such remote
+{
+  "command": "remote",
+  "ok": false,
+  "refused": {
+    "message": "no remote has that name",
+    "name": "nobody",
+    "tag": "remote-not-found"
+  }
+}
+exit 1
+== R3 pull by name
+{
+  "branch": "main",
+  "command": "pull",
+  "copied": {"attestations":0,"blobs":0,"changes":0,"trees":0},
+  "from": null,
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_a.sh",
+  "to": "<id>",
+  "working_copy": "updated"
+}
+exit 0
+== R3 the files followed
+f.txt: three
+== R3 push by name
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_a.sh",
+  "to": "<id>"
+}
+exit 0
+== R3 the remote's log
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "f9fcf123761624f6fb0ca4e393c463d7211e003636a8d05944a7a4cdf345ae83",
+      "intent": {
+        "prompt": "four"
+      },
+      "parents": [
+        "cbfb5538d75dd02d87f2bde438a600e065374a52fcd7762954471d2ce774920c"
+      ],
+      "subject": "four",
+      "time": 700,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== R3 push by name with a wrong --expect
+{
+  "command": "push",
+  "ok": false,
+  "refused": {
+    "current": "<id>",
+    "expected": "0000000000000000000000000000000000000000000000000000000000000000",
+    "message": "`heads/main` is at f9fcf123761624f6fb0ca4e393c463d7211e003636a8d05944a7a4cdf345ae83, not where it was expected",
+    "ref": "heads/main",
+    "tag": "ref-moved"
+  }
+}
+exit 1
+== R4 clone
+{
+  "branch": "main",
+  "command": "clone",
+  "from": "/bin/sh <scratch>/via_a.sh",
+  "head": "<id>",
+  "ok": true,
+  "remote": "origin",
+  "to": "<scratch>/c",
+  "working_copy": "written"
+}
+exit 0
+== R4 the files are main's
+f.txt: four
+== R4 status
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": "<id>",
+  "ok": true
+}
+exit 0
+== R4 branches
+{
+  "branches": [
+    {
+      "change": "f9fcf123761624f6fb0ca4e393c463d7211e003636a8d05944a7a4cdf345ae83",
+      "name": "main"
+    }
+  ],
+  "command": "branch",
+  "current": "main",
+  "ok": true
+}
+exit 0
+== R4 remotes
+{
+  "action": "list",
+  "command": "remote",
+  "ok": true,
+  "remotes": [{"name":"origin","via":"/bin/sh <scratch>/via_a.sh"}]
+}
+exit 0
+== R4 the other branch is a tracking ref
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "d379ec63cdad836be31b7757db856a1657ce633a44b2cc3042b39f32a51dba66",
+      "intent": {
+        "prompt": "dev"
+      },
+      "parents": [
+        "fca928eb67150227f316fcb591dfa089a9343d1f3349c7a5a48a876ce5917d3f"
+      ],
+      "subject": "dev",
+      "time": 300,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0
+== R4 clone --branch dev
+{
+  "branch": "dev",
+  "command": "clone",
+  "from": "/bin/sh <scratch>/via_a.sh",
+  "head": "<id>",
+  "ok": true,
+  "remote": "origin",
+  "to": "<scratch>/d",
+  "working_copy": "written"
+}
+exit 0
+== R4 the files are dev's
+f.txt: dev
+== R4 branches
+{
+  "branches": [
+    {
+      "change": "d379ec63cdad836be31b7757db856a1657ce633a44b2cc3042b39f32a51dba66",
+      "name": "dev"
+    }
+  ],
+  "command": "branch",
+  "current": "dev",
+  "ok": true
+}
+exit 0
+== R5 a repository is there
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "the destination is a repository already: nothing was written",
+    "path": "<scratch>/c",
+    "tag": "destination-exists"
+  }
+}
+exit 1
+== R5 a command that is not there
+cannot start the program
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "the command did not answer",
+    "via": "/nonexistent/serve",
+    "tag": "remote-unreachable"
+  }
+}
+exit 1
+== R5 no such branch
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "the source has no such branch",
+    "branch": "nope",
+    "tag": "unknown-branch"
+  }
+}
+exit 1
+== R5 nothing was made
+e does not exist
+== R5 no directory
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "`clone --via COMMAND` takes a command and the directory to make",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R5 a path and a via
+{
+  "command": "clone",
+  "ok": false,
+  "refused": {
+    "message": "`clone --via COMMAND` takes a command and the directory to make",
+    "tag": "bad-argument"
+  }
+}
+exit 1
+== R6 clone of an empty repository
+{
+  "branch": "main",
+  "command": "clone",
+  "from": "/bin/sh <scratch>/via_empty.sh",
+  "head": null,
+  "ok": true,
+  "remote": "origin",
+  "to": "<scratch>/f",
+  "working_copy": "none"
+}
+exit 0
+== R6 status
+{
+  "branch": "main",
+  "changes": [],
+  "clean": true,
+  "command": "status",
+  "head": null,
+  "ok": true
+}
+exit 0
+== R6 push to origin
+{
+  "branch": "main",
+  "command": "push",
+  "copied": {"attestations":0,"blobs":1,"changes":1,"trees":1},
+  "from": "<id>",
+  "ok": true,
+  "remote": "/bin/sh <scratch>/via_a.sh",
+  "to": "<id>"
+}
+exit 0
+== R6 the remote's log
+{
+  "changes": [
+    {
+      "author": "Ada <ada@example.com>",
+      "change": "1e299d44c1957c673be2e41f84a6822064f9fd26165efa3f205d19ff15aba06a",
+      "intent": {
+        "prompt": "five"
+      },
+      "parents": [
+        "f9fcf123761624f6fb0ca4e393c463d7211e003636a8d05944a7a4cdf345ae83"
+      ],
+      "subject": "five",
+      "time": 1200,
+      "tz": "+0000"
+    }
+  ],
+  "command": "log",
+  "ok": true
+}
+exit 0

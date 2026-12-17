@@ -163,7 +163,7 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
             } else if command == 27 && (bytes.equal(key, "--time") || bytes.equal(key, "--unit") || bytes.equal(key, "--limit") || bytes.equal(key, "--key")) {
                 // The budgets' (#907), read from the words themselves (`opts.named`, `vcsbudget.cho`).
                 takes = 7;
-            } else if command == 23 && bytes.equal(key, "--path") {
+            } else if command == 23 && bytes.equal(key, "--path") || command == 28 && bytes.equal(key, "--via") {
                 // The remote's (#1013), read from the words themselves (`opts.named`, `vcsremote.cho`).
                 takes = 7;
             } else if command == 27 && bytes.equal(key, "--list") {

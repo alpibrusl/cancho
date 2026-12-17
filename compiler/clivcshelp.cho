@@ -211,7 +211,7 @@ fn row(n: int) -> [] &static [byte] {
         return "Pw\tfetch\t--lock <file> [--store <dir>] -o <dir>\twrite the verified sources of a lock";
     }
     if n == 65 {
-        return "Rw\tremote add\t<name> --path <path>\tname another repository on this machine, so that push and pull can say its name";
+        return "Rw\tremote add\t<name> --path <path> | --via <command>\tname another repository, on this machine or behind a command that runs `serve --stdio`, so that push and pull can say its name";
     }
     if n == 66 {
         return "Rr\tremote list\t\tthe named remotes";
@@ -223,7 +223,7 @@ fn row(n: int) -> [] &static [byte] {
         return "Rw\tremote fetch\t<name> [--time <seconds>]\trecord the branches of a named remote as remotes/NAME/BRANCH, copying what is missing, and move nothing else";
     }
     if n == 69 {
-        return "Rw\tclone\t<path> <dir> [--branch <name>] [--time <seconds>]\tmake a repository from another on this machine: its branches as remotes/origin/BRANCH, one local branch, its files written";
+        return "Rw\tclone\t<path> <dir> [--branch <name>] [--time <seconds>] | --via <command> <dir> [--branch <name>] [--time <seconds>]\tmake a repository from another, on this machine or behind a command that runs `serve --stdio`: its branches as remotes/origin/BRANCH, one local branch, its files written";
     }
     if n == 70 {
         return "Rw\tserve\t--stdio [--time <seconds>]\tanswer one request of the remote protocol (docs/vcs-http.md) read from standard input, the response on standard output; the transport carries the bytes";

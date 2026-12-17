@@ -34,6 +34,8 @@ cancho=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   compiler/vcsproposal.cho \
   compiler/vcsproto.cho \
   compiler/vcsvia.cho \
+  compiler/vcsviaclone.cho \
+  compiler/vcsviafetch.cho \
   compiler/vcsviamove.cho \
   compiler/vcschain.cho \
   compiler/vcsbudget.cho \

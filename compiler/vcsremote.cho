@@ -45,6 +45,14 @@ pub fn named[&h, &d, &w](heap: &!h Heap, vcs: &d Dir, word: &w [byte]) -> [heap,
     return out;
 }
 
+// The command a remote holds when it is a via (`via COMMAND`, which no absolute path can be), or nothing.
+pub fn via_of[&t](text: &t [byte]) -> [] &t [byte] {
+    if len(text) > 4 && bytes.equal(text[0..4], "via ") {
+        return text[4..len(text)];
+    }
+    return text[0..0];
+}
+
 // The time of a command: `--time SECONDS` when it is given (false when that is not a number of up to 12 digits), else `now`.
 pub fn time_of[&a](args: &a Args, now: int) -> [args] (bool, int) {
     let (time_at, time_off) = opts.named(args, "--time");
@@ -113,12 +121,20 @@ fn add_in[&h, &i, &a, &d, &c, &n](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         return clivcsout.refused_with(heap, io, "remote", "a remote's name is 1 to 64 letters, digits, `_`, `-` or `.`, not starting with `.`", "bad-ref-name", "name", name);
     }
     let (path_at, path_off) = opts.named(args, "--path");
-    if path_at < 0 {
-        return clivcsout.refused(heap, io, "remote", "`remote add` needs `--path`, the directory of the other repository", "bad-argument");
+    let (via_at, via_off) = opts.named(args, "--via");
+    if path_at < 0 && via_at < 0 || path_at >= 0 && via_at >= 0 {
+        return clivcsout.refused(heap, io, "remote", "`remote add` needs `--path`, the directory of the other repository, or `--via`, a command that runs `serve --stdio`", "bad-argument");
     }
-    let given = opts.value_of(args, path_at, path_off);
+    var given = opts.value_of(args, 0, 0)[0..0];
+    var is_via = false;
+    if via_at >= 0 {
+        is_via = true;
+        given = opts.value_of(args, via_at, via_off);
+    } else {
+        given = opts.value_of(args, path_at, path_off);
+    }
     if len(given) == 0 || len(given) > 4096 || bytes.find(given, "\n") >= 0 {
-        return clivcsout.refused(heap, io, "remote", "`--path` is a directory: one line of at most 4096 bytes", "bad-argument");
+        return clivcsout.refused(heap, io, "remote", "`--path` is a directory and `--via` a command: one line of at most 4096 bytes", "bad-argument");
     }
     let held = named(heap, vcs, name);
     var taken = false;
@@ -129,7 +145,13 @@ fn add_in[&h, &i, &a, &d, &c, &n](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
     if taken {
         return clivcsout.refused_with(heap, io, "remote", "that name is a remote already: `remote remove` it first", "remote-exists", "name", name);
     }
-    let full = clivcsout.absolute(heap, cwd, given);
+    var full = buffer.empty(heap, 0);
+    if is_via {
+        full = buffer.append(heap, buffer.append(heap, full, "via "), given);
+    } else {
+        buffer.drop(heap, full);
+        full = clivcsout.absolute(heap, cwd, given);
+    }
     var errno = 0;
     borrow full as &fb0 in {
         errno = write_named(heap, vcs, name, buffer.bytes(fb0));
@@ -141,7 +163,11 @@ fn add_in[&h, &i, &a, &d, &c, &n](heap: &!h Heap, io: &!i Io, args: &a Args, vcs
         var more = buffer.append(heap, buffer.empty(heap, 96), "");
         more = jsonwrite.string(heap, vcsrepo.member(heap, more, 1, false, "name"), name);
         borrow full as &fb2 in {
-            more = jsonwrite.string(heap, vcsrepo.member(heap, more, 1, false, "path"), buffer.bytes(fb2));
+            if is_via {
+                more = jsonwrite.string(heap, vcsrepo.member(heap, more, 1, false, "via"), given);
+            } else {
+                more = jsonwrite.string(heap, vcsrepo.member(heap, more, 1, false, "path"), buffer.bytes(fb2));
+            }
         }
         borrow more as &mb in {
             code = said(heap, io, "add", buffer.bytes(mb));
@@ -186,7 +212,11 @@ fn list_in[&h, &i, &d](heap: &!h Heap, io: &!i Io, vcs: &d Dir) -> [heap, io_wri
                                         rows = buffer.push(heap, rows, byte_of(44));
                                     }
                                     rows = jsonwrite.string(heap, buffer.append(heap, rows, "{\"name\":"), text[at..end]);
-                                    rows = jsonwrite.string(heap, buffer.append(heap, rows, ",\"path\":"), buffer.bytes(pb));
+                                    if len(via_of(buffer.bytes(pb))) > 0 {
+                                        rows = jsonwrite.string(heap, buffer.append(heap, rows, ",\"via\":"), via_of(buffer.bytes(pb)));
+                                    } else {
+                                        rows = jsonwrite.string(heap, buffer.append(heap, rows, ",\"path\":"), buffer.bytes(pb));
+                                    }
                                     rows = buffer.push(heap, rows, byte_of(125));
                                     count = count + 1;
                                 }
@@ -263,5 +293,5 @@ pub fn remote_in[&h, &i, &a, &d, &c](heap: &!h Heap, io: &!i Io, args: &a Args, 
     if options.positionals == 2 && bytes.equal(verb, "remove") {
         return remove_in(heap, io, vcs, arg(args, options.name_at));
     }
-    return clivcsout.refused(heap, io, "remote", "`remote` takes `add NAME --path PATH`, `list` or `remove NAME`", "bad-argument");
+    return clivcsout.refused(heap, io, "remote", "`remote` takes `add NAME --path PATH|--via COMMAND`, `list`, `remove NAME` or `fetch NAME`", "bad-argument");
 }

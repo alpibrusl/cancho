@@ -22,6 +22,26 @@ import selfhost.vcsrepo;
 import selfhost.vcsshareatt as shareatt;
 import selfhost.vcsstore;
 
+// The entry of a branch for the answer, appended to `entries` (after a comma unless `first`): the changes copied, where the tracking ref was (`had`, at `current`), its state and where it is now.
+pub fn entry[&h, &b, &c, &s, &i](heap: &!h Heap, entries: buffer.Buffer, first: bool, branch: &b [byte], changes: int, had: bool, current: &c [byte], state: &s [byte], id: &i [byte]) -> [heap] buffer.Buffer {
+    var o = entries;
+    if !first {
+        o = jsonwrite.newline(heap, buffer.push(heap, o, byte_of(44)), 2);
+    }
+    o = buffer.push(heap, o, byte_of(123));
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, true, "branch"), branch);
+    o = buffer.push_nat(heap, vcsrepo.member(heap, o, 3, false, "changes"), changes);
+    o = vcsrepo.member(heap, o, 3, false, "from");
+    if had {
+        o = jsonwrite.string(heap, o, current);
+    } else {
+        o = buffer.append(heap, o, "null");
+    }
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, false, "state"), state);
+    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, false, "to"), id);
+    return buffer.push(heap, jsonwrite.newline(heap, o, 2), byte_of(125));
+}
+
 // The remote branch `branch`, which is at `id` in `src`, recorded as `remotes/NAME/BRANCH` in `dst`, with what it needs copied; its entry is appended to `entries` (after a comma unless `first`).
 // The new `out`, the status and the errno.
 fn one[&h, &f, &t, &s, &n, &b, &i](heap: &!h Heap, src: &f Dir, dst: &t Dir, scratch: &!s [int], remote: &n [byte], branch: &b [byte], id: &i [byte], now: int, entries: buffer.Buffer, first: bool) -> [heap, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int, int) {
@@ -78,23 +98,7 @@ fn one[&h, &f, &t, &s, &n, &b, &i](heap: &!h Heap, src: &f Dir, dst: &t Dir, scr
                     buffer.drop(heap, ids);
                 }
                 if status == 0 {
-                    var o = out;
-                    if !first {
-                        o = jsonwrite.newline(heap, buffer.push(heap, o, byte_of(44)), 2);
-                    }
-                    o = buffer.push(heap, o, byte_of(123));
-                    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, true, "branch"), branch);
-                    o = buffer.push_nat(heap, vcsrepo.member(heap, o, 3, false, "changes"), changes);
-                    o = vcsrepo.member(heap, o, 3, false, "from");
-                    if cs == 0 {
-                        o = jsonwrite.string(heap, o, current);
-                    } else {
-                        o = buffer.append(heap, o, "null");
-                    }
-                    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, false, "state"), state);
-                    o = jsonwrite.string(heap, vcsrepo.member(heap, o, 3, false, "to"), id);
-                    o = buffer.push(heap, jsonwrite.newline(heap, o, 2), byte_of(125));
-                    out = o;
+                    out = entry(heap, out, first, branch, changes, cs == 0, current, state, id);
                 }
             }
             buffer.drop(heap, cid);
@@ -148,7 +152,7 @@ pub fn all[&h, &f, &t, &n](heap: &!h Heap, src: &f Dir, dst: &t Dir, remote: &n 
 }
 
 // The answer: the entries `branches` of the fetch of `remote`.
-fn said[&h, &i, &n, &b](heap: &!h Heap, io: &!i Io, remote: &n [byte], branches: &b [byte]) -> [heap, io_write] int {
+pub fn said[&h, &i, &n, &b](heap: &!h Heap, io: &!i Io, remote: &n [byte], branches: &b [byte]) -> [heap, io_write] int {
     var o = buffer.push(heap, buffer.empty(heap, 256), byte_of(123));
     o = buffer.append(heap, vcsrepo.member(heap, o, 1, true, "action"), "\"fetch\"");
     o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "branches"), "[");

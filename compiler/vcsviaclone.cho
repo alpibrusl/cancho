@@ -1,0 +1,163 @@
+edition 12;
+module selfhost.vcsviaclone;
+
+// vcsviaclone.cho -- `clone --via COMMAND DEST [--branch NAME]` (#893 slice S3b, `docs/vcs-http.md` section 7.2): `clone` of a store behind a command. The answers are `vcsclone`'s: the command is kept as
+// the remote `origin` (a line `via COMMAND`), every branch is recorded as `remotes/origin/BRANCH`, the branch asked for (the remote's HEAD, which `refs` names in its header `Cancho-Default-Branch`, else `main`)
+// is made local at the change its tracking ref names and its files are written.
+//
+//   clone_via(heap, io, args, fs, exec, cwd, options, clock) -> the exit status of `clone --via`
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.vcsclone;
+import selfhost.vcsobj;
+import selfhost.vcsremote;
+import selfhost.vcsstore;
+import selfhost.vcsvia;
+import selfhost.vcsviafetch;
+
+// The destination `dest` made, with the command `via` as `origin` and the branches of `refs` (the body of the remote's `refs`) recorded; `branch` is made local when the remote has it.
+fn fill_in[&h, &i, &f, &x, &c, &s, &v, &b, &w, &r](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), exec: &x Exec(""), clock: &c Clock, scratch: &!s [int], via: &v [byte], branch: &b [byte], dest: &w [byte], refs: &r [byte], now: int) -> [heap, io_write, err_write, exec(""), clock, poll, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    var code = 0;
+    match open_dir(fs, dest) {
+        DirOpened::Ok(r0) => {
+            var root = r0;
+            borrow root as &rd in {
+                match vcsstore.enter_vcs(rd) {
+                    DirOpened::Ok(v0) => {
+                        var vcs = v0;
+                        borrow vcs as &vd in {
+                            let line = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), "via "), via);
+                            var errno = 0;
+                            borrow line as &lb in {
+                                errno = vcsremote.write_named(heap, vd, "origin", buffer.bytes(lb));
+                            }
+                            buffer.drop(heap, line);
+                            if errno != 0 {
+                                code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: errno }, "");
+                            } else {
+                                let (entries, tc) = vcsviafetch.track_all(heap, io, exec, clock, "clone", via, vd, scratch, "origin", refs, now);
+                                buffer.drop(heap, entries);
+                                code = tc;
+                            }
+                            if code == 0 {
+                                code = finish(heap, io, rd, vd, via, branch, dest, now);
+                            }
+                        }
+                        dir_close(vcs);
+                    }
+                    DirOpened::Failed(e) => {
+                        code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e }, "");
+                    }
+                }
+            }
+            dir_close(root);
+        }
+        DirOpened::Failed(e) => {
+            code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e }, "");
+        }
+    }
+    return code;
+}
+
+// The branches are recorded: the local branch is made at what its tracking ref names, and the answer is said.
+fn finish[&h, &i, &r, &d, &v, &b, &w](heap: &!h Heap, io: &!i Io, rd: &r Dir, vd: &d Dir, via: &v [byte], branch: &b [byte], dest: &w [byte], now: int) -> [heap, io_write, dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    var tracking = buffer.append(heap, buffer.empty(heap, 64), "remotes/origin/");
+    tracking = buffer.append(heap, tracking, branch);
+    var code = 0;
+    borrow tracking as &tb in {
+        let top = vcsstore.read_ref(heap, vd, buffer.bytes(tb));
+        let (id, ts, te) = vcsstore.parts(top);
+        borrow id as &ib in {
+            var head = buffer.bytes(ib)[0..0];
+            var working = "none";
+            var status = 0;
+            var errno = 0;
+            if ts == 0 {
+                head = buffer.bytes(ib);
+                let (cs, ce, cw) = vcsclone.checkout(heap, rd, vd, branch, head, now);
+                status = cs;
+                errno = ce;
+                working = cw;
+            } else if ts != 2 {
+                status = ts;
+                errno = te;
+            }
+            if status != 0 {
+                code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
+            } else {
+                code = vcsclone.said(heap, io, branch, via, head, dest, working);
+            }
+        }
+        buffer.drop(heap, id);
+    }
+    buffer.drop(heap, tracking);
+    return code;
+}
+
+// `clone --via COMMAND DEST [--branch NAME] [--time S]`.
+pub fn clone_via[&h, &i, &a, &f, &x, &c, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), cwd: &c [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, err_write, exec(""), clock, poll, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write] int {
+    let (via_at, via_off) = opts.named(args, "--via");
+    let via = opts.value_of(args, via_at, via_off);
+    if options.positionals != 1 || len(vcsvia.program(via)) == 0 {
+        return clivcsout.refused(heap, io, "clone", "`clone --via COMMAND` takes a command and the directory to make", "bad-argument");
+    }
+    let (timed, now) = vcsremote.time_of(args, clock_unix_ms(clock) / 1000);
+    if !timed {
+        return clivcsout.refused(heap, io, "clone", "`--time` is a number of seconds, not negative", "bad-argument");
+    }
+    var code = 0;
+    let dest = clivcsout.absolute(heap, cwd, arg(args, options.rev_at));
+    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+    borrow mut scratch as &!sw in {
+        let s = contents(sw);
+        let (refs, st) = vcsvia.call(heap, io, exec, clock, via, "GET", "/vcs/v1/refs", "");
+        borrow refs as &fb in {
+            borrow dest as &db in {
+                if st < 0 {
+                    code = vcsviafetch.unreachable(heap, io, "clone", via);
+                } else if st != 200 {
+                    code = vcsviafetch.remote_refused(heap, io, "clone", buffer.bytes(fb));
+                } else {
+                    var branch = vcsvia.header_of(buffer.bytes(fb), "Cancho-Default-Branch");
+                    var asked = false;
+                    if options.branch_at >= 0 {
+                        let text = arg(args, options.branch_at);
+                        branch = text[options.branch_off..len(text)];
+                        asked = true;
+                    } else if len(branch) == 0 {
+                        branch = "main";
+                    }
+                    var ref = buffer.append(heap, buffer.empty(heap, 32), "heads/");
+                    ref = buffer.append(heap, ref, branch);
+                    var valid = true;
+                    borrow ref as &rb in {
+                        valid = vcsstore.check_ref_name(buffer.bytes(rb));
+                    }
+                    buffer.drop(heap, ref);
+                    let tip = vcsvia.tip_of(vcsvia.body_of(buffer.bytes(fb)), branch);
+                    if !valid {
+                        code = clivcsout.refused_with(heap, io, "clone", "that is not a branch name", "bad-ref-name", "name", branch);
+                    } else if len(tip) == 0 && asked {
+                        code = clivcsout.refused_with(heap, io, "clone", "the source has no such branch", "unknown-branch", "branch", branch);
+                    } else if vcsclone.holds(fs, buffer.bytes(db)) {
+                        code = clivcsout.refused_with(heap, io, "clone", "the destination is a repository already: nothing was written", "destination-exists", "path", buffer.bytes(db));
+                    } else {
+                        let (istatus, ierrno) = vcsclone.init_at(heap, fs, branch, buffer.bytes(db));
+                        if istatus != 0 {
+                            code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: istatus, errno: ierrno }, "");
+                        } else {
+                            code = fill_in(heap, io, fs, exec, clock, s, via, branch, buffer.bytes(db), vcsvia.body_of(buffer.bytes(fb)), now);
+                        }
+                    }
+                }
+            }
+        }
+        buffer.drop(heap, refs);
+    }
+    unbox_slice(heap, scratch);
+    buffer.drop(heap, dest);
+    return code;
+}

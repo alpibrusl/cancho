@@ -26,7 +26,7 @@ import selfhost.vcsrestore;
 import selfhost.vcsstore;
 
 // The answer, as the document above.
-fn said[&h, &i, &b, &f, &d, &t, &w](heap: &!h Heap, io: &!i Io, branch: &b [byte], from: &f [byte], head: &d [byte], to: &t [byte], working: &w [byte]) -> [heap, io_write] int {
+pub fn said[&h, &i, &b, &f, &d, &t, &w](heap: &!h Heap, io: &!i Io, branch: &b [byte], from: &f [byte], head: &d [byte], to: &t [byte], working: &w [byte]) -> [heap, io_write] int {
     var o = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, true, "branch"), branch);
     o = buffer.append(heap, vcsrepo.member(heap, o, 1, false, "command"), "\"clone\"");
@@ -73,31 +73,67 @@ fn branch_of[&h, &a, &d](heap: &!h Heap, args: &a Args, src: &d Dir, options: op
 // for a source with no such branch. The exit status.
 fn make[&h, &i, &f, &s, &b, &q, &p, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""), src: &s Dir, branch: &b [byte], id: &q [byte], from: &p [byte], dest: &w [byte], now: int) -> [heap, io_write, fs_read(""), dir_read, dir_write, dir_symlink, file_read, file_write] int {
     var code = 0;
+    let (status, errno) = init_at(heap, fs, branch, dest);
+    if status == 16 {
+        code = clivcsout.refused_with(heap, io, "clone", "that is not a branch name", "bad-ref-name", "name", branch);
+    } else if status != 0 {
+        code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
+    } else {
+        code = fill(heap, io, fs, src, branch, id, from, dest, now);
+    }
+    return code;
+}
+
+// The local branch `branch` made at `id` in the store `vd` of the repository whose root is `rd`, and the files of `id` written. The status, the errno and `working` (`written`).
+pub fn checkout[&h, &r, &d, &b, &q](heap: &!h Heap, rd: &r Dir, vd: &d Dir, branch: &b [byte], id: &q [byte], now: int) -> [heap, dir_read, dir_write, dir_symlink, file_read, file_write] (int, int, &static [byte]) {
+    var status = 0;
+    var errno = 0;
+    var ref = buffer.append(heap, buffer.empty(heap, 32), "heads/");
+    ref = buffer.append(heap, ref, branch);
+    borrow ref as &rb in {
+        let moved = vcsstore.update_ref(heap, vd, buffer.bytes(rb), vcsstore.expect_absent(), "", id, "clone", now);
+        let (none, us, ue) = vcsstore.parts(moved);
+        buffer.drop(heap, none);
+        status = us;
+        errno = ue;
+    }
+    buffer.drop(heap, ref);
+    if status == 0 {
+        let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
+        borrow mut scratch as &!sw in {
+            let s = contents(sw);
+            let done = vcsrestore.restore_command(heap, rd, vd, s, id, "\n", false, now);
+            let (doc, rs, re) = vcsstore.parts(done);
+            buffer.drop(heap, doc);
+            status = rs;
+            errno = re;
+        }
+        unbox_slice(heap, scratch);
+    }
+    return (status, errno, "written");
+}
+
+// The directory `dest` made as a repository with `branch` as its first branch (`init`): the status of `vcsinit.init_below` and its errno.
+pub fn init_at[&h, &f, &b, &w](heap: &!h Heap, fs: &f Fs(""), branch: &b [byte], dest: &w [byte]) -> [heap, fs_read(""), dir_read, dir_write, file_read, file_write] (int, int) {
+    var status = 10;
+    var errno = 0;
     match open_dir(fs, "/") {
         DirOpened::Ok(top0) => {
             var top = top0;
-            var made = vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: 0 };
             borrow top as &td in {
-                let (old, os, oe) = vcsstore.parts(made);
-                buffer.drop(heap, old);
-                made = vcsinit.init_below(heap, td, dest, 0, branch);
+                let made = vcsinit.init_below(heap, td, dest, 0, branch);
+                let (text, ms, me) = vcsstore.parts(made);
+                buffer.drop(heap, text);
+                status = ms;
+                errno = me;
             }
             dir_close(top);
-            let (text, status, errno) = vcsstore.parts(made);
-            buffer.drop(heap, text);
-            if status == 16 {
-                code = clivcsout.refused_with(heap, io, "clone", "that is not a branch name", "bad-ref-name", "name", branch);
-            } else if status != 0 {
-                code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
-            } else {
-                code = fill(heap, io, fs, src, branch, id, from, dest, now);
-            }
         }
         DirOpened::Failed(e) => {
-            code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: 10, errno: e }, "");
+            errno = e;
         }
     }
-    return code;
+    return (status, errno);
 }
 
 // The store of `dest` made: fill it.
@@ -124,29 +160,10 @@ fn fill[&h, &i, &f, &s, &b, &q, &p, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""
                             }
                             var working = "none";
                             if status == 0 && len(id) > 0 {
-                                var ref = buffer.append(heap, buffer.empty(heap, 32), "heads/");
-                                ref = buffer.append(heap, ref, branch);
-                                borrow ref as &rb in {
-                                    let moved = vcsstore.update_ref(heap, vd, buffer.bytes(rb), vcsstore.expect_absent(), "", id, "clone", now);
-                                    let (none, us, ue) = vcsstore.parts(moved);
-                                    buffer.drop(heap, none);
-                                    status = us;
-                                    errno = ue;
-                                }
-                                buffer.drop(heap, ref);
-                                if status == 0 {
-                                    let scratch = box_slice(heap, vcsobj.scratch_size(), 0);
-                                    borrow mut scratch as &!sw in {
-                                        let s = contents(sw);
-                                        let done = vcsrestore.restore_command(heap, rd, vd, s, id, "\n", false, now);
-                                        let (doc, rs, re) = vcsstore.parts(done);
-                                        buffer.drop(heap, doc);
-                                        status = rs;
-                                        errno = re;
-                                    }
-                                    unbox_slice(heap, scratch);
-                                    working = "written";
-                                }
+                                let (cs, ce, cw) = checkout(heap, rd, vd, branch, id, now);
+                                status = cs;
+                                errno = ce;
+                                working = cw;
                             }
                             if status != 0 {
                                 code = clivcsout.answered(heap, io, "clone", vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
@@ -171,7 +188,7 @@ fn fill[&h, &i, &f, &s, &b, &q, &p, &w](heap: &!h Heap, io: &!i Io, fs: &f Fs(""
 }
 
 // Whether `dest` already holds a repository.
-fn holds[&f, &w](fs: &f Fs(""), dest: &w [byte]) -> [fs_read(""), dir_read, dir_write] bool {
+pub fn holds[&f, &w](fs: &f Fs(""), dest: &w [byte]) -> [fs_read(""), dir_read, dir_write] bool {
     var found = false;
     match open_dir(fs, dest) {
         DirOpened::Ok(r0) => {
