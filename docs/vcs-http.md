@@ -90,39 +90,29 @@ clock (`stale-request`, 401), a key it does not know (`unknown-key`, 401), and a
 pack, the path binds the branch and the `expect`, so a captured request cannot be replayed on another ref, and the same request inside its minute moves a ref
 only to the value it already has (a `ref` request with an `expect` is a compare-and-swap, so a replay after it lost its race is `ref-moved`).
 
-**[decision]** The server's rights are a file in the served store, `.cancho/vcs/serve/keys`: a line a key, `read`, or `write PATTERN`, the pattern being a branch name
-with at most one `*` (the rule of `--grant`, section 18). `refs`, `have` and `fetch` need `read` unless the file says `public`. **TLS is required** for any address but
-loopback: the signature authenticates the request, TLS keeps the pack private. Everything else is the store's: a branch in `gate mode merge`, a protected
-branch, a budget, are refused by `update_ref` the same way for a pusher over HTTP as for a person at the machine.
+**[decision]** What a key may do is a **capability token** of `cancho-token` (`alpibrusl/cancho-token`, `docs/spec.md`), not a rights file. The token is a chain of Ed25519 blocks;
+whoever holds the last block's key can append a narrower block offline, and something is allowed only if every block allows it. It travels in a header `Cancho-Token`
+beside the three above. The signature proves the caller holds the token's last key; the token says what that key may do. So an agent can hand a sub-agent "write
+`agent-7/*`, for an hour" without the server's owner editing anything.
 
-## 6. Where the network code lives (decision 1)
+* **Principal** is the agent's public key (or all zeros: any). **Scope** is a pattern matched against the branch. **Expiry** is the token's.
+* **Kinds.** The vcs asks cancho-token for a range of its own, **64 to 79** (`spec.md` section 5 gives 0-15 to cancho-db, 16-63 to cancho-os, and 64-255 "not given
+  out"), so a database's or a board's token is malformed to the vcs and the reverse. Effects: 64 `read`, 65 `write` (target: a path pattern, the grant of section 18, `*` for any),
+  66 `delete` (a path pattern), 67 `move-branch`. `refs`, `have` and `fetch` need `read`; `objects` needs a `write`; `ref` needs `move-branch` and a scope
+  matching the branch. The kinds are fixed here before S4 is built, and added to cancho-token's `docs/spec.md` section 5 in the same change.
+* **Patterns are cancho-token's:** a trailing `*` only. The `--grant` rule of section 18 allows one `*` anywhere; a token is stricter, so a grant that needs a middle `*` cannot be
+  delegated by token. To be measured before S4 is called done: every pattern in `tests/commands/vcs_*` that a token has to express.
+* **The root** is a key in `.cancho/vcs/serve/root` (a public key only: the store holds no secret, P6). **Revocation** is a file `.cancho/vcs/serve/revoked` of token ids (prefix ids, so
+  revoking a token revokes what was attenuated from it). Refusals: `token-revoked` (403), `token-expired` (401), `chain-invalid` (401), `not-granted` (403).
+* **TLS is required** for any address but loopback: the signature authenticates the request, TLS keeps the pack private. Everything else is the store's: a branch in `gate mode merge`,
+  a protected branch, a budget, are refused by `update_ref` the same way for a pusher over HTTP as for a person at the machine. A token narrows a caller and never widens the repository's rules.
 
-The packages are not in the compiler's closure and the CLI has no `Net` (section 1). Three ways, with what each costs:
-
-| | **A. in the CLI** | **B. the protocol over stdin and stdout, a transport outside** | **C. `curl` through `Exec`** |
-|---|---|---|---|
-| what is written | `tls`, `http-client` and `http-server` brought into `compiler/` (about 16,600 lines, at least nine files under the 2,000-line budget) and `Net` added to `cli.run` | `vcsproto` (section 3 as a function from request bytes to response bytes) and `vcs serve --stdio`; the transports are separate | `vcsproto` and a client that runs `curl` |
-| authority of `cancho` | the CLI's authority report gains `net_out` and `net_in` | none added | `Exec("")`, as `lock --git` has today |
-| reaches a remote how | built in | `ssh host cancho vcs serve --stdio`, a container exec, `socat`, or the HTTP server of S2 in front | `curl` must be installed and trusted |
-| hermetic, testable with no network | the loopback tests need a port | **yes: a pipe** | no |
-| bootstrap and release cost | stage 2 and 3 grow with 16,600 lines of crypto | none | none |
-
-**Recommendation: B first.** The protocol is the same bytes whatever carries them, so it is built and tested once with no socket (a test is a shell pipe, as `vcs_share`
-is two directories); an HTTP server (S2) is a program that feeds a request to `vcsproto` and writes its answer, which is the shape `http.server`'s byte-fed mode was made
-for; the CLI gets a client in S3 **only if** the person picks A, and C is what can be had the same day at the price of a program the CLI does not control. A is the product
-the issue pictures; B is how to get there without putting 16,600 lines of TLS into the compiler's bootstrap before the protocol is known to be right.
-
-## 7. Slices, and what each passes
-
-The gates are fixed here, before any number exists.
-
-| slice | built | passes when |
-|---|---|---|
-| **S1** `vcsproto` and `vcs serve --stdio` | the pack encoder and decoder, `refs`, `have`, `objects`, `ref`, `fetch` as functions over the store; one request on stdin, one response on stdout | (1) a push of one change to a store of 4,000 is three requests and sends at most twice the new changes plus 5 bytes an object; (2) a first push of 1,000 changes through it is at most twice the path remote's time; (3) a pack cut at every byte offset of a real one is refused `bad-pack` with the store unchanged and `verify` ok; (4) a pack whose change names a missing tree or parent is refused `unknown-object`, and a change whose tree is not the tree in the pack is refused; (5) two pushers to one ref: exactly one wins; (6) a history with merges: the offered ids and the sent changes measured, and the claim of section 4 corrected here if it is false |
-| **S2** an HTTP server | `http.server` (plain, then TLS through its byte-fed mode) feeding `vcsproto` | the same transcripts through a socket; 1,000 concurrent idle connections cost a slot each; a body over the limit is 413 before it is read |
-| **S3** a client | `push URL`, `pull URL`, `remote add --url`, `clone URL`, which in B is `--via COMMAND` | the transcripts of `vcs_share`, `vcs_fetch` and `vcs_clone` pass with a URL where a path is |
-| **S4** the signature | section 5 | a request unsigned, stale, signed by another key, on a branch the key cannot write, or with its body changed after signing is refused and writes nothing |
-| **S5** attestations | kind 4 records and the chain refs, as `carry` does | `vcs_share_attest` passes with a URL |
+**Does cancho-token make a cycle?** Not in the build, and this is how it stays so. `src/token.cho` is one file that imports only `std.bytes`, `std.crypto` and
+`std.ed25519`, all of which the compiler already has. cancho-token's own build needs a compiler and names one by revision (`cancho.toml`: `cancho = "431f762..."`). The vcs would take
+`token.cho` **as a copy at a named revision**, never from the network at build time: so the compiler at revision R contains token revision T, and token's
+tests run against compiler revision C, older than R. Nothing refers to a later revision of either. The gate checks that the copy equals revision T (a recorded SHA-256), as it checks the seed. What
+would make a cycle is a token that pins "the latest compiler", or a compiler that fetches "the latest token"; neither is done. The cost is real and separate: 491 lines more in a closure
+of 199 files, and a change to the token format is two pull requests (token, then the copy). Until S4 the compiler imports nothing from it.
 
 ## 8. What is not here
 
@@ -131,8 +121,10 @@ The gates are fixed here, before any number exists.
 * **Shallow clones, partial packs by path, resumption of a download.** A pack is whole; an upload is resumable because `objects` moves no ref.
 * **A hosting product** (users, a web page, a pull request form). The proposals of section 25 are in the store and travel as refs once there is a verb for them.
 
-## 9. Decisions for a person
+## 9. Decisions (taken)
 
 1. **Where the network code lives** (section 6): **B** (the protocol over stdin and stdout first; the HTTP server and the client after), or **A** (in the CLI, with `Net` in its authority), or **C** (`curl`). Recommended: **B**, then A if the CLI is to speak HTTP by itself.
 2. **Signed requests with the agent's own key** (section 5), against a bearer token in an environment variable. Recommended: signed, because a token is a secret the store would be asked to hold, and P6 says it never does.
 3. **The unit is a pack, with no ids on the wire** (sections 2 and 3). Recommended; the alternative (a request for each object) is measured to cost 60 s a thousand changes at a 20 ms round trip, an assumption.
+
+**Taken, in this order:** 1. **B**. 2. **Signed requests**, no bearer secret. 3. **A pack with no ids on the wire**. 4. **Rights are cancho-token capability tokens** (section 5), vcs kinds 64-79, a copy of `token.cho` at a named revision.
