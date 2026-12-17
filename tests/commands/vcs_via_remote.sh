@@ -21,7 +21,7 @@ vin() {
   shift 2
   echo "== $label"
   (cd "$dir" && "$cancho" vcs "$@" --output json > "$base/out.txt" 2>&1; echo "exit $?" >> "$base/out.txt")
-  sed -E -e "s#$base#<scratch>#g" -e 's#"(from|to|current|head)": ?"[0-9a-f]{64}"#"\1": "<id>"#' "$base/out.txt" | grep -v -E '^    "[0-9a-f]{64}"'
+  sed -E -e 's#"(path|to)": ?"/[^"]*"#"\1": "<path>"#' -e "s#$base#<scratch>#g" -e 's#"(from|to|current|head)": ?"[0-9a-f]{64}"#"\1": "<id>"#' "$base/out.txt" | grep -v -E '^    "[0-9a-f]{64}"'
 }
 q() { dir=$1; shift; (cd "$dir" && "$cancho" vcs "$@" --output json > "$base/quiet.txt" 2>&1) || { echo "failed: $dir $*"; cat "$base/quiet.txt"; }; }
 files() { (cd "$1" && set +f && for f in *.txt; do echo "$f: $(cat "$f")"; done); }

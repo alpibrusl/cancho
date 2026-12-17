@@ -247,7 +247,7 @@ exit 1
   "head": "<id>",
   "ok": true,
   "remote": "origin",
-  "to": "<scratch>/c",
+  "to": "<path>",
   "working_copy": "written"
 }
 exit 0
@@ -313,7 +313,7 @@ exit 0
   "head": "<id>",
   "ok": true,
   "remote": "origin",
-  "to": "<scratch>/d",
+  "to": "<path>",
   "working_copy": "written"
 }
 exit 0
@@ -338,7 +338,7 @@ exit 0
   "ok": false,
   "refused": {
     "message": "the destination is a repository already: nothing was written",
-    "path": "<scratch>/c",
+    "path": "<path>",
     "tag": "destination-exists"
   }
 }
@@ -396,7 +396,7 @@ exit 1
   "head": null,
   "ok": true,
   "remote": "origin",
-  "to": "<scratch>/f",
+  "to": "<path>",
   "working_copy": "none"
 }
 exit 0
