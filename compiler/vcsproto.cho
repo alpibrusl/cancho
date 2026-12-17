@@ -21,6 +21,7 @@ import std.http;
 import selfhost.clivcsopts as opts;
 import selfhost.clivcsout;
 import selfhost.jsonwrite;
+import selfhost.projfile;
 import selfhost.vcsclaim;
 import selfhost.lexcore as lc;
 import selfhost.vcsobj;
@@ -32,12 +33,6 @@ import selfhost.vcsstore;
 // The largest pack an `objects` request may carry (section 3).
 pub fn max_pack() -> [] int {
     return 67108864;
-}
-
-// `new` in place of `old`, which is dropped.
-fn swap[&h](heap: &!h Heap, old: buffer.Buffer, new: buffer.Buffer) -> [heap] buffer.Buffer {
-    buffer.drop(heap, old);
-    return new;
 }
 
 // A response: the head, then the body.
@@ -57,7 +52,7 @@ fn refuse[&h, &t, &m](heap: &!h Heap, status: int, tag: &t [byte], message: &m [
     b = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
     var out = buffer.empty(heap, 0);
     borrow b as &bb in {
-        out = swap(heap, out, reply(heap, status, "application/json", buffer.bytes(bb), ""));
+        out = projfile.replaced(heap, out, reply(heap, status, "application/json", buffer.bytes(bb), ""));
     }
     buffer.drop(heap, b);
     return out;
@@ -69,7 +64,7 @@ fn refuse_id[&h, &t, &m, &i](heap: &!h Heap, status: int, tag: &t [byte], messag
     text = buffer.append(heap, buffer.append(heap, text, ": "), id);
     var out = buffer.empty(heap, 0);
     borrow text as &tb in {
-        out = swap(heap, out, refuse(heap, status, tag, buffer.bytes(tb)));
+        out = projfile.replaced(heap, out, refuse(heap, status, tag, buffer.bytes(tb)));
     }
     buffer.drop(heap, text);
     return out;
@@ -141,7 +136,7 @@ fn refs_reply[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, dir_write
     }
     var answer = buffer.empty(heap, 0);
     borrow out as &ob in {
-        answer = swap(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), "Cancho-Vcs: 1\r\nCancho-Max-Pack: 67108864"));
+        answer = projfile.replaced(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), "Cancho-Vcs: 1\r\nCancho-Max-Pack: 67108864"));
     }
     buffer.drop(heap, out);
     return answer;
@@ -162,7 +157,7 @@ fn have_reply[&h, &d, &s, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], b
     }
     var answer = buffer.empty(heap, 0);
     borrow out as &ob in {
-        answer = swap(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), ""));
+        answer = projfile.replaced(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), ""));
     }
     buffer.drop(heap, out);
     return answer;
@@ -192,7 +187,7 @@ fn objects_reply[&h, &d, &s, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int]
     b = buffer.append(heap, jsonwrite.newline(heap, b, 0), "}\n");
     var out = buffer.empty(heap, 0);
     borrow b as &bb in {
-        out = swap(heap, out, json_reply(heap, buffer.bytes(bb)));
+        out = projfile.replaced(heap, out, json_reply(heap, buffer.bytes(bb)));
     }
     buffer.drop(heap, b);
     return out;
@@ -211,22 +206,22 @@ fn ref_reply[&h, &d, &s, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], qu
     var answer = buffer.empty(heap, 0);
     borrow name as &nb in {
         if !vcsstore.check_ref_name(buffer.bytes(nb)) || len(branch) == 0 {
-            answer = swap(heap, answer, refuse(heap, 400, "bad-ref-name", "branch is not a ref name"));
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-ref-name", "branch is not a ref name"));
         } else if !vcsobj.is_id(to) || !(bytes.equal(expect, "absent") || vcsobj.is_id(expect)) {
-            answer = swap(heap, answer, refuse(heap, 400, "bad-request", "to is an id, and expect an id or absent"));
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "to is an id, and expect an id or absent"));
         } else if !vcsshareatt.holds(heap, vcs, scratch, "change", to) {
-            answer = swap(heap, answer, refuse_id(heap, 422, "unknown-object", "the store does not hold the change", to));
+            answer = projfile.replaced(heap, answer, refuse_id(heap, 422, "unknown-object", "the store does not hold the change", to));
         } else {
             let top = vcsstore.read_ref(heap, vcs, buffer.bytes(nb));
             let (cid, cs, ce) = vcsstore.parts(top);
             borrow cid as &cb in {
                 let current = buffer.bytes(cb);
                 if cs != 0 && cs != 2 {
-                    answer = swap(heap, answer, failed(heap, cs));
+                    answer = projfile.replaced(heap, answer, failed(heap, cs));
                 } else if bytes.equal(expect, "absent") && cs != 2 || !bytes.equal(expect, "absent") && !(cs == 0 && bytes.equal(current, expect)) {
-                    answer = swap(heap, answer, refuse_id(heap, 409, "ref-moved", "the branch is not where expect says", current));
+                    answer = projfile.replaced(heap, answer, refuse_id(heap, 409, "ref-moved", "the branch is not where expect says", current));
                 } else if cs == 0 && bytes.equal(current, to) {
-                    answer = swap(heap, answer, json_reply(heap, "{\"ok\":true,\"moved\":false}\n"));
+                    answer = projfile.replaced(heap, answer, json_reply(heap, "{\"ok\":true,\"moved\":false}\n"));
                 } else {
                     var behind = true;
                     var hs = 0;
@@ -240,9 +235,9 @@ fn ref_reply[&h, &d, &s, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], qu
                         hs = rs;
                     }
                     if hs != 0 {
-                        answer = swap(heap, answer, refuse(heap, 422, "unknown-object", "the history of the change is not all in the store"));
+                        answer = projfile.replaced(heap, answer, refuse(heap, 422, "unknown-object", "the history of the change is not all in the store"));
                     } else if !behind {
-                        answer = swap(heap, answer, refuse_id(heap, 409, "remote-diverged", "the branch has changes the pushed one lacks", current));
+                        answer = projfile.replaced(heap, answer, refuse_id(heap, 409, "remote-diverged", "the branch has changes the pushed one lacks", current));
                     } else {
                         var kind = vcsstore.expect_id();
                         if cs == 2 {
@@ -252,9 +247,9 @@ fn ref_reply[&h, &d, &s, &q](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], qu
                         let (mid, ms, me) = vcsstore.parts(moved);
                         buffer.drop(heap, mid);
                         if ms != 0 {
-                            answer = swap(heap, answer, failed(heap, ms));
+                            answer = projfile.replaced(heap, answer, failed(heap, ms));
                         } else {
-                            answer = swap(heap, answer, json_reply(heap, "{\"ok\":true,\"moved\":true}\n"));
+                            answer = projfile.replaced(heap, answer, json_reply(heap, "{\"ok\":true,\"moved\":true}\n"));
                         }
                     }
                 }
@@ -298,33 +293,33 @@ fn fetch_reply[&h, &d, &s, &q, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [in
     var answer = buffer.empty(heap, 0);
     borrow name as &nb in {
         if !vcsstore.check_ref_name(buffer.bytes(nb)) || len(branch) == 0 {
-            answer = swap(heap, answer, refuse(heap, 400, "bad-ref-name", "branch is not a ref name"));
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-ref-name", "branch is not a ref name"));
         } else if id_lines(body) < 0 {
-            answer = swap(heap, answer, refuse(heap, 400, "bad-request", "the body is ids, one to a line"));
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "the body is ids, one to a line"));
         } else {
             let top = vcsstore.read_ref(heap, vcs, buffer.bytes(nb));
             let (tid, ts, te) = vcsstore.parts(top);
             if ts == 2 {
-                answer = swap(heap, answer, refuse(heap, 404, "unknown-branch", "there is no such branch"));
+                answer = projfile.replaced(heap, answer, refuse(heap, 404, "unknown-branch", "there is no such branch"));
             } else if ts != 0 {
-                answer = swap(heap, answer, failed(heap, ts));
+                answer = projfile.replaced(heap, answer, failed(heap, ts));
             } else {
                 borrow tid as &tb in {
                     let need = lacking(heap, vcs, scratch, buffer.bytes(tb), body);
                     let (ids, ns, ne) = vcsstore.parts(need);
                     if ns != 0 {
-                        answer = swap(heap, answer, failed(heap, ns));
+                        answer = projfile.replaced(heap, answer, failed(heap, ns));
                     } else {
                         borrow ids as &ib in {
                             let (pack, ps, pe) = vcspack.encode(heap, vcs, scratch, buffer.bytes(ib));
                             if ps != 0 {
-                                answer = swap(heap, answer, failed(heap, ps));
+                                answer = projfile.replaced(heap, answer, failed(heap, ps));
                             } else {
                                 var extra = buffer.append(heap, buffer.empty(heap, 96), "Cancho-Head: ");
                                 extra = buffer.append(heap, extra, buffer.bytes(tb));
                                 borrow pack as &pb in {
                                     borrow extra as &eb in {
-                                        answer = swap(heap, answer, reply(heap, 200, "application/octet-stream", buffer.bytes(pb), buffer.bytes(eb)));
+                                        answer = projfile.replaced(heap, answer, reply(heap, 200, "application/octet-stream", buffer.bytes(pb), buffer.bytes(eb)));
                                     }
                                 }
                                 buffer.drop(heap, extra);
@@ -350,9 +345,9 @@ pub fn handle[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], r
         let t = contents(tw);
         let parsed = http.parse(request, t);
         if parsed < 0 {
-            answer = swap(heap, answer, refuse(heap, 400, "bad-request", http.error_message(http.error_code(parsed))));
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", http.error_message(http.error_code(parsed))));
         } else if http.is_chunked(t) {
-            answer = swap(heap, answer, refuse(heap, 400, "bad-request", "a request body is not chunked in version 1"));
+            answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "a request body is not chunked in version 1"));
         } else {
             let start = http.body_start(t);
             let want = http.content_length(t);
@@ -361,7 +356,7 @@ pub fn handle[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], r
                 n = want;
             }
             if start + n > len(request) || n < 0 {
-                answer = swap(heap, answer, refuse(heap, 400, "bad-request", "the body is shorter than Content-Length"));
+                answer = projfile.replaced(heap, answer, refuse(heap, 400, "bad-request", "the body is shorter than Content-Length"));
             } else {
                 let body = request[start..start + n];
                 let method = http.method(request, t);
@@ -373,36 +368,36 @@ pub fn handle[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], r
                 }
                 if bytes.equal(path, "/vcs/v1/refs") {
                     if bytes.equal(method, "GET") {
-                        answer = swap(heap, answer, refs_reply(heap, vcs));
+                        answer = projfile.replaced(heap, answer, refs_reply(heap, vcs));
                     } else {
-                        answer = swap(heap, answer, refuse(heap, 405, "bad-method", "refs is a GET"));
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "refs is a GET"));
                     }
                 } else if bytes.equal(path, "/vcs/v1/have") {
                     if post {
-                        answer = swap(heap, answer, have_reply(heap, vcs, scratch, body));
+                        answer = projfile.replaced(heap, answer, have_reply(heap, vcs, scratch, body));
                     } else {
-                        answer = swap(heap, answer, refuse(heap, 405, "bad-method", "have is a POST"));
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "have is a POST"));
                     }
                 } else if bytes.equal(path, "/vcs/v1/objects") {
                     if post {
-                        answer = swap(heap, answer, objects_reply(heap, vcs, scratch, body, now));
+                        answer = projfile.replaced(heap, answer, objects_reply(heap, vcs, scratch, body, now));
                     } else {
-                        answer = swap(heap, answer, refuse(heap, 405, "bad-method", "objects is a POST"));
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "objects is a POST"));
                     }
                 } else if bytes.equal(path, "/vcs/v1/ref") {
                     if post {
-                        answer = swap(heap, answer, ref_reply(heap, vcs, scratch, query, now));
+                        answer = projfile.replaced(heap, answer, ref_reply(heap, vcs, scratch, query, now));
                     } else {
-                        answer = swap(heap, answer, refuse(heap, 405, "bad-method", "ref is a POST"));
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "ref is a POST"));
                     }
                 } else if bytes.equal(path, "/vcs/v1/fetch") {
                     if post {
-                        answer = swap(heap, answer, fetch_reply(heap, vcs, scratch, query, body));
+                        answer = projfile.replaced(heap, answer, fetch_reply(heap, vcs, scratch, query, body));
                     } else {
-                        answer = swap(heap, answer, refuse(heap, 405, "bad-method", "fetch is a POST"));
+                        answer = projfile.replaced(heap, answer, refuse(heap, 405, "bad-method", "fetch is a POST"));
                     }
                 } else {
-                    answer = swap(heap, answer, refuse(heap, 404, "not-found", "no such resource under /vcs/v1/"));
+                    answer = projfile.replaced(heap, answer, refuse(heap, 404, "not-found", "no such resource under /vcs/v1/"));
                 }
             }
         }
@@ -431,7 +426,7 @@ pub fn serve_in[&h, &i, &a, &d, &k](heap: &!h Heap, io: &!i Io, args: &a Args, v
     var answer = buffer.empty(heap, 0);
     borrow mut scratch as &!sw in {
         borrow request as &rb in {
-            answer = swap(heap, answer, handle(heap, vcs, contents(sw), buffer.bytes(rb), now));
+            answer = projfile.replaced(heap, answer, handle(heap, vcs, contents(sw), buffer.bytes(rb), now));
         }
     }
     unbox_slice(heap, scratch);
