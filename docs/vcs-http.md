@@ -107,6 +107,12 @@ beside the three above. The signature proves the caller holds the token's last k
 * **TLS is required** for any address but loopback: the signature authenticates the request, TLS keeps the pack private. Everything else is the store's: a branch in `gate mode merge`,
   a protected branch, a budget, are refused by `update_ref` the same way for a pusher over HTTP as for a person at the machine. A token narrows a caller and never widens the repository's rules.
 
+**Is Ed25519 safe against a quantum computer?** No: Shor's algorithm breaks it, and SHA-256 is only halved (Grover), which is enough. What is exposed is **forgery at attack time**, not "harvest now,
+decrypt later" (that is the confidentiality of the TLS key exchange, and `packages/tls` already offers the X25519MLKEM768 hybrid, with `std/mlkem.cho`). A signed request is good for 60 seconds, so a later
+break forges nothing in it. The long-lived exposures are the **root key**, a token with a far expiry, and the **attestations' signatures kept in history**. `std` has no ML-DSA or SLH-DSA, and the token format is
+shared with cancho-db and cancho-os with Ed25519's bytes fixed, so S4 keeps Ed25519 and does three things: tokens carry a short expiry by default; the domain string's `v1` is the place for a `v2` block
+(ML-DSA, or Ed25519 and ML-DSA both) without changing the protocol here; and the choice is revisited when `std` has ML-DSA. A change to a longer-lived scheme is cancho-token's decision, not this document's.
+
 **Does cancho-token make a cycle?** Not in the build, and this is how it stays so. `src/token.cho` is one file that imports only `std.bytes`, `std.crypto` and
 `std.ed25519`, all of which the compiler already has. cancho-token's own build needs a compiler and names one by revision (`cancho.toml`: `cancho = "431f762..."`). The vcs would take
 `token.cho` **as a copy at a named revision**, never from the network at build time: so the compiler at revision R contains token revision T, and token's
