@@ -30,6 +30,25 @@ HYBRID = base.GROUPS["X25519MLKEM768"]
 PAGE = "hello from cancho, name srv.example, alpn http/1.1"
 
 
+def judge(srv, since, want_group, sni, alpn):
+    """None when a connection the server saw carried the page as the row asked, else what the server's lines say.
+
+    Chrome opens connections it never uses (a speculative one for the page, closed unread), and the server's line for
+    such a connection is `tls-peer-closed`: it is not the page's, so the row is judged by the lines that ended `ok`
+    (those of the connection that carried the page) and, if there is none, by the first line there is."""
+    lines = srv.conns_after(since)
+    if not lines:
+        return "no line from the server"
+    ok = [l for l in lines if l.split()[2] == "ok"]
+    first = None
+    for line in ok or lines[:1]:
+        bad = base.check(srv, since, None, want_group, False, sni, alpn, line=line)
+        if bad is None:
+            return None
+        first = first or bad
+    return first
+
+
 def browse(chrome, home, url):
     env = dict(os.environ, HOME=home)
     for name in list(env):
@@ -72,7 +91,7 @@ def main():
         shutil.rmtree(f"{work}/home/profile", ignore_errors=True)
         out = browse(chrome, f"{work}/home", f"https://srv.example:{srv.port}/")
         bad = None if PAGE in out else f"the browser printed {out.strip()[-200:]!r}"
-        row(name, bad or base.check(srv, since, None, HYBRID, False, "srv.example", "http/1.1"))
+        row(name, bad or judge(srv, since, HYBRID, "srv.example", "http/1.1"))
     since = srv.mark()
     out = browse(chrome, f"{work}/home", f"https://127.0.0.1:{srv.port}/")
     line = srv.next_conn(since)
