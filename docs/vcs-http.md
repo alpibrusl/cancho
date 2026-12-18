@@ -85,8 +85,8 @@ Ed25519 key (the `keys` of section 11, the one that signs attestations) signs
 
     METHOD \n path-and-query \n date \n SHA-256 of the body
 
-in headers `Cancho-Key` (the public key), `Cancho-Date` (seconds since the epoch) and `Cancho-Signature`. The server refuses a date more than 60 seconds from its
-clock (`stale-request`, 401), a key it does not know (`unknown-key`, 401), and a key whose rights do not cover the branch (`not-granted`, 403). The body hash binds the
+(built with a domain line in front, `cancho-vcs/request/v1`, which this first draft left out; section 7.5) in headers `Cancho-Key` (the public key), `Cancho-Date` (seconds since the epoch) and `Cancho-Signature`. The server refuses a date more than 60 seconds from its
+clock (`stale-request`, 401), a key that is not the token's last (`unknown-key`, 401), and a key whose rights do not cover the branch (`not-granted`, 403); built, a request that carries none of the four headers is `unsigned-request` (401) and a signature that is not the key's is `bad-signature` (401). The body hash binds the
 pack, the path binds the branch and the `expect`, so a captured request cannot be replayed on another ref, and the same request inside its minute moves a ref
 only to the value it already has (a `ref` request with an `expect` is a compare-and-swap, so a replay after it lost its race is `ref-moved`).
 
@@ -146,7 +146,7 @@ The gates are fixed here, before any number exists.
 | **S1** `vcsproto` and `vcs serve --stdio` | the pack encoder and decoder, `refs`, `have`, `objects`, `ref`, `fetch` as functions over the store; one request on stdin, one response on stdout | (1) a push of one change to a store of 4,000 is three requests and sends at most twice the new changes plus 5 bytes an object; (2) a first push of 1,000 changes through it is at most twice the path remote's time; (3) a pack cut at every byte offset of a real one is refused `bad-pack` with the store unchanged and `verify` ok; (4) a pack whose change names a missing tree or parent is refused `unknown-object`, and a change whose tree is not the tree in the pack is refused; (5) two pushers to one ref: exactly one wins; (6) a history with merges: the offered ids and the sent changes measured, and the claim of section 4 corrected here if it is false |
 | **S2** an HTTP server | `http.server` (plain, then TLS through its byte-fed mode) feeding `vcsproto` | the same transcripts through a socket; 1,000 concurrent idle connections cost a slot each; a body over the limit is 413 before it is read |
 | **S3** a client | `push URL`, `pull URL`, `remote add --url`, `clone URL`, which in B is `--via COMMAND` | the transcripts of `vcs_share`, `vcs_fetch` and `vcs_clone` pass with a URL where a path is |
-| **S4** the signature | section 5 | a request unsigned, stale, signed by another key, on a branch the key cannot write, or with its body changed after signing is refused and writes nothing |
+| **S4** the signature (built, section 7.5) | section 5 | a request unsigned, stale, signed by another key, on a branch the key cannot write, or with its body changed after signing is refused and writes nothing |
 | **S5** attestations | kind 4 records and the chain refs, as `carry` does | `vcs_share_attest` passes with a URL |
 
 ### 7.1 S1, built (`vcspack.cho`, `vcsproto.cho`, `vcs serve --stdio`)
@@ -334,6 +334,27 @@ Not done: the TLS server holds at most 64 connections (the buffer is the cost, a
 | 4 | the signed transcripts through `serve --stdio`, through `vcs_httpd` and through the TLS server give the same refusals and the same pushes; `push --via`, `pull --via` and `clone --via` work through `sign-via` |
 | 5 | a store with no `serve/root` answers byte for byte what S3 answered (the earlier tests pass unchanged) |
 | 6 | reported, no gate: the cost of checking one request (a token of one block and one of four), and of a signed `GET refs` against an unsigned one |
+
+**Built** (`tests/commands/vcs_sign.sh`, over `serve --stdio` and `keys sign-via`; and H6 of `tests/commands/vcs_httpd.sh`, over the socket with a `curl` that carries the four headers). The files: `compiler/vcsauth.cho` (the check, the signed text and the headers), `compiler/vcstoken.cho` (the copy), `compiler/clivcsauth.cho` (the four verbs), `examples/vcs_httpd/child.cho` (`rebuild` carries `Cancho-Key`, `-Date`, `-Signature` and `-Token` to the child; the two servers need no other change, and the TLS server shares it).
+
+| rule | result |
+|---|---|
+| 1 | each of: unsigned (`unsigned-request`), a date 100 s old and one 61 s ahead (`stale-request`), a body changed after signing and a target changed after signing (`bad-signature`), a GET signed and sent as a POST (`bad-signature`), another key with the token (`unknown-key`), a token of another root (`chain-invalid`), an expired token (`token-expired`), a revoked token and a token made from one (`token-revoked`) is refused with its tag, and the checksum of every file of the store is the same before and after |
+| 2 | `main` by a token that moves only `agent-7/*`: `not-granted`, and the server's branches are `agent-7/x` only (the objects of `main` were stored: garbage, as designed); `agent-7/x`: pushed |
+| 3 | `read:*` made by the holder: reads and pulls, `write` of objects is `not-granted`; a block that asks for `write:*` of a parent with only `read:*` is refused when it is made (`not-granted`); a key that is not the parent's last key is refused (`unknown-key`) |
+| 4 | `push --via`, `pull --via` and `clone --via` through `keys sign-via` over a pipe, and `push`, `pull` and a refusal over the socket (H6): the same tags. The TLS server shares `child.cho` and was not given a transcript of its own |
+| 5 | `vcs_proto`, `vcs_via`, `vcs_via_remote` and `vcs_httpd` H1 to H5 pass with no change to their expected output |
+| 6 | 200 runs of `serve --stdio` on a `GET refs`: **2.87 ms** with no root, **3.24 ms** with a one-block token (+0.37 ms) and **3.63 ms** with four blocks (+0.76 ms): one Ed25519 verification a block and one for the request. The request grows from 80 bytes to 641 (one block) or 1,571 (four) |
+
+**What this does not do, said once.**
+
+* **The store with no `serve/root` is open.** A server started on a store without one answers anyone: a misconfigured server is a public one. The HTTP servers do not yet refuse to start on a non-loopback address without a root; that is the next change here, and a flag of the two servers.
+* **A path pattern is not enforced on the wire** (section above): `write src/*` is not enough to push; `write *` is, and the paths of a pack are the store's own rules (`--grant`, section 18).
+* **`delete` is a kind with no route.** **`principal`** other than zeros must be the signing key; a delegation to a sub-agent with its own key leaves the principal at zeros.
+* **A token cannot be revoked by name.** `keys revoke` writes the id of its first blocks; revoking block 1 revokes every token made from it, and a revoked token stays refused until the line is removed from `serve/revoked` by hand.
+* **Replay inside 60 seconds** of a request that is not a compare-and-swap (a `have`, a `fetch`, an `objects`) returns the same answer; only `ref` with an `expect` is protected, as section 5 says.
+* **`clone --via --branch NAME` with a slash in NAME is refused `bad-ref-name`** by the server's answer to its `fetch`; found while writing this test, with no signature involved (an unsigned store does the same), and not fixed here.
+* The cancho-token side: its `docs/spec.md` section 5 gets kinds 64 to 67 in a one-paragraph change of that repository (alpibrusl/cancho-token#4).
 
 ## 8. What is not here
 

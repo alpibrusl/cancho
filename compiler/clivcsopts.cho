@@ -176,7 +176,7 @@ pub fn options_of[&h, &i, &a](heap: &!h Heap, io: &!i Io, args: &a Args, command
                 takes = 6;
             } else if (command == 22 || command == 24) && bytes.equal(key, "--force") {
                 takes = 6;
-            } else if command == 18 && bytes.equal(key, "--seed-file") {
+            } else if command == 18 && (bytes.equal(key, "--seed-file") || bytes.equal(key, "--to") || bytes.equal(key, "--from") || bytes.equal(key, "--scope") || bytes.equal(key, "--allow") || bytes.equal(key, "--expires-in") || bytes.equal(key, "--blocks") || bytes.equal(key, "--token")) {
                 takes = 7;
             } else if command == 19 && (bytes.equal(key, "--onto") || bytes.equal(key, "--expect") || bytes.equal(key, "--author")) {
                 takes = 7;

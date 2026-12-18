@@ -156,6 +156,41 @@ kill $idle 2>/dev/null
 wait $idle 2>/dev/null
 sk_stop
 
+echo "== H6 signed requests through the socket (docs/vcs-http.md section 7.5)"
+printf '%064d' 11 > "$base/seed_root"
+printf '%064d' 12 > "$base/seed_agent"
+mkdir sig
+q sig init
+rootpk=$(cd a && "$cancho" vcs keys new root --seed-file "$base/seed_root" | sed -n 's/.*"key": "\(.*\)".*/\1/p')
+(cd a && "$cancho" vcs keys new agent --seed-file "$base/seed_agent" > /dev/null)
+(cd b && "$cancho" vcs keys new agent --seed-file "$base/seed_agent" > /dev/null)
+(cd sig && "$cancho" vcs keys token-root "$rootpk" > /dev/null)
+(cd a && "$cancho" vcs keys mint --key root --to agent --allow 'read:*,write:*,move-branch:main' > "$base/agent.tok")
+(cd a && "$cancho" vcs keys mint --key agent --from "$base/agent.tok" --to agent --allow 'read:*' > "$base/read.tok")
+sk_start "$httpd" "$cancho" "$base/sig" 4096
+cat > "$base/curl_sig.sh" <<EOF
+#!/bin/sh
+read -r line
+method=\${line%% *}
+rest=\${line#* }
+target=\${rest%% *}
+while IFS= read -r l; do l=\${l%?}; [ -z "\$l" ] && break; case "\$l" in Cancho-*) set -- "\$@" -H "\$l";; esac; done
+exec curl -s -i --http1.1 -H 'Expect:' "\$@" -X "\$method" --data-binary @- "http://127.0.0.1:$port\$target"
+EOF
+mkcurl "$port"
+request GET /vcs/v1/refs
+echo "unsigned refs:"; /bin/sh "$base/curl.sh" < "$base/req.bin" 2>/dev/null | sed -n '1p;/"tag"/p' | tr -d '\r'
+signed="$cancho vcs keys sign-via --key agent --token $base/agent.tok -- /bin/sh $base/curl_sig.sh"
+echo "signed refs:"; (cd a && $signed < "$base/req.bin" 2>/dev/null | sed -n '1p' | tr -d '\r')
+echo "push main, signed:"; (cd a && "$cancho" vcs push --via "$signed" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+echo "push dev, which the token may not move:"; (cd a && "$cancho" vcs push --via "$signed" dev --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+rsigned="$cancho vcs keys sign-via --key agent --token $base/read.tok -- /bin/sh $base/curl_sig.sh"
+echo "pull main with the read-only token:"; (cd b && "$cancho" vcs pull --via "$rsigned" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p'); files b
+printf 'three\n' > a/f.txt
+q a record --all --time 400 --author "$AUTH" --intent-prompt three
+echo "push a new change with the read-only token:"; (cd a && "$cancho" vcs push --via "$rsigned" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+sk_stop
+
 echo "== H5 the authority report"
 (cd "$root" && "$cancho" authority examples/vcs_httpd/vcs_httpd.cho examples/vcs_httpd/child.cho "$SK_SCRATCH"/httpd-fetch/*.cho --std --output json) > "$base/authority.json"
 if grep -q '"ffi"' "$base/authority.json"; then echo "foreign code: yes"; else echo "foreign code: no"; fi

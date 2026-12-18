@@ -1,0 +1,492 @@
+edition 12;
+module selfhost.clivcsauth;
+
+// clivcsauth.cho -- the commands of signed requests (#893 slice S4, `docs/vcs-http.md` section 7.5), verbs of `keys`:
+//
+//   keys token-root NAME                         the public key of the key NAME is the root of this store's tokens (`serve/root`)
+//   keys mint --key NAME --to NAME|HEX [--from FILE] [--scope PATTERN] --allow KIND:TARGET,... [--expires-in SECONDS|none]   a token, in hex, on standard output
+//   keys revoke --from FILE [--blocks N]         the ids of the first N blocks of the token (all by default) added to `serve/revoked`
+//   keys sign-via --key NAME --token FILE -- COMMAND ARGS...   the request on standard input signed, given to COMMAND, and its response written
+
+import std.buffer;
+import std.bytes;
+import selfhost.clibase;
+import selfhost.cliprog;
+import selfhost.clivcsmore;
+import selfhost.clivcsopts as opts;
+import selfhost.clivcsout;
+import selfhost.cliproject;
+import selfhost.lexcore as lc;
+import selfhost.projfile;
+import selfhost.vcsattest;
+import selfhost.vcsauth;
+import selfhost.vcsclaim;
+import selfhost.vcsstore;
+import selfhost.vcstoken;
+
+// Whether the `keys` verb is one of these.
+pub fn wants[&a](args: &a Args, options: opts.Options) -> [args] bool {
+    if options.positionals < 1 {
+        return false;
+    }
+    let verb = arg(args, options.rev_at);
+    return bytes.equal(verb, "token-root") || bytes.equal(verb, "mint") || bytes.equal(verb, "revoke") || bytes.equal(verb, "sign-via");
+}
+
+// The text of the file `path` (below `cwd`), trimmed, or nothing when it cannot be read.
+fn file_text[&h, &f, &w, &p](heap: &!h Heap, fs: &f Fs(""), cwd: &w [byte], path: &p [byte]) -> [heap, fs_read(""), file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 0);
+    let full = cliproject.beneath(heap, cwd, path);
+    borrow full as &fb in {
+        let read = clibase.read_file(heap, fs, buffer.bytes(fb));
+        let clibase.Contents { bytes, failed } = read;
+        borrow bytes as &bb in {
+            out = buffer.append(heap, out, vcsstore.trimmed(buffer.bytes(bb)));
+        }
+        buffer.drop(heap, bytes);
+    }
+    buffer.drop(heap, full);
+    return out;
+}
+
+// The kind a word names: 64 to 67, or -1.
+fn kind_of[&w](word: &w [byte]) -> [] int {
+    if bytes.equal(word, "read") {
+        return 64;
+    }
+    if bytes.equal(word, "write") {
+        return 65;
+    }
+    if bytes.equal(word, "delete") {
+        return 66;
+    }
+    if bytes.equal(word, "move-branch") {
+        return 67;
+    }
+    return 0 - 1;
+}
+
+// Whether the entry (`kind`, `target`) comes after (`last`, `lt`) in the order a token's effects are in: by kind, then by the bytes of the target.
+fn after[&t, &l](kind: int, target: &t [byte], last: int, lt: &l [byte]) -> [] bool {
+    if kind != last {
+        return kind > last;
+    }
+    var i = 0;
+    while i < len(target) && i < len(lt) {
+        let a = int_of(target[i]);
+        let b = int_of(lt[i]);
+        if a != b {
+            return a > b;
+        }
+        i = i + 1;
+    }
+    return len(target) > len(lt);
+}
+
+// The effects of `allow` (`kind:target,kind:target`) in a token's encoding, in its order and with no repeat, and how many: or a count of -1 when a word is not one.
+fn effects_of[&h, &a](heap: &!h Heap, allow: &a [byte]) -> [heap] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 64);
+    var count = 0;
+    var last = 0;
+    var last_target = allow[0..0];
+    var bad = len(allow) == 0;
+    var more = true;
+    while more && !bad {
+        // The smallest entry that comes after the last one taken.
+        var found = false;
+        var best = 0;
+        var best_target = allow[0..0];
+        var at = 0;
+        while at <= len(allow) && !bad {
+            var end = at;
+            while end < len(allow) && allow[end] != byte_of(44) {
+                end = end + 1;
+            }
+            let entry = allow[at..end];
+            let colon = bytes.find(entry, ":");
+            if colon < 1 || colon + 1 >= len(entry) || len(entry) - colon > 200 {
+                bad = true;
+            } else {
+                let kind = kind_of(entry[0..colon]);
+                let target = entry[colon + 1..len(entry)];
+                if kind < 0 {
+                    bad = true;
+                } else if count == 0 && !found || after(kind, target, last, last_target) && (!found || after(best, best_target, kind, target)) {
+                    found = true;
+                    best = kind;
+                    best_target = target;
+                }
+            }
+            at = end + 1;
+        }
+        if !found {
+            more = false;
+        } else {
+            out = buffer.push(heap, out, byte_of(best));
+            out = buffer.push(heap, out, byte_of(len(best_target) / 256));
+            out = buffer.push(heap, out, byte_of(len(best_target) % 256));
+            out = buffer.append(heap, out, best_target);
+            count = count + 1;
+            last = best;
+            last_target = best_target;
+        }
+    }
+    if bad {
+        buffer.drop(heap, out);
+        return (buffer.empty(heap, 0), 0 - 1);
+    }
+    return (out, count);
+}
+
+// The public key (32 bytes) `value` names: 64 hex digits, or the name of a key of this repository. The answer is empty when it names none.
+fn public_of[&h, &d, &v](heap: &!h Heap, vcs: &d Dir, value: &v [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 32);
+    var digits = buffer.empty(heap, 64);
+    if vcsattest.is_hex(value, 64) {
+        digits = buffer.append(heap, digits, value);
+    } else {
+        let found = vcsattest.seed_of(heap, vcs, value);
+        let (seed, status, errno) = vcsstore.parts(found);
+        if status == 0 {
+            borrow seed as &sb in {
+                digits = vcsattest.public_hex(heap, digits, buffer.bytes(sb));
+            }
+        }
+        buffer.drop(heap, seed);
+    }
+    borrow digits as &db in {
+        if buffer.size(db) == 64 {
+            region r {
+                let raw = alloc_slice[r](32, byte_of(0));
+                vcsattest.unhex(buffer.bytes(db), raw);
+                out = buffer.append(heap, out, raw);
+            }
+        }
+    }
+    buffer.drop(heap, digits);
+    return out;
+}
+
+// `keys token-root NAME|HEX`: the root of this store's tokens is that key's public key.
+fn token_root[&h, &i, &a, &d](heap: &!h Heap, io: &!i Io, args: &a Args, vcs: &d Dir, options: opts.Options) -> [heap, io_write, args, dir_read, dir_write, file_read, file_write] int {
+    if options.positionals != 2 {
+        return clivcsout.refused(heap, io, "keys", "`keys token-root` takes the name of a key, or the 64 digits of a public key", "bad-argument");
+    }
+    let name = arg(args, options.name_at);
+    let raw = public_of(heap, vcs, name);
+    var code = 0;
+    var digits = buffer.empty(heap, 65);
+    borrow raw as &rb in {
+        if buffer.size(rb) == 32 {
+            digits = vcsattest.hex(heap, digits, buffer.bytes(rb));
+        }
+    }
+    buffer.drop(heap, raw);
+    borrow digits as &db in {
+        if buffer.size(db) != 64 {
+            code = clivcsout.refused_with(heap, io, "keys", "that is not a key of this repository, or 64 digits of a public key", "key-not-found", "key", name);
+        } else {
+            let failed = vcsauth.serve_put(heap, vcs, "root", buffer.bytes(db));
+            if failed != 0 {
+                code = clivcsout.refused(heap, io, "keys", "the root could not be written", "io-failed");
+            } else {
+                buffer.write(io, db);
+            }
+        }
+    }
+    buffer.drop(heap, digits);
+    return code;
+}
+
+// The seconds a time of life `text` (`SECONDS` or `none`) is, or -2 for `none`, or -1 when it is neither.
+fn life_of[&t](text: &t [byte]) -> [] int {
+    if bytes.equal(text, "none") {
+        return 0 - 2;
+    }
+    return vcsclaim.nat_of(text);
+}
+
+// `keys mint`: the token, in hex.
+fn mint[&h, &i, &a, &f, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, clock] int {
+    let (to_at, to_off) = opts.named(args, "--to");
+    let (allow_at, allow_off) = opts.named(args, "--allow");
+    let (key_at, key_off) = opts.named(args, "--key");
+    if options.positionals != 1 || to_at < 0 || allow_at < 0 || key_at < 0 {
+        return clivcsout.refused(heap, io, "keys", "`keys mint` takes `--key NAME`, `--to NAME|HEX` and `--allow KIND:TARGET,...`", "bad-argument");
+    }
+    var scope = buffer.append(heap, buffer.empty(heap, 8), "*");
+    let (scope_at, scope_off) = opts.named(args, "--scope");
+    if scope_at >= 0 {
+        scope = projfile.replaced(heap, scope, buffer.append(heap, buffer.empty(heap, 16), opts.value_of(args, scope_at, scope_off)));
+    }
+    var life = 3600;
+    let (life_at, life_off) = opts.named(args, "--expires-in");
+    if life_at >= 0 {
+        life = life_of(opts.value_of(args, life_at, life_off));
+    }
+    if life == 0 - 1 {
+        buffer.drop(heap, scope);
+        return clivcsout.refused(heap, io, "keys", "`--expires-in` is a number of seconds, or `none`", "bad-argument");
+    }
+    let (effects, ne) = effects_of(heap, opts.value_of(args, allow_at, allow_off));
+    if ne < 0 {
+        buffer.drop(heap, effects);
+        buffer.drop(heap, scope);
+        return clivcsout.refused(heap, io, "keys", "`--allow` is KIND:TARGET words, one comma apart: the kinds are read, write, delete and move-branch", "bad-argument");
+    }
+    var code = 0;
+    let signing = clivcsmore.signer(heap, io, args, vcs, "keys");
+    let (seed, signer_status, signer_code) = vcsstore.parts(signing);
+    let next = public_of(heap, vcs, opts.value_of(args, to_at, to_off));
+    var parent = buffer.empty(heap, 0);
+    let (from_at, from_off) = opts.named(args, "--from");
+    if from_at >= 0 {
+        parent = projfile.replaced(heap, parent, file_text(heap, fs, cwd, opts.value_of(args, from_at, from_off)));
+    }
+    var holds = false;
+    var hexed = false;
+    borrow parent as &pb in {
+        hexed = from_at < 0 || vcsattest.is_hex(buffer.bytes(pb), len(buffer.bytes(pb))) && len(buffer.bytes(pb)) >= 8 && len(buffer.bytes(pb)) % 2 == 0;
+    }
+    borrow next as &nb in {
+        holds = buffer.size(nb) == 32;
+    }
+    if signer_status != 0 {
+        code = signer_code;
+    } else if key_at < 0 || !holds {
+        code = clivcsout.refused(heap, io, "keys", "`--to` is the 64 hexadecimal digits of a public key, or the name of a key of this repository", "bad-argument");
+    } else if !hexed {
+        code = clivcsout.refused(heap, io, "keys", "`--from` is a file of the hexadecimal digits of a token", "bad-argument");
+    } else {
+        var expiry_h = 4294967295;
+        var expiry_l = 4294967295;
+        if life >= 0 {
+            let ms = (clock_unix_ms(clock) / 1000 + life) * 1000;
+            expiry_h = ms / 4294967296;
+            expiry_l = ms % 4294967296;
+        }
+        borrow seed as &sb in {
+            borrow next as &nb2 in {
+                borrow parent as &pb2 in {
+                    borrow effects as &eb in {
+                        borrow scope as &cb in {
+                            code = append_block(heap, io, buffer.bytes(sb), buffer.bytes(pb2), buffer.bytes(nb2), buffer.bytes(cb), buffer.bytes(eb), ne, expiry_h, expiry_l);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    buffer.drop(heap, seed);
+    buffer.drop(heap, next);
+    buffer.drop(heap, parent);
+    buffer.drop(heap, effects);
+    buffer.drop(heap, scope);
+    return code;
+}
+
+// The block made and its token written: `seed` signs, `parent` is the hex of the token it adds to (empty for a root token).
+fn append_block[&h, &i, &s, &p, &n, &c, &e](heap: &!h Heap, io: &!i Io, seed: &s [byte], parent: &p [byte], next: &n [byte], scope: &c [byte], effects: &e [byte], ne: int, eh: int, el: int) -> [heap, io_write] int {
+    var code = 0;
+    region r {
+        let raw = alloc_slice[r](len(parent) / 2, byte_of(0));
+        vcsattest.unhex(parent, raw);
+        let principal = alloc_slice[r](32, byte_of(0));
+        let payload = alloc_slice[r](64 + len(scope) + len(effects), byte_of(0));
+        let size = vcstoken.payload(principal, scope, effects, ne, eh, el, payload);
+        let out = alloc_slice[r](len(raw) + size + 256, byte_of(0));
+        var made = 0 - 1;
+        if size > 0 {
+            made = vcstoken.append(raw, payload[0..size], next, seed, out);
+        }
+        if made > 0 {
+            var line = vcsattest.hex(heap, buffer.empty(heap, 2 * made + 1), out[0..made]);
+            line = buffer.push(heap, line, byte_of(10));
+            clibase.show(heap, io, line);
+        } else if made == 0 - 2 {
+            code = clivcsout.refused(heap, io, "keys", "that key is not the last key of the token", "unknown-key");
+        } else if made == 0 - 3 {
+            code = clivcsout.refused(heap, io, "keys", "the token does not allow what this block asks for", "not-granted");
+        } else {
+            code = clivcsout.refused(heap, io, "keys", "the token could not be made: the parent is not a vcs token, or a word is too long", "bad-argument");
+        }
+    }
+    return code;
+}
+
+// `keys revoke --from FILE [--blocks N]`.
+fn revoke[&h, &i, &a, &f, &d, &w](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options) -> [heap, io_write, args, fs_read(""), dir_read, dir_write, file_read, file_write] int {
+    let (from_at, from_off) = opts.named(args, "--from");
+    if options.positionals != 1 || from_at < 0 {
+        return clivcsout.refused(heap, io, "keys", "`keys revoke` takes `--from FILE`, a token", "bad-argument");
+    }
+    let text = file_text(heap, fs, cwd, opts.value_of(args, from_at, from_off));
+    var blocks = 0 - 1;
+    let (n_at, n_off) = opts.named(args, "--blocks");
+    if n_at >= 0 {
+        blocks = vcsclaim.nat_of(opts.value_of(args, n_at, n_off));
+        if blocks <= 0 {
+            buffer.drop(heap, text);
+            return clivcsout.refused(heap, io, "keys", "`--blocks` is a number of blocks, one or more", "bad-argument");
+        }
+    }
+    var code = 0;
+    borrow text as &tb in {
+        let digits = buffer.bytes(tb);
+        if !vcsattest.is_hex(digits, len(digits)) || len(digits) < 8 || len(digits) % 2 != 0 {
+            code = clivcsout.refused(heap, io, "keys", "`--from` is a file of the hexadecimal digits of a token", "bad-argument");
+        } else {
+            region r {
+                let raw = alloc_slice[r](len(digits) / 2, byte_of(0));
+                vcsattest.unhex(digits, raw);
+                if !vcstoken.decode(raw, 64, 79) {
+                    code = clivcsout.refused(heap, io, "keys", "that is not a vcs token", "chain-invalid");
+                } else {
+                    var stop = vcstoken.blocks(raw);
+                    if blocks > 0 && blocks < stop {
+                        stop = blocks;
+                    }
+                    let id = alloc_slice[r](32, byte_of(0));
+                    vcstoken.prefix_id(raw, stop, id);
+                    var line = vcsattest.hex(heap, buffer.empty(heap, 66), id);
+                    line = buffer.push(heap, line, byte_of(10));
+                    borrow line as &lb in {
+                        let failed = vcsauth.serve_add(heap, vcs, "revoked", buffer.bytes(lb));
+                        if failed != 0 {
+                            code = clivcsout.refused(heap, io, "keys", "the revocation could not be written", "io-failed");
+                        } else {
+                            buffer.write(io, lb);
+                        }
+                    }
+                    buffer.drop(heap, line);
+                }
+            }
+        }
+    }
+    buffer.drop(heap, text);
+    return code;
+}
+
+// `request` with `headers` after its request line.
+fn signed_request[&h, &r, &g](heap: &!h Heap, request: &r [byte], headers: &g [byte]) -> [heap] buffer.Buffer {
+    let eol = bytes.find(request, "\r\n");
+    var out = buffer.append(heap, buffer.empty(heap, len(request) + len(headers)), request[0..eol + 2]);
+    out = buffer.append(heap, out, headers);
+    return buffer.append(heap, out, request[eol + 2..len(request)]);
+}
+
+// The words after `--` in the arguments, each followed by a NUL (the program is the first): the command that `sign-via` runs.
+fn command_words[&h, &a](heap: &!h Heap, args: &a Args, from: int) -> [heap, args] buffer.Buffer {
+    var out = buffer.empty(heap, 64);
+    var n = from;
+    var past = false;
+    while n < arg_count(args) {
+        if past {
+            out = buffer.push(heap, buffer.append(heap, out, arg(args, n)), byte_of(0));
+        } else if bytes.equal(arg(args, n), "--") {
+            past = true;
+        }
+        n = n + 1;
+    }
+    return out;
+}
+
+// `keys sign-via --key NAME --token FILE -- COMMAND ARGS...`.
+fn sign_via[&h, &i, &a, &f, &x, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_read, io_write, err_write, args, fs_read(""), exec(""), clock, poll, dir_read, dir_write, file_read] int {
+    let (token_at, token_off) = opts.named(args, "--token");
+    let signing = clivcsmore.signer(heap, io, args, vcs, "keys");
+    let (seed, signer_status, signer_code) = vcsstore.parts(signing);
+    var code = signer_code;
+    let words = command_words(heap, args, options.rev_at);
+    var runs = false;
+    var keyed = false;
+    borrow words as &wb in {
+        runs = len(buffer.bytes(wb)) > 0;
+    }
+    borrow seed as &kb in {
+        keyed = buffer.size(kb) == 32;
+    }
+    if signer_status == 0 {
+        if token_at < 0 || !runs || !keyed {
+            code = clivcsout.refused(heap, io, "keys", "`keys sign-via` takes `--key NAME`, `--token FILE` and `-- COMMAND ARGS...`", "bad-argument");
+        } else {
+            let token = file_text(heap, fs, cwd, opts.value_of(args, token_at, token_off));
+            let request = lc.slurp(heap, io);
+            var now = clock_unix_ms(clock) / 1000;
+            let (time_at, time_off) = opts.named(args, "--time");
+            if time_at >= 0 {
+                now = vcsclaim.nat_of(opts.value_of(args, time_at, time_off));
+            }
+            borrow request as &rb in {
+                let text = buffer.bytes(rb);
+                let eol = bytes.find(text, "\r\n");
+                let first = text[0..eol];
+                let sp1 = bytes.find(first, " ");
+                let sp2 = bytes.find(first[sp1 + 1..len(first)], " ");
+                let edge = bytes.find(text, "\r\n\r\n");
+                if eol < 0 || sp1 < 0 || sp2 < 0 || edge < 0 {
+                    code = clivcsout.refused(heap, io, "keys", "standard input is not an HTTP request", "bad-request");
+                } else {
+                    let method = first[0..sp1];
+                    let target = first[sp1 + 1..sp1 + 1 + sp2];
+                    var headers = buffer.empty(heap, 0);
+                    borrow seed as &sb in {
+                        borrow token as &tb in {
+                            headers = projfile.replaced(heap, headers, vcsauth.headers_for(heap, buffer.bytes(sb), buffer.bytes(tb), method, target, text[edge + 4..len(text)], now));
+                        }
+                    }
+                    var signed = buffer.empty(heap, 0);
+                    borrow headers as &hb in {
+                        signed = projfile.replaced(heap, signed, signed_request(heap, text, buffer.bytes(hb)));
+                    }
+                    buffer.drop(heap, headers);
+                    borrow signed as &qb in {
+                        borrow words as &wb2 in {
+                            let (program, rest) = command_split(buffer.bytes(wb2));
+                            let got = cliprog.run_capture(heap, io, exec, clock, program, buffer.bytes(qb), rest);
+                            let cliprog.Captured { out, err, kind, value } = got;
+                            buffer.drop(heap, err);
+                            borrow out as &ob in {
+                                buffer.write(io, ob);
+                            }
+                            buffer.drop(heap, out);
+                            if kind != 0 || value != 0 {
+                                code = 1;
+                            }
+                        }
+                    }
+                    buffer.drop(heap, signed);
+                }
+            }
+            buffer.drop(heap, request);
+            buffer.drop(heap, token);
+        }
+    }
+    buffer.drop(heap, seed);
+    buffer.drop(heap, words);
+    return code;
+}
+
+// `words` (each ended by a NUL) split: the first word, and the rest (each still ended by a NUL).
+fn command_split[&w](words: &w [byte]) -> [] (&w [byte], &w [byte]) {
+    let end = bytes.find(words, "\0");
+    if end < 0 {
+        return (words, words[len(words)..len(words)]);
+    }
+    return (words[0..end], words[end + 1..len(words)]);
+}
+
+// The verbs of this module.
+pub fn run[&h, &i, &a, &f, &x, &d, &w, &k](heap: &!h Heap, io: &!i Io, args: &a Args, fs: &f Fs(""), exec: &x Exec(""), vcs: &d Dir, cwd: &w [byte], options: opts.Options, clock: &k Clock) -> [heap, io_read, io_write, err_write, args, fs_read(""), exec(""), clock, poll, dir_read, dir_write, file_read, file_write] int {
+    let verb = arg(args, options.rev_at);
+    if bytes.equal(verb, "token-root") {
+        return token_root(heap, io, args, vcs, options);
+    }
+    if bytes.equal(verb, "mint") {
+        return mint(heap, io, args, fs, vcs, cwd, options, clock);
+    }
+    if bytes.equal(verb, "revoke") {
+        return revoke(heap, io, args, fs, vcs, cwd, options);
+    }
+    return sign_via(heap, io, args, fs, exec, vcs, cwd, options, clock);
+}

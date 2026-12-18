@@ -20,6 +20,7 @@ import std.bytes;
 import std.io as console;
 import selfhost.lexcore as lc;
 import selfhost.clibase;
+import selfhost.clivcsauth;
 import selfhost.clivcsgit;
 import selfhost.clivcshelp;
 import selfhost.clivcsmore;
@@ -1903,6 +1904,8 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                                 code = clivcsmore.attest_in(heap, io, args, fs, rd, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 17 {
                                                 code = clivcsmore.attestations_in(heap, io, args, vd, options);
+                                            } else if which == 18 && clivcsauth.wants(args, options) {
+                                                code = clivcsauth.run(heap, io, args, fs, exec, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 18 {
                                                 code = clivcsmore.keys_in(heap, io, args, fs, vd, buffer.bytes(cb), options, clock);
                                             } else if which == 19 {

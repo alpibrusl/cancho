@@ -37,6 +37,24 @@ a pack of 20 KB is 413 through curl, the store unchanged
 HTTP/1.1 413 Content Too Large
 == H4 a thousand idle connections do not stop a request being served
 requests refused or lost while 1,008 connections are open: 0 of 20
+== H6 signed requests through the socket (docs/vcs-http.md section 7.5)
+unsigned refs:
+HTTP/1.1 401 Unauthorized
+    "tag": "unsigned-request"
+signed refs:
+HTTP/1.1 200 OK
+push main, signed:
+ok true
+push dev, which the token may not move:
+ok false
+not-granted
+pull main with the read-only token:
+ok true
+f.txt: two
+g.txt: extra
+push a new change with the read-only token:
+ok false
+not-granted
 == H5 the authority report
 foreign code: no
 reports net_in: yes

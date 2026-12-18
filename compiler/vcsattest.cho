@@ -83,7 +83,7 @@ pub fn is_hex[&t](text: &t [byte], n: int) -> [] bool {
 }
 
 // The bytes the digits `text` (which `is_hex` accepted, twice as many as `out` has bytes) spell, into `out`.
-fn unhex[&t, &o](text: &t [byte], out: &!o [byte]) -> [] int {
+pub fn unhex[&t, &o](text: &t [byte], out: &!o [byte]) -> [] int {
     var i = 0;
     while i < len(out) {
         var v = 0;

@@ -23,9 +23,23 @@ pub fn rebuild[&h, &q, &t, &b](heap: &!h Heap, request: &q [byte], table: &t [in
     }
     r = buffer.append(heap, r, " HTTP/1.1\r\nHost: cancho\r\nContent-Length: ");
     r = buffer.push_nat(heap, r, len(body));
-    r = buffer.append(heap, r, "\r\n\r\n");
+    r = buffer.append(heap, r, "\r\n");
+    r = carry(heap, r, request, table, "cancho-key");
+    r = carry(heap, r, request, table, "cancho-date");
+    r = carry(heap, r, request, table, "cancho-signature");
+    r = carry(heap, r, request, table, "cancho-token");
+    r = buffer.append(heap, r, "\r\n");
     r = buffer.append(heap, r, body);
     return r;
+}
+
+// The header `name` of the request, when it has one, as a line of the rebuilt head: the four of a signed request (`docs/vcs-http.md` section 7.5) are the child's to check, as every other rule is.
+fn carry[&h, &q, &t, &n](heap: &!h Heap, out: buffer.Buffer, request: &q [byte], table: &t [int], name: &n [byte]) -> [heap] buffer.Buffer {
+    let value = http.header(request, table, name);
+    if len(value) == 0 {
+        return out;
+    }
+    return buffer.append(heap, buffer.append(heap, buffer.append(heap, buffer.append(heap, out, name), ": "), value), "\r\n");
 }
 
 // The protocol's own refusal, with a status the child could not give.
