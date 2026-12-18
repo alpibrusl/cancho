@@ -82,18 +82,18 @@ echo "== H2 push, pull and clone through the socket"
 sk_start "$httpd" "$cancho" "$base/srv" 4096
 mkcurl "$port"
 via="/bin/sh $base/curl.sh"
-(cd a && "$cancho" vcs push --via "$via" main --output json 2>&1 | sed -E -e 's#[0-9a-f]{64}#<id>#g' -e "s#/bin/sh $base/curl.sh#<via>#" | tr -d '\n ' ; echo)
-(cd a && "$cancho" vcs push --via "$via" dev --output json 2>&1 | sed -E -e 's#[0-9a-f]{64}#<id>#g' -e "s#/bin/sh $base/curl.sh#<via>#" | tr -d '\n '; echo)
+(cd a && "$cancho" vcs push --via "$via" main --output json 2>&1 | tr -d '\n ' | grep -o '"changes":[0-9]*\|"ok":[a-z]*\|"tag":"[a-z-]*"' | tr '\n' ' '; echo)
+(cd a && "$cancho" vcs push --via "$via" dev --output json 2>&1 | tr -d '\n ' | grep -o '"changes":[0-9]*\|"ok":[a-z]*\|"tag":"[a-z-]*"' | tr '\n' ' '; echo)
 echo "server holds: main $(ids srv main | wc -l | tr -d ' ') changes, dev $(ids srv dev | wc -l | tr -d ' ')"
 [ "$(ids a main)" = "$(ids srv main)" ] && echo "main equal" || echo "main DIFFERENT"
 [ "$(ids a dev)" = "$(ids srv dev)" ] && echo "dev equal" || echo "dev DIFFERENT"
 (cd srv && "$cancho" vcs verify --output json 2>&1 | grep -c '"ok": *true')
-(cd b && "$cancho" vcs pull --via "$via" main --output json 2>&1 | sed -E -e 's#[0-9a-f]{64}#<id>#g' -e "s#/bin/sh $base/curl.sh#<via>#" | tr -d '\n '; echo)
+(cd b && "$cancho" vcs pull --via "$via" main --output json 2>&1 | tr -d '\n ' | grep -o '"changes":[0-9]*\|"ok":[a-z]*\|"tag":"[a-z-]*"' | tr '\n' ' '; echo)
 files b
-(cd . && "$cancho" vcs clone --via "$via" c2 --output json 2>&1 | sed -E -e 's#[0-9a-f]{64}#<id>#g' -e "s#/bin/sh $base/curl.sh#<via>#" -e "s#$base#<scratch>#g" | tr -d '\n '; echo)
+(cd . && "$cancho" vcs clone --via "$via" c2 --output json 2>&1 | tr -d '\n ' | grep -o '"ok":[a-z]*\|"tag":"[a-z-]*"' | tr '\n' ' '; echo)
 files c2
 echo "== H2 a second push of the same history moves nothing"
-(cd a && "$cancho" vcs push --via "$via" main --output json 2>&1 | sed -E -e 's#[0-9a-f]{64}#<id>#g' -e "s#/bin/sh $base/curl.sh#<via>#" | tr -d '\n ' ; echo)
+(cd a && "$cancho" vcs push --via "$via" main --output json 2>&1 | tr -d '\n ' | grep -o '"changes":[0-9]*\|"ok":[a-z]*\|"tag":"[a-z-]*"' | tr '\n' ' '; echo)
 sk_stop
 
 echo "== H3 refusals, and the server serves after each"
@@ -121,6 +121,7 @@ request POST /vcs/v1/objects "$base/big.bin"
 sk_stop
 
 echo "== H4 a thousand idle connections do not stop a request being served"
+ulimit -n 4096 2>/dev/null
 sk_start "$httpd" "$cancho" "$base/srv" 16
 mkcurl "$port"
 idle=

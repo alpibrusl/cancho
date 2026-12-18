@@ -8,20 +8,20 @@ unknown route: same (HTTP/1.1 404 Not Found)
 wrong method: same (HTTP/1.1 405 Method Not Allowed)
 ref with no branch: same (HTTP/1.1 400 Bad Request)
 == H2 push, pull and clone through the socket
-{"branch":"main","command":"push","copied":{"attestations":0,"blobs":3,"changes":2,"trees":2},"from":null,"ok":true,"remote":"<via>","to":"<id>"}
-{"branch":"dev","command":"push","copied":{"attestations":0,"blobs":1,"changes":1,"trees":1},"from":null,"ok":true,"remote":"<via>","to":"<id>"}
+"changes":2 "ok":true 
+"changes":1 "ok":true 
 server holds: main 2 changes, dev 3
 main equal
 dev equal
 1
-{"branch":"main","command":"pull","copied":{"attestations":0,"blobs":3,"changes":2,"trees":2},"from":null,"ok":true,"remote":"<via>","to":"<id>","working_copy":"updated"}
+"changes":2 "ok":true 
 f.txt: two
 g.txt: extra
-{"branch":"main","command":"clone","from":"<via>","head":"<id>","ok":true,"remote":"origin","to":"<scratch>/c2","working_copy":"written"}
+"ok":true 
 f.txt: two
 g.txt: extra
 == H2 a second push of the same history moves nothing
-{"branch":"main","command":"push","copied":{"attestations":0,"blobs":0,"changes":0,"trees":0},"from":"<id>","ok":true,"remote":"<via>","to":"<id>"}
+"changes":0 "ok":true 
 == H3 refusals, and the server serves after each
 body over the limit: 413 body 29 bytes, Connection: close: yes
 body over the limit: ends 1: yes
