@@ -274,6 +274,44 @@ Three things the building and measuring found, in the places they were wrong:
 * **Body limit and connections are one number.** The first measurement used a 64 MiB limit (the size `Cancho-Max-Pack` says) and the server held **four** connections, not 1,024 (`256 MiB / 64 MiB`): the thousand idle ones were refused. The table above is with the limit that lets them in. The default of 4 MiB holds 63, and the pack of a first push of 1,000 changes (1.93 MB) fits it and that of 4,000 (7.80 MB, section 7.1) does not. Streaming the body to the child as it arrives (§12 of `docs/http-server.md`) is the way to lift both; not built.
 * **The client reports a 413 as `remote-unreachable`.** `push --via` against a server whose limit is 1 MiB, with a 1.93 MB pack: `"the remote did not take the request"`, tag `remote-unreachable`. It has a tag, and it is wrong about the cause: the answer was a 413 with a refusal body the client did not read. Reading a refusal off a non-200 `objects` is a change to `vcsviamove`, not to the server; filed, not done here.
 
+### 7.4 S2b, TLS (design, then built)
+
+**Shape [decision].** `examples/https_hello` is the plain server's TLS twin: `tls_echo`'s engine and loop with the byte-fed `http.server` (§11 of `docs/http-server.md`) where the echo was. Its loop calls its application as the module `hello_app` and has no `Exec`, and cannot be given one without making https_hello's pinned authority report (15 labels) say `exec`. So the TLS server of the protocol shares the loop's parts and has its own turn:
+
+* `examples/https_hello/loop.cho` changes by nine `pub`s (`pump`, `sweep`, `revoke_stale`, `stop_all`, `flush_touched` and four constants): nothing else, and https_hello's tests and 15 labels are unchanged.
+* `examples/vcs_httpd/tls/loop.cho` (module `vcs_tls_loop`) is `run` for an application that runs a child: the same turn (wait, pump what the poller named, answer, move the answers, sweep), with the requests answered by `vcs_child.ask` and without routes or streams. The server is opened without `limits`, so a request is buffered whole (`request_cap`, 4 MiB: 413 or 431 from `server.next` before the rest is read) and 64 connections fit the 256 MiB input budget; `--connections` above 64 is refused at start.
+* `examples/vcs_httpd/tls/app.cho` is also `module hello_app`: a build that is given it instead of `examples/https_hello/app.cho` links the shared pump to a table of "which TLS slot is this connection on, and is it touched" and nothing else. The application is chosen when the program is linked.
+* `examples/vcs_httpd/child.cho` (module `vcs_child`) holds what the plain server (`vcs_httpd.cho`) and this one share: the request rebuilt for the child, one run of `serve --stdio`, the response less `Connection: close`. The protocol's bytes are one implementation behind either.
+* `examples/vcs_httpd/tls/vcs_https.cho` is `https_hello`'s `main` and `serve` with an `Exec` and, in the certificate directory, a file `vcs-serve` of two lines (the path of `cancho`, the path of the repository). They are in the directory and not on the command line because `tls_front` is shared with two other programs and refuses a flag it does not know; changing it would change a file whose digest is pinned by the front-end vectors.
+
+Certificates, identities, reload on `SIGHUP`, handshake bounds, tickets, client certificates and the log are `tls_echo`'s, unchanged.
+
+The first draft of this section had the loop take an `Exec` and `hello_app.handle` run the child (one loop for both programs). It was dropped before any code because https_hello would then report `exec`, which its own test pins.
+
+**Pass rules, fixed before the numbers.**
+
+| # | rule |
+|---|---|
+| 1 | the requests of section 7.3 over TLS 1.3 (`curl --cacert`) answer the pipe's bytes, less `Connection: close`; `push --via`, `pull --via` and `clone --via` with an `https` curl wrapper move a history of two branches both ways with the stores equal and `verify` ok |
+| 2 | a client that does not trust the certificate, plain HTTP to the TLS port and garbage are refused or closed, and the server serves after each |
+| 3 | a request over the cap is refused and the store unchanged |
+| 4 | https_hello is unchanged: its tests pass and its authority is the same 15 labels |
+| 5 | the authority is https_hello's plus `exec("")`, `pipe_read`, `pipe_write` and `child_signal`, and nothing else; no foreign code |
+| 6 | reported, no gate: one-change push and first push of 1,000 over TLS against plain |
+
+**Built** (`tests/commands/vcs_https.sh`, run by `tls_scripts`; its client is `curl` given the test CA, and a SecureTransport `curl`, which cannot take one, skips the transcript check as `scripts/https_hello_test.py` does). Results:
+
+| rule | result |
+|---|---|
+| 1 | eight requests (refs, have, two fetches, an unknown branch, an unknown route, a wrong method, a `ref` with no branch) are the pipe's bytes through TLS; two pushes, a pull and a clone moved the history; the server's `verify` is ok |
+| 2 | an untrusting client: curl exit 60; plain HTTP to the TLS port: refused; garbage: closed; the server answered a `refs` after them and ended 0 on `SIGTERM` |
+| 3 | a 5 MiB body: 413 (or the connection closed); nothing was written |
+| 4 | `tests/commands/https_hello.sh` passes (3 of 3 checks, the labels file unchanged) with the nine `pub`s |
+| 5 | https_hello's 15 labels plus `child_signal`, `exec("")`, `pipe_read` and `pipe_write` (pinned in `tests/commands/vcs_https.labels`) |
+| 6 | first push of 1,000 changes: **2.63 s over TLS, 2.17 s plain** (1.21 times; the 1.93 MB pack is encrypted in 16 KiB records); one change: **69 ms against 56 ms**; 50 `GET refs`, a connection (and a handshake) each: 621 ms against 469 ms, so a handshake is about 3 ms here |
+
+Not done: the TLS server holds at most 64 connections (the buffer is the cost, as in section 7.3); client certificates are the engine's (`--client-ca`) and are not yet how a writer is told from a reader (S4 is signatures in the request, section 5).
+
 ## 8. What is not here
 
 * **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.

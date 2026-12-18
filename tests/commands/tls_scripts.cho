@@ -21,7 +21,7 @@ fn run[&h, &i, &a, &x, &c, &f](heap: &!h Heap, io: &!i Io, args: &a Args, exec: 
         return 2;
     }
     // One name per field, each followed by a NUL.
-    let list = "tls\0tls_auth\0tls_client_auth\0tls_server\0tls_fuzz\0tls_pool\0tls_echo\0tls_echo_fixed\0https_hello\0conn_peer\0";
+    let list = "tls\0tls_auth\0tls_client_auth\0tls_server\0tls_fuzz\0tls_pool\0tls_echo\0tls_echo_fixed\0https_hello\0vcs_https\0conn_peer\0";
     let count = bytes.count_byte(list, 0);
     // `--list` says the names, one a line; `--names A,B` runs only those (scripts/gate.sh --jobs and --shard, docs/gate.md section 6), and a name that is not in the list is refused.
     if bytes.equal(arg(args, 1), "--list") {

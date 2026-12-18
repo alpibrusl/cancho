@@ -42,7 +42,7 @@ import tls_front as front;
 import tls;
 
 // The plaintext received and not yet given to the server, per slot.
-fn rcv_cap() -> [] int {
+pub fn rcv_cap() -> [] int {
     return 16384;
 }
 
@@ -52,18 +52,18 @@ fn request_cap() -> [] int {
     return 16384;
 }
 
-fn answer_cap() -> [] int {
+pub fn answer_cap() -> [] int {
     return 65536;
 }
 
 // How many requests one turn answers per round, and how many rounds: past that the loop
 // goes back to the poller (with no wait if work is left) so one busy client does not
 // starve the rest.
-fn per_round() -> [] int {
+pub fn per_round() -> [] int {
     return 64;
 }
 
-fn rounds() -> [] int {
+pub fn rounds() -> [] int {
     return 16;
 }
 
@@ -82,7 +82,7 @@ fn drop_slot[&i, &e, &t, &s, &v, &a](io: &!i Io, engine: &!e tls.Engine, tab: &!
 // Everything that can be done for the connection in `slot` now, without waiting: write,
 // answer, feed, read, until none of them moves (`tls_echo`'s `pump`, with the HTTP server
 // where the echo was). Answers 1 if the connection ended.
-fn pump[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], slot: int, now: int) -> [conn_read, conn_write, poll, io_write] int {
+pub fn pump[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], slot: int, now: int) -> [conn_read, conn_write, poll, io_write] int {
     let b = slot * front.stride();
     let ib = slot * front.inq_cap();
     let ab = slot * front.app_cap();
@@ -276,7 +276,7 @@ fn close_with[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x](io: &!i Io, engine: &!
     return pump(io, engine, tab, poller, st, pend, inq, app, rcv, srv, ap, slot, now);
 }
 
-fn sweep[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], cfg: &c [int], now: int) -> [conn_read, conn_write, poll, io_write] int {
+pub fn sweep[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], cfg: &c [int], now: int) -> [conn_read, conn_write, poll, io_write] int {
     var slot = 0;
     while slot < cfg[front.c_conns()] {
         let b = slot * front.stride();
@@ -308,7 +308,7 @@ fn sweep[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e
 
 // The clients' store was replaced (`SIGHUP`): every established connection whose client was verified under the
 // old one is sent close_notify and ended (`closed revoked`), as `examples/tls_echo/echo.cho` does.
-fn revoke_stale[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], cfg: &c [int], now: int) -> [conn_read, conn_write, poll, io_write] int {
+pub fn revoke_stale[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], cfg: &c [int], now: int) -> [conn_read, conn_write, poll, io_write] int {
     var slot = 0;
     while slot < cfg[front.c_conns()] {
         if st[slot * front.stride() + front.s_phase()] == front.phase_established() && front.stale(engine, slot) {
@@ -321,7 +321,7 @@ fn revoke_stale[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engi
 
 // A stop: queued and handshaking connections are closed, established ones are sent
 // close_notify.
-fn stop_all[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], cfg: &c [int], now: int) -> [conn_read, conn_write, poll, io_write] int {
+pub fn stop_all[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], cfg: &c [int], now: int) -> [conn_read, conn_write, poll, io_write] int {
     var slot = 0;
     while slot < cfg[front.c_conns()] {
         let phase = st[slot * front.stride() + front.s_phase()];
@@ -337,7 +337,7 @@ fn stop_all[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x, &c](io: &!i Io, engine: 
 
 // Moves the bytes of every connection the application answered, fed or was told about
 // (input that arrived, a peer's end) to and from its TLS slot. Answers how many it moved.
-fn flush_touched[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], max: int, now: int) -> [conn_read, conn_write, poll, io_write] int {
+pub fn flush_touched[&i, &e, &t, &p, &s, &q, &n, &a, &r, &v, &x](io: &!i Io, engine: &!e tls.Engine, tab: &!t conns.Table, poller: &!p Poller, st: &!s [int], pend: &!q [byte], inq: &!n [byte], app: &!a [byte], rcv: &!r [byte], srv: &!v server.Server, ap: &!x [int], max: int, now: int) -> [conn_read, conn_write, poll, io_write] int {
     var hs = 0;
     var moved = 0;
     while hello_app.touched(ap) > 0 && hs < max {
