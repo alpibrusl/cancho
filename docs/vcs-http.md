@@ -214,7 +214,22 @@ What the measuring found, and what is not done:
 * **A pull walks the whole local history to make its offer** (123 ms at 4,000 and growing: 50 ms at 1,000). The offer needs only the ids at distances 1, 2, 4, ...; a walk of the first parents that stops at the oldest sampled would cost the distance, not the history. Not done; it is the first thing to do before this runs against a history of 100,000.
 * **A pull that is refused after the fetch** (the local branch has changes the remote lacks, V8) has already put the pack's objects in the store. They are sound and no ref names them, as with an interrupted push; the path remote checks before copying because it can see both histories at once.
 * **The program a `--via` names runs with `PATH` only** (as said above): `ssh` needs a wrapper script that sets `HOME` and `SSH_AUTH_SOCK` (the test's `via_NAME.sh` is such a wrapper).
-* **S3b is not here:** `remote add NAME --via`, `remote fetch` and `clone` over a command, and `vcs_fetch` and `vcs_clone` passing with a via. `push`/`pull` of a stored remote's name does not take a via yet.
+* S3b (stored remotes, `remote fetch`, `clone`) is below.
+
+**S3b, built** (`vcsviafetch.cho`, `vcsviaclone.cho`; `vcsviamove.cho` dispatches): a remote may hold a command instead of a path (`remote add NAME --via COMMAND` writes the line `via COMMAND`, which no absolute path can be; `remote list` shows `"via"` for it).
+`push NAME BRANCH`, `pull NAME BRANCH` and `remote fetch NAME` then run S3a's requests; `remote fetch` records every branch of `refs` as `remotes/NAME/BRANCH` (a tracking ref mirrors the remote: it moves anywhere, as the path remote's does), and
+`clone --via COMMAND DEST [--branch NAME]` makes the repository, keeps the command as `origin`, fetches every branch, makes the branch local and writes its files. `refs` now says the remote's HEAD in the header `Cancho-Default-Branch`
+(the clone's branch when `--branch` is not given, else `main`). The request is made, and `clone` refuses `unknown-branch`, `destination-exists` and a command that does not answer, before anything is written.
+
+| rule | result |
+|---|---|
+| the transcripts of `vcs_named_remote`, `vcs_fetch` and `vcs_clone` with a via | `tests/commands/vcs_via_remote.sh` (R1 to R6): add and list, a refused second add, both and neither of `--path` and `--via`; fetch new, same, updated; `pull`, `push` and `push --expect` by the name; clone of HEAD and of `--branch`, the files, the `origin` it keeps; the refusals; a clone of an empty remote; a copy that pushes back to its origin. The documents are those of the path versions |
+
+Two things the measuring found:
+
+* **`fetch` offers the tips of the local branches and tracking refs** (at most 64 ids) as well as a sample of the branch's own history: without them the fetch of a second branch of a remote sent the history it shared with the first.
+* **That is not enough for a branch that is an ancestor of one already held.** The server stops a walk at an offered id it meets; the tip of `main` is behind the offered tip of `dev`, so the walk from `main` meets none and the pack carries the 2 changes the receiver holds
+  (`remote fetch` says `"changes": 2` for `main` after `dev`, where the path remote says 0). They are stored again to no effect. Excluding everything reachable from an offered id needs the server to walk from the offers; not built, and the pack is at most the branch's history, once.
 
 ## 8. What is not here
 

@@ -82,7 +82,7 @@ exit 1
   "command": "remote",
   "ok": false,
   "refused": {
-    "message": "`remote add` needs `--path`, the directory of the other repository",
+    "message": "`remote add` needs `--path`, the directory of the other repository, or `--via`, a command that runs `serve --stdio`",
     "tag": "bad-argument"
   }
 }

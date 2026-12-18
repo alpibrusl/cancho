@@ -3,6 +3,7 @@ HTTP/1.1 200 OK
 heads/main <id>
 Cancho-Vcs: 1
 Cancho-Max-Pack: 67108864
+Cancho-Default-Branch: main
 == P1 have: two held, one not
 HTTP/1.1 200 OK
 <id>

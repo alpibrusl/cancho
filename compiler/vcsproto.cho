@@ -134,10 +134,22 @@ fn refs_reply[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, dir_write
         buffer.drop(heap, out);
         return failed(heap, bad);
     }
+    var extra = buffer.append(heap, buffer.empty(heap, 96), "Cancho-Vcs: 1\r\nCancho-Max-Pack: 67108864");
+    let head = vcsrepo.head_ref(heap, vcs);
+    let (hname, hs, he) = vcsstore.parts(head);
+    borrow hname as &hb in {
+        if hs == 0 && bytes.starts_with(buffer.bytes(hb), "heads/") && len(buffer.bytes(hb)) > 6 {
+            extra = buffer.append(heap, buffer.append(heap, extra, "\r\nCancho-Default-Branch: "), buffer.bytes(hb)[6..len(buffer.bytes(hb))]);
+        }
+    }
+    buffer.drop(heap, hname);
     var answer = buffer.empty(heap, 0);
     borrow out as &ob in {
-        answer = projfile.replaced(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), "Cancho-Vcs: 1\r\nCancho-Max-Pack: 67108864"));
+        borrow extra as &xb in {
+            answer = projfile.replaced(heap, answer, reply(heap, 200, "text/plain", buffer.bytes(ob), buffer.bytes(xb)));
+        }
     }
+    buffer.drop(heap, extra);
     buffer.drop(heap, out);
     return answer;
 }

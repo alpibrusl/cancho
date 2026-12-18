@@ -229,7 +229,7 @@ exit 1
   "command": "push",
   "ok": false,
   "refused": {
-    "message": "`--via COMMAND` takes the branch and no path",
+    "message": "`--via COMMAND` takes a command and the branch, and no path",
     "tag": "bad-argument"
   }
 }
@@ -259,7 +259,7 @@ exit 1
   "command": "push",
   "ok": false,
   "refused": {
-    "message": "`--via COMMAND` takes the branch and no path",
+    "message": "`--via COMMAND` takes a command and the branch, and no path",
     "tag": "bad-argument"
   }
 }

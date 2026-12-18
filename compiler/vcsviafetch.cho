@@ -1,0 +1,227 @@
+edition 12;
+module selfhost.vcsviafetch;
+
+// vcsviafetch.cho -- what `pull --via`, `remote fetch` and `clone --via` have in common (#893 slice S3b, `docs/vcs-http.md` section 7.2): asking a store behind a command for what is new on a branch, taking
+// the pack in, and recording every branch of it as a tracking ref `remotes/NAME/BRANCH`.
+//
+//   fetch_call(heap, io, exec, clock, command, via, vcs, branch, offered) -> (the response of `fetch`, 0) or (nothing, the exit status of a refusal said)
+//   take_pack(heap, io, command, vcs, scratch, response, now) -> (0 or the exit status of a refusal said, the head, changes, trees, blobs)
+//   track_all(heap, io, exec, clock, command, via, vcs, scratch, remote, refs, now) -> (the entries of the answer, 0 or the exit status of a refusal said)
+
+import std.buffer;
+import std.bytes;
+import selfhost.clivcsout;
+import selfhost.vcsfetch;
+import selfhost.vcsobj;
+import selfhost.vcspack;
+import selfhost.vcsrepo;
+import selfhost.vcsshare;
+import selfhost.vcsshareatt;
+import selfhost.vcsstore;
+import selfhost.vcsvia;
+
+pub fn unreachable[&h, &i, &c, &v](heap: &!h Heap, io: &!i Io, command: &c [byte], via: &v [byte]) -> [heap, io_write] int {
+    return clivcsout.refused_with(heap, io, command, "the command did not answer", "remote-unreachable", "via", via);
+}
+
+// The refusal the remote sent (its document `response`), said as ours with its tag.
+pub fn remote_refused[&h, &i, &c, &r](heap: &!h Heap, io: &!i Io, command: &c [byte], response: &r [byte]) -> [heap, io_write] int {
+    let body = vcsvia.body_of(response);
+    var tag = vcsvia.string_after(body, "\"tag\":");
+    var message = vcsvia.string_after(body, "\"message\":");
+    if len(tag) == 0 {
+        tag = "remote-unreachable";
+    }
+    if len(message) == 0 {
+        message = "the remote did not take the request";
+    }
+    return clivcsout.refused(heap, io, command, message, tag);
+}
+
+// The ids of the tips of the branches and of the tracking refs of `vcs` (at most 64), one to a line: what this store certainly holds, whatever the branch asked for.
+fn tips[&h, &d](heap: &!h Heap, vcs: &d Dir) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 65);
+    var n = 0;
+    var kind = 0;
+    while kind < 2 {
+        var dir = "heads";
+        if kind == 1 {
+            dir = "remotes";
+        }
+        let listed = vcsstore.list_refs(heap, vcs, dir);
+        let (lines, ls, le) = vcsstore.parts(listed);
+        borrow lines as &lb in {
+            let text = buffer.bytes(lb);
+            var at = 0;
+            while ls == 0 && at < len(text) && n < 64 {
+                var end = at;
+                while end < len(text) && text[end] != byte_of(10) {
+                    end = end + 1;
+                }
+                if end - at > 65 && text[end - 65] == byte_of(32) && vcsobj.is_id(text[end - 64..end]) {
+                    out = buffer.push(heap, buffer.append(heap, out, text[end - 64..end]), byte_of(10));
+                    n = n + 1;
+                }
+                at = end + 1;
+            }
+        }
+        buffer.drop(heap, lines);
+        kind = kind + 1;
+    }
+    return out;
+}
+
+// `fetch` of `branch`, with the ids `offered` (one to a line) and the tips of `vcs`: the response, and 0; or an empty buffer and the status of the refusal said.
+pub fn fetch_call[&h, &i, &x, &c, &cm, &v, &b, &o, &d](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, command: &cm [byte], via: &v [byte], vcs: &d Dir, branch: &b [byte], offered: &o [byte]) -> [heap, io_write, err_write, exec(""), clock, poll, dir_read, dir_write, file_read] (buffer.Buffer, int) {
+    var sent = buffer.append(heap, buffer.empty(heap, len(offered) + 65), offered);
+    let held = tips(heap, vcs);
+    borrow held as &hb in {
+        sent = buffer.append(heap, sent, buffer.bytes(hb));
+    }
+    buffer.drop(heap, held);
+    let target = buffer.append(heap, buffer.append(heap, buffer.empty(heap, 96), "/vcs/v1/fetch?branch="), branch);
+    var answer = buffer.empty(heap, 0);
+    var code = 0;
+    borrow target as &tb in {
+        borrow sent as &sb in {
+            let (resp, st) = vcsvia.call(heap, io, exec, clock, via, "POST", buffer.bytes(tb), buffer.bytes(sb));
+            if st < 0 {
+                code = unreachable(heap, io, command, via);
+            } else if st != 200 {
+                borrow resp as &rb in {
+                    code = remote_refused(heap, io, command, buffer.bytes(rb));
+                }
+            }
+            if code == 0 {
+                buffer.drop(heap, answer);
+                answer = resp;
+            } else {
+                buffer.drop(heap, resp);
+            }
+        }
+    }
+    buffer.drop(heap, sent);
+    buffer.drop(heap, target);
+    return (answer, code);
+}
+
+// The response `response` of `fetch`: its pack decoded into the store `vcs`. The status (0, or the exit status of a refusal said), the head it names and the counts of changes, trees and blobs stored.
+pub fn take_pack[&h, &i, &c, &d, &s, &p](heap: &!h Heap, io: &!i Io, command: &c [byte], vcs: &d Dir, scratch: &!s [int], response: &p [byte], now: int) -> [heap, io_write, dir_read, dir_write, file_read, file_write] (int, &p [byte], int, int, int) {
+    let head = vcsvia.header_of(response, "Cancho-Head");
+    if !vcsobj.is_id(head) {
+        return (clivcsout.refused(heap, io, command, "the answer of the remote names no head", "bad-response"), head, 0, 0, 0);
+    }
+    let (dcode, dstatus, derrno, changes, trees, blobs) = vcspack.decode(heap, vcs, scratch, vcsvia.body_of(response), now);
+    if dcode == 1 {
+        return (clivcsout.refused(heap, io, command, "the pack is cut or not well formed", "bad-pack"), head, 0, 0, 0);
+    }
+    if dcode == 2 {
+        return (clivcsout.refused(heap, io, command, "the pack holds an object that names one it does not have", "unknown-object"), head, 0, 0, 0);
+    }
+    if dcode != 0 {
+        return (vcsshare.failed(heap, io, command, dstatus, derrno), head, 0, 0, 0);
+    }
+    if !vcsshareatt.holds(heap, vcs, scratch, "change", head) {
+        return (clivcsout.refused(heap, io, command, "the head the remote names is not in its pack", "unknown-object"), head, 0, 0, 0);
+    }
+    return (0, head, changes, trees, blobs);
+}
+
+// The tracking ref `remotes/REMOTE/BRANCH` brought to where the remote has `branch`: the entry of the answer is appended to `entries`. The entries and the status (0, or the exit status of a refusal said).
+fn track_one[&h, &i, &x, &c, &cm, &v, &d, &s, &n, &b, &t](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, command: &cm [byte], via: &v [byte], vcs: &d Dir, scratch: &!s [int], remote: &n [byte], branch: &b [byte], id: &t [byte], now: int, entries: buffer.Buffer, first: bool) -> [heap, io_write, err_write, exec(""), clock, poll, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int) {
+    var out = entries;
+    var tracking = buffer.append(heap, buffer.empty(heap, 64), "remotes/");
+    tracking = buffer.append(heap, tracking, remote);
+    tracking = buffer.append(heap, buffer.push(heap, tracking, byte_of(47)), branch);
+    var code = 0;
+    borrow tracking as &tb in {
+        let tname = buffer.bytes(tb);
+        if !vcsstore.check_ref_name(tname) {
+            code = clivcsout.refused_with(heap, io, command, "that is not a branch name", "bad-ref-name", "name", branch);
+        } else {
+            let there = vcsstore.read_ref(heap, vcs, tname);
+            let (cid, cs, ce) = vcsstore.parts(there);
+            borrow cid as &cb in {
+                let current = buffer.bytes(cb);
+                if cs != 0 && cs != 2 {
+                    code = vcsshare.failed(heap, io, command, cs, ce);
+                } else if cs == 0 && bytes.equal(current, id) {
+                    out = vcsfetch.entry(heap, out, first, branch, 0, true, current, "same", id);
+                } else {
+                    var body = buffer.empty(heap, 0);
+                    if cs == 0 {
+                        let all = vcsrepo.history(heap, vcs, scratch, current);
+                        let (ids, hs, he) = vcsstore.parts(all);
+                        if hs != 0 {
+                            code = vcsshare.failed(heap, io, command, hs, he);
+                        } else {
+                            borrow ids as &ib in {
+                                buffer.drop(heap, body);
+                                body = vcsvia.offer(heap, buffer.bytes(ib));
+                            }
+                        }
+                        buffer.drop(heap, ids);
+                    }
+                    if code == 0 {
+                        borrow body as &bb in {
+                            let (resp, fc) = fetch_call(heap, io, exec, clock, command, via, vcs, branch, buffer.bytes(bb));
+                            code = fc;
+                            borrow resp as &rb in {
+                                if code == 0 {
+                                    let (pc, head, changes, trees, blobs) = take_pack(heap, io, command, vcs, scratch, buffer.bytes(rb), now);
+                                    code = pc;
+                                    if code == 0 {
+                                        var expect = vcsstore.expect_id();
+                                        var state = "updated";
+                                        var was = current;
+                                        if cs == 2 {
+                                            expect = vcsstore.expect_absent();
+                                            state = "new";
+                                            was = current[0..0];
+                                        }
+                                        let moved = vcsstore.update_ref(heap, vcs, tname, expect, was, head, "remote fetch", now);
+                                        let (none, us, ue) = vcsstore.parts(moved);
+                                        buffer.drop(heap, none);
+                                        if us != 0 {
+                                            code = vcsshare.failed(heap, io, command, us, ue);
+                                        } else {
+                                            out = vcsfetch.entry(heap, out, first, branch, changes, cs == 0, current, state, head);
+                                        }
+                                    }
+                                }
+                            }
+                            buffer.drop(heap, resp);
+                        }
+                    }
+                    buffer.drop(heap, body);
+                }
+            }
+            buffer.drop(heap, cid);
+        }
+    }
+    buffer.drop(heap, tracking);
+    return (out, code);
+}
+
+// Every `heads/NAME ID` line of `refs` (the body of the remote's `refs`) recorded under `remote`: the entries of the answer and the status.
+pub fn track_all[&h, &i, &x, &c, &cm, &v, &d, &s, &n, &r](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, command: &cm [byte], via: &v [byte], vcs: &d Dir, scratch: &!s [int], remote: &n [byte], refs: &r [byte], now: int) -> [heap, io_write, err_write, exec(""), clock, poll, dir_read, dir_write, file_read, file_write] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 256);
+    var code = 0;
+    var first = true;
+    var at = 0;
+    while code == 0 && at < len(refs) {
+        var end = at;
+        while end < len(refs) && refs[end] != byte_of(10) {
+            end = end + 1;
+        }
+        let line = refs[at..end];
+        if bytes.starts_with(line, "heads/") && len(line) > 6 + 1 + 64 && line[len(line) - 65] == byte_of(32) && vcsobj.is_id(line[len(line) - 64..len(line)]) {
+            let (grown, tc) = track_one(heap, io, exec, clock, command, via, vcs, scratch, remote, line[6..len(line) - 65], line[len(line) - 64..len(line)], now, out, first);
+            out = grown;
+            code = tc;
+            first = false;
+        }
+        at = end + 1;
+    }
+    return (out, code);
+}

@@ -54,6 +54,7 @@ import selfhost.vcsusage;
 import selfhost.vcsswitch;
 import selfhost.vcsunlock;
 import selfhost.vcsverify;
+import selfhost.vcsviaclone;
 import selfhost.vcsviamove;
 import selfhost.walk;
 
@@ -1852,7 +1853,11 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
         if which == 0 {
             code = init_command(heap, io, args, fs, buffer.bytes(cb), options);
         } else if which == 28 {
-            code = vcsclone.clone_in(heap, io, args, fs, buffer.bytes(cb), options, clock);
+            if opts.named(args, "--via").0 >= 0 {
+                code = vcsviaclone.clone_via(heap, io, args, fs, exec, buffer.bytes(cb), options, clock);
+            } else {
+                code = vcsclone.clone_in(heap, io, args, fs, buffer.bytes(cb), options, clock);
+            }
         } else {
             let located = locate(heap, io, args, fs, buffer.bytes(cb), options, name);
             let (path, status, errno) = vcsstore.parts(located);
@@ -1922,7 +1927,7 @@ pub fn command[&h, &i, &a, &f, &x, &c](heap: &!h Heap, io: &!i Io, args: &a Args
                                                 code = vcsbudget.budget_in(heap, io, args, vd, options, clock);
                                             } else if which == 29 {
                                                 code = vcsproto.serve_in(heap, io, args, vd, options, clock);
-                                            } else if which == 23 && opts.named(args, "--via").0 >= 0 && !bytes.equal(arg(args, 2), "remote") {
+                                            } else if which == 23 && vcsviamove.wants(heap, args, vd, options) {
                                                 code = vcsviamove.via_in(heap, io, args, exec, rd, vd, options, clock);
                                             } else if which == 23 {
                                                 code = vcsshare.share_in(heap, io, args, fs, rd, vd, buffer.bytes(cb), options, clock);
