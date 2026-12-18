@@ -1,0 +1,272 @@
+edition 8;
+
+// `vcs_httpd` -- the HTTP server of the `cancho vcs` remote protocol (`docs/vcs-http.md` §7.3, #893 S2).
+//
+//     vcs_httpd <port> <cancho> <repo> [max-body-KiB] [idle-seconds]
+//
+// `examples/api`'s loop on the `http.server` package, with one difference: it knows no routes. Every request is handed, rebuilt as
+// `METHOD target HTTP/1.1`, `Host`, `Content-Length` and the body, to one run of `<cancho> vcs serve --stdio --repo <repo>`, and what that
+// prints (a whole HTTP response, which `vcsproto.handle` made) is what the client is sent. So the protocol has one implementation and a transcript
+// through a socket is the transcript through a pipe.
+//
+// **Limits, said aloud.** One child at a time: a slow request makes the others wait for their turn (an idle connection costs a slot and nothing
+// else). A request is buffered whole, in the connection's input buffer, which is `max-body-KiB` plus 16 KiB for the head (default 4096); a request that cannot fit is refused
+// 413 by the server loop before its body is read, and no child starts. The connections that fit are 256 MiB / that size, at most 1024. The child has `PATH`
+// and nothing else and 60 seconds; a child that is killed is 504 (`timeout`) and one that prints no response is 502 (`bad-gateway`), both as the
+// protocol's own refusal JSON. No TLS: put a terminator in front.
+//
+// **Authority.** `net_in` (no port named: it is an argument), the connection and poll effects, `exec`, the clock and the heap. No file is opened
+// and none is written; the child is what touches the repository.
+
+import std.buffer;
+import std.bytes;
+import std.http;
+import std.io;
+import std.process;
+import http.server;
+
+// An argument as a number of at most nine digits, or -1.
+fn number_of[&t](text: &t [byte]) -> [] int {
+    var n = 0;
+    var at = 0;
+    while at < len(text) {
+        let d = bytes.digit_of(int_of(text[at]));
+        if d < 0 {
+            return 0 - 1;
+        }
+        n = n * 10 + d;
+        at = at + 1;
+    }
+    if len(text) == 0 || len(text) > 9 {
+        return 0 - 1;
+    }
+    return n;
+}
+
+// The request the child reads: the head is rebuilt, so that a chunked body (which `http.server` has decoded) reaches it with a length.
+fn rebuild[&h, &q, &t, &b](heap: &!h Heap, request: &q [byte], table: &t [int], body: &b [byte]) -> [heap] buffer.Buffer {
+    var r = buffer.append(heap, buffer.empty(heap, len(body) + 256), http.method(request, table));
+    r = buffer.append(heap, r, " ");
+    r = buffer.append(heap, r, http.path(request, table));
+    let q = http.query(request, table);
+    if len(q) > 0 {
+        r = buffer.append(heap, r, "?");
+        r = buffer.append(heap, r, q);
+    }
+    r = buffer.append(heap, r, " HTTP/1.1\r\nHost: cancho\r\nContent-Length: ");
+    r = buffer.push_nat(heap, r, len(body));
+    r = buffer.append(heap, r, "\r\n\r\n");
+    r = buffer.append(heap, r, body);
+    return r;
+}
+
+// The protocol's own refusal, with a status the child could not give.
+fn gateway[&h, &m, &g](heap: &!h Heap, out: buffer.Buffer, status: int, message: &m [byte], tag: &g [byte]) -> [heap] buffer.Buffer {
+    var body = buffer.append(heap, buffer.empty(heap, 128), "{\"ok\":false,\"refused\":{\"message\":\"");
+    body = buffer.append(heap, body, message);
+    body = buffer.append(heap, body, "\",\"tag\":\"");
+    body = buffer.append(heap, body, tag);
+    body = buffer.append(heap, body, "\"}}");
+    var answer = out;
+    borrow body as &bb in {
+        answer = server.reply(heap, answer, status, buffer.bytes(bb), true);
+    }
+    buffer.drop(heap, body);
+    return answer;
+}
+
+// Whether `text` starts a response (`HTTP/1.1 `).
+fn is_response[&t](text: &t [byte]) -> [] bool {
+    return len(text) > 12 && bytes.equal(text[0..9], "HTTP/1.1 ");
+}
+
+// The child's response, appended to `out` with its `Connection: close` line left out: the child ran for one request and said so, the connection did not,
+// and a client that waits for the end of the connection (or reuses it) must not wait for the idle timeout. Every answer has a `Content-Length`.
+fn keep_alive[&h, &t](heap: &!h Heap, out: buffer.Buffer, response: &t [byte]) -> [heap] buffer.Buffer {
+    let edge = bytes.find(response, "\r\n\r\n");
+    var cut = 0 - 1;
+    if edge > 0 {
+        cut = bytes.find(response[0..edge + 2], "Connection: close\r\n");
+    }
+    if cut < 0 {
+        return buffer.append(heap, out, response);
+    }
+    let after = cut + 19;
+    return buffer.append(heap, buffer.append(heap, out, response[0..cut]), response[after..len(response)]);
+}
+
+// One run of the child on `request`, and the bytes to send back, appended to `out`.
+fn ask[&h, &x, &c, &e, &a, &q](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, exe: &e [byte], argv: &a [byte], request: &q [byte], out: buffer.Buffer) -> [heap, exec(""), clock, poll] buffer.Buffer {
+    var answer = out;
+    match process.channels_with_errors() {
+        process.ChannelsWithErrors::Failed(e) => {
+            return gateway(heap, answer, 502, "the server cannot make the pipes to run the protocol with", "bad-gateway");
+        }
+        process.ChannelsWithErrors::Ok(to_child, child_in, from_child, child_out, from_errors, child_errors) => {
+            match exec_spawn(exec, exe, argv, "PATH=/usr/bin:/bin\0", Stdio::Pipe(child_in), Stdio::Pipe(child_out), Stdio::Pipe(child_errors)) {
+                Spawned::Failed(e) => {
+                    process.close(to_child, from_child);
+                    pipe_close(from_errors);
+                    return gateway(heap, answer, 502, "the server cannot start the protocol", "bad-gateway");
+                }
+                Spawned::Ok(child) => {
+                    let (got, errors, ran) = process.capture_both(heap, clock, child, to_child, from_child, from_errors, request, 134217728, 65536, 60000);
+                    buffer.drop(heap, errors);
+                    var timed = false;
+                    match ran {
+                        process.Ran::TimedOut => {
+                            timed = true;
+                        }
+                        _ => {
+                        }
+                    }
+                    borrow got as &gb in {
+                        if timed {
+                            answer = gateway(heap, answer, 504, "the protocol did not answer in time", "timeout");
+                        } else if is_response(buffer.bytes(gb)) {
+                            answer = keep_alive(heap, answer, buffer.bytes(gb));
+                        } else {
+                            answer = gateway(heap, answer, 502, "the protocol printed no response", "bad-gateway");
+                        }
+                    }
+                    buffer.drop(heap, got);
+                    return answer;
+                }
+            }
+        }
+    }
+}
+
+fn run[&h, &k, &l, &x, &e, &a](heap: &!h Heap, clock: &k Clock, listener: &!l Listener, exec: &x Exec(""), exe: &e [byte], argv: &a [byte], idle: int, size: int) -> [heap, conn_accept, conn_read, conn_write, poll, clock, exec("")] int {
+    match poller_new() {
+        Polling::Ok(p) => {
+            var srv = server.open(heap, p, listener, size, 0, idle);
+            var out = buffer.empty(heap, 4096);
+            while true {
+                srv = server.wait(heap, srv, clock, listener, 1000);
+                var more = true;
+                while more {
+                    var slot = 0 - 1;
+                    borrow mut srv as &!sw in {
+                        slot = server.next(heap, sw);
+                    }
+                    if slot < 0 {
+                        more = false;
+                    } else {
+                        borrow mut out as &!ob in {
+                            buffer.clear(ob);
+                        }
+                        var request = buffer.empty(heap, 0);
+                        borrow srv as &sr in {
+                            buffer.drop(heap, request);
+                            request = rebuild(heap, server.head(sr), server.parsed(sr), server.body(sr));
+                        }
+                        borrow request as &rb in {
+                            out = ask(heap, exec, clock, exe, argv, buffer.bytes(rb), out);
+                        }
+                        buffer.drop(heap, request);
+                        borrow mut srv as &!sw in {
+                            borrow out as &ob in {
+                                server.respond(sw, buffer.bytes(ob));
+                            }
+                        }
+                    }
+                }
+            }
+            server.close(heap, srv);
+            buffer.drop(heap, out);
+            return 0;
+        }
+        Polling::Failed(e) => {
+            return 4;
+        }
+    }
+}
+
+// The arguments, as the numbers and the two byte strings the loop needs.
+fn serve[&h, &g, &n, &x, &k, &i](heap: &!h Heap, args: &g Args, net: &n Net(""), exec: &x Exec(""), clock: &k Clock, io: &!i Io) -> [heap, args, net_in(""), conn_accept, conn_read, conn_write, poll, clock, exec(""), err_write] int {
+    var port = 0 - 1;
+    var limit = 4096;
+    var idle = 9;
+    var exe = buffer.empty(heap, 0);
+    var argv = buffer.empty(heap, 0);
+    if arg_count(args) > 1 {
+        port = number_of(arg(args, 1));
+    }
+    if arg_count(args) > 4 {
+        limit = number_of(arg(args, 4));
+    }
+    if arg_count(args) > 5 {
+        idle = number_of(arg(args, 5));
+    }
+    if arg_count(args) > 3 {
+        exe = buffer.append(heap, exe, arg(args, 2));
+        argv = buffer.append(heap, argv, "vcs\0serve\0--stdio\0--repo\0");
+        argv = buffer.append(heap, argv, arg(args, 3));
+        argv = buffer.push(heap, argv, byte_of(0));
+    }
+    var given = false;
+    borrow argv as &gb in {
+        given = buffer.size(gb) > 0;
+    }
+    var status = 2;
+    if port > 0 && port < 65536 && idle > 0 && limit >= 1 && limit <= 65536 && given {
+        status = 3;
+        let size = limit * 1024 + 16384;
+        match tcp_listen(net, port, 1024, 0) {
+            Listening::Ok(l) => {
+                var listener = l;
+                borrow mut listener as &!lh in {
+                    listener_nonblocking(lh);
+                    var line = buffer.append(heap, buffer.empty(heap, 64), "listening on ");
+                    line = buffer.push_nat(heap, line, port);
+                    line = buffer.push(heap, line, byte_of(10));
+                    borrow line as &lb in {
+                        io.error_all(io, buffer.bytes(lb));
+                    }
+                    buffer.drop(heap, line);
+                    borrow exe as &eb in {
+                        borrow argv as &ab in {
+                            status = run(heap, clock, lh, exec, buffer.bytes(eb), buffer.bytes(ab), idle, size);
+                        }
+                    }
+                }
+                listener_close(listener);
+            }
+            Listening::Failed(e) => {
+            }
+        }
+    }
+    buffer.drop(heap, exe);
+    buffer.drop(heap, argv);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(signals);
+    release(tty);
+    release(fs);
+    release(ffi);
+    var status = 2;
+    borrow mut heap as &!h in {
+        borrow args as &g in {
+            borrow net as &nn in {
+                borrow exec as &xe in {
+                    borrow clock as &c in {
+                        borrow mut io as &!i in {
+                            status = serve(h, g, nn, xe, c, i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(net);
+    release(clock);
+    release(exec);
+    release(args);
+    release(io);
+    release(heap);
+    return status;
+}

@@ -1,0 +1,55 @@
+== H1 the same requests through a socket and through a pipe, byte for byte
+refs: same (HTTP/1.1 200 OK)
+have: same (HTTP/1.1 200 OK)
+fetch main: same (HTTP/1.1 200 OK)
+fetch dev: same (HTTP/1.1 200 OK)
+fetch unknown branch: same (HTTP/1.1 404 Not Found)
+unknown route: same (HTTP/1.1 404 Not Found)
+wrong method: same (HTTP/1.1 405 Method Not Allowed)
+ref with no branch: same (HTTP/1.1 400 Bad Request)
+== H2 push, pull and clone through the socket
+"changes":2 "ok":true 
+"changes":1 "ok":true 
+server holds: main 2 changes, dev 3
+main equal
+dev equal
+1
+"changes":2 "ok":true 
+f.txt: two
+g.txt: extra
+"ok":true 
+f.txt: two
+g.txt: extra
+== H2 a second push of the same history moves nothing
+"changes":0 "ok":true 
+== H3 refusals, and the server serves after each
+body over the limit: 413 body 29 bytes, Connection: close: yes
+body over the limit: ends 1: yes
+chunked body over the limit: 413 body 29 bytes, Connection: close: yes
+chunked body over the limit: ends 1: yes
+no host: 400 body 36 bytes, Connection: close: yes
+no host: ends 1: yes
+version: 400 body 36 bytes, Connection: close: yes
+version: ends 1: yes
+200 body 151 bytes, Connection: close: no
+server still answers: HTTP/1.1 200 OK
+a pack of 20 KB is 413 through curl, the store unchanged
+HTTP/1.1 413 Content Too Large
+== H4 a thousand idle connections do not stop a request being served
+requests refused or lost while 1,008 connections are open: 0 of 20
+== H5 the authority report
+foreign code: no
+reports net_in: yes
+reports exec: yes
+reports conn_accept: yes
+reports conn_read: yes
+reports conn_write: yes
+reports poll: yes
+reports clock: yes
+reports heap: yes
+reports fs_read: no
+reports fs_write: no
+reports file_read: no
+reports file_write: no
+reports dir_read: no
+reports dir_write: no
