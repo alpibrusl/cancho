@@ -1,0 +1,90 @@
+edition 6;
+module hello_app;
+
+// The part of `examples/https_hello/loop.cho` that names its application, for the TLS server of the remote protocol (`docs/vcs-http.md` §7.4).
+//
+// `https_loop` imports a module called `hello_app` and calls what is in it: which TLS slot a server connection belongs to, which ones were touched and need their bytes moved, and
+// (in its own `run`, which the vcs server does not call) the routes and the answers. A build that gives the compiler this file instead of `examples/https_hello/app.cho` has the same
+// loop with another application, chosen when the program is linked. This one keeps only the first two: a table that says which TLS slot a connection is on, and which ones were touched. It
+// has no routes and nothing that streams, so the rest of the names are there so that the loop compiles and answer that nothing is going on. The requests are answered by
+// `examples/vcs_httpd/tls/loop.cho`, which runs a child for each.
+
+import std.buffer;
+import std.route;
+import http.server;
+
+// The table: `[0]` the connections it has room for, `[1]` how many are touched, then for each connection its TLS slot + 1 and whether it is touched.
+pub fn table_len(max: int) -> [] int {
+    return 2 + 2 * max;
+}
+
+pub fn table_init[&a](ap: &!a [int], max: int) -> [] int {
+    ap[0] = max;
+    ap[1] = 0;
+    return 0;
+}
+
+fn seat[&a](ap: &a [int], hs: int) -> [] int {
+    return 2 + 2 * hs;
+}
+
+// Server connection `hs` is on TLS slot `slot`.
+pub fn link[&a](ap: &!a [int], hs: int, slot: int) -> [] int {
+    ap[seat(ap, hs)] = slot + 1;
+    return 0;
+}
+
+// The TLS slot of `hs`, or -1.
+pub fn slot_of[&a](ap: &a [int], hs: int) -> [] int {
+    return ap[seat(ap, hs)] - 1;
+}
+
+// `hs` is gone.
+pub fn unlink[&a](ap: &!a [int], hs: int) -> [] int {
+    ap[seat(ap, hs)] = 0;
+    if ap[seat(ap, hs) + 1] != 0 {
+        ap[seat(ap, hs) + 1] = 0;
+        ap[1] = ap[1] - 1;
+    }
+    return 0;
+}
+
+// `hs` has bytes to move.
+pub fn touch[&a](ap: &!a [int], hs: int) -> [] int {
+    if ap[seat(ap, hs) + 1] == 0 {
+        ap[seat(ap, hs) + 1] = 1;
+        ap[1] = ap[1] + 1;
+    }
+    return 0;
+}
+
+pub fn touched[&a](ap: &a [int]) -> [] int {
+    return ap[1];
+}
+
+// Was `hs` touched since this was last asked? Clears it.
+pub fn take_touched[&a](ap: &!a [int], hs: int) -> [] bool {
+    if ap[seat(ap, hs) + 1] == 0 {
+        return false;
+    }
+    ap[seat(ap, hs) + 1] = 0;
+    ap[1] = ap[1] - 1;
+    return true;
+}
+
+// What `https_loop.run` asks for and this server does not use.
+pub fn routes[&h](heap: &!h Heap) -> [heap] route.Router {
+    return route.empty(heap);
+}
+
+pub fn handle[&h, &s, &r, &p, &a, &g](heap: &!h Heap, srv: &!s server.Server, router: &r route.Router, params: &!p [int], scratch: buffer.Buffer, ap: &!a [int], big: &!g [int], limit: int) -> [] (buffer.Buffer, int) {
+    return (scratch, 0);
+}
+
+pub fn feed_streams[&s, &a, &c](srv: &!s server.Server, ap: &!a [int], chunk: &!c [byte]) -> [] int {
+    return 0;
+}
+
+pub fn feed_uploads[&h, &s, &a](heap: &!h Heap, srv: &!s server.Server, ap: &!a [int]) -> [] int {
+    return 0;
+}

@@ -351,7 +351,7 @@ cancho build --std examples/vcs_httpd/vcs_httpd.cho /tmp/httpd-deps/*.cho -o vcs
 ```
 
 `api/`'s loop with no routes: every request is handed to one run of `cancho vcs serve --stdio --repo REPO` and its answer is sent back, so the protocol has one
-implementation. One child at a time, a request buffered whole (413 over the limit, before its body is read), no TLS. [`docs/vcs-http.md`](../docs/vcs-http.md) §7.3.
+implementation. One child at a time, a request buffered whole (413 over the limit, before its body is read), no TLS: `vcs_httpd/tls/` is the same over TLS 1.3 (`examples/https_hello`'s front; certificates in `--dir` with a file `vcs-serve` naming `cancho` and the repository; `docs/vcs-http.md` §7.4). [`docs/vcs-http.md`](../docs/vcs-http.md) §7.3.
 
 ### `api/` — a JSON API server: keep-alive, routed, one thread
 

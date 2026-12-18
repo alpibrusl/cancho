@@ -1,0 +1,113 @@
+edition 8;
+module vcs_child;
+
+// `vcs_child` -- what the HTTP servers of the remote protocol share (`docs/vcs-http.md` §7.3 and §7.4): a request rebuilt for `serve --stdio`, one run of that
+// child, and its response with the one line about the pipe left out. `examples/vcs_httpd/vcs_httpd.cho` (plain) and `examples/vcs_httpd/tls/` (TLS) both call it, so
+// the protocol's bytes are one implementation behind either.
+
+import std.buffer;
+import std.bytes;
+import std.http;
+import std.process;
+import http.server;
+
+// The request the child reads: the head is rebuilt, so that a chunked body (which `http.server` has decoded) reaches it with a length.
+pub fn rebuild[&h, &q, &t, &b](heap: &!h Heap, request: &q [byte], table: &t [int], body: &b [byte]) -> [heap] buffer.Buffer {
+    var r = buffer.append(heap, buffer.empty(heap, len(body) + 256), http.method(request, table));
+    r = buffer.append(heap, r, " ");
+    r = buffer.append(heap, r, http.path(request, table));
+    let q = http.query(request, table);
+    if len(q) > 0 {
+        r = buffer.append(heap, r, "?");
+        r = buffer.append(heap, r, q);
+    }
+    r = buffer.append(heap, r, " HTTP/1.1\r\nHost: cancho\r\nContent-Length: ");
+    r = buffer.push_nat(heap, r, len(body));
+    r = buffer.append(heap, r, "\r\n\r\n");
+    r = buffer.append(heap, r, body);
+    return r;
+}
+
+// The protocol's own refusal, with a status the child could not give.
+pub fn gateway[&h, &m, &g](heap: &!h Heap, out: buffer.Buffer, status: int, message: &m [byte], tag: &g [byte]) -> [heap] buffer.Buffer {
+    var body = buffer.append(heap, buffer.empty(heap, 128), "{\"ok\":false,\"refused\":{\"message\":\"");
+    body = buffer.append(heap, body, message);
+    body = buffer.append(heap, body, "\",\"tag\":\"");
+    body = buffer.append(heap, body, tag);
+    body = buffer.append(heap, body, "\"}}");
+    var answer = out;
+    borrow body as &bb in {
+        answer = server.reply(heap, answer, status, buffer.bytes(bb), true);
+    }
+    buffer.drop(heap, body);
+    return answer;
+}
+
+// Whether `text` starts a response (`HTTP/1.1 `).
+pub fn is_response[&t](text: &t [byte]) -> [] bool {
+    return len(text) > 12 && bytes.equal(text[0..9], "HTTP/1.1 ");
+}
+
+// The child's response, appended to `out` with its `Connection: close` line left out: the child ran for one request and said so, the connection did not,
+// and a client that waits for the end of the connection (or reuses it) must not wait for the idle timeout. Every answer has a `Content-Length`.
+pub fn keep_alive[&h, &t](heap: &!h Heap, out: buffer.Buffer, response: &t [byte]) -> [heap] buffer.Buffer {
+    let edge = bytes.find(response, "\r\n\r\n");
+    var cut = 0 - 1;
+    if edge > 0 {
+        cut = bytes.find(response[0..edge + 2], "Connection: close\r\n");
+    }
+    if cut < 0 {
+        return buffer.append(heap, out, response);
+    }
+    let after = cut + 19;
+    return buffer.append(heap, buffer.append(heap, out, response[0..cut]), response[after..len(response)]);
+}
+
+// One run of the child on `request`, and the bytes to send back, appended to `out`.
+pub fn ask[&h, &x, &c, &e, &a, &q](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, exe: &e [byte], argv: &a [byte], request: &q [byte], out: buffer.Buffer) -> [heap, exec(""), clock, poll] buffer.Buffer {
+    var answer = out;
+    match process.channels_with_errors() {
+        process.ChannelsWithErrors::Failed(e) => {
+            return gateway(heap, answer, 502, "the server cannot make the pipes to run the protocol with", "bad-gateway");
+        }
+        process.ChannelsWithErrors::Ok(to_child, child_in, from_child, child_out, from_errors, child_errors) => {
+            match exec_spawn(exec, exe, argv, "PATH=/usr/bin:/bin\0", Stdio::Pipe(child_in), Stdio::Pipe(child_out), Stdio::Pipe(child_errors)) {
+                Spawned::Failed(e) => {
+                    process.close(to_child, from_child);
+                    pipe_close(from_errors);
+                    return gateway(heap, answer, 502, "the server cannot start the protocol", "bad-gateway");
+                }
+                Spawned::Ok(child) => {
+                    let (got, errors, ran) = process.capture_both(heap, clock, child, to_child, from_child, from_errors, request, 134217728, 65536, 60000);
+                    buffer.drop(heap, errors);
+                    var timed = false;
+                    match ran {
+                        process.Ran::TimedOut => {
+                            timed = true;
+                        }
+                        _ => {
+                        }
+                    }
+                    borrow got as &gb in {
+                        if timed {
+                            answer = gateway(heap, answer, 504, "the protocol did not answer in time", "timeout");
+                        } else if is_response(buffer.bytes(gb)) {
+                            answer = keep_alive(heap, answer, buffer.bytes(gb));
+                        } else {
+                            answer = gateway(heap, answer, 502, "the protocol printed no response", "bad-gateway");
+                        }
+                    }
+                    buffer.drop(heap, got);
+                    return answer;
+                }
+            }
+        }
+    }
+}
+
+// The arguments `serve --stdio` is run with for the store at `repo`, each followed by a NUL (the program's own name is not one of them).
+pub fn argv_for[&h, &r](heap: &!h Heap, repo: &r [byte]) -> [heap] buffer.Buffer {
+    var argv = buffer.append(heap, buffer.empty(heap, len(repo) + 40), "vcs\0serve\0--stdio\0--repo\0");
+    argv = buffer.append(heap, argv, repo);
+    return buffer.push(heap, argv, byte_of(0));
+}

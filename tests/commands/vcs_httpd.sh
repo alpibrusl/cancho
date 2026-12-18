@@ -8,7 +8,7 @@ cancho=$(cd "$(dirname "$SK_CANCHO")" && pwd)/$(basename "$SK_CANCHO")
 rm -rf "$SK_SCRATCH/vcs_httpd.d" "$SK_SCRATCH/httpd-fetch"
 mkdir -p "$SK_SCRATCH/vcs_httpd.d" "$SK_SCRATCH/httpd-fetch"
 "$cancho" vcs fetch --lock examples/vcs_httpd/server.lock --store packages/http-server/.cancho-vcs -o "$SK_SCRATCH/httpd-fetch" > /dev/null 2>&1 || echo "vcs fetch failed"
-sk_build httpd_bin examples/vcs_httpd/vcs_httpd.cho "$SK_SCRATCH"/httpd-fetch/*.cho
+sk_build httpd_bin examples/vcs_httpd/vcs_httpd.cho examples/vcs_httpd/child.cho "$SK_SCRATCH"/httpd-fetch/*.cho
 httpd="$SK_SCRATCH/httpd_bin"
 root=$(pwd)
 cd "$SK_SCRATCH/vcs_httpd.d" || exit 1
@@ -157,7 +157,7 @@ wait $idle 2>/dev/null
 sk_stop
 
 echo "== H5 the authority report"
-(cd "$root" && "$cancho" authority examples/vcs_httpd/vcs_httpd.cho "$SK_SCRATCH"/httpd-fetch/*.cho --std --output json) > "$base/authority.json"
+(cd "$root" && "$cancho" authority examples/vcs_httpd/vcs_httpd.cho examples/vcs_httpd/child.cho "$SK_SCRATCH"/httpd-fetch/*.cho --std --output json) > "$base/authority.json"
 if grep -q '"ffi"' "$base/authority.json"; then echo "foreign code: yes"; else echo "foreign code: no"; fi
 for label in net_in exec conn_accept conn_read conn_write poll clock heap fs_read fs_write file_read file_write dir_read dir_write; do
     if grep -q "\"name\": \"$label" "$base/authority.json"; then echo "reports $label: yes"; else echo "reports $label: no"; fi

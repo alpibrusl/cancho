@@ -1,0 +1,247 @@
+edition 8;
+module vcs_tls_loop;
+
+// The loop of the TLS server of the remote protocol (`docs/vcs-http.md` §7.4): `examples/https_hello/loop.cho`'s `run` with what an application that runs a child needs and a
+// router does not. The connection pump, the sweep, the reload and the stop are that file's (`https_loop`, made `pub` for this), and so are the TLS engine and the bounds
+// (`tls_front`); what is here is the turn: wait, pump what the poller named, then answer every request the server has in hand by running
+// `<exe> vcs serve --stdio --repo <repo>` on it (`vcs_child`), one child at a time, and move the answers to their connections.
+//
+// The server is opened without `limits`, so a request is read whole into its buffer (`request_cap`, 4 MiB) and one that does not fit is refused 413 or 431 by `server.next`
+// before the rest of it is read; nothing here streams. A buffer that size makes the connection budget (256 MiB) 64 connections, which `run` is only called with fewer of.
+
+import std.buffer;
+import std.conns;
+import std.io;
+import std.signals as sg;
+import http.server;
+import https_loop;
+import hello_app;
+import tls_front as front;
+import tls;
+import vcs_child;
+
+// The most a request may be, head and body together, and so how many connections the server's input budget holds.
+pub fn request_cap() -> [] int {
+    return 4194304;
+}
+
+pub fn most_connections() -> [] int {
+    return 256 * 1048576 / request_cap();
+}
+
+// The request the server has in hand, rebuilt for the child.
+fn request_of[&h, &s](heap: &!h Heap, srv: &s server.Server) -> [heap] buffer.Buffer {
+    return vcs_child.rebuild(heap, server.head(srv), server.parsed(srv), server.body(srv));
+}
+
+// Answers up to `limit` requests, one child each, and marks their connections touched so that the answers are moved to the engine. How many were answered.
+fn answer[&h, &s, &x, &k, &e, &a, &p](heap: &!h Heap, srv: &!s server.Server, exec: &x Exec(""), clock: &k Clock, exe: &e [byte], argv: &a [byte], scratch: buffer.Buffer, ap: &!p [int], limit: int) -> [heap, conn_write, poll, exec(""), clock] (buffer.Buffer, int) {
+    var out = scratch;
+    var done = 0;
+    var going = true;
+    while going && done < limit {
+        let hs = server.next(heap, srv);
+        if hs < 0 {
+            going = false;
+        } else {
+            let request = request_of(heap, srv);
+            borrow request as &rb in {
+                out = vcs_child.ask(heap, exec, clock, exe, argv, buffer.bytes(rb), out);
+            }
+            buffer.drop(heap, request);
+            borrow out as &ob in {
+                server.respond(srv, buffer.bytes(ob));
+            }
+            borrow mut out as &!ow in {
+                buffer.clear(ow);
+            }
+            hello_app.touch(ap, hs);
+            done = done + 1;
+        }
+    }
+    return (out, done);
+}
+
+// Serves until stopped. 0, 4 if there is no poller, or 8 if the HTTP server could not be opened.
+pub fn run[&h, &i, &l, &k, &e, &d, &w, &u, &n, &c, &x, &p, &a](heap: &!h Heap, io: &!i Io, listener: &!l Listener, clock: &k Clock, engine: &!e tls.Engine, dir: &d Dir, watch: &!w SignalWatch, subs: &u [byte], sublens: &n [int], cfg: &c [int], exec: &x Exec(""), exe: &p [byte], argv: &a [byte]) -> [heap, conn_accept, conn_read, conn_write, poll, clock, signals_read, dir_read, file_read, io_write, exec("")] int {
+    let max = cfg[front.c_conns()];
+    let sig_token = max + 1;
+    match poller_new() {
+        Polling::Failed(e) => {
+            return 4;
+        }
+        Polling::Ok(pl) => {
+            match server.open_bytes(heap, request_cap(), https_loop.answer_cap(), cfg[front.c_idle()] / 1000 + 2, max) {
+                server.Opening::Failed(e) => {
+                    poller_close(pl);
+                    return 8;
+                }
+                server.Opening::Ok(hs) => {
+                    var poll = pl;
+                    var srv = hs;
+                    borrow mut poll as &!pw in {
+                        poller_add_listener(pw, listener, 0);
+                        poller_add_signals(pw, watch, sig_token);
+                    }
+                    var table = conns.empty(heap, max);
+                    let stb = box_slice(heap, front.stride() * max, 0);
+                    let glb = box_slice(heap, front.gl_len(), 0);
+                    let qb = box_slice(heap, max, 0);
+                    let apb = box_slice(heap, hello_app.table_len(max), 0);
+                    let pendb = box_slice(heap, front.pend_cap() * max, byte_of(0));
+                    let inqb = box_slice(heap, front.inq_cap() * max, byte_of(0));
+                    let appb = box_slice(heap, front.app_cap() * max, byte_of(0));
+                    var scratch = buffer.empty(heap, 4096);
+                    let rcvb = box_slice(heap, https_loop.rcv_cap() * max, byte_of(0));
+                    let evb = box_slice(heap, 2 * max + 8, 0);
+                    borrow mut stb as &!sw in {
+                        borrow mut glb as &!gw in {
+                            borrow mut qb as &!qw in {
+                                borrow mut apb as &!xw in {
+                                    borrow mut pendb as &!pdw in {
+                                        borrow mut inqb as &!iw in {
+                                            borrow mut appb as &!aw in {
+                                                borrow mut rcvb as &!vw in {
+                                                    borrow mut evb as &!ew in {
+                                                        let st = contents(sw);
+                                                        let gl = contents(gw);
+                                                        let queue = contents(qw);
+                                                        let ap = contents(xw);
+                                                        let events = contents(ew);
+                                                        hello_app.table_init(ap, max);
+                                                        var now = clock_ms(clock);
+                                                        gl[front.g_window()] = now;
+                                                        gl[front.g_last_sweep()] = now;
+                                                        gl[front.g_next_id()] = 1;
+                                                        var running = true;
+                                                        var busy = false;
+                                                        while running {
+                                                            var wait = front.timeout_of(gl, cfg, now);
+                                                            if busy {
+                                                                wait = 0;
+                                                            }
+                                                            var ready = 0;
+                                                            borrow mut poll as &!pw in {
+                                                                ready = poller_wait(pw, events, wait);
+                                                            }
+                                                            now = clock_ms(clock);
+                                                            let now_unix = clock_unix_ms(clock);
+                                                            tls.set_time(engine, now_unix);
+                                                            var j = 0;
+                                                            while j < ready {
+                                                                let token = events[2 * j];
+                                                                if token == 0 {
+                                                                    table = front.accept_all(heap, io, table, listener, st, gl, queue, cfg, now);
+                                                                } else if token == sig_token {
+                                                                    let mask = signals_pending(watch);
+                                                                    if sg.has(mask, sg.sighup()) {
+                                                                        front.reload(heap, io, dir, engine, subs, sublens, cfg[front.c_identities()], now_unix);
+                                                                        if front.reload_clients(heap, io, dir, engine, subs, sublens, cfg) == 1 {
+                                                                            borrow mut table as &!tw in {
+                                                                                borrow mut poll as &!pw in {
+                                                                                    borrow mut srv as &!sv in {
+                                                                                        https_loop.revoke_stale(io, engine, tw, pw, st, contents(pdw), contents(iw), contents(aw), contents(vw), sv, ap, cfg, now);
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    if sg.any(mask, sg.stop_signals()) && gl[front.g_stopping()] == 0 {
+                                                                        gl[front.g_stopping()] = 1;
+                                                                        gl[front.g_stop_at()] = now;
+                                                                        io.write_all(io, "stopping\n");
+                                                                        front.flush(io);
+                                                                        borrow mut table as &!tw in {
+                                                                            borrow mut poll as &!pw in {
+                                                                                borrow mut srv as &!sv in {
+                                                                                    https_loop.stop_all(io, engine, tw, pw, st, contents(pdw), contents(iw), contents(aw), contents(vw), sv, ap, cfg, now);
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    let slot = token - 1;
+                                                                    if slot >= 0 && slot < max && st[slot * front.stride() + front.s_phase()] >= front.phase_handshake() {
+                                                                        borrow mut table as &!tw in {
+                                                                            borrow mut poll as &!pw in {
+                                                                                borrow mut srv as &!sv in {
+                                                                                    https_loop.pump(io, engine, tw, pw, st, contents(pdw), contents(iw), contents(aw), contents(vw), sv, ap, slot, now);
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                                j = j + 1;
+                                                            }
+                                                            // The requests the server has in hand are answered, and what that made is moved to the engine, until nothing moves.
+                                                            var round = 0;
+                                                            var moved = true;
+                                                            while moved && round < https_loop.rounds() {
+                                                                var answered = 0;
+                                                                var pumped = 0;
+                                                                borrow mut srv as &!sv in {
+                                                                    server.ready(sv, now);
+                                                                    let (spare, count) = answer(heap, sv, exec, clock, exe, argv, scratch, ap, https_loop.per_round());
+                                                                    scratch = spare;
+                                                                    answered = count;
+                                                                    borrow mut table as &!tw in {
+                                                                        borrow mut poll as &!pw in {
+                                                                            pumped = https_loop.flush_touched(io, engine, tw, pw, st, contents(pdw), contents(iw), contents(aw), contents(vw), sv, ap, max, now);
+                                                                        }
+                                                                    }
+                                                                }
+                                                                moved = answered > 0 || pumped > 0;
+                                                                round = round + 1;
+                                                            }
+                                                            busy = moved;
+                                                            borrow mut table as &!tw in {
+                                                                borrow mut poll as &!pw in {
+                                                                    borrow mut srv as &!sv in {
+                                                                        if now - gl[front.g_last_sweep()] >= 100 {
+                                                                            gl[front.g_last_sweep()] = now;
+                                                                            https_loop.sweep(io, engine, tw, pw, st, contents(pdw), contents(iw), contents(aw), contents(vw), sv, ap, cfg, now);
+                                                                        }
+                                                                    }
+                                                                    if gl[front.g_stopping()] == 0 {
+                                                                        front.admit(io, engine, tw, pw, st, gl, queue, cfg, now, now_unix);
+                                                                    }
+                                                                }
+                                                            }
+                                                            if gl[front.g_stopping()] == 1 {
+                                                                var live = 0;
+                                                                borrow table as &tt in {
+                                                                    live = conns.live(tt);
+                                                                }
+                                                                if live == 0 || now - gl[front.g_stop_at()] > front.drain_ms() {
+                                                                    running = false;
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    buffer.drop(heap, scratch);
+                    unbox_slice(heap, stb);
+                    unbox_slice(heap, glb);
+                    unbox_slice(heap, qb);
+                    unbox_slice(heap, apb);
+                    unbox_slice(heap, pendb);
+                    unbox_slice(heap, inqb);
+                    unbox_slice(heap, appb);
+                    unbox_slice(heap, rcvb);
+                    unbox_slice(heap, evb);
+                    server.close(heap, srv);
+                    conns.drop(heap, table);
+                    poller_close(poll);
+                    return 0;
+                }
+            }
+        }
+    }
+}

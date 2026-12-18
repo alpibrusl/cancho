@@ -1,0 +1,223 @@
+edition 8;
+
+// `vcs_https` -- the HTTPS server of the `cancho vcs` remote protocol (`docs/vcs-http.md` §7.4, #893 S2b): `examples/https_hello`'s TLS 1.3 front (the engine of `packages/tls`,
+// `tls_echo`'s bounds, certificates, reload and log, the byte-fed `http.server`) with, where it had routes, one run of `<exe> vcs serve --stdio --repo <repo>` for each request, as
+// `examples/vcs_httpd` does over plain HTTP.
+//
+//     vcs_https --port <n> --dir <directory> [--identity <subdirectory>]... [--connections <n>] [--handshakes <n>] ...   (https_hello's options)
+//
+// The directory holds the certificates as `tls_echo`'s does and one more file, `vcs-serve`: two lines, the path of `cancho` and the path of the repository. They are in the directory,
+// not on the command line, because `tls_front` is shared with two other programs and reads the whole command line; the directory is what the operator already guards.
+//
+// Built from this directory, `examples/vcs_httpd/child.cho`, `examples/tls_echo/front.cho` and `identity.cho`, `examples/https_hello/loop.cho` (its connection pump) and `packages/`; the
+// module `hello_app` the loop imports is `tls/app.cho` here, not `examples/https_hello/app.cho`. `--connections` is at most 64 (a request is buffered whole, 4 MiB), and the
+// default is 32; status 2 is a usage error, and 9 is a `vcs-serve` that cannot be read.
+
+import std.buffer;
+import std.bytes;
+import std.io;
+import echo_identity;
+import vcs_child;
+import vcs_tls_loop;
+import tls_front as front;
+import tls;
+
+fn usage[&i](io: &!i Io) -> [err_write] int {
+    io.error_all(io, "usage: vcs_https --port <n> --dir <directory> [--identity <subdirectory>]... [--alpn <p1,p2>]\n");
+    io.error_all(io, "                [--connections <n>] [--handshakes <n>] [--rate <n>] [--handshake-timeout <ms>] [--idle <ms>]\n");
+    io.error_all(io, "                [--per-address <n>] [--per-address-rate <n>] [--areas <n>]\n");
+    io.error_all(io, "                [--tickets <n>] [--ticket-lifetime <seconds>] [--ticket-keys <file in the directory>]\n");
+    io.error_all(io, "                [--read-timeout <ms>] [--max-body <MiB>] [--client-ca <file> [--require-client-cert]]\n");
+    return 2;
+}
+
+// The program to run and the repository it serves, from the file `vcs-serve` of the directory: two lines. 0 and the two buffers (the program's path, the arguments of `serve --stdio`),
+// or 9 and empty ones if the file is missing, larger than 1 KiB or does not have both.
+fn settings[&h, &d](heap: &!h Heap, dir: &d Dir) -> [heap, dir_read, file_read] (int, buffer.Buffer, buffer.Buffer) {
+    var exe = buffer.empty(heap, 256);
+    var argv = buffer.empty(heap, 0);
+    var said = 9;
+    let confb = box_slice(heap, 1024, byte_of(0));
+    borrow mut confb as &!cw in {
+        let got = echo_identity.read_file(dir, "vcs-serve", contents(cw));
+        if got > 0 {
+            let text = contents(cw)[0..got];
+            let first = bytes.trim(bytes.field(text, 10, 1));
+            let second = bytes.trim(bytes.field(text, 10, 2));
+            if len(first) > 0 && len(second) > 0 {
+                exe = buffer.append(heap, exe, first);
+                buffer.drop(heap, argv);
+                argv = vcs_child.argv_for(heap, second);
+                said = 0;
+            }
+        }
+    }
+    unbox_slice(heap, confb);
+    return (said, exe, argv);
+}
+
+// Everything after the directory is open: the engine, the identities, the
+// listener, the signals, the loop.
+fn serve[&h, &i, &n, &k, &s, &d, &u, &l, &c, &r, &a, &x](heap: &!h Heap, io: &!i Io, net: &n Net(""), clock: &k Clock, claim: &s Signals("HUP,INT,TERM"), dir: &d Dir, subs: &u [byte], sublens: &l [int], cfg: &c [int], entropy: &r [byte], alpn: &a [byte], exec: &x Exec("")) -> [heap, dir_read, file_read, err_write, io_write, net_in(""), conn_accept, conn_read, conn_write, poll, clock, signals("HUP,INT,TERM"), signals_read, exec("")] int {
+    var status = 0;
+    let (said, exe, argv) = settings(heap, dir);
+    status = said;
+    var engine = tls.open_server_with_areas(heap, cfg[front.c_conns()], front.areas_of(cfg));
+    borrow mut engine as &!ew in {
+        tls.seed(ew, entropy);
+        if len(alpn) > 0 && tls.set_alpn(ew, alpn) != 0 {
+            io.error_all(io, "vcs_https: --alpn refused, tls-server-alpn-list\n");
+            status = 2;
+        }
+        if status == 0 {
+            status = front.add_all(heap, io, dir, ew, subs, sublens, cfg, clock_unix_ms(clock));
+        }
+        if status == 0 {
+            status = front.tickets(io, dir, ew, cfg, subs, sublens, clock_unix_ms(clock));
+        }
+        if status == 0 {
+            match tcp_listen(net, cfg[front.cfg_len()], 1024, 0) {
+                Listening::Ok(l) => {
+                    var listener = l;
+                    borrow mut listener as &!lh in {
+                        listener_nonblocking(lh);
+                        match signals_watch(claim) {
+                            Watching::Ok(w) => {
+                                var watch = w;
+                                io.write_all(io, "listening ");
+                                io.print_int(io, cfg[front.cfg_len()]);
+                                io.newline(io);
+                                front.flush(io);
+                                borrow exe as &eb in {
+                                    borrow argv as &ab in {
+                                        borrow mut watch as &!wh in {
+                                            status = vcs_tls_loop.run(heap, io, lh, clock, ew, dir, wh, subs, sublens, cfg, exec, buffer.bytes(eb), buffer.bytes(ab));
+                                        }
+                                    }
+                                }
+                                signals_close(watch);
+                            }
+                            Watching::Failed(e) => {
+                                io.error_all(io, "vcs_https: cannot claim HUP, INT and TERM\n");
+                                status = 7;
+                            }
+                        }
+                    }
+                    listener_close(listener);
+                }
+                Listening::Failed(e) => {
+                    io.error_all(io, "vcs_https: cannot listen\n");
+                    status = 3;
+                }
+            }
+        }
+    }
+    tls.close(heap, engine);
+    buffer.drop(heap, exe);
+    buffer.drop(heap, argv);
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(tty);
+    let claim = narrow(signals, "HUP,INT,TERM");
+    var status = 0;
+    borrow mut io as &!i in {
+        borrow mut heap as &!h in {
+            let cfgb = box_slice(h, front.cfg_len() + 1, 0);
+            let subsb = box_slice(h, front.subs_len(), byte_of(0));
+            let lensb = box_slice(h, front.lens_len(), 0);
+            borrow mut cfgb as &!cw in {
+                borrow mut subsb as &!uw in {
+                    borrow mut lensb as &!lw in {
+                        let cfg = contents(cw);
+                        cfg[front.c_conns()] = 32;
+                        cfg[front.c_handshakes()] = 32;
+                        cfg[front.c_rate()] = 100;
+                        cfg[front.c_hs_timeout()] = 10000;
+                        cfg[front.c_idle()] = 60000;
+                        cfg[front.c_read_timeout()] = 10000;
+                        cfg[front.c_max_body()] = 2048;
+                        region r {
+                            let alpn = alloc_slice[r](512, byte_of(0));
+                            let info = alloc_slice[r](2, 0);
+                            let entropy = alloc_slice[r](32, byte_of(0));
+                            var dir_name = "";
+                            borrow args as &g in {
+                                dir_name = front.parse(g, cfg, contents(uw), contents(lw), alpn, info);
+                            }
+                            if cfg[front.c_identities()] == 0 {
+                                // No `--identity`: the directory itself is the one.
+                                cfg[front.c_identities()] = 1;
+                            }
+                            if cfg[front.c_conns()] > vcs_tls_loop.most_connections() {
+                                io.error_all(i, "vcs_https: --connections is at most 64 (a request is buffered whole, 4 MiB)\n");
+                                status = 2;
+                            } else if info[1] != 0 {
+                                status = usage(i);
+                            } else {
+                                // The two uses of a path: the entropy, and the
+                                // directory, opened once. Nothing after them is
+                                // handed the filesystem capability: `serve`, the
+                                // loop and the reload hold the directory handle.
+                                var opened = DirOpened::Failed(2);
+                                borrow fs as &ff in {
+                                    if fs_read(ff, "/dev/urandom", entropy) != 32 {
+                                        io.error_all(i, "vcs_https: cannot read 32 bytes of /dev/urandom\n");
+                                        status = 5;
+                                    }
+                                    match opened {
+                                        DirOpened::Ok(unused) => {
+                                            dir_close(unused);
+                                        }
+                                        DirOpened::Failed(unused) => {
+                                        }
+                                    }
+                                    opened = open_dir(ff, dir_name);
+                                }
+                                match opened {
+                                    DirOpened::Ok(d) => {
+                                        var dir = d;
+                                        if status == 0 {
+                                            borrow dir as &dh in {
+                                                borrow net as &nn in {
+                                                    borrow clock as &kk in {
+                                                        borrow claim as &ss in {
+                                                            borrow exec as &xe in {
+                                                                status = serve(h, i, nn, kk, ss, dh, contents(uw), contents(lw), cfg, entropy, alpn[0..info[0]], xe);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        dir_close(dir);
+                                    }
+                                    DirOpened::Failed(e) => {
+                                        io.error_all(i, "vcs_https: cannot open the directory --dir names\n");
+                                        status = 5;
+                                    }
+                                }
+                                bytes.zero(entropy);
+                            }
+                        }
+                    }
+                }
+            }
+            unbox_slice(h, cfgb);
+            unbox_slice(h, subsb);
+            unbox_slice(h, lensb);
+        }
+    }
+    release(fs);
+    release(net);
+    release(clock);
+    release(claim);
+    release(exec);
+    release(args);
+    release(io);
+    release(heap);
+    return status;
+}
