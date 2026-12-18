@@ -177,6 +177,45 @@ Three things the measuring corrected, in the places they were wrong:
 Where this differs from section 3 as written: the response of `fetch` has a `Content-Length`, not chunked encoding (there is no connection to stream on over stdio; S2 chunks it); and `ref` moves a branch only, `heads/B`
 (tags are listed by `refs` and are not moved yet).
 
+### 7.2 S3, the client: `push --via` and `pull --via` (design, before the code)
+
+S3 is cut in two so that each half has a pass rule that can be measured: **S3a** `push --via COMMAND BRANCH` and `pull --via COMMAND BRANCH`; **S3b** stored remotes with a via (`remote add NAME --via COMMAND`), `remote fetch` and `clone`, which reuse S3a's requests.
+
+**How a request is made.** `COMMAND` is split on spaces; the first word is the program (an absolute path, or `/usr/bin/env` and then the program), each word is an argument. For each request the CLI runs the program once with the
+request on its standard input (`cliprog.run_capture_in`) and reads the response from its standard output; the exit status of the program is not the answer (the status line is), a program that does not start or ends without a
+response is `remote-unreachable`. The child's environment is `PATH` and nothing else (the exec authority gives no more), so `ssh host cancho vcs serve --stdio` needs a wrapper script that sets `HOME` and `SSH_AUTH_SOCK`; that is
+a limit of this slice, said here, not hidden. The command is **not** a shell line: no quoting, no pipes.
+
+**The requests.** *Push:* `GET refs` (the remote tip of the branch, or none); the local branch must hold the remote tip (otherwise `remote-diverged`, the remote has what the local lacks) and the tip must be a fast-forward of it
+(`history_until`); the changes to send are the local history down to the remote tip (`history_stop`), or, for a branch the remote does not have, down to the ids `have` says the remote holds among an **offer** of the local
+history sampled at distances 0, 1, 2, 4, 8, ... and the root (a remote that holds a sample holds everything under it); `POST objects` with the pack; `POST ref` with `expect` the remote tip or `absent` (or `--expect`, checked
+against the tip before anything is sent) and `to` the local tip. *Pull:* `GET refs`; the offer is the same sample of the local branch (or of nothing, for a branch that is not here); `POST fetch` answers a pack of what is new;
+it is decoded into the local store with its checks, then the local branch moves to the remote tip with the checks the path remote makes (fast-forward only, a working copy with edits refuses, the working copy follows when
+the branch is checked out), by the same compare-and-swap.
+
+**Pass rules (S3a), fixed before the measuring.**
+
+1. A push of one change to a remote of 4,000 takes at most **four** process runs (`refs`, `objects`, `ref`, and one spare) and a pull of one change at most **three**; the pack it sends is at most twice the new changes plus 5 bytes an object.
+2. A first push of 1,000 changes costs at most **twice** the path remote's push of the same history.
+3. A push to a branch name the remote does not have, whose history the remote holds up to a point: the changes sent are **exactly the new ones** when the offer reaches a held id, and the measured excess is stated when it does not (section 4's claim, measured here with the client it needs).
+4. `tests/commands/vcs_via.sh` makes the moves of `vcs_share` with `--via` where a path is: the same documents (`copied`, `from`, `to`), the same refusals with the same tags (`unknown-branch`, `ref-moved` with `--expect`, `remote-diverged`, a working copy with edits), and a via that cannot run is `remote-unreachable`.
+
+**S3a, built and measured** (`vcsvia.cho` the transport, `vcsviamove.cho` the moves; `push` and `pull` take `--via COMMAND` in place of the path; x86-64 container, one run each):
+
+| rule | result |
+|---|---|
+| (1) one change to a remote of 4,000 | push **3 process runs** (`refs`, `objects`, `ref`; the `have` of an offer is asked only for a branch the remote does not have) in 31 ms, the path remote 24 ms; pull **2** (`refs`, `fetch`) in 123 ms. A push to a branch the remote lacks is 4. The pack of the one change is 3 objects (the S1 measure, 1,951 bytes) |
+| (2) first push | 1,000 changes: **1.6 s** through the command, 1.8 s by path; 4,000: **5.9 s** against 5.8 s (1.0 times). A first pull of 4,001: 5.4 s |
+| (3) a branch the remote does not have, the remote holding the oldest K of 4,002 | K=100: sent 4,001 for 3,902 new (1.03 times); K=1,000: 4,001 for 3,002 (**1.33**); K=3,000: 1,024 for 1,002 (1.02); K=3,900: 128 for 102 (1.25). **The claim "exactly the new ones" is false for an offer sampled at distances 1, 2, 4, 8, ...:** the sender stops at the nearest sampled id the remote holds, so it sends up to twice the new changes (the distance doubles), never fewer. The bound of section 4 (at most 1.98 times) holds in all four; the one extra round that would make it exact (bisecting the gap) is not built, because the extra changes are sent once and the next push is exact |
+| (4) `vcs_via` | the moves of `vcs_share` with `--via`: V1 to V9 (documents, `ref-moved` with `--expect`, `remote-diverged` from either side, `unknown-branch`, a working copy with edits, a command that is not there, a branch name, the argument errors) |
+
+What the measuring found, and what is not done:
+
+* **A pull walks the whole local history to make its offer** (123 ms at 4,000 and growing: 50 ms at 1,000). The offer needs only the ids at distances 1, 2, 4, ...; a walk of the first parents that stops at the oldest sampled would cost the distance, not the history. Not done; it is the first thing to do before this runs against a history of 100,000.
+* **A pull that is refused after the fetch** (the local branch has changes the remote lacks, V8) has already put the pack's objects in the store. They are sound and no ref names them, as with an interrupted push; the path remote checks before copying because it can see both histories at once.
+* **The program a `--via` names runs with `PATH` only** (as said above): `ssh` needs a wrapper script that sets `HOME` and `SSH_AUTH_SOCK` (the test's `via_NAME.sh` is such a wrapper).
+* **S3b is not here:** `remote add NAME --via`, `remote fetch` and `clone` over a command, and `vcs_fetch` and `vcs_clone` passing with a via. `push`/`pull` of a stored remote's name does not take a via yet.
+
 ## 8. What is not here
 
 * **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.

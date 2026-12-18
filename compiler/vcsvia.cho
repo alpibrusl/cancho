@@ -1,0 +1,210 @@
+edition 12;
+module selfhost.vcsvia;
+
+// vcsvia.cho -- the client's transport of the HTTP remote (#893 slice S3, `docs/vcs-http.md` section 7.2): a request is made by running a command (`--via COMMAND`, split on spaces) with the request on its
+// standard input and reading the response from its standard output. Nothing here knows what a branch is; `vcsviamove` is the push and the pull.
+//
+//   call(heap, io, exec, clock, via, method, target, body) -> (the response bytes, its status; -1 when the command did not answer)
+//   body_of(response), header_of(response, name), tip_of(refs, branch), number_after(text, key), tag_of(body), offer(ids)
+
+import std.buffer;
+import std.bytes;
+import selfhost.cliprog;
+import selfhost.lexcore as lc;
+import selfhost.vcsobj;
+
+// The words of `via` after the program, as an argument list: each followed by a NUL (the program's own name is put first by the system call).
+fn argv_of[&h, &v](heap: &!h Heap, via: &v [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, len(via) + 2);
+    var at = 0;
+    while at < len(via) && via[at] == byte_of(32) {
+        at = at + 1;
+    }
+    while at < len(via) && via[at] != byte_of(32) {
+        at = at + 1;
+    }
+    var start = at;
+    while at <= len(via) {
+        if at == len(via) || via[at] == byte_of(32) {
+            if at > start {
+                out = buffer.push(heap, buffer.append(heap, out, via[start..at]), byte_of(0));
+            }
+            start = at + 1;
+        }
+        at = at + 1;
+    }
+    return out;
+}
+
+// The first word of `via`: the program.
+pub fn program[&v](via: &v [byte]) -> [] &v [byte] {
+    var at = 0;
+    while at < len(via) && via[at] == byte_of(32) {
+        at = at + 1;
+    }
+    var end = at;
+    while end < len(via) && via[end] != byte_of(32) {
+        end = end + 1;
+    }
+    return via[at..end];
+}
+
+// The status of a response (its first line `HTTP/1.1 NNN ...`), or -1.
+fn status_of[&r](response: &r [byte]) -> [] int {
+    if len(response) < 12 || !bytes.equal(response[0..5], "HTTP/") {
+        return 0 - 1;
+    }
+    var n = 0;
+    var k = 9;
+    while k < 12 {
+        let c = int_of(response[k]);
+        if c < 48 || c > 57 {
+            return 0 - 1;
+        }
+        n = n * 10 + (c - 48);
+        k = k + 1;
+    }
+    return n;
+}
+
+// The request `method target` with `body`, run through `via`: the response (the whole of what the command wrote) and its status, or -1 when the command did not start, did not end well or wrote no response.
+pub fn call[&h, &i, &x, &c, &v, &t, &b](heap: &!h Heap, io: &!i Io, exec: &x Exec(""), clock: &c Clock, via: &v [byte], method: &static [byte], target: &t [byte], body: &b [byte]) -> [heap, err_write, exec(""), clock, poll] (buffer.Buffer, int) {
+    var request = buffer.append(heap, buffer.empty(heap, 160 + len(body)), method);
+    request = buffer.push(heap, request, byte_of(32));
+    request = buffer.append(heap, request, target);
+    request = buffer.append(heap, request, " HTTP/1.1\r\nHost: cancho\r\nContent-Length: ");
+    request = buffer.append(heap, buffer.push_nat(heap, request, len(body)), "\r\n\r\n");
+    request = buffer.append(heap, request, body);
+    let argv = argv_of(heap, via);
+    var answer = buffer.empty(heap, 0);
+    var status = 0 - 1;
+    borrow request as &rb in {
+        borrow argv as &ab in {
+            let got = cliprog.run_capture(heap, io, exec, clock, program(via), buffer.bytes(rb), buffer.bytes(ab));
+            let cliprog.Captured { out, err, kind, value } = got;
+            buffer.drop(heap, err);
+            borrow out as &ob in {
+                if kind == 0 && value == 0 {
+                    status = status_of(buffer.bytes(ob));
+                }
+            }
+            if status < 0 {
+                buffer.drop(heap, out);
+            } else {
+                buffer.drop(heap, answer);
+                answer = out;
+            }
+        }
+    }
+    buffer.drop(heap, argv);
+    buffer.drop(heap, request);
+    return (answer, status);
+}
+
+// The body of a response: what follows the blank line.
+pub fn body_of[&r](response: &r [byte]) -> [] &r [byte] {
+    let at = bytes.find(response, "\r\n\r\n");
+    if at < 0 {
+        return response[len(response)..len(response)];
+    }
+    return response[at + 4..len(response)];
+}
+
+// The value of the header `name` (written as the server writes it) of a response, or nothing.
+pub fn header_of[&r, &n](response: &r [byte], name: &n [byte]) -> [] &r [byte] {
+    let head = response[0..len(response) - len(body_of(response))];
+    var at = 0;
+    while at < len(head) {
+        var end = at;
+        while end < len(head) && head[end] != byte_of(13) {
+            end = end + 1;
+        }
+        let line = head[at..end];
+        if len(line) > len(name) + 1 && bytes.equal(line[0..len(name)], name) && line[len(name)] == byte_of(58) {
+            var from = len(name) + 1;
+            while from < len(line) && line[from] == byte_of(32) {
+                from = from + 1;
+            }
+            return line[from..len(line)];
+        }
+        at = end + 2;
+    }
+    return response[0..0];
+}
+
+// The id of `heads/BRANCH` in the body of `refs` (lines `heads/NAME ID`), or nothing when the remote has no such branch.
+pub fn tip_of[&r, &b](refs: &r [byte], branch: &b [byte]) -> [] &r [byte] {
+    var at = 0;
+    while at < len(refs) {
+        var end = at;
+        while end < len(refs) && refs[end] != byte_of(10) {
+            end = end + 1;
+        }
+        let line = refs[at..end];
+        let n = len(branch);
+        if len(line) == 6 + n + 1 + 64 && bytes.equal(line[0..6], "heads/") && bytes.equal(line[6..6 + n], branch) && line[6 + n] == byte_of(32) && vcsobj.is_id(line[7 + n..len(line)]) {
+            return line[7 + n..len(line)];
+        }
+        at = end + 1;
+    }
+    return refs[0..0];
+}
+
+// The start of the value that follows `key` (a JSON member name with its colon) in `text`: after the colon and the spaces, or -1.
+fn value_start[&t, &k](text: &t [byte], key: &k [byte]) -> [] int {
+    let at = bytes.find(text, key);
+    if at < 0 {
+        return 0 - 1;
+    }
+    var k = at + len(key);
+    while k < len(text) && text[k] == byte_of(32) {
+        k = k + 1;
+    }
+    return k;
+}
+
+// The number that follows `key` in `text`, or 0.
+pub fn number_after[&t, &k](text: &t [byte], key: &k [byte]) -> [] int {
+    var k = value_start(text, key);
+    var n = 0;
+    while k >= 0 && k < len(text) && int_of(text[k]) >= 48 && int_of(text[k]) <= 57 {
+        n = n * 10 + (int_of(text[k]) - 48);
+        k = k + 1;
+    }
+    return n;
+}
+
+// The string that follows `key` in `text` (up to the next quote; the ones a refusal holds have none inside), or nothing.
+pub fn string_after[&t, &k](text: &t [byte], key: &k [byte]) -> [] &t [byte] {
+    let at = value_start(text, key);
+    if at < 0 || at >= len(text) || text[at] != byte_of(34) {
+        return text[0..0];
+    }
+    var end = at + 1;
+    while end < len(text) && text[end] != byte_of(34) {
+        end = end + 1;
+    }
+    return text[at + 1..end];
+}
+
+// The ids to tell the remote, one to a line: of `ids` (64 bytes each, newest first), those at distance 0, 1, 2, 4, 8, ... and the oldest. A remote that holds one of them holds the history below it.
+pub fn offer[&h, &d](heap: &!h Heap, ids: &d [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.empty(heap, 65 * 12);
+    let n = len(ids) / 64;
+    var next = 0;
+    var k = 0;
+    while k < n {
+        if k == next || k == n - 1 {
+            out = buffer.push(heap, buffer.append(heap, out, ids[k * 64..k * 64 + 64]), byte_of(10));
+            if k == next {
+                if next == 0 {
+                    next = 1;
+                } else {
+                    next = next * 2;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return out;
+}

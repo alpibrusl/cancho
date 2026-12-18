@@ -813,7 +813,7 @@ slice is local. **Built in the first slice:** the five actions, local to one sto
 
 §7 designs two remotes between cancho stores: a **path** (V3) and **HTTP** (V4). Without either a company's repository lives on one machine
 and GitHub is the only other copy. This section is the path remote: `push PATH BRANCH` and `pull PATH BRANCH`, where PATH is the root of another
-repository (a directory with `.cancho/vcs`). HTTP is a second slice, measured on the same tests (designed in `docs/vcs-http.md`, whose first slice, `vcs serve --stdio` (one request of the protocol on standard input, its response on standard output), is built). `export-git` stays the one-way GitHub mirror.
+repository (a directory with `.cancho/vcs`). HTTP is a second slice, measured on the same tests (designed in `docs/vcs-http.md`, whose first slice, `vcs serve --stdio` (one request of the protocol on standard input, its response on standard output), is built, and `push --via COMMAND BRANCH` and `pull --via COMMAND BRANCH` move a branch through a command that runs it, one request each). `export-git` stays the one-way GitHub mirror.
 
 **What moves.** A branch is a change id; a change names a tree (one flat object: mode, blob id, path per line) and its parents, so the closure
 of a change is its ancestors, their trees and the blobs the trees name. Objects are content-addressed and immutable, so copying one is

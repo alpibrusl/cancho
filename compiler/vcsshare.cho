@@ -25,7 +25,7 @@ import selfhost.vcsshareatt as shareatt;
 import selfhost.vcsstore;
 
 // The document of a move: `{"branch", "command", "copied": {attestations, blobs, changes, trees}, "from", "ok", "remote", "to"}` and `"working_copy": "updated"` when the pulled branch is the one checked out (its files were brought to the new change).
-fn said[&h, &i, &c, &b, &p, &f, &t, &w](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, atts: int, working: &w [byte]) -> [heap, io_write] int {
+pub fn said[&h, &i, &c, &b, &p, &f, &t, &w](heap: &!h Heap, io: &!i Io, command: &c [byte], branch: &b [byte], path: &p [byte], from: &f [byte], to: &t [byte], changes: int, trees: int, blobs: int, atts: int, working: &w [byte]) -> [heap, io_write] int {
     var o = buffer.push(heap, buffer.empty(heap, 320), byte_of(123));
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, true, "branch"), branch);
     o = jsonwrite.string(heap, vcsrepo.member(heap, o, 1, false, "command"), command);
@@ -59,7 +59,7 @@ fn said[&h, &i, &c, &b, &p, &f, &t, &w](heap: &!h Heap, io: &!i Io, command: &c 
 }
 
 // The `ref-moved` refusal of `command` for `ref`, which is at `current` (empty when absent) and was expected at `expected`.
-fn moved[&h, &i, &c, &r, &u, &e](heap: &!h Heap, io: &!i Io, command: &c [byte], ref: &r [byte], current: &u [byte], expected: &e [byte]) -> [heap, io_write] int {
+pub fn moved[&h, &i, &c, &r, &u, &e](heap: &!h Heap, io: &!i Io, command: &c [byte], ref: &r [byte], current: &u [byte], expected: &e [byte]) -> [heap, io_write] int {
     let doc = clivcsout.moved_refusal(heap, command, ref, current, expected, false);
     borrow doc as &db in {
         buffer.write(io, db);
@@ -68,14 +68,14 @@ fn moved[&h, &i, &c, &r, &u, &e](heap: &!h Heap, io: &!i Io, command: &c [byte],
     return 1;
 }
 
-fn failed[&h, &i, &c](heap: &!h Heap, io: &!i Io, command: &c [byte], status: int, errno: int) -> [heap, io_write] int {
+pub fn failed[&h, &i, &c](heap: &!h Heap, io: &!i Io, command: &c [byte], status: int, errno: int) -> [heap, io_write] int {
     return clivcsout.answered(heap, io, command, vcsstore.Object { bytes: buffer.empty(heap, 0), status: status, errno: errno }, "");
 }
 
 // Whether a pull of `ref` must wait for the working copy: whether HEAD is on `ref` (the pulled branch is the one checked out, so its files follow it), and if it is, whether the files differ
 // from `ref`'s tip `old_tip` (empty when the branch is not there yet). A working copy with edits refuses the pull, naming the paths, before anything is copied or moved. The answer is
 // (checked out, refused, the exit status when refused).
-fn working_copy_blocks[&h, &i, &c, &r, &d, &s, &n, &o](heap: &!h Heap, io: &!i Io, command: &c [byte], root: &r Dir, dst: &d Dir, scratch: &!s [int], ref: &n [byte], old_tip: &o [byte]) -> [heap, io_write, dir_read, dir_write, file_read] (bool, bool, int) {
+pub fn working_copy_blocks[&h, &i, &c, &r, &d, &s, &n, &o](heap: &!h Heap, io: &!i Io, command: &c [byte], root: &r Dir, dst: &d Dir, scratch: &!s [int], ref: &n [byte], old_tip: &o [byte]) -> [heap, io_write, dir_read, dir_write, file_read] (bool, bool, int) {
     var checked = false;
     let head = vcsrepo.head_ref(heap, dst);
     let (hr, hs, he) = vcsstore.parts(head);

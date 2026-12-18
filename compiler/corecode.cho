@@ -105,7 +105,7 @@ pub fn core_call[&s, &x](st: &!s [int], text: &x [byte], id: int, nargs: int) ->
     }
     effects.note_cpu(st, ast.get(st, lit, 4));
     effects.perform_call(st, text, item);
-    return ex.in_reg(1, wordcode.core_go(st, n.known, n.value, n.reg, f.reg));
+    return ex.in_reg(1, wordcode.core_go(st, st[61] == 3, n.known, n.value, n.reg, f.reg));
 }
 
 // `share` (`sharing` true) or `cpu_core_start`.
