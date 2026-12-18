@@ -342,6 +342,17 @@ its row says so.
 `docs/reach.md` is the argument the program is evidence for, including
 what this **cannot** reach and why it is one sentence rather than a list.
 
+### `vcs_httpd/` — the HTTP server of `cancho vcs` remotes
+
+```sh
+cancho vcs fetch --lock examples/vcs_httpd/server.lock --store packages/http-server/.cancho-vcs -o /tmp/httpd-deps
+cancho build --std examples/vcs_httpd/vcs_httpd.cho /tmp/httpd-deps/*.cho -o vcs_httpd
+./vcs_httpd 8080 /path/to/cancho /path/to/repo     # [max-body-KiB] [idle-seconds]
+```
+
+`api/`'s loop with no routes: every request is handed to one run of `cancho vcs serve --stdio --repo REPO` and its answer is sent back, so the protocol has one
+implementation. One child at a time, a request buffered whole (413 over the limit, before its body is read), no TLS. [`docs/vcs-http.md`](../docs/vcs-http.md) §7.3.
+
 ### `api/` — a JSON API server: keep-alive, routed, one thread
 
 ```sh

@@ -231,6 +231,49 @@ Two things the measuring found:
 * **That is not enough for a branch that is an ancestor of one already held.** The server stops a walk at an offered id it meets; the tip of `main` is behind the offered tip of `dev`, so the walk from `main` meets none and the pack carries the 2 changes the receiver holds
   (`remote fetch` says `"changes": 2` for `main` after `dev`, where the path remote says 0). They are stored again to no effect. Excluding everything reachable from an offered id needs the server to walk from the offers; not built, and the pack is at most the branch's history, once.
 
+### 7.3 S2, the HTTP server (design, before the code)
+
+**Shape [decision].** A cancho *program*, `examples/vcs_httpd/vcs_httpd.cho`, not part of the compiler (section 6, B). It is `examples/api`'s loop on the `http.server` package: `wait`, `next`, then, for each request, one run of `cancho vcs serve --stdio --repo DIR` through `Exec` with the request rebuilt on its stdin (`METHOD target HTTP/1.1`, `Host`, `Content-Length`, the body; the client's own headers are not forwarded until S4 needs `Cancho-*` ones) and its stdout written back whole with `server.respond`. `vcsproto.handle` is the only code that knows what a request means, so a transcript through a socket is the S1 transcript.
+
+```
+vcs_httpd <port> <cancho> <repo> [max-body-KiB] [idle-seconds]
+```
+
+Choices and what each costs:
+
+* **One child at a time.** The loop answers a request when the child has ended, so a slow `objects` holds every other connection's request, not their sockets: an idle connection is a slot and costs nothing (`http.server`'s own claim, `docs/server.md`); a *busy* one costs the others its turn. Concurrent children would need `server.hold`/`answer` (§10 of `docs/http-server.md`) and a poll on the children's pipes; not built, and the writers of one repository are serialised by `ref`'s own compare-and-set anyway.
+* **A request is buffered whole.** `http.server` holds a request in its connection's input buffer and the budget for all of them is 256 MiB, so the connections that fit are `256 MiB / size`: the body limit and the number of connections are one trade, and the argument `max-body-KiB` (default 4,096) sets it. A request over `size` is refused 413 by `next` **before its body is read** (`Content-Length` is in the head), and the child is not run. The streaming body mode (§12 of `docs/http-server.md`) would lift the limit by writing to the child as the body arrives; not used. Consequence, stated now: `Cancho-Max-Pack` says 64 MiB and a server started with the default refuses a pack of more than 4 MiB, so a first push of a large history needs a server started with a larger limit (and fewer connections). The header is `vcsproto`'s, not this program's, and is not changed here; the measured gap is below.
+* **The child gets `PATH` only and a timeout** (60 s). A child that is killed answers 504 and one that dies or prints nothing answers 502, both as `{"ok":false,"refused":{"message":...,"tag":"timeout"|"bad-gateway"}}`: every refusal has a rule tag.
+* **No TLS in this slice.** The byte-fed mode (§11) comes once the plain one is measured; until then the server is for a loopback, a unix-socket proxy or a TLS terminator in front. The table row says "plain, then TLS"; this slice is the plain one and says so.
+
+**Pass rules, fixed before any number exists.**
+
+| # | rule |
+|---|---|
+| 1 | the transcript of `vcs_proto` (refs, fetch, objects, ref, a ref race) through a socket gives **the same status and body** as through stdio; and `push --via`, `pull --via` and `clone --via` with a command that is `curl` against the server move a history in both directions with the stores equal (`vcs verify` ok, the same tip) |
+| 2 | **1,000 idle connections** open at once leave the server answering: a `GET refs` meanwhile takes at most twice its time with none, and the server's resident memory grows by at most the connection's buffer size a connection |
+| 3 | a request whose `Content-Length` is over the limit is **413 with the body not sent**: the client sends only the head and reads the answer; the store is unchanged |
+| 4 | a malformed request, an unknown route and a wrong method are refused with a status and a JSON body and the server keeps serving |
+| 5 | throughput: `GET refs` one at a time over one keep-alive connection, requests a second, against the same run through stdio; **reported, no gate** (the child's start is the cost, section 7.1 measured it at 19 ms) |
+| 6 | the server's authority report names `net_in` and `exec` and no file access |
+
+**S2, built** (`examples/vcs_httpd/vcs_httpd.cho`, `tests/commands/vcs_httpd.sh`; plain HTTP, no TLS). What was measured against the pass rules (x86-64 container, one run each, so the times have the noise of a shared machine; the child runs at about 2 ms here, not the 19 ms of section 7.1 (a faster moment of the machine), so compare rows within this table only):
+
+| rule | result |
+|---|---|
+| 1 transcripts | refs, have, fetch (two branches), an unknown branch, an unknown route, a wrong method and a `ref` with no branch: the response through the socket is **byte for byte** the one through the pipe, but for one line (below). `push --via`, `pull --via` and `clone --via` with a `curl` wrapper moved a history of two branches both ways; the stores' logs are equal and `verify` is ok. A second push of the same history copies 0 |
+| 2 1,000 idle connections | a server with a 64 KiB limit (so 1,024 connections fit): `GET refs` took **2.37 ms** (median of 30) with none and **2.45 ms** with 1,000 open, and a request sent on one of the idle ones afterwards was answered. Resident memory 1,804 KiB before, 2,064 KiB with them: about **260 bytes** a connection, because the buffers are reserved and touched only as bytes arrive (the 80 KiB a connection of the pass rule is the address space, not the memory) |
+| 3 a body over the limit | `POST objects` with `Content-Length: 100000` and **no body sent**, against a server with a 1 KiB limit: **413, and the connection closed**; the same for a chunked body that declares a chunk of 100,000 bytes. A 20,000-byte pack through `curl`: 413. The child was not started (nothing was written; the next request is served) |
+| 4 refusals | no `Host`: 400; `HTTP/2.0`: 400; unknown route 404, wrong method 405, `ref` with no branch 400 (the protocol's own refusal JSON); and the server answered a `refs` after each |
+| 5 throughput | `GET refs` x100 on **one keep-alive connection: 220 ms** (2.2 ms each), against **219 ms** for 100 runs of `serve --stdio` from a shell: the server adds nothing measurable to the child it runs. 100 `curl` processes, one connection each: 690 ms, of which a `curl` that connects to a closed port is 426 ms. First push of 1,000 changes through the socket: **1.63 s** (1.47 s by path, 1.11 times); one change to that remote: 43 ms; first pull of 1,001 changes: 1.21 s |
+| 6 authority | `net_in("")` (not bounded: the port is an argument), `exec("")`, `conn_accept`, `conn_read`, `conn_write`, `poll`, `clock`, `heap`, `args`, `pipe_read`, `pipe_write`, `child_signal`, `err_write`; no `ffi`, and no file or directory label |
+
+Three things the building and measuring found, in the places they were wrong:
+
+* **The child's `Connection: close` kept the connection open.** `vcsproto` says `Connection: close` (it served one request on a pipe), and a server that passes the bytes through says it and does not close, so a client that reads to the end of the connection waited for the idle timeout (10 s in the first run). The server now leaves that one line out of the response, and the connection is the client's to keep: row 1 is byte for byte *but for it*.
+* **Body limit and connections are one number.** The first measurement used a 64 MiB limit (the size `Cancho-Max-Pack` says) and the server held **four** connections, not 1,024 (`256 MiB / 64 MiB`): the thousand idle ones were refused. The table above is with the limit that lets them in. The default of 4 MiB holds 63, and the pack of a first push of 1,000 changes (1.93 MB) fits it and that of 4,000 (7.80 MB, section 7.1) does not. Streaming the body to the child as it arrives (§12 of `docs/http-server.md`) is the way to lift both; not built.
+* **The client reports a 413 as `remote-unreachable`.** `push --via` against a server whose limit is 1 MiB, with a 1.93 MB pack: `"the remote did not take the request"`, tag `remote-unreachable`. It has a tag, and it is wrong about the cause: the answer was a 413 with a refusal body the client did not read. Reading a refusal off a non-200 `objects` is a change to `vcsviamove`, not to the server; filed, not done here.
+
 ## 8. What is not here
 
 * **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.
