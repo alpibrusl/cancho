@@ -312,6 +312,29 @@ The first draft of this section had the loop take an `Exec` and `hello_app.handl
 
 Not done: the TLS server holds at most 64 connections (the buffer is the cost, as in section 7.3); client certificates are the engine's (`--client-ca`) and are not yet how a writer is told from a reader (S4 is signatures in the request, section 5).
 
+### 7.5 S4, signed requests (design, before the code)
+
+**Shape [decision].** Section 5 is built as a check inside the one protocol and a signing step in front of the transport; neither the client's `call` nor the two HTTP servers learn what a token is.
+
+* **Server.** `compiler/vcsauth.cho` (`selfhost.vcsauth`) is called by `vcsproto.handle` before any route. If `.cancho/vcs/serve/root` does not exist the store is **open** (as it was in S1 to S3: a loopback or a pipe); if it does, every request is checked. `compiler/vcstoken.cho` is a copy of cancho-token's `src/token.cho` at revision `e338e60c071a3221f3d7a38b8c862e461357b575` with two lines changed (`edition 12;` and `module selfhost.vcstoken;`); the test recomputes the SHA-256 of the copy's body and compares it to the one recorded in the file's header, so the copy cannot drift without the gate saying so.
+* **What is signed** is section 5's, with a domain line in front, which section 5 did not have and a signature should: `cancho-vcs/request/v1 \n METHOD \n path-and-query \n date \n hex(SHA-256 of the body)`. `path-and-query` is the target as the client wrote it (`/vcs/v1/ref?branch=b&expect=absent&to=ID`), `date` is seconds. The four headers: `Cancho-Key` (64 hex digits), `Cancho-Date`, `Cancho-Signature` (128), `Cancho-Token` (the token, in hex).
+* **Order of the checks, and the tag of each.** All headers present and well formed, else `unsigned-request` (401); the date within 60 s of the server's clock, else `stale-request` (401); the token a well-formed vcs token (kinds 64 to 79 only) whose chain verifies from the root, else `chain-invalid` (401); `Cancho-Key` the token's last key, else `unknown-key` (401); the signature the key's over the bytes above, else `bad-signature` (401); no block expired at the server's clock, else `token-expired` (401); no prefix id of the token in `serve/revoked`, else `token-revoked` (403); then the route's right, else `not-granted` (403). A refusal writes nothing.
+* **Rights.** `refs`, `have` and `fetch` need effect 64 `read` with target `*`; `objects` needs 65 `write` with target `*`; `ref` needs 67 `move-branch` with the branch as target and a token whose scope matches the branch; `fetch` also needs its branch to match the scope. A pattern is cancho-token's (a trailing `*` only). 66 `delete` is reserved: no route deletes. **A `write` or `read` whose target is a path pattern (`src/*`) is not enough for `objects` and `fetch`: the paths are inside the pack, and this slice does not open it before it decides, so it fails closed.** Per-path rights on the wire are not built. A principal other than all zeros must be the signing key.
+* **The client** signs by a wrapper, not by a flag threaded through the transport: `keys sign-via --key NAME --token FILE -- COMMAND ARGS...` reads the request on its standard input, adds the four headers and gives it to `COMMAND`, whose output it writes. So `push --via "cancho vcs keys sign-via --key a --token t.tok -- curl-wrapper"` and a stored `remote add origin --via "..."` need no change in `vcsvia`. The key is named, never the secret (P6); the token is a file of hex.
+* **Minting.** `keys token-root NAME` writes the public key of key NAME to `serve/root`. `keys mint --key NAME [--from FILE] --to NAME|HEX [--scope PATTERN] [--allow KIND:TARGET,...] [--expires-in SECONDS]` writes a token (hex, on standard output) signed by NAME: a root token without `--from` (the key must be the root's), an attenuation of `--from` otherwise (the key must be the token's last key; a right the parent lacks is refused). `--allow` kinds are `read`, `write`, `delete`, `move-branch`. `keys revoke --from FILE [--blocks N]` appends the id of the token's first N blocks to `serve/revoked`.
+* **cancho-token.** The kinds 64 to 67 are added to its `docs/spec.md` section 5 in the same change; that repository is separate and the change there is a one-paragraph pull request, named in the result.
+
+**Pass rules, fixed before the numbers.**
+
+| # | rule |
+|---|---|
+| 1 | with a root set, a request that is unsigned, one with a date 120 s old, one signed by a key that is not the token's last, one with its body changed after signing, one with its path changed after signing, a token not from the root, an expired token and a revoked one are each refused with the tag above and **the store is byte-identical afterwards** |
+| 2 | a token that is `write *`, `read *` and `move-branch agent-7/*` pushes to `agent-7/x` and is `not-granted` on `main`; the refusal of `main` leaves objects stored (they are garbage) and no ref moved |
+| 3 | an attenuation made offline by the holder (`read *` only) cannot push, and a block that asks for more than its parent is refused when it is made |
+| 4 | the signed transcripts through `serve --stdio`, through `vcs_httpd` and through the TLS server give the same refusals and the same pushes; `push --via`, `pull --via` and `clone --via` work through `sign-via` |
+| 5 | a store with no `serve/root` answers byte for byte what S3 answered (the earlier tests pass unchanged) |
+| 6 | reported, no gate: the cost of checking one request (a token of one block and one of four), and of a signed `GET refs` against an unsigned one |
+
 ## 8. What is not here
 
 * **Attestations on the wire** are S5: a chain is a ref and its objects, and a chain ref is accepted only if the chain verifies (`vcsattest`); until then a push over HTTP does not carry a chain, as `remote fetch` does not.
