@@ -29,6 +29,11 @@ pub fn remote_refused[&h, &i, &c, &r](heap: &!h Heap, io: &!i Io, command: &c [b
     let body = vcsvia.body_of(response);
     var tag = vcsvia.string_after(body, "\"tag\":");
     var message = vcsvia.string_after(body, "\"message\":");
+    if len(tag) == 0 && vcsvia.status_of(response) == 413 {
+        // The server's own refusal of a request over its limit, which it gives before it reads the body: no document of ours.
+        tag = "pack-too-large";
+        message = "the pack is larger than the server takes in one request";
+    }
     if len(tag) == 0 {
         tag = "remote-unreachable";
     }

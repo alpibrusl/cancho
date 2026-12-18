@@ -35,6 +35,10 @@ version: ends 1: yes
 server still answers: HTTP/1.1 200 OK
 a pack of 20 KB is 413 through curl, the store unchanged
 HTTP/1.1 413 Content Too Large
+a push of a pack over the limit is refused with its tag, and the server's branches are as they were
+pack-too-large
+branch: dev
+branch: main
 == H4 a thousand idle connections do not stop a request being served
 requests refused or lost while 1,008 connections are open: 0 of 20
 == H5 the authority report
