@@ -1,0 +1,78 @@
+== G1 no root: a request with no signature is answered
+200
+== G2 a root, and a signed request
+root: 64 bytes
+mint exit 0
+attenuate exit 0
+not-granted
+unknown-key
+other root exit 0
+unsigned:
+unsigned-request
+agent:
+200
+== G3 the refusals of a request
+unsigned have:
+unsigned-request
+stale (100 s):
+stale-request
+future (61 s):
+stale-request
+the same request, signed:
+200
+its body changed after signing:
+bad-signature
+its target changed after signing:
+bad-signature
+the key of another, with the token:
+unknown-key
+a token that does not start at the root:
+chain-invalid
+an expired token:
+token-expired
+a request that is not signed over its method (a GET signed, sent as a POST):
+bad-signature
+== G4 the rights
+read-only token reads:
+200
+read-only token has:
+200
+read-only token writes objects:
+not-granted
+agent moves main:
+not-granted
+agent fetches main:
+404
+agent moves agent-7/x (past the rights, to the route):
+unknown-object
+== G7 the store after the refusals
+unchanged
+== G5 push, pull, clone
+push main:
+not-granted
+push agent-7/x:
+ok true
+the server's branches:
+agent-7/x
+pull agent-7/x by the read-only token:
+ok true
+push by the read-only token:
+not-granted
+push main by a token that may move any branch:
+ok true
+clone:
+ok true
+a file in the clone:
+f.txt
+== G6 revocation
+before:
+200
+revoked lines: 1
+the token:
+token-revoked
+the attenuation made from it:
+token-revoked
+another root's token is not revoked (it is not valid):
+chain-invalid
+== G8 the copy of cancho-token
+the copy is cancho-token e338e60c, less its first line

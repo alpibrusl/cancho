@@ -22,6 +22,7 @@ import selfhost.clivcsopts as opts;
 import selfhost.clivcsout;
 import selfhost.jsonwrite;
 import selfhost.projfile;
+import selfhost.vcsauth;
 import selfhost.vcsclaim;
 import selfhost.lexcore as lc;
 import selfhost.vcsobj;
@@ -349,6 +350,20 @@ fn fetch_reply[&h, &d, &s, &q, &b](heap: &!h Heap, vcs: &d Dir, scratch: &!s [in
     return answer;
 }
 
+// The effect a request to `path` needs (`docs/vcs-http.md` section 7.5): 64 `read`, 65 `write`, 67 `move-branch`; 0 for a path that is not a route.
+fn route_kind[&p](path: &p [byte]) -> [] int {
+    if bytes.equal(path, "/vcs/v1/refs") || bytes.equal(path, "/vcs/v1/have") || bytes.equal(path, "/vcs/v1/fetch") {
+        return 64;
+    }
+    if bytes.equal(path, "/vcs/v1/objects") {
+        return 65;
+    }
+    if bytes.equal(path, "/vcs/v1/ref") {
+        return 67;
+    }
+    return 0;
+}
+
 // The response to the request `request` (the bytes read from the transport, head and body).
 pub fn handle[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], request: &r [byte], now: int) -> [heap, dir_read, dir_write, file_read, file_write] buffer.Buffer {
     let table = box_slice(heap, http.slots(32), 0);
@@ -378,7 +393,25 @@ pub fn handle[&h, &d, &s, &r](heap: &!h Heap, vcs: &d Dir, scratch: &!s [int], r
                 if bytes.equal(method, "POST") {
                     post = true;
                 }
-                if bytes.equal(path, "/vcs/v1/refs") {
+                var denied = 0;
+                let kind = route_kind(path);
+                if kind != 0 {
+                    var target = buffer.append(heap, buffer.empty(heap, len(path) + len(query) + 1), path);
+                    if len(query) > 0 {
+                        target = buffer.append(heap, buffer.push(heap, target, byte_of(63)), query);
+                    }
+                    borrow target as &tb in {
+                        if kind == 67 || bytes.equal(path, "/vcs/v1/fetch") {
+                            denied = vcsauth.check(heap, vcs, request, t, method, buffer.bytes(tb), body, now, kind, param(query, "branch"), true);
+                        } else {
+                            denied = vcsauth.check(heap, vcs, request, t, method, buffer.bytes(tb), body, now, kind, "*", false);
+                        }
+                    }
+                    buffer.drop(heap, target);
+                }
+                if denied != 0 {
+                    answer = projfile.replaced(heap, answer, refuse(heap, vcsauth.status(denied), vcsauth.tag(denied), vcsauth.message(denied)));
+                } else if bytes.equal(path, "/vcs/v1/refs") {
                     if bytes.equal(method, "GET") {
                         answer = projfile.replaced(heap, answer, refs_reply(heap, vcs));
                     } else {

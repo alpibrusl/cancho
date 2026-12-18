@@ -228,6 +228,18 @@ fn row(n: int) -> [] &static [byte] {
     if n == 70 {
         return "Rw\tserve\t--stdio [--time <seconds>]\tanswer one request of the remote protocol (docs/vcs-http.md) read from standard input, the response on standard output; the transport carries the bytes";
     }
+    if n == 71 {
+        return "Rw\tkeys token-root\t<name|public key>\tmake the key the root of the tokens this store takes (docs/vcs-http.md section 7.5): a store with a root answers only signed requests";
+    }
+    if n == 72 {
+        return "Rr\tkeys mint\t--key <name> --to <name|public key> --allow <kind:target,...> [--from <token file>] [--scope <pattern>] [--expires-in <seconds|none>]\ta capability token, in hexadecimal, on standard output: signed by the key, and narrower than the token it is made from";
+    }
+    if n == 73 {
+        return "Rw\tkeys revoke\t--from <token file> [--blocks <n>]\trefuse a token, and every token made from its first blocks, at this store";
+    }
+    if n == 74 {
+        return "Rr\tkeys sign-via\t--key <name> --token <token file> [--time <seconds>] -- <command>...\tsign the request on standard input and give it to a command, whose response is written: the command for `--via`";
+    }
     return "";
 }
 

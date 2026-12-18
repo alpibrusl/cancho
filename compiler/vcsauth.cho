@@ -1,0 +1,296 @@
+edition 12;
+module selfhost.vcsauth;
+
+// vcsauth.cho -- signed requests of the HTTP remote (#893 slice S4, `docs/vcs-http.md` sections 5 and 7.5). A store with `.cancho/vcs/serve/root` (the public key a token chain starts from) checks every request:
+//
+//   check(heap, vcs, request, table, target, body, now, kind, name, scoped) -> 0, or the code of the refusal (`status`, `tag`, `message` say it)
+//   headers_for(heap, seed, token, method, target, body, now) -> the four headers a signed request carries
+//
+// What is signed is `cancho-vcs/request/v1`, the method, the target, the date and the hex SHA-256 of the body, one to a line. The token is cancho-token's (`vcstoken.cho`), with the vcs kinds 64 `read`, 65 `write`,
+// 66 `delete` and 67 `move-branch`.
+
+import std.buffer;
+import std.bytes;
+import std.crypto;
+import std.ed25519;
+import std.http;
+import selfhost.vcsattest;
+import selfhost.vcsclaim;
+import selfhost.vcsstore;
+import selfhost.vcstoken;
+
+// The file `name` of `.cancho/vcs/serve`: its text, or nothing when it is not there.
+pub fn serve_file[&h, &d, &n](heap: &!h Heap, vcs: &d Dir, name: &n [byte]) -> [heap, dir_read, dir_write, file_read] buffer.Buffer {
+    var out = buffer.empty(heap, 0);
+    match vcsstore.walk(vcs, "serve", false) {
+        DirOpened::Ok(k0) => {
+            var kd = k0;
+            borrow kd as &kr in {
+                let read = vcsstore.read_text(heap, kr, name);
+                let (text, status, errno) = vcsstore.parts(read);
+                buffer.drop(heap, out);
+                out = text;
+            }
+            dir_close(kd);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return out;
+}
+
+// `text` as the whole file `name` of `.cancho/vcs/serve` (made if it is not there): 0, or the errno.
+pub fn serve_put[&h, &d, &n, &t](heap: &!h Heap, vcs: &d Dir, name: &n [byte], text: &t [byte]) -> [heap, dir_read, dir_write, file_write] int {
+    var errno = 0;
+    match vcsstore.walk(vcs, "serve", true) {
+        DirOpened::Ok(k0) => {
+            var kd = k0;
+            borrow kd as &kr in {
+                errno = vcsstore.put_whole(heap, kr, name, text);
+            }
+            dir_close(kd);
+        }
+        DirOpened::Failed(e) => {
+            errno = e;
+            if errno == 0 {
+                errno = 1;
+            }
+        }
+    }
+    return errno;
+}
+
+// `line` (ended by a newline) added to the file `name` of `.cancho/vcs/serve` unless its first word is listed there: 0, or the errno.
+pub fn serve_add[&h, &d, &n, &l](heap: &!h Heap, vcs: &d Dir, name: &n [byte], line: &l [byte]) -> [heap, dir_read, dir_write, file_read, file_write] int {
+    var text = serve_file(heap, vcs, name);
+    var have = false;
+    var stop = 0;
+    while stop < len(line) && line[stop] != byte_of(32) && line[stop] != byte_of(10) {
+        stop = stop + 1;
+    }
+    borrow text as &tb in {
+        have = vcsattest.listed(buffer.bytes(tb), line[0..stop]);
+    }
+    var errno = 0;
+    if !have {
+        text = buffer.append(heap, text, line);
+        borrow text as &tb2 in {
+            errno = serve_put(heap, vcs, name, buffer.bytes(tb2));
+        }
+    }
+    buffer.drop(heap, text);
+    return errno;
+}
+
+// The refusals: code, status, tag and message.
+pub fn status(code: int) -> [] int {
+    if code == 1 || code == 2 || code == 3 || code == 4 || code == 5 || code == 6 {
+        return 401;
+    }
+    return 403;
+}
+
+pub fn tag(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "unsigned-request";
+    }
+    if code == 2 {
+        return "stale-request";
+    }
+    if code == 3 {
+        return "chain-invalid";
+    }
+    if code == 4 {
+        return "unknown-key";
+    }
+    if code == 5 {
+        return "bad-signature";
+    }
+    if code == 6 {
+        return "token-expired";
+    }
+    if code == 7 {
+        return "token-revoked";
+    }
+    return "not-granted";
+}
+
+pub fn message(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "this store takes signed requests: Cancho-Key, Cancho-Date, Cancho-Signature and Cancho-Token are all needed";
+    }
+    if code == 2 {
+        return "the request's date is more than 60 seconds from the server's clock";
+    }
+    if code == 3 {
+        return "the token is not a vcs token, or its chain does not start at this store's root";
+    }
+    if code == 4 {
+        return "the key that signed is not the last key of the token";
+    }
+    if code == 5 {
+        return "the signature is not the key's over this method, target, date and body";
+    }
+    if code == 6 {
+        return "the token has expired";
+    }
+    if code == 7 {
+        return "the token, or one it was made from, was revoked";
+    }
+    return "the token does not allow this";
+}
+
+// The bytes that are signed.
+pub fn signed_text[&h, &m, &t, &b](heap: &!h Heap, method: &m [byte], target: &t [byte], date: int, body: &b [byte]) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, 192 + len(target)), "cancho-vcs/request/v1\n");
+    out = buffer.push(heap, buffer.append(heap, out, method), byte_of(10));
+    out = buffer.push(heap, buffer.append(heap, out, target), byte_of(10));
+    out = buffer.push(heap, buffer.push_nat(heap, out, date), byte_of(10));
+    region r {
+        let digest = alloc_slice[r](32, byte_of(0));
+        crypto.sha256(body, digest);
+        out = vcsattest.hex(heap, out, digest);
+    }
+    return out;
+}
+
+// The four headers (each ended by CRLF) of a request signed by `seed`, with `token` (hex): `Cancho-Key`, `Cancho-Date`, `Cancho-Signature` and `Cancho-Token`.
+pub fn headers_for[&h, &s, &k, &m, &t, &b](heap: &!h Heap, seed: &s [byte], token: &k [byte], method: &m [byte], target: &t [byte], body: &b [byte], now: int) -> [heap] buffer.Buffer {
+    var out = buffer.append(heap, buffer.empty(heap, 400 + len(token)), "Cancho-Key: ");
+    out = vcsattest.public_hex(heap, out, seed);
+    out = buffer.push_nat(heap, buffer.append(heap, out, "\r\nCancho-Date: "), now);
+    out = buffer.append(heap, out, "\r\nCancho-Signature: ");
+    let text = signed_text(heap, method, target, now, body);
+    borrow text as &tb in {
+        region r {
+            let sig = alloc_slice[r](64, byte_of(0));
+            ed25519.sign(seed, buffer.bytes(tb), sig);
+            out = vcsattest.hex(heap, out, sig);
+        }
+    }
+    buffer.drop(heap, text);
+    out = buffer.append(heap, buffer.append(heap, out, "\r\nCancho-Token: "), token);
+    return buffer.append(heap, out, "\r\n");
+}
+
+// The effect `kind` with `target`, as the token's encoding of one.
+fn effect_of[&e, &t](out: &!e [byte], kind: int, target: &t [byte]) -> [] int {
+    out[0] = byte_of(kind);
+    out[1] = byte_of(len(target) / 256);
+    out[2] = byte_of(len(target) % 256);
+    var i = 0;
+    while i < len(target) {
+        out[3 + i] = target[i];
+        i = i + 1;
+    }
+    return 3 + len(target);
+}
+
+// Whether any prefix of `tk` (a token that decoded) has its id listed in `revoked`.
+fn revoked_in[&t, &l](tk: &t [byte], revoked: &l [byte]) -> [] bool {
+    var hit = false;
+    var k = 1;
+    let n = vcstoken.blocks(tk);
+    while k <= n && !hit && len(revoked) > 0 {
+        region r {
+            let id = alloc_slice[r](32, byte_of(0));
+            let digits = alloc_slice[r](64, byte_of(0));
+            vcstoken.prefix_id(tk, k, id);
+            var i = 0;
+            while i < 32 {
+                let v = int_of(id[i]);
+                digits[2 * i] = "0123456789abcdef"[v >> 4];
+                digits[2 * i + 1] = "0123456789abcdef"[v & 15];
+                i = i + 1;
+            }
+            if vcsattest.listed(revoked, digits) {
+                hit = true;
+            }
+        }
+        k = k + 1;
+    }
+    return hit;
+}
+
+// The checks of the request `request` (parsed into `table`, with `method`, the `target` as the client wrote it and `body`) against the root `root_digits`. `kind` is the effect the route needs, `name` its target (a branch, or
+// `*`) and `scoped` whether the token's scope must match `name` too. 0 when allowed, else the code of the refusal.
+fn verify[&h, &d, &o, &r, &t, &m, &g, &b, &n](heap: &!h Heap, vcs: &d Dir, root_digits: &o [byte], request: &r [byte], table: &t [int], method: &m [byte], target: &g [byte], body: &b [byte], now: int, kind: int, name: &n [byte], scoped: bool) -> [heap, dir_read, dir_write, file_read] int {
+    let key = http.header(request, table, "cancho-key");
+    let date = vcsclaim.nat_of(http.header(request, table, "cancho-date"));
+    let sig = http.header(request, table, "cancho-signature");
+    let token = http.header(request, table, "cancho-token");
+    if !vcsattest.is_hex(key, 64) || date < 0 || !vcsattest.is_hex(sig, 128) || len(token) < 8 || len(token) % 2 != 0 || !vcsattest.is_hex(root_digits, 64) {
+        return 1;
+    }
+    var far = date - now;
+    if far < 0 {
+        far = 0 - far;
+    }
+    if far > 60 {
+        return 2;
+    }
+    var answer = 0;
+    var revoked = serve_file(heap, vcs, "revoked");
+    region r {
+        let tk = alloc_slice[r](len(token) / 2, byte_of(0));
+        let root = alloc_slice[r](32, byte_of(0));
+        let pk = alloc_slice[r](32, byte_of(0));
+        let sg = alloc_slice[r](64, byte_of(0));
+        vcsattest.unhex(token, tk);
+        vcsattest.unhex(root_digits, root);
+        vcsattest.unhex(key, pk);
+        vcsattest.unhex(sig, sg);
+        if !vcstoken.decode(tk, 64, 79) || !vcstoken.chain_ok(tk, root) {
+            answer = 3;
+        } else {
+            let last = vcstoken.last_next_key(tk);
+            if !bytes.equal(tk[last..last + 32], pk) {
+                answer = 4;
+            }
+        }
+        if answer == 0 {
+            let text = signed_text(heap, method, target, date, body);
+            borrow text as &tb in {
+                if ed25519.verify(pk, buffer.bytes(tb), sg) != 1 {
+                    answer = 5;
+                }
+            }
+            buffer.drop(heap, text);
+        }
+        if answer == 0 {
+            let ms = now * 1000;
+            if vcstoken.expired(tk, ms / 4294967296, ms % 4294967296) {
+                answer = 6;
+            }
+        }
+        if answer == 0 {
+            borrow revoked as &vb in {
+                if revoked_in(tk, buffer.bytes(vb)) {
+                    answer = 7;
+                }
+            }
+        }
+        if answer == 0 {
+            let enc = alloc_slice[r](3 + len(name), byte_of(0));
+            let used = effect_of(enc, kind, name);
+            if vcstoken.principal_denied(tk, pk) || vcstoken.effect_denied(tk, enc[0..used], 0, 1) || scoped && vcstoken.scope_denied(tk, name) {
+                answer = 8;
+            }
+        }
+    }
+    buffer.drop(heap, revoked);
+    return answer;
+}
+
+// The checks of a request, as `verify`, when the store has a root; 0 when it has none (it is open).
+pub fn check[&h, &d, &r, &t, &m, &g, &b, &n](heap: &!h Heap, vcs: &d Dir, request: &r [byte], table: &t [int], method: &m [byte], target: &g [byte], body: &b [byte], now: int, kind: int, name: &n [byte], scoped: bool) -> [heap, dir_read, dir_write, file_read] int {
+    var root = serve_file(heap, vcs, "root");
+    var answer = 0;
+    borrow root as &rb in {
+        if len(buffer.bytes(rb)) > 0 {
+            answer = verify(heap, vcs, bytes.trim(buffer.bytes(rb)), request, table, method, target, body, now, kind, name, scoped);
+        }
+    }
+    buffer.drop(heap, root);
+    return answer;
+}

@@ -36,7 +36,12 @@ compiler/native/dynexe.cho size_of
 compiler/native/a64asm.cho value
 compiler/native/elf.cho zeros
 compiler/native/elf.cho size_of_buffer
+compiler/vcstoken.cho be
+compiler/vcstoken.cho put
+packages/tls/message.cho get
 EOF
+# (The last three: compiler/vcstoken.cho is a copy of cancho-token's src/token.cho at a recorded revision (docs/vcs-http.md section 7.5), and its helpers are the ones the copy has: the copy is checked against that revision's hash,
+# so a helper is not moved onto a shared declaration.)
 # (The last six: compiler/native/dynexe.cho, the executable writer of docs/native-link.md, is built on its own from std.buffer alone, as
 # tests/native/dynexe_link.cho builds it; taking these three byte helpers from elf.cho would bring in the generator through llvalue and mem2reg.)
 sort "$work/allowed.txt" > "$work/allowed.sorted"

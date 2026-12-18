@@ -26,6 +26,7 @@ clistore.cho
 clisync.cho
 clitest.cho
 clivcs.cho
+clivcsauth.cho
 clivcsgit.cho
 clivcshelp.cho
 clivcsmerge.cho
@@ -149,6 +150,7 @@ vcsapply.cho
 vcsassemble.cho
 vcsattempt.cho
 vcsattest.cho
+vcsauth.cho
 vcsblame.cho
 vcsbudget.cho
 vcsbudgetsum.cho
@@ -191,6 +193,7 @@ vcsstatus.cho
 vcsstd.cho
 vcsstore.cho
 vcsswitch.cho
+vcstoken.cho
 vcsunlock.cho
 vcsusage.cho
 vcsverify.cho
