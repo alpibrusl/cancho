@@ -118,6 +118,11 @@ echo "a pack of 20 KB is 413 through curl, the store unchanged"
 head -c 20000 /dev/zero > "$base/big.bin"
 request POST /vcs/v1/objects "$base/big.bin"
 /bin/sh "$base/curl.sh" < "$base/req.bin" | head -1 | tr -d '\r'
+head -c 40000 /dev/urandom | od -An -tx1 | tr -d ' \n' > a/long.txt
+q a record --all --time 350 --author "$AUTH" --intent-prompt long
+echo "a push of a pack over the limit is refused with its tag, and the server's branches are as they were"
+(cd a && "$cancho" vcs push --via "/bin/sh $base/curl.sh" main --output json 2>&1 | sed -n 's/.*"tag": "\(.*\)".*/\1/p')
+(cd srv && "$cancho" vcs branch list 2>&1 | sed -n 's/.*"name": "\(.*\)".*/branch: \1/p')
 sk_stop
 
 echo "== H4 a thousand idle connections do not stop a request being served"

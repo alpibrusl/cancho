@@ -50,7 +50,7 @@ pub fn program[&v](via: &v [byte]) -> [] &v [byte] {
 }
 
 // The status of a response (its first line `HTTP/1.1 NNN ...`), or -1.
-fn status_of[&r](response: &r [byte]) -> [] int {
+pub fn status_of[&r](response: &r [byte]) -> [] int {
     if len(response) < 12 || !bytes.equal(response[0..5], "HTTP/") {
         return 0 - 1;
     }
@@ -85,6 +85,9 @@ pub fn call[&h, &i, &x, &c, &v, &t, &b](heap: &!h Heap, io: &!i Io, exec: &x Exe
             buffer.drop(heap, err);
             borrow out as &ob in {
                 if kind == 0 && value == 0 {
+                    status = status_of(buffer.bytes(ob));
+                } else if kind == 0 && status_of(buffer.bytes(ob)) >= 400 {
+                    // A command that wrote a refusal and then failed (`curl` when the server answered a body too large before reading it, and closed): the refusal is the answer.
                     status = status_of(buffer.bytes(ob));
                 }
             }
