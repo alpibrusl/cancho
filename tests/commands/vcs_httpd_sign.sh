@@ -75,12 +75,12 @@ request GET /vcs/v1/refs
 echo "unsigned refs:"; /bin/sh "$base/curl.sh" < "$base/req.bin" 2>/dev/null | sed -n '1p;/"tag"/p' | tr -d '\r'
 signed="$cancho vcs keys sign-via --key agent --token $base/agent.tok -- /bin/sh $base/curl_sig.sh"
 echo "signed refs:"; (cd a && $signed < "$base/req.bin" 2>/dev/null | sed -n '1p' | tr -d '\r')
-echo "push main, signed:"; (cd a && "$cancho" vcs push --via "$signed" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
-echo "push dev, which the token may not move:"; (cd a && "$cancho" vcs push --via "$signed" dev --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+echo "push main, signed:"; (cd a && "$cancho" vcs push --via "$signed" main --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
+echo "push dev, which the token may not move:"; (cd a && "$cancho" vcs push --via "$signed" dev --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
 rsigned="$cancho vcs keys sign-via --key agent --token $base/read.tok -- /bin/sh $base/curl_sig.sh"
-echo "pull main with the read-only token:"; (cd b && "$cancho" vcs pull --via "$rsigned" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p'); files b
+echo "pull main with the read-only token:"; (cd b && "$cancho" vcs pull --via "$rsigned" main --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p'); files b
 printf 'three\n' > a/f.txt
 q a record --all --time 400 --author "$AUTH" --intent-prompt three
-echo "push a new change with the read-only token:"; (cd a && "$cancho" vcs push --via "$rsigned" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+echo "push a new change with the read-only token:"; (cd a && "$cancho" vcs push --via "$rsigned" main --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
 sk_stop
 

@@ -88,15 +88,15 @@ mkdir -p w/a
 VIA="/bin/sh $base/via_agent_agent.sh"
 echo "push main:"; (cd w/a && "$cancho" vcs push --via "$VIA" main --output json 2>&1 | tagof)
 (cd w/a && "$cancho" vcs branch create agent-7/x > /dev/null 2>&1)
-echo "push agent-7/x:"; (cd w/a && "$cancho" vcs push --via "$VIA" agent-7/x --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+echo "push agent-7/x:"; (cd w/a && "$cancho" vcs push --via "$VIA" agent-7/x --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
 echo "the server's branches:"; (cd srv && "$cancho" vcs branch list 2>&1 | sed -n 's/.*"name": "\(.*\)".*/\1/p')
 mkdir w/b
 (cd w/b && "$cancho" vcs init > /dev/null)
-echo "pull agent-7/x by the read-only token:"; (cd w/b && "$cancho" vcs pull --via "/bin/sh $base/via_sub_sub.sh" agent-7/x --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+echo "pull agent-7/x by the read-only token:"; (cd w/b && "$cancho" vcs pull --via "/bin/sh $base/via_sub_sub.sh" agent-7/x --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
 (cd w/a && printf 'two\n' >> f.txt && "$cancho" vcs record --all --time 200 --author "$AUTH" --intent-prompt more > /dev/null 2>&1; "$cancho" vcs branch list > /dev/null 2>&1)
 echo "push by the read-only token:"; (cd w/a && "$cancho" vcs push --via "/bin/sh $base/via_sub_sub.sh" main --output json 2>&1 | tagof)
-echo "push main by a token that may move any branch:"; (cd w/a && "$cancho" vcs push --via "/bin/sh $base/via_agent_lead.sh" main --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
-echo "clone:"; (cd w && "$cancho" vcs clone --via "$VIA" c1 --output json 2>&1 | sed -n 's/.*"ok": \(true\|false\).*/ok \1/p;s/.*"tag": "\(.*\)".*/\1/p')
+echo "push main by a token that may move any branch:"; (cd w/a && "$cancho" vcs push --via "/bin/sh $base/via_agent_lead.sh" main --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
+echo "clone:"; (cd w && "$cancho" vcs clone --via "$VIA" c1 --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
 echo "a file in the clone:"; ls w/c1 | head -3
 
 echo "== G6 revocation"
