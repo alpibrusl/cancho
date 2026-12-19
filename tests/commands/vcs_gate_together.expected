@@ -1,0 +1,35 @@
+T1 three files:
+path lib/a.cho
+path lib/b.cho
+path lib/c.cho
+checked lib/a.cho
+checked lib/b.cho
+checked lib/c.cho
+ok true
+checked lib/a.cho
+checked lib/b.cho
+checked lib/c.cho
+T2 one broken:
+ok false
+path lib/c.cho
+tag gate-failed
+T3 one module name twice:
+path lib/m.cho
+path lib/n.cho
+checked lib/m.cho
+checked lib/n.cho
+ok true
+checked lib/m.cho
+checked lib/n.cho
+T4 the second broken:
+ok false
+path lib/n.cho
+tag gate-failed
+T5 two touched, the second imports the first:
+path lib/a.cho
+path lib/b.cho
+checked lib/a.cho
+checked lib/b.cho
+ok true
+checked lib/a.cho
+checked lib/b.cho
