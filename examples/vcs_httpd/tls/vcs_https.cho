@@ -31,12 +31,13 @@ fn usage[&i](io: &!i Io) -> [err_write] int {
     return 2;
 }
 
-// The program to run and the repository it serves, from the file `vcs-serve` of the directory: two lines. 0 and the two buffers (the program's path, the arguments of `serve --stdio`),
+// The program to run and the repository it serves, from the file `vcs-serve` of the directory: two lines, and a third, `open`, if a store that takes unsigned requests may be served (docs/vcs-http.md section 7.6). 0 and the two buffers (the program's path, the arguments of `serve --stdio`),
 // or 9 and empty ones if the file is missing, larger than 1 KiB or does not have both.
-fn settings[&h, &d](heap: &!h Heap, dir: &d Dir) -> [heap, dir_read, file_read] (int, buffer.Buffer, buffer.Buffer) {
+fn settings[&h, &d](heap: &!h Heap, dir: &d Dir) -> [heap, dir_read, file_read] (int, buffer.Buffer, buffer.Buffer, bool) {
     var exe = buffer.empty(heap, 256);
     var argv = buffer.empty(heap, 0);
     var said = 9;
+    var allowed = false;
     let confb = box_slice(heap, 1024, byte_of(0));
     borrow mut confb as &!cw in {
         let got = echo_identity.read_file(dir, "vcs-serve", contents(cw));
@@ -49,19 +50,30 @@ fn settings[&h, &d](heap: &!h Heap, dir: &d Dir) -> [heap, dir_read, file_read] 
                 buffer.drop(heap, argv);
                 argv = vcs_child.argv_for(heap, second);
                 said = 0;
+                allowed = bytes.equal(bytes.trim(bytes.field(text, 10, 3)), "open");
             }
         }
     }
     unbox_slice(heap, confb);
-    return (said, exe, argv);
+    return (said, exe, argv, allowed);
 }
 
 // Everything after the directory is open: the engine, the identities, the
 // listener, the signals, the loop.
 fn serve[&h, &i, &n, &k, &s, &d, &u, &l, &c, &r, &a, &x](heap: &!h Heap, io: &!i Io, net: &n Net(""), clock: &k Clock, claim: &s Signals("HUP,INT,TERM"), dir: &d Dir, subs: &u [byte], sublens: &l [int], cfg: &c [int], entropy: &r [byte], alpn: &a [byte], exec: &x Exec("")) -> [heap, dir_read, file_read, err_write, io_write, net_in(""), conn_accept, conn_read, conn_write, poll, clock, signals("HUP,INT,TERM"), signals_read, exec("")] int {
     var status = 0;
-    let (said, exe, argv) = settings(heap, dir);
+    let (said, exe, argv, allowed) = settings(heap, dir);
     status = said;
+    if status == 0 && !allowed {
+        borrow exe as &eb0 in {
+            borrow argv as &ab0 in {
+                if vcs_child.takes_unsigned(heap, exec, clock, buffer.bytes(eb0), buffer.bytes(ab0)) {
+                    io.error_all(io, "vcs_https: the store takes unsigned requests: make a root (`cancho vcs keys token-root KEY`) or add a third line `open` to vcs-serve\n");
+                    status = 5;
+                }
+            }
+        }
+    }
     var engine = tls.open_server_with_areas(heap, cfg[front.c_conns()], front.areas_of(cfg));
     borrow mut engine as &!ew in {
         tls.seed(ew, entropy);

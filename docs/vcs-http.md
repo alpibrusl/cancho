@@ -348,13 +348,19 @@ Not done: the TLS server holds at most 64 connections (the buffer is the cost, a
 
 **What this does not do, said once.**
 
-* **The store with no `serve/root` is open.** A server started on a store without one answers anyone: a misconfigured server is a public one. The HTTP servers do not yet refuse to start on a non-loopback address without a root; that is the next change here, and a flag of the two servers.
+* **The store with no `serve/root` is open.** A pipe or `--via` command on one answers anyone; the HTTP servers refuse to start on one unless told `open` (section 7.6).
 * **A path pattern is not enforced on the wire** (section above): `write src/*` is not enough to push; `write *` is, and the paths of a pack are the store's own rules (`--grant`, section 18).
 * **`delete` is a kind with no route.** **`principal`** other than zeros must be the signing key; a delegation to a sub-agent with its own key leaves the principal at zeros.
 * **A token cannot be revoked by name.** `keys revoke` writes the id of its first blocks; revoking block 1 revokes every token made from it, and a revoked token stays refused until the line is removed from `serve/revoked` by hand.
 * **Replay inside 60 seconds** of a request that is not a compare-and-swap (a `have`, a `fetch`, an `objects`) returns the same answer; only `ref` with an `expect` is protected, as section 5 says.
 * **`clone --via --branch NAME` with a slash in NAME is refused `bad-ref-name`** by the server's answer to its `fetch`; found while writing this test, with no signature involved (an unsigned store does the same), and not fixed here.
 * The cancho-token side: its `docs/spec.md` section 5 gets kinds 64 to 67 in a one-paragraph change of that repository (alpibrusl/cancho-token#4).
+
+### 7.6 A server does not start on a store that answers anyone *(built)*
+
+Section 7.5 left it open: a store with no `serve/root` takes unsigned requests, so a server started on one by mistake is a public one. The servers have no file authority (H5 pins that), so they cannot read the root; they **ask the child**. At start, before they listen, they send it an unsigned `GET /vcs/v1/refs` (`vcs_child.takes_unsigned`): a store with a root answers 401, one without answers 200. A 200 refuses the start (status 5, and a line on standard error that names `keys token-root`) unless the operator said the store is meant to be open: the word `open` among the arguments after the repository of `vcs_httpd` (`vcs_httpd PORT CANCHO REPO 64 open`), or a third line `open` in the TLS server's `vcs-serve`. A store that is served over a pipe or `--via` is not touched. This adds one run of the child at start and no authority (the labels of H5 and of `vcs_https.labels` are unchanged).
+
+**Measured** (`tests/commands/vcs_httpd_sign.sh` H7, plain server): a store with no root, no `open`: exit 5, no listener; with `open`: serves (`200`); a store with a root, no `open`: starts and answers an unsigned `refs` 401. The TLS server shares `takes_unsigned` and its `vcs-serve` carries `open` in `vcs_https.sh`; that it refuses without the line was not given a transcript of its own.
 
 ## 8. What is not here
 

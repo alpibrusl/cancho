@@ -84,3 +84,18 @@ q a record --all --time 400 --author "$AUTH" --intent-prompt three
 echo "push a new change with the read-only token:"; (cd a && "$cancho" vcs push --via "$rsigned" main --output json 2>&1 | sed -nE 's/.*"ok": (true|false).*/ok \1/p;s/.*"tag": "(.*)".*/\1/p')
 sk_stop
 
+echo "== H7 a server refuses to start on a store that takes unsigned requests (docs/vcs-http.md section 7.6)"
+mkdir open
+q open init
+"$httpd" 39999 "$cancho" "$base/open" 64 2>&1 | head -1
+"$httpd" 39999 "$cancho" "$base/open" 64 > /dev/null 2>&1
+echo "exit without open: $?"
+sk_start "$httpd" "$cancho" "$base/open" 64 open
+mkcurl "$port"
+request GET /vcs/v1/refs
+echo "with open: $(/bin/sh "$base/curl.sh" < "$base/req.bin" 2>/dev/null | head -1 | tr -d '\r')"
+sk_stop
+sk_start "$httpd" "$cancho" "$base/sig" 64
+mkcurl "$port"
+echo "a store with a root, no open: $(/bin/sh "$base/curl.sh" < "$base/req.bin" 2>/dev/null | head -1 | tr -d '\r')"
+sk_stop

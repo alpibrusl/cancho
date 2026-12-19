@@ -46,7 +46,7 @@ elif tls_build vhttps examples/vcs_httpd/tls/vcs_https.cho examples/vcs_httpd/tl
     certs=$work/certs
     mkdir -p "$certs" "$work/a" "$work/srv" "$work/b"
     cp tests/vectors/tls/echo/first/chain.pem tests/vectors/tls/echo/first/key.pem tests/vectors/tls/echo/first/names "$certs/"
-    printf '%s\n%s\n' "$(cd "$(dirname "$cancho")" && pwd)/$(basename "$cancho")" "$work/srv" > "$certs/vcs-serve"
+    printf '%s\n%s\nopen\n' "$(cd "$(dirname "$cancho")" && pwd)/$(basename "$cancho")" "$work/srv" > "$certs/vcs-serve"
     printf 'one\n' > "$work/a/f.txt"
     q "$work/a" init
     q "$work/a" record --all --time 100 --author "$AUTH" --intent-prompt base
