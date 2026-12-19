@@ -353,7 +353,7 @@ Not done: the TLS server holds at most 64 connections (the buffer is the cost, a
 * **`delete` is a kind with no route.** **`principal`** other than zeros must be the signing key; a delegation to a sub-agent with its own key leaves the principal at zeros.
 * **A token cannot be revoked by name.** `keys revoke` writes the id of its first blocks; revoking block 1 revokes every token made from it, and a revoked token stays refused until the line is removed from `serve/revoked` by hand.
 * **Replay inside 60 seconds** of a request that is not a compare-and-swap (a `have`, a `fetch`, an `objects`) returns the same answer; only `ref` with an `expect` is protected, as section 5 says.
-* **`clone --via --branch NAME` with a slash in NAME is refused `bad-ref-name`** by the server's answer to its `fetch`; found while writing this test, with no signature involved (an unsigned store does the same), and not fixed here.
+* **`clone --via --branch NAME` with a slash in NAME** was refused `bad-ref-name`; found while writing the S4 test and first put down to the server's answer to `fetch`, which was wrong: the server and the client's tracking refs take the name, and it was `vcsstore.init`, which makes the new repository with HEAD on the branch, that refused a `/` (so `clone SRC DEST --branch a/b` from a path failed the same way, and `init --branch a/b`). Fixed: `init` takes any ref name, as `branch create` and `switch` already did; test `vcs_clone_slash`.
 * The cancho-token side: its `docs/spec.md` section 5 gets kinds 64 to 67 in a one-paragraph change of that repository (alpibrusl/cancho-token#4).
 
 ### 7.6 A server does not start on a store that answers anyone *(built)*

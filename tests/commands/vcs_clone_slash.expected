@@ -1,0 +1,15 @@
+K1 path:
+branch agent-7/x
+ok true
+K2 via:
+branch agent-7/x
+ok true
+branch agent-7/x
+ok true
+hi
+K3 init:
+branch team/dev
+ok true
+K4 bad:
+ok false
+bad-ref-name
