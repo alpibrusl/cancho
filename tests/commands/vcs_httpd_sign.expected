@@ -16,3 +16,8 @@ g.txt: extra
 push a new change with the read-only token:
 ok false
 not-granted
+== H7 a server refuses to start on a store that takes unsigned requests (docs/vcs-http.md section 7.6)
+vcs_httpd: the store takes unsigned requests: make a root (`cancho vcs keys token-root KEY`) or give `open` after the repository
+exit without open: 5
+with open: HTTP/1.1 200 OK
+a store with a root, no open: HTTP/1.1 401 Unauthorized

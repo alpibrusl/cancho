@@ -2,7 +2,7 @@ edition 8;
 
 // `vcs_httpd` -- the HTTP server of the `cancho vcs` remote protocol (`docs/vcs-http.md` §7.3, #893 S2).
 //
-//     vcs_httpd <port> <cancho> <repo> [max-body-KiB] [idle-seconds]
+//     vcs_httpd <port> <cancho> <repo> [max-body-KiB] [idle-seconds] [open]
 //
 // `examples/api`'s loop on the `http.server` package, with one difference: it knows no routes. Every request is handed, rebuilt as
 // `METHOD target HTTP/1.1`, `Host`, `Content-Length` and the body, to one run of `<cancho> vcs serve --stdio --repo <repo>`, and what that
@@ -10,7 +10,7 @@ edition 8;
 // through a socket is the transcript through a pipe.
 //
 // **Limits, said aloud.** One child at a time: a slow request makes the others wait for their turn (an idle connection costs a slot and nothing
-// else). A request is buffered whole, in the connection's input buffer, which is `max-body-KiB` plus 16 KiB for the head (default 4096); a request that cannot fit is refused
+// else). A store with no root answers anyone, and the server then refuses to start unless an argument after the repository is the word `open` (section 7.6). A request is buffered whole, in the connection's input buffer, which is `max-body-KiB` plus 16 KiB for the head (default 4096); a request that cannot fit is refused
 // 413 by the server loop before its body is read, and no child starts. The connections that fit are 256 MiB / that size, at most 1024. The child has `PATH`
 // and nothing else and 60 seconds; a child that is killed is 504 (`timeout`) and one that prints no response is 502 (`bad-gateway`), both as the
 // protocol's own refusal JSON. No TLS: put a terminator in front.
@@ -100,11 +100,19 @@ fn serve[&h, &g, &n, &x, &k, &i](heap: &!h Heap, args: &g Args, net: &n Net(""),
     if arg_count(args) > 1 {
         port = number_of(arg(args, 1));
     }
-    if arg_count(args) > 4 {
-        limit = number_of(arg(args, 4));
-    }
-    if arg_count(args) > 5 {
-        idle = number_of(arg(args, 5));
+    var allowed = false;
+    var at = 4;
+    var number = 0;
+    while at < arg_count(args) {
+        if bytes.equal(arg(args, at), "open") {
+            allowed = true;
+        } else if number == 0 {
+            limit = number_of(arg(args, at));
+            number = 1;
+        } else {
+            idle = number_of(arg(args, at));
+        }
+        at = at + 1;
     }
     if arg_count(args) > 3 {
         exe = buffer.append(heap, exe, arg(args, 2));
@@ -119,6 +127,18 @@ fn serve[&h, &g, &n, &x, &k, &i](heap: &!h Heap, args: &g Args, net: &n Net(""),
     if port > 0 && port < 65536 && idle > 0 && limit >= 1 && limit <= 65536 && given {
         status = 3;
         let size = limit * 1024 + 16384;
+        var refused = false;
+        borrow exe as &eb0 in {
+            borrow argv as &ab0 in {
+                refused = !allowed && vcs_child.takes_unsigned(heap, exec, clock, buffer.bytes(eb0), buffer.bytes(ab0));
+            }
+        }
+        if refused {
+            io.error_all(io, "vcs_httpd: the store takes unsigned requests: make a root (`cancho vcs keys token-root KEY`) or give `open` after the repository\n");
+            buffer.drop(heap, exe);
+            buffer.drop(heap, argv);
+            return 5;
+        }
         match tcp_listen(net, port, 1024, 0) {
             Listening::Ok(l) => {
                 var listener = l;

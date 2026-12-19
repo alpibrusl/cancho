@@ -52,7 +52,7 @@ q a switch main
 q srv init
 q b init
 
-sk_start "$httpd" "$cancho" "$base/a" 64
+sk_start "$httpd" "$cancho" "$base/a" 64 open
 mkcurl "$port"
 echo "== H1 the same requests through a socket and through a pipe, byte for byte"
 set -- $(ids a)
@@ -79,7 +79,7 @@ same "ref with no branch" POST /vcs/v1/ref
 sk_stop
 
 echo "== H2 push, pull and clone through the socket"
-sk_start "$httpd" "$cancho" "$base/srv" 4096
+sk_start "$httpd" "$cancho" "$base/srv" 4096 open
 mkcurl "$port"
 via="/bin/sh $base/curl.sh"
 (cd a && "$cancho" vcs push --via "$via" main --output json 2>&1 | tr -d '\n ' | grep -o '"changes":[0-9]*\|"ok":[a-z]*\|"tag":"[a-z-]*"' | tr '\n' ' '; echo)
@@ -97,7 +97,7 @@ echo "== H2 a second push of the same history moves nothing"
 sk_stop
 
 echo "== H3 refusals, and the server serves after each"
-sk_start "$httpd" "$cancho" "$base/srv" 1
+sk_start "$httpd" "$cancho" "$base/srv" 1 open
 mkcurl "$port"
 refuse() { # NAME STATUS REQUEST
     sk_client "open 1
@@ -127,7 +127,7 @@ sk_stop
 
 echo "== H4 a thousand idle connections do not stop a request being served"
 ulimit -n 4096 2>/dev/null
-sk_start "$httpd" "$cancho" "$base/srv" 16
+sk_start "$httpd" "$cancho" "$base/srv" 16 open
 mkcurl "$port"
 idle=
 for i in $(seq 1 63); do

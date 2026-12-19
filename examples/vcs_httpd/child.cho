@@ -125,3 +125,16 @@ pub fn argv_for[&h, &r](heap: &!h Heap, repo: &r [byte]) -> [heap] buffer.Buffer
     argv = buffer.append(heap, argv, repo);
     return buffer.push(heap, argv, byte_of(0));
 }
+
+// Whether the store takes a request that carries no signature (`docs/vcs-http.md` section 7.6): the child is asked an unsigned `GET refs`, and a store with a root (`vcs keys token-root`) refuses it. A server that
+// would answer anyone refuses to start unless it was told `open`.
+pub fn takes_unsigned[&h, &x, &c, &e, &a](heap: &!h Heap, exec: &x Exec(""), clock: &c Clock, exe: &e [byte], argv: &a [byte]) -> [heap, exec(""), clock, poll] bool {
+    let got = ask(heap, exec, clock, exe, argv, "GET /vcs/v1/refs HTTP/1.1\r\nHost: cancho\r\nContent-Length: 0\r\n\r\n", buffer.empty(heap, 0));
+    var open = false;
+    borrow got as &gb in {
+        let text = buffer.bytes(gb);
+        open = is_response(text) && bytes.equal(text[9..12], "200");
+    }
+    buffer.drop(heap, got);
+    return open;
+}
