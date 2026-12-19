@@ -774,8 +774,30 @@ themselves, which no sharing of the store can reduce). So the design is:
 **Also measured, and not what the issue asked:** the root `record` of these 629 files took **461 s** (the gate and the declarations of every
 `.cho` file), while a one-file `record` takes 1.3 s. A new repository from a large tree is the slow case, not a copy of one.
 
-**Left, as issues:** `clone` is built (section 23) but copies the objects, because there is no call that makes a hard link; `--share-files` needs one. And the
-root `record` time.
+**Where the 461 s went, and what was done (#1004, *built*).** `record --no-gate` of the same 659 files (`compiler/` and `docs/` as they are today) takes
+**1.3 s**: the declarations, the tree and the store are not the cost. The gate is: it checked, for **each** touched `.cho` file, the program that file and
+its imports make (`closure`, then `check_program`, with the standard library), so *N* files were *N* checks of programs that overlap almost wholly.
+Measured on this session's machine (x86-64): the old build did not finish the 659 files in 580 s, nor the 208 files of the compiler's own program
+(`compiler/cancho.files`) in 500 s; one check of that whole program (`cancho check`) takes 12 s.
+
+The fix is one rule: **the program of every touched file is a part of the program all the touched files make together**, so one check of that union
+passes every one of them (a check judges each module on its own and what it imports), and the gate says each touched file checked, as before. When the
+union does not pass (a file is broken, or the files are several programs that cannot be one), the gate falls back to the old loop, with one addition: a
+touched file that is already part of a program that passed is not checked again. A refusal is therefore the same as it was, naming the first touched file
+whose program fails; only its cost has changed (one more check for the union). The test `vcs_gate_together` pins the transcripts (a program of three
+files, one broken, two files declaring one module, a touched file that imports another touched file); they are the same under the old and the new build.
+
+| Tree, `record --all` with the gate | Before | After |
+|---|---|---|
+| the 208 files of `compiler/cancho.files` (one program) | > 500 s (stopped) | **19.6 s** (12 s of it the one check) |
+| `compiler/` and `docs/`, 659 files (several programs: tools with their own `module main`-style roots) | > 580 s (stopped) | **108.6 s** |
+
+**Left:** a tree of several programs that cannot be one is still a check of each program that is not part of one already checked, in the order of the
+touched paths. Grouping them (the biggest first, the programs that agree together) would take the second row toward the first; the cost to take is that
+the first failing path is no longer the first in path order unless the loop is kept as the fallback, as it is here. Not done: it is a measured 108 s, not
+an unbounded one.
+
+**Left, as issues:** `clone` is built (section 23) but copies the objects, because there is no call that makes a hard link; `--share-files` needs one.
 
 ## 22. Claims (#900) *(built: `claim take|renew|release|show|list`)*
 

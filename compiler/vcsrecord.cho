@@ -315,7 +315,13 @@ fn follow[&h, &x, &m](heap: &!h Heap, paths: buffer.Buffer, index: &x [byte], im
 }
 
 fn closure[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], start: &p [byte], index0: buffer.Buffer, have0: bool) -> [heap, io_write, dir_read, dir_write, file_read] Closed {
-    var paths = buffer.push(heap, buffer.append(heap, buffer.empty(heap, 64), start), byte_of(10));
+    let first = buffer.push(heap, buffer.append(heap, buffer.empty(heap, 64), start), byte_of(10));
+    return closure_of(heap, io, root, vcs, scratch, tree, first, index0, have0);
+}
+
+// The same for the files `paths` (one to a line, each ended by a line feed): the program they and everything they import make together.
+fn closure_of[&h, &i, &r, &d, &s, &t](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], start: buffer.Buffer, index0: buffer.Buffer, have0: bool) -> [heap, io_write, dir_read, dir_write, file_read] Closed {
+    var paths = start;
     var index = index0;
     var have = have0;
     var with_std = false;
@@ -466,8 +472,64 @@ fn check_program[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &
     return answer;
 }
 
+// The touched `.cho` files that are in `tree`, one to a line each ended by a line feed, and how many.
+fn touched_cho[&h, &t, &p](heap: &!h Heap, tree: &t [byte], touched: &p [byte]) -> [heap] (buffer.Buffer, int) {
+    var out = buffer.empty(heap, 256);
+    var n = 0;
+    var at = 0;
+    while at < len(touched) {
+        let end = vcsscan.line_end(touched, at);
+        let path = touched[at..end];
+        if bytes.ends_with(path, ".cho") && vcsobj.tree_find(tree, path) >= 0 {
+            out = buffer.push(heap, buffer.append(heap, out, path), byte_of(10));
+            n = n + 1;
+        }
+        at = end + 1;
+    }
+    return (out, n);
+}
+
+// Whether the files `starts` (one to a line) and what they import pass the check as one program. False for a failure of any kind, and for programs that cannot share one (two files declaring a module of one name).
+fn check_together[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], starts: &p [byte]) -> [heap, io_write, dir_read, dir_write, file_read] bool {
+    let first = buffer.append(heap, buffer.empty(heap, len(starts)), starts);
+    let closed = closure_of(heap, io, root, vcs, scratch, tree, first, buffer.empty(heap, 0), false);
+    let Closed { paths, with_std, index, have, status } = closed;
+    buffer.drop(heap, index);
+    var good = false;
+    if status == 0 {
+        var sorted = buffer.empty(heap, 0);
+        borrow paths as &pb in {
+            buffer.drop(heap, sorted);
+            sorted = vcsapply.unique(heap, buffer.bytes(pb));
+        }
+        borrow sorted as &sb in {
+            let verdict = check_program(heap, io, root, vcs, scratch, tree, buffer.bytes(sb), with_std);
+            let (why, vs, ve) = vcsstore.parts(verdict);
+            buffer.drop(heap, why);
+            good = vs == 0;
+        }
+        buffer.drop(heap, sorted);
+    }
+    buffer.drop(heap, paths);
+    return good;
+}
+
 // The gate over the touched `.cho` files that are in `tree`: the paths checked (one to a line) with status 0; or 51 with `PATH`, a NUL, and what `check_program` says.
 pub fn gate[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &r Dir, vcs: &d Dir, scratch: &!s [int], tree: &t [byte], touched: &p [byte]) -> [heap, io_write, dir_read, dir_write, file_read] vcsstore.Object {
+    // One check of the program all the touched files make together passes every one of their own programs (each is part of it): #1004, `docs/vcs-cli.md` section 21.
+    let (all, nfiles) = touched_cho(heap, tree, touched);
+    var together = false;
+    if nfiles >= 2 {
+        borrow all as &ab in {
+            together = check_together(heap, io, root, vcs, scratch, tree, buffer.bytes(ab));
+        }
+    }
+    if together {
+        return vcsstore.Object { bytes: all, status: 0, errno: 0 };
+    }
+    buffer.drop(heap, all);
+    // The files of the programs that passed: a touched file among them is part of one that passed, so its own program (a part of it) passes too.
+    var covered = buffer.empty(heap, 0);
     var checked = buffer.empty(heap, 0);
     var ixb = buffer.empty(heap, 0);
     var ixh = false;
@@ -477,7 +539,13 @@ pub fn gate[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &r Dir
     while at < len(touched) && failed == 0 {
         let end = vcsscan.line_end(touched, at);
         let path = touched[at..end];
-        if bytes.ends_with(path, ".cho") && vcsobj.tree_find(tree, path) >= 0 {
+        var inside = false;
+        borrow covered as &cvb in {
+            inside = has_line(buffer.bytes(cvb), path);
+        }
+        if inside && bytes.ends_with(path, ".cho") {
+            checked = buffer.push(heap, buffer.append(heap, checked, path), byte_of(10));
+        } else if bytes.ends_with(path, ".cho") && vcsobj.tree_find(tree, path) >= 0 {
             let closed = closure(heap, io, root, vcs, scratch, tree, path, ixb, ixh);
             let Closed { paths, with_std, index, have, status } = closed;
             ixb = index;
@@ -511,6 +579,7 @@ pub fn gate[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &r Dir
                         }
                     } else {
                         checked = buffer.push(heap, buffer.append(heap, checked, path), byte_of(10));
+                        covered = buffer.append(heap, covered, buffer.bytes(sb));
                     }
                     buffer.drop(heap, why);
                 }
@@ -521,6 +590,7 @@ pub fn gate[&h, &i, &r, &d, &s, &t, &p](heap: &!h Heap, io: &!i Io, root: &r Dir
         at = end + 1;
     }
     buffer.drop(heap, ixb);
+    buffer.drop(heap, covered);
     if failed != 0 {
         buffer.drop(heap, checked);
         return vcsstore.Object { bytes: detail, status: 51, errno: 0 };
