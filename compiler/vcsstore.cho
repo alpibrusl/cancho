@@ -1291,9 +1291,9 @@ pub fn put_whole[&h, &d, &n, &b](heap: &!h Heap, dir: &d Dir, name: &n [byte], t
 }
 
 // Make the store in `root` (`.cancho/vcs`, beneath it `objects`, `refs/heads`, `refs/tags`, `tmp`, then `HEAD`, and `format` last: a store without it is
-// not a repository). Status 0 and `errno` 1 when it was made, 0 when it was already there (`format` exists); `branch` is the name HEAD points at.
+// not a repository). Status 0 and `errno` 1 when it was made, 0 when it was already there (`format` exists); `branch` is the name HEAD points at (a ref name: it may have a `/`, as a branch made by `branch create` or a `clone --branch` has).
 pub fn init[&h, &d, &b](heap: &!h Heap, root: &d Dir, branch: &b [byte]) -> [heap, dir_read, dir_write, file_read, file_write] Object {
-    if !check_ref_name(branch) || bytes.find(branch, "/") >= 0 {
+    if !check_ref_name(branch) {
         return Object { bytes: buffer.empty(heap, 0), status: 16, errno: 0 };
     }
     var status = 0;
